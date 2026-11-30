@@ -591,10 +591,10 @@ importers:
         version: link:../shared
       '@logtape/logtape':
         specifier: ^2.4.2
-        version: 2.4.2
+        version: 2.4.3
       '@logtape/redaction':
         specifier: ^2.4.2
-        version: 2.4.2(@logtape/logtape@2.4.2)
+        version: 2.4.3(@logtape/logtape@2.4.3)
       safe-stable-stringify:
         specifier: ^3.0.0
         version: 3.0.0
@@ -825,7 +825,7 @@ importers:
     dependencies:
       '@logtape/logtape':
         specifier: ^2.4.2
-        version: 2.4.2
+        version: 2.4.3
       '@octokit/plugin-retry':
         specifier: ^8.1.0
         version: 8.1.1(@octokit/core@7.0.6)
@@ -2296,13 +2296,13 @@ packages:
       eslint:
         optional: true
 
-  '@logtape/logtape@2.4.2':
-    resolution: {integrity: sha512-YJyC1gEMgWmTqJTRtKkjgasEbi8/0gP7Dj8n6bL46gQIAhpTY8uXJ+1QYMOgF5asotlGMvy3G7ejXUe45Yd1MQ==}
+  '@logtape/logtape@2.4.3':
+    resolution: {integrity: sha512-EkXZ9QjKT3yTeA3HN3eCNlMJ0heTx3+WIC1RUAH68qvkqIZRwIbRSBzM7vBXSjtf4qSON9h0j9X1gvQeIywr+w==}
 
-  '@logtape/redaction@2.4.2':
-    resolution: {integrity: sha512-QERsPJYr+ZaHj+pPoGGMlDcpE+V27j05ImDyGRi6vxuAQ3uIBCJtUUrcs6jNwXWG90SEZw9C0dS0jeLFOayjrg==}
+  '@logtape/redaction@2.4.3':
+    resolution: {integrity: sha512-9iCBn4BtiijW2s0yY2PADXBsBnTU6eEgV4jndlQ0ZkjaGhOzoSOfP4eeJBrFrSsAIPx5nKoiLqYhIy6OSaG1Bg==}
     peerDependencies:
-      '@logtape/logtape': ^2.4.2
+      '@logtape/logtape': ^2.4.3
 
   '@msw/url@0.1.2':
     resolution: {integrity: sha512-DdeBLQxQ+ZrtmwEmaj7GQ7lbzPCgbbbyAqOz/I4ulo68hwBpfdNvQJ5bmihJUkAAKOeCmqCIG3OFZGosqFN4mA==}
@@ -6998,11 +6998,11 @@ snapshots:
     optionalDependencies:
       eslint: 10.11.0(jiti@2.7.0)(supports-color@10.2.2)
 
-  '@logtape/logtape@2.4.2': {}
+  '@logtape/logtape@2.4.3': {}
 
-  '@logtape/redaction@2.4.2(@logtape/logtape@2.4.2)':
+  '@logtape/redaction@2.4.3(@logtape/logtape@2.4.3)':
     dependencies:
-      '@logtape/logtape': 2.4.2
+      '@logtape/logtape': 2.4.3
 
   '@msw/url@0.1.2': {}
 
