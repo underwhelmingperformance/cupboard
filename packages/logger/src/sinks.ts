@@ -129,8 +129,17 @@ Outside GitHub Actions, the shared command emitter falls back to plain lines.
 export function githubActionsSink(streams: WorkflowCommandStreams = {}): Sink {
 	const commands = workflowCommands(streams);
 	const out = streams.stdout ?? process.stdout;
-
-	return redactingSink((record) => {
+	const sink = redactingSink((record) => {
 		emitToActions(commands, out, record);
 	});
+
+	// Serialise before redacting, as the configured sinks do: LogTape 2.4.3
+	// redaction copies errors and drops their stacks, so the error fields
+	// must already be plain objects when redaction runs.
+	return (record) => {
+		sink({
+			...record,
+			properties: serialiseLogProperties(record.properties)
+		});
+	};
 }
