@@ -220,6 +220,8 @@ describe('githubActionsSink', () => {
 		expect(line).toContain('::error::action dispatch failed');
 		expect(line).toContain('errorName=Error');
 		expect(line).toContain('errorMessage=exploded');
+		// Workflow commands escape newlines in the annotation data.
+		expect(line).toContain('errorStack=Error: exploded%0A');
 	});
 });
 
