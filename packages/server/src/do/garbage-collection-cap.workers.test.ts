@@ -1,17 +1,19 @@
+import { startCapture } from '@cupboard/logger/testing';
 import {
 	narInfoGenerationSchema,
 	rootNameSchema,
 	type StorePathHash
 } from '@cupboard/nix-store/scalars';
 import { StorePath } from '@cupboard/nix-store/store-path';
-import { isoTimestamp } from '@cupboard/protocol/scalars';
+import { isoTimestamp, isoTimestampSchema } from '@cupboard/protocol/scalars';
 import { type UploadPathMetadata } from '@cupboard/protocol/upload';
 import { runInDurableObject } from 'cloudflare:test';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
 import { type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { StatusCodes } from 'http-status-codes';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { cacheIdSchema } from '../db/cache.ts';
 import {
@@ -369,6 +371,65 @@ async function referenceWalk(): Promise<unknown> {
 			frontier
 		};
 	});
+}
+
+// The collection state of a cache whose scan has completed. Parsing it checks
+// that `scanCompletedAt` is a timestamp without comparing it with the clock.
+const completedCollectionSchema = z.object({
+	narInfos: z.array(z.string()),
+	roots: z.array(z.string()),
+	inputs: z.object({
+		inputsChanged: z.boolean(),
+		scanCompletedAt: isoTimestampSchema
+	})
+});
+const walkPositionWrite =
+	'update "garbage_collection_scan" set "mark_store_path_hash"';
+
+// A root keeps a parent, which references a child, which references a
+// grandchild. The child's build inputs are malformed JSON, so the step that
+// walks the child's edges throws after the pass has marked the child.
+async function seedMalformedChild(): Promise<{
+	readonly parent: StorePathHash;
+	readonly child: StorePathHash;
+	readonly grandchild: StorePathHash;
+}> {
+	const parent = syntheticStorePathHash(80_001);
+	const child = syntheticStorePathHash(80_002);
+	const grandchild = syntheticStorePathHash(80_003);
+	const unretained = syntheticStorePathHash(80_004);
+
+	await runInDurableObject(currentServer(), (instance, state) => {
+		insertNarInfo(instance.context, parent, 80_001, {
+			edges: { references: [child] }
+		});
+		insertNarInfo(instance.context, child, 80_002, {
+			edges: { references: [grandchild] }
+		});
+		insertNarInfo(instance.context, grandchild, 80_003);
+		insertNarInfo(instance.context, unretained, 80_004);
+		insertRoot(instance.context, { name: 'channel', target: parent });
+		state.storage.sql.exec(
+			updateBuildInputs,
+			'{',
+			resolvedCache(instance.context).id,
+			child
+		);
+	});
+
+	return { parent, child, grandchild };
+}
+
+async function garbageCollectionRejection(): Promise<unknown> {
+	try {
+		await runInDurableObject(currentServer(), (instance) =>
+			instance.runGarbageCollection()
+		);
+	} catch (error) {
+		return error;
+	}
+
+	return undefined;
 }
 
 describe('garbage collection cap', () => {
@@ -1119,6 +1180,135 @@ describe('garbage collection cap', () => {
 			});
 		}
 	);
+
+	it('resumes the walk of a path whose step threw after the pass marked it', async () => {
+		await useTestServer('gc-interrupted-mark-step');
+		await bootstrap();
+		const { parent, child, grandchild } = await seedMalformedChild();
+		const rejection = await garbageCollectionRejection();
+		const interrupted = await referenceWalk();
+
+		await runInDurableObject(currentServer(), (instance, state) => {
+			state.storage.sql.exec(
+				updateBuildInputs,
+				JSON.stringify([]),
+				resolvedCache(instance.context).id,
+				child
+			);
+		});
+		await drainContinuation();
+		const { inputs, ...collection } = completedCollectionSchema.parse(
+			await runInDurableObject(currentServer(), (instance) =>
+				collectionState(instance.context)
+			)
+		);
+
+		expect({
+			failedPath:
+				rejection instanceof StoredBuildInputsJsonMalformedError
+					? rejection.storePathHash
+					: undefined,
+			interrupted,
+			collection,
+			inputsChanged: inputs.inputsChanged
+		}).toStrictEqual({
+			failedPath: child,
+			interrupted: {
+				scan: { phase: 'mark', markStorePathHash: child, referenceCursor: -1 },
+				frontier: 0
+			},
+			collection: {
+				narInfos: [parent, child, grandchild],
+				roots: ['channel']
+			},
+			inputsChanged: false
+		});
+	});
+
+	it('keeps the paths of a step that threw when the walk position cannot be written', async () => {
+		await useTestServer('gc-interrupted-mark-write');
+		await bootstrap();
+		const { parent, child, grandchild } = await seedMalformedChild();
+		const capture = startCapture();
+		let rejection: unknown;
+
+		try {
+			rejection = await runInDurableObject(
+				currentServer(),
+				async (instance, state) => {
+					const { sql } = state.storage;
+					const exec = sql.exec.bind(sql);
+					const refusal = vi
+						.spyOn(sql, 'exec')
+						.mockImplementation((query: string, ...bindings: unknown[]) => {
+							if (query.startsWith(walkPositionWrite)) {
+								throw new Error('walk position write refused');
+							}
+
+							return exec(query, ...bindings);
+						});
+
+					try {
+						await instance.runGarbageCollection();
+					} catch (error) {
+						return error;
+					} finally {
+						refusal.mockRestore();
+					}
+
+					return;
+				}
+			);
+		} finally {
+			capture.stop();
+		}
+
+		const interrupted = await referenceWalk();
+
+		await runInDurableObject(currentServer(), (instance, state) => {
+			state.storage.sql.exec(
+				updateBuildInputs,
+				JSON.stringify([]),
+				resolvedCache(instance.context).id,
+				child
+			);
+		});
+		await drainContinuation();
+		const { inputs, ...collection } = completedCollectionSchema.parse(
+			await runInDurableObject(currentServer(), (instance) =>
+				collectionState(instance.context)
+			)
+		);
+
+		expect({
+			failedPath:
+				rejection instanceof StoredBuildInputsJsonMalformedError
+					? rejection.storePathHash
+					: undefined,
+			writeFailures: capture.logs
+				.filter((entry) => entry.message === 'mark walk position write failed')
+				.map((entry) => entry.level),
+			interrupted,
+			collection,
+			inputsChanged: inputs.inputsChanged
+		}).toStrictEqual({
+			failedPath: child,
+			writeFailures: ['warning'],
+			interrupted: {
+				scan: {
+					phase: 'mark',
+					markStorePathHash: undefined,
+					referenceCursor: -1
+				},
+				frontier: 1
+			},
+			collection: {
+				narInfos: [parent, child, grandchild],
+				roots: ['channel']
+			},
+			inputsChanged: false
+		});
+	});
 });
 
 describe('garbage collection narinfo-deletion continuation', () => {

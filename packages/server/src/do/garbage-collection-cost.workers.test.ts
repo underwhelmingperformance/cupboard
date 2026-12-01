@@ -632,8 +632,37 @@ describe('garbage collection cost', () => {
 			const withAbsent = await scanWithAbsentInputs(absent);
 
 			expect({ presentOnly, withAbsent }).toStrictEqual({
-				presentOnly: { invocations: 1, rowsRead: 434, rowsWritten: 54 },
-				withAbsent: { invocations: 1, rowsRead: 4158, rowsWritten: 54 }
+				presentOnly: { invocations: 1, rowsRead: 424, rowsWritten: 44 },
+				withAbsent: { invocations: 1, rowsRead: 4148, rowsWritten: 44 }
+			});
+		}));
+
+	it('writes the walk position once when a run of mark steps stops', async () =>
+		withoutAlarmArming(async () => {
+			const chain = Array.from({ length: 100 }, (_unused, index) =>
+				syntheticStorePathHash(70_000 + index)
+			);
+
+			await initialise();
+			await runInDurableObject(currentServer(), (instance) => {
+				for (const [index, path] of chain.entries()) {
+					const next = chain[index + 1];
+
+					insertNarInfo(instance.context, path, 70_000 + index, {
+						edges: { references: next === undefined ? [] : [next] }
+					});
+				}
+
+				insertRoot(instance.context, {
+					name: 'channel',
+					target: syntheticStorePathHash(70_000)
+				});
+			});
+
+			expect(await cronSweepCost()).toStrictEqual({
+				invocations: 1,
+				rowsRead: 2129,
+				rowsWritten: 614
 			});
 		}));
 
@@ -731,7 +760,7 @@ describe('garbage collection cost', () => {
 			const unchanged = { inputsChanged: false, scanCompletedAt: firstSweepAt };
 
 			expect({ cost, caches }).toStrictEqual({
-				cost: { invocations: 2, rowsRead: 9627, rowsWritten: 2837 },
+				cost: { invocations: 2, rowsRead: 8927, rowsWritten: 2137 },
 				caches: {
 					isAddedPathKept: false,
 					completions: {
