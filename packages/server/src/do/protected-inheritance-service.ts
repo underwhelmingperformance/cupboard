@@ -71,6 +71,24 @@ function isCursorField(field: string): field is keyof InheritanceSourceCursor {
 
 const cursorFields = Object.keys(cursorColumns).filter(isCursorField);
 
+// Whether each cursor field is part of the walk's position. The walk sets the
+// end fields when it starts the sources or a source cache. They bound the walk
+// and are not part of its position.
+const fieldIsPosition = {
+	sourceEndCacheId: false,
+	sourceEndGeneration: false,
+	sourceCacheId: true,
+	sourceGeneration: true,
+	sourceReferenceCacheId: true,
+	sourceReferenceEndGeneration: false,
+	sourceReferenceGeneration: true,
+	sourceReferenceComplete: true,
+	sourcePredicateType: true,
+	sourceDigest: true
+} satisfies Record<keyof InheritanceSourceCursor, boolean>;
+
+const positionFields = cursorFields.filter((field) => fieldIsPosition[field]);
+
 /**
 The source cursor of one queued inheritance while an attempt runs. The
 attempt reads the queue row once and moves the cursor in memory.
@@ -109,6 +127,7 @@ export class InheritanceCursor {
 		});
 	}
 
+	#read: InheritanceSourceCursor;
 	#position: InheritanceSourceCursor;
 	#stored: InheritanceSourceCursor;
 
@@ -117,12 +136,29 @@ export class InheritanceCursor {
 		private readonly filter: SQL,
 		position: InheritanceSourceCursor
 	) {
+		this.#read = position;
 		this.#position = position;
 		this.#stored = position;
 	}
 
+	#differsFromRead(position: InheritanceSourceCursor): boolean {
+		return positionFields.some(
+			(field) => position[field] !== this.#read[field]
+		);
+	}
+
 	get position(): InheritanceSourceCursor {
 		return this.#position;
+	}
+
+	/**
+	Whether the last saved position differs from the read position. The walk
+	usually moves forward, past a bundle, a reference generation or a source
+	cohort. The reference position moves back when the path is published to a
+	source cache that the walk reads before the current cohort.
+	*/
+	get hasSavedDifferentPosition(): boolean {
+		return this.#differsFromRead(this.#stored);
 	}
 
 	move(changes: Partial<InheritanceSourceCursor>): void {
@@ -131,7 +167,9 @@ export class InheritanceCursor {
 
 	/**
 	Writes the cursor to its queue row when it differs from the cursor that
-	was read or last saved.
+	was read or last saved. When the saved position differs from the read
+	position, the same statement sets the row's deferral count to 0. The
+	stored count and the stored position therefore change together.
 	*/
 	save(): void {
 		const position = this.#position;
@@ -141,21 +179,25 @@ export class InheritanceCursor {
 			return;
 		}
 
+		const values = {
+			sourceEndCacheId: position.sourceEndCacheId ?? sql`null`,
+			sourceEndGeneration: position.sourceEndGeneration ?? sql`null`,
+			sourceCacheId: position.sourceCacheId,
+			sourceGeneration: position.sourceGeneration,
+			sourceReferenceCacheId: position.sourceReferenceCacheId,
+			sourceReferenceEndGeneration:
+				position.sourceReferenceEndGeneration ?? sql`null`,
+			sourceReferenceGeneration: position.sourceReferenceGeneration,
+			sourceReferenceComplete: position.sourceReferenceComplete,
+			sourcePredicateType: position.sourcePredicateType ?? sql`null`,
+			sourceDigest: position.sourceDigest ?? sql`null`
+		} satisfies Record<keyof InheritanceSourceCursor, unknown>;
+
 		this.database
 			.update(schema.attestationInheritances)
-			.set({
-				sourceEndCacheId: position.sourceEndCacheId ?? sql`null`,
-				sourceEndGeneration: position.sourceEndGeneration ?? sql`null`,
-				sourceCacheId: position.sourceCacheId,
-				sourceGeneration: position.sourceGeneration,
-				sourceReferenceCacheId: position.sourceReferenceCacheId,
-				sourceReferenceEndGeneration:
-					position.sourceReferenceEndGeneration ?? sql`null`,
-				sourceReferenceGeneration: position.sourceReferenceGeneration,
-				sourceReferenceComplete: position.sourceReferenceComplete,
-				sourcePredicateType: position.sourcePredicateType ?? sql`null`,
-				sourceDigest: position.sourceDigest ?? sql`null`
-			} satisfies Record<keyof InheritanceSourceCursor, unknown>)
+			.set(
+				this.#differsFromRead(position) ? { ...values, deferrals: 0 } : values
+			)
 			.where(this.filter)
 			.run();
 		this.#stored = position;

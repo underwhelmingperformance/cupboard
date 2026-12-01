@@ -4,19 +4,42 @@ import { EligibleRetryClock, RetryPolicy } from './retry.ts';
 
 describe('RetryPolicy', () => {
 	it.each([
-		{ phase: 'verification', failures: 0, delayMs: 30_000 },
-		{ phase: 'verification', failures: 1, delayMs: 60_000 },
-		{ phase: 'verification', failures: 5, delayMs: 600_000 },
-		{ phase: 'verification', failures: 10, delayMs: 600_000 },
-		{ phase: 'inheritance', failures: 0, delayMs: 60_000 },
-		{ phase: 'inheritance', failures: 1, delayMs: 120_000 },
-		{ phase: 'inheritance', failures: 6, delayMs: 3_600_000 },
-		{ phase: 'inheritance', failures: 10, delayMs: 3_600_000 }
+		{ phase: 'verification', failures: 0, eligibleAgeMs: 0, delayMs: 30_000 },
+		{ phase: 'verification', failures: 1, eligibleAgeMs: 0, delayMs: 60_000 },
+		{ phase: 'verification', failures: 5, eligibleAgeMs: 0, delayMs: 600_000 },
+		{ phase: 'verification', failures: 10, eligibleAgeMs: 0, delayMs: 600_000 },
+		{
+			phase: 'verification',
+			failures: 0,
+			eligibleAgeMs: 86_390_000,
+			delayMs: 30_000
+		},
+		{ phase: 'inheritance', failures: 0, eligibleAgeMs: 0, delayMs: 60_000 },
+		{ phase: 'inheritance', failures: 1, eligibleAgeMs: 0, delayMs: 120_000 },
+		{ phase: 'inheritance', failures: 6, eligibleAgeMs: 0, delayMs: 3_600_000 },
+		{
+			phase: 'inheritance',
+			failures: 10,
+			eligibleAgeMs: 0,
+			delayMs: 3_600_000
+		},
+		{
+			phase: 'inheritance',
+			failures: 6,
+			eligibleAgeMs: 85_800_000,
+			delayMs: 600_000
+		},
+		{
+			phase: 'inheritance',
+			failures: 0,
+			eligibleAgeMs: 86_390_000,
+			delayMs: 10_000
+		}
 	] as const)(
-		'backs off $phase failure $failures',
-		({ phase, failures, delayMs }) => {
+		'backs off $phase failure $failures at eligible age $eligibleAgeMs ms',
+		({ phase, failures, eligibleAgeMs, delayMs }) => {
 			expect(
-				new RetryPolicy(phase).afterFailure({ failures, eligibleAgeMs: 0 })
+				new RetryPolicy(phase).afterFailure({ failures, eligibleAgeMs })
 			).toStrictEqual({
 				kind: 'retry',
 				failures: failures + 1,
@@ -42,12 +65,36 @@ describe('RetryPolicy', () => {
 				{
 					kind: 'retry',
 					failures: 1,
-					delayMs: phase === 'verification' ? 30_000 : 60_000
+					delayMs: phase === 'verification' ? 30_000 : 1
 				},
 				'attempt-limit',
 				'eligible-age-limit',
 				undefined
 			]);
+		}
+	);
+});
+
+describe('RetryPolicy.delayAfterDeferrals', () => {
+	it.each([
+		{ deferrals: 1, eligibleAgeMs: 0, delayMs: 60_000 },
+		{ deferrals: 2, eligibleAgeMs: 0, delayMs: 120_000 },
+		{ deferrals: 6, eligibleAgeMs: 0, delayMs: 1_920_000 },
+		{ deferrals: 7, eligibleAgeMs: 0, delayMs: 3_600_000 },
+		{ deferrals: 40, eligibleAgeMs: 0, delayMs: 3_600_000 },
+		{ deferrals: 7, eligibleAgeMs: 85_800_000, delayMs: 600_000 },
+		{ deferrals: 1, eligibleAgeMs: 86_380_000, delayMs: 20_000 },
+		{ deferrals: 1, eligibleAgeMs: 86_400_000, delayMs: 0 },
+		{ deferrals: 3, eligibleAgeMs: 90_000_000, delayMs: 0 }
+	])(
+		'waits $delayMs ms after $deferrals inheritance deferrals at eligible age $eligibleAgeMs ms',
+		({ deferrals, eligibleAgeMs, delayMs }) => {
+			expect(
+				new RetryPolicy('inheritance').delayAfterDeferrals(
+					deferrals,
+					eligibleAgeMs
+				)
+			).toBe(delayMs);
 		}
 	);
 });

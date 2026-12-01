@@ -61,7 +61,9 @@ import * as schema from '../db/schema.ts';
 import {
 	AttestationInheritanceSourceChangedError,
 	AttestationPathNotFoundError,
-	SharedFactsUnavailableError
+	SharedFactsUnavailableError,
+	SubrequestSliceExceededError,
+	TenantWritesStoppedError
 } from '../errors.ts';
 import {
 	attestationListObjectKey,
@@ -3672,6 +3674,444 @@ describe('attestation attach and reads', () => {
 		});
 	});
 
+	it('backs off repeated deferrals from 60 seconds, however long the path has waited', async () => {
+		const { digest } = await reusedPathWithSourceBundle('pending-backoff');
+		await setCasState(digest, 'pending');
+		// The path's retries started at eligible time zero, an hour before the
+		// clock that the drains use, as for a path that has spent an hour on
+		// continuation passes.
+		await runInDurableObject(fixtureWorkerServer(), (instance) => {
+			instance.context.db
+				.update(schema.attestationInheritances)
+				.set({ retryStartedActiveMs: 0 })
+				.run();
+		});
+		const clock = { nowMs: Date.now() + 60 * 60_000 };
+		const delaysMs: number[] = [];
+		let rowsWritten = 0;
+
+		for (let attempt = 0; attempt < 7; attempt += 1) {
+			const drain = await drainWhenDue(clock);
+			delaysMs.push(drain.delayMs);
+			rowsWritten += drain.rowsWritten;
+		}
+
+		expect({ delaysMs, rowsWritten }).toStrictEqual({
+			delaysMs: [
+				60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, 3_600_000
+			],
+			rowsWritten: 37
+		});
+	});
+
+	// A tenant object builds its services while the test setup's fake clock
+	// stands at 2026-01-01, and a test can drain after restoring the real
+	// clock. The fixture queues the path at the real time.
+	it('drains a service with the clock at drain time, not at construction', async () => {
+		const { destination, metadata } =
+			await reusedPathWithSourceBundle('drain-clock');
+		const outcome = await runInDurableObject(
+			fixtureWorkerServer(),
+			async (instance) => {
+				vi.useFakeTimers({ toFake: ['Date'] });
+				vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+				const service = attestationsFor(instance.context);
+				vi.useRealTimers();
+
+				return service.drainInheritanceQueue(rootLogger());
+			}
+		);
+		const list = await readFetch(
+			`/cache/${destination.name}/attestations/${metadata.storePathHash}`
+		);
+
+		expect({
+			progress: outcome.progress,
+			queued: await queuedInheritances(),
+			listStatus: list.status
+		}).toStrictEqual({
+			progress: 'progressed',
+			queued: [],
+			listStatus: StatusCodes.OK
+		});
+	});
+
+	it.each([
+		{
+			outcome: 'keeps the deferral and failure counts',
+			cause: 'an attempt reaches the subrequest limit',
+			when: 'before it moves the cursor',
+			error: () => new SubrequestSliceExceededError('cas head', 1),
+			failingHead: 1,
+			deferrals: 3
+		},
+		{
+			outcome: 'resets the deferral count and keeps the failure count',
+			cause: 'an attempt reaches the subrequest limit',
+			when: 'after it inherits a bundle',
+			error: () => new SubrequestSliceExceededError('cas head', 1),
+			failingHead: 2,
+			deferrals: 0
+		},
+		{
+			outcome: 'keeps the deferral and failure counts',
+			cause: 'tenant writes stop during an attempt',
+			when: 'before it moves the cursor',
+			error: () => new TenantWritesStoppedError(fixtureTenant, 'suspended'),
+			failingHead: 1,
+			deferrals: 3
+		},
+		{
+			outcome: 'resets the deferral count and keeps the failure count',
+			cause: 'tenant writes stop during an attempt',
+			when: 'after it inherits a bundle',
+			error: () => new TenantWritesStoppedError(fixtureTenant, 'suspended'),
+			failingHead: 2,
+			deferrals: 0
+		}
+	])(
+		'$outcome when $cause $when',
+		async ({ error, failingHead, deferrals }) => {
+			const { digests } = await reusedPathWithTwoBundles(
+				`pause-${String(failingHead)}`
+			);
+			await deferAt(digests[0], { attempts: 2, deferrals: 3 });
+			const originalHead = env.BLOBS.head.bind(env.BLOBS);
+			let casHeads = 0;
+			const stopping = vi
+				.spyOn(env.BLOBS, 'head')
+				.mockImplementation((key: string) => {
+					if (key.startsWith('cas/')) {
+						casHeads += 1;
+
+						if (casHeads === failingHead) {
+							return Promise.reject(error());
+						}
+					}
+
+					return originalHead(key);
+				});
+
+			try {
+				await drainInheritance();
+			} finally {
+				stopping.mockRestore();
+			}
+
+			expect(await queuedRetryCounts()).toStrictEqual([
+				{ attempts: 2, deferrals }
+			]);
+		}
+	);
+
+	it('resets the deferral count and keeps the failure count when an attempt inherits a bundle and pauses at the next source cohort', async () => {
+		const { digests } = await reusedPathWithTwoSources('cohort-pause');
+		await deferAt(digests[0], { attempts: 2, deferrals: 3 });
+
+		await drainInheritance();
+
+		expect(await queuedRetryCounts()).toStrictEqual([
+			{ attempts: 2, deferrals: 0 }
+		]);
+	});
+
+	it('counts one deferral when an attempt inherits a bundle and then waits for the next one', async () => {
+		const { digests } = await reusedPathWithTwoBundles('defer-after-bundle');
+		await deferAt(digests[0], { attempts: 2, deferrals: 3 });
+		await setCasState(digests[1], 'pending');
+
+		await drainInheritance();
+
+		expect(await queuedRetryCounts()).toStrictEqual([
+			{ attempts: 2, deferrals: 1 }
+		]);
+	});
+
+	it('counts one deferral when the source cohort of the awaited bundle loses its scope and the attempt waits in the next cohort', async () => {
+		await recordTransition('cache-identity', 'complete');
+		const { token, sources, digests } =
+			await reusedPathWithTwoSources('lost-cohort');
+		await deferAt(digests[0], { attempts: 0, deferrals: 6 });
+		await putWorkerTestCache(token, sources[0], 'private');
+		await setCasState(digests[1], 'pending');
+
+		await drainInheritance();
+
+		expect(await queuedRetryCounts()).toStrictEqual([
+			{ attempts: 0, deferrals: 1 }
+		]);
+	});
+
+	// A slice of five subrequests pays for the clock read and the page of the
+	// first scoped cohort. The three left are fewer than the five that a bundle
+	// and the list write need, so the attempt returns `budget-exhausted` at that
+	// cohort.
+	it.each<{
+		readonly outcome: string;
+		readonly when: string;
+		readonly access: CacheAccessMode;
+		readonly deferrals: number;
+	}>([
+		{
+			outcome: 'keeps the deferral and failure counts',
+			when: 'before it moves the cursor',
+			access: 'public',
+			deferrals: 3
+		},
+		{
+			outcome: 'resets the deferral count and keeps the failure count',
+			when: 'after it skips a source cohort that has lost its scope',
+			access: 'private',
+			deferrals: 0
+		}
+	])(
+		'$outcome when an attempt runs out of subrequests $when',
+		async ({ access, deferrals }) => {
+			await recordTransition('cache-identity', 'complete');
+			const { token, sources, digests } =
+				await reusedPathWithTwoSources('returned-pause');
+			await deferAt(digests[0], { attempts: 2, deferrals: 3 });
+			await putWorkerTestCache(token, sources[0], access);
+
+			const outcome = await runInDurableObject(
+				fixtureWorkerServer(),
+				(instance) =>
+					withSubrequestSlice(
+						() =>
+							attestationsFor(instance.context).drainInheritanceQueue(
+								rootLogger()
+							),
+						{ subrequests: 5, reserve: 0 }
+					)
+			);
+
+			expect({
+				progress: outcome.progress,
+				counts: await queuedRetryCounts()
+			}).toStrictEqual({
+				progress: 'progressed',
+				counts: [{ attempts: 2, deferrals }]
+			});
+		}
+	);
+
+	it('resets the deferral count when an attempt saves the cursor past the awaited bundle and then loses its claim', async () => {
+		const { digests } = await reusedPathWithTwoBundles('lost-claim');
+		await deferAt(digests[0], { attempts: 0, deferrals: 5 });
+		await runInDurableObject(fixtureWorkerServer(), async (instance) => {
+			const head = env.BLOBS.head.bind(env.BLOBS);
+			let casHeads = 0;
+			// The attempt saves its cursor before each CAS head. During the
+			// second head, the test sets another claim owner on the row, as a
+			// drain would after the lease expires. The attempt then writes
+			// nothing more to the queue row.
+			const replacing = vi
+				.spyOn(env.BLOBS, 'head')
+				.mockImplementation((key: string) => {
+					if (key.startsWith('cas/')) {
+						casHeads += 1;
+
+						if (casHeads === 2) {
+							instance.context.db
+								.update(schema.attestationInheritances)
+								.set({ claimOwner: 'replacement-drain' })
+								.run();
+						}
+					}
+
+					return head(key);
+				});
+
+			try {
+				await attestationsFor(instance.context).drainInheritanceQueue(
+					rootLogger()
+				);
+			} finally {
+				replacing.mockRestore();
+			}
+		});
+		const afterLostClaim = await queuedRetryCounts();
+		await runInDurableObject(fixtureWorkerServer(), (instance) => {
+			instance.context.db
+				.update(schema.attestationInheritances)
+				.set({ claimOwner: sql`null`, notBefore: isoTimestamp(new Date()) })
+				.run();
+		});
+		await setCasState(digests[1], 'pending');
+
+		await drainInheritance();
+
+		expect({
+			afterLostClaim,
+			afterRetry: await queuedRetryCounts()
+		}).toStrictEqual({
+			afterLostClaim: [{ attempts: 0, deferrals: 0 }],
+			afterRetry: [{ attempts: 0, deferrals: 1 }]
+		});
+	});
+
+	it("queues a path and arms the alarm at the time of the service's clock", async () => {
+		const { destination, metadata } =
+			await reusedPathWithSourceBundle('queue-clock');
+		const nowMs = Date.now() + 365 * 24 * 60 * 60_000;
+
+		const queued = await runInDurableObject(
+			fixtureWorkerServer(),
+			async (instance, state) => {
+				instance.context.db.delete(schema.attestationInheritances).run();
+				await state.storage.deleteAlarm();
+				await attestationsFor(instance.context, () => nowMs).queueInheritance(
+					resolvedCache(instance.context, destination),
+					metadata.storePathHash,
+					narInfoGenerationSchema.parse(0),
+					metadata.narHash
+				);
+
+				return {
+					rows: instance.context.db
+						.select({ notBefore: schema.attestationInheritances.notBefore })
+						.from(schema.attestationInheritances)
+						.all(),
+					armedAt: await state.storage.getAlarm()
+				};
+			}
+		);
+
+		expect(queued).toStrictEqual({
+			rows: [{ notBefore: isoTimestamp(new Date(nowMs)) }],
+			armedAt: nowMs
+		});
+	});
+
+	// The path has six earlier deferrals or six earlier failures, so its next
+	// backoff delay is an hour, and it reaches 23 hours 50 minutes of eligible
+	// age when the first drain runs.
+	it.each([
+		{
+			retry: 'deferral',
+			counts: { deferrals: 6 },
+			attempt: (): ReturnType<AttestationsService['inheritFromTenant']> =>
+				Promise.resolve('lease-contended')
+		},
+		{
+			retry: 'failure',
+			counts: { attempts: 6 },
+			attempt: (): ReturnType<AttestationsService['inheritFromTenant']> =>
+				Promise.reject(new Error('attestation lookup failed'))
+		}
+	])(
+		'caps the delay after a $retry at the eligible-age limit and then exhausts the path',
+		async ({ retry, counts, attempt }) => {
+			const { metadata } = await reusedPathWithSourceBundle(
+				`${retry}-deadline`
+			);
+			const tenant = await drizzleD1(env.CUPBOARD_DB, { schema: d1Schema })
+				.select({
+					activeSinceMs: d1Schema.tenant.retryActiveSinceMs,
+					activeElapsedMs: d1Schema.tenant.retryActiveElapsedMs
+				})
+				.from(d1Schema.tenant)
+				.where(eq(d1Schema.tenant.id, fixtureTenant))
+				.get();
+			if (
+				tenant?.activeSinceMs === undefined ||
+				tenant.activeSinceMs === null
+			) {
+				throw new Error('The tenant must have started its retry clock.');
+			}
+			await runInDurableObject(fixtureWorkerServer(), (instance) => {
+				instance.context.db
+					.update(schema.attestationInheritances)
+					.set({ ...counts, retryStartedActiveMs: 0 })
+					.run();
+			});
+			const clock = {
+				nowMs:
+					tenant.activeSinceMs -
+					tenant.activeElapsedMs +
+					(23 * 60 + 50) * 60_000
+			};
+			const retrying = vi
+				.spyOn(AttestationsService.prototype, 'inheritFromTenant')
+				.mockImplementationOnce(attempt);
+			let retried: Awaited<ReturnType<typeof drainWhenDue>>;
+
+			try {
+				retried = await drainWhenDue(clock);
+			} finally {
+				retrying.mockRestore();
+			}
+
+			await drainInheritanceCost(() => clock.nowMs);
+			const failures = await runInDurableObject(
+				fixtureWorkerServer(),
+				(instance) =>
+					instance.context.db
+						.select({
+							storePathHash:
+								schema.attestationInheritanceFailures.storePathHash,
+							exhaustion: schema.attestationInheritanceFailures.exhaustion
+						})
+						.from(schema.attestationInheritanceFailures)
+						.all()
+			);
+
+			expect({
+				retried,
+				queued: await queuedInheritances(),
+				failures
+			}).toStrictEqual({
+				retried: { delayMs: 10 * 60_000, rowsWritten: 5 },
+				queued: [],
+				failures: [
+					{
+						storePathHash: metadata.storePathHash,
+						exhaustion: 'eligible-age-limit'
+					}
+				]
+			});
+		}
+	);
+
+	it('starts deferrals at 60 seconds again after a failed attempt', async () => {
+		const { metadata, digest } = await reusedPathWithSourceBundle(
+			'pending-after-failure'
+		);
+		await setCasState(digest, 'pending');
+		const clock = { nowMs: Date.now() };
+		const deferred: number[] = [];
+
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			const drain = await drainWhenDue(clock);
+			deferred.push(drain.delayMs);
+		}
+
+		const failing = vi
+			.spyOn(AttestationsService.prototype, 'inheritFromTenant')
+			.mockRejectedValueOnce(new Error('attestation lookup failed'));
+		let failed: Awaited<ReturnType<typeof drainWhenDue>>;
+
+		try {
+			failed = await drainWhenDue(clock);
+		} finally {
+			failing.mockRestore();
+		}
+
+		const afterFailure = await drainWhenDue(clock);
+
+		expect({
+			deferred,
+			failed: failed.delayMs,
+			afterFailure: afterFailure.delayMs,
+			queued: await queuedInheritances()
+		}).toStrictEqual({
+			deferred: [60_000, 120_000, 240_000],
+			failed: 60_000,
+			afterFailure: 60_000,
+			queued: [{ storePathHash: metadata.storePathHash, attempts: 1 }]
+		});
+	});
+
 	it('defers a pending source incarnation without counting a failed inheritance attempt', async () => {
 		const { destination, metadata, digest } = await reusedPathWithSourceBundle(
 			'pending-incarnation'
@@ -3990,12 +4430,12 @@ describe('attestation attach and reads', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 		await pushPathThroughTenant(fixtureTenant, token, metadata, nar);
-		const bundles = [
-			sigstoreBundleBytes(narDigestHex(nar.narHash)),
-			sigstoreBundleBytes(narDigestHex(nar.narHash), buildOriginPredicateType)
-		];
+		const sources = [predicateType, buildOriginPredicateType].map((type) => ({
+			predicateType: type,
+			bundle: sigstoreBundleBytes(narDigestHex(nar.narHash), type)
+		}));
 
-		for (const bundle of bundles) {
+		for (const { bundle } of sources) {
 			await attachBundle(token, metadata.storePathHash, bundle);
 		}
 
@@ -4032,7 +4472,7 @@ describe('attestation attach and reads', () => {
 		const list = await readFetch(
 			`/cache/${destination.name}/attestations/${metadata.storePathHash}`
 		);
-		const [inherited] = await sortedSources(bundles);
+		const [inherited] = await sortedSources(sources);
 
 		expect({
 			queued: await queuedInheritances(),
@@ -5219,12 +5659,16 @@ describe('attestation attach and reads', () => {
 	});
 });
 
-function attestationsFor(context: ServerContext): AttestationsService {
+function attestationsFor(
+	context: ServerContext,
+	now?: () => number
+): AttestationsService {
 	return new AttestationsService(
 		context,
 		new CacheRegistrationService(context),
 		new AttestationCasService(context),
-		new NarInfoObjectsService(context)
+		new NarInfoObjectsService(context),
+		now
 	);
 }
 
@@ -5255,14 +5699,41 @@ async function drainInheritance(): Promise<MaintenanceProgress> {
 	return outcome.progress;
 }
 
-async function drainInheritanceCost(): Promise<OperationCostRecord> {
+// Drains the inheritance queue at the clock's time, then moves the clock to
+// the time when the queued path is next due.
+async function drainWhenDue(clock: { nowMs: number }): Promise<{
+	readonly delayMs: number;
+	readonly rowsWritten: number;
+}> {
+	const cost = await drainInheritanceCost(() => clock.nowMs);
+	const queued = await runInDurableObject(fixtureWorkerServer(), (instance) =>
+		instance.context.db
+			.select({ notBefore: schema.attestationInheritances.notBefore })
+			.from(schema.attestationInheritances)
+			.get()
+	);
+	if (queued === undefined) {
+		throw new Error('The path must stay queued.');
+	}
+	const dueAt = Date.parse(queued.notBefore);
+	const delayMs = dueAt - clock.nowMs;
+	clock.nowMs = dueAt;
+
+	return { delayMs, rowsWritten: cost.rowsWritten };
+}
+
+async function drainInheritanceCost(
+	now?: () => number
+): Promise<OperationCostRecord> {
 	let cost: OperationCostRecord = noCost;
 
 	await runInDurableObject(fixtureWorkerServer(), (instance) =>
 		withOperationCost(
 			'test-measurement',
 			() =>
-				attestationsFor(instance.context).drainInheritanceQueue(rootLogger()),
+				attestationsFor(instance.context, now).drainInheritanceQueue(
+					rootLogger()
+				),
 			(recorded) => {
 				cost = recorded;
 			}
@@ -5394,6 +5865,34 @@ async function reusedPathWithSourceBundle(
 	readonly metadata: ReturnType<typeof uploadMetadata>;
 	readonly digest: Sha256HexDigest;
 }> {
+	const reused = await reusedPathWithSourceBundles(
+		name,
+		[predicateType],
+		access,
+		beforeDestinationCommit
+	);
+
+	return {
+		...reused,
+		digest: await sourceBundleDigest(reused.metadata, predicateType)
+	};
+}
+
+// Publishes a path to the default cache with one bundle of each type in
+// `predicateTypes`, then publishes it to a named destination cache. The
+// destination's inheritance row stays queued.
+async function reusedPathWithSourceBundles(
+	name: string,
+	predicateTypes: readonly string[],
+	access: CacheAccessMode = 'public',
+	beforeDestinationCommit?: (
+		storePathHash: ReturnType<typeof storePathHashSchema.parse>
+	) => Promise<void>
+): Promise<{
+	readonly token: string;
+	readonly destination: Extract<CacheScope, { kind: 'named' }>;
+	readonly metadata: ReturnType<typeof uploadMetadata>;
+}> {
 	const destination = namedCache(name);
 	const token = await initialiseViaWorker();
 	await putWorkerTestCache(token, destination, access);
@@ -5406,9 +5905,13 @@ async function reusedPathWithSourceBundle(
 		fileSize: nar.narBytes.byteLength
 	});
 	await pushPathThroughTenant(fixtureTenant, token, metadata, nar);
-	const bundle = sigstoreBundleBytes(narDigestHex(nar.narHash));
-	const digest = sha256HexDigestSchema.parse(await sha256HexBytes(bundle));
-	await attachBundle(token, metadata.storePathHash, bundle);
+	for (const type of predicateTypes) {
+		await attachBundle(
+			token,
+			metadata.storePathHash,
+			sigstoreBundleBytes(narDigestHex(nar.narHash), type)
+		);
+	}
 	await drainInheritance();
 	await pushPathThroughTenant(
 		fixtureTenant,
@@ -5421,7 +5924,17 @@ async function reusedPathWithSourceBundle(
 			: () => beforeDestinationCommit(metadata.storePathHash)
 	);
 
-	return { token, destination, metadata, digest };
+	return { token, destination, metadata };
+}
+
+// The digest of the bundle of `type` that the fixtures attach to the path.
+async function sourceBundleDigest(
+	metadata: ReturnType<typeof uploadMetadata>,
+	type: string
+): Promise<Sha256HexDigest> {
+	const bundle = sigstoreBundleBytes(narDigestHex(metadata.narHash), type);
+
+	return sha256HexDigestSchema.parse(await sha256HexBytes(bundle));
 }
 
 // Makes a failed path due again without waiting for its retry delay.
@@ -5434,21 +5947,131 @@ async function makeQueuedInheritancesDue(): Promise<void> {
 	});
 }
 
-// The predicate types and digests of bundles built by `sigstoreBundleBytes`
-// for the default predicate type and then the build-origin predicate type, in
-// the order that inheritance reads them.
-async function sortedSources(
-	bundles: readonly Uint8Array[]
-): Promise<{ readonly predicateType: string; readonly digest: string }[]> {
+async function setCasState(
+	digest: Sha256HexDigest,
+	state: 'pending' | 'live'
+): Promise<void> {
+	await drizzleD1(env.CUPBOARD_DB, { schema: d1Schema })
+		.update(d1Schema.objectIncarnation)
+		.set({ state })
+		.where(
+			and(
+				eq(d1Schema.objectIncarnation.kind, 'cas'),
+				eq(d1Schema.objectIncarnation.objectId, digest)
+			)
+		);
+}
+
+// Defers the queued path at the source bundle with `digest`. The deferral saves
+// the path's cursor just before that bundle. Then sets the path's retry counts
+// and makes the path due, as for a path that has waited that many times for the
+// bundle.
+async function deferAt(
+	digest: Sha256HexDigest,
+	counts: { readonly attempts: number; readonly deferrals: number }
+): Promise<void> {
+	await setCasState(digest, 'pending');
+	await drainInheritance();
+	await setCasState(digest, 'live');
+	await runInDurableObject(fixtureWorkerServer(), (instance) => {
+		instance.context.db
+			.update(schema.attestationInheritances)
+			.set({ ...counts, notBefore: isoTimestamp(new Date()) })
+			.run();
+	});
+}
+
+// Queues a path for inheritance from one source cache with two bundles.
+// `digests` lists the bundles in the order that inheritance reads them.
+async function reusedPathWithTwoBundles(name: string): Promise<{
+	readonly digests: readonly [Sha256HexDigest, Sha256HexDigest];
+}> {
 	const types = [predicateType, buildOriginPredicateType];
-	const sources = await Promise.all(
-		bundles.map(async (bundle, index) => ({
-			predicateType: types[index] ?? predicateType,
-			digest: await sha256HexBytes(bundle)
+	const { metadata } = await reusedPathWithSourceBundles(name, types);
+	const subjectDigest = narDigestHex(metadata.narHash);
+	const [first, second] = await sortedSources(
+		types.map((type) => ({
+			predicateType: type,
+			bundle: sigstoreBundleBytes(subjectDigest, type)
+		}))
+	);
+	if (first === undefined || second === undefined) {
+		throw new Error('The path must have two source bundles.');
+	}
+
+	return { digests: [first.digest, second.digest] };
+}
+
+// Queues a path for inheritance from two source caches with one bundle each.
+// Inheritance reads the cohort of `sources[0]` first, and `digests` lists the
+// bundles of the sources in the same order.
+async function reusedPathWithTwoSources(name: string): Promise<{
+	readonly token: string;
+	readonly sources: readonly [
+		Extract<CacheScope, { kind: 'named' }>,
+		Extract<CacheScope, { kind: 'named' }>
+	];
+	readonly digests: readonly [Sha256HexDigest, Sha256HexDigest];
+}> {
+	const first = namedCache(`${name}-first`);
+	const second = namedCache(`${name}-second`);
+	const destination = namedCache(`${name}-destination`);
+	const token = await initialiseViaWorker();
+	for (const cache of [first, second, destination]) {
+		await putWorkerTestCache(token, cache);
+	}
+	const nar = await verifiableNar(name);
+	const metadata = uploadMetadata({
+		storePathHash: uniqueStorePathHash(),
+		narHash: nar.narHash,
+		narSize: nar.narSize,
+		fileHash: nar.fileHash,
+		fileSize: nar.narBytes.byteLength
+	});
+	for (const source of [first, second]) {
+		await pushPathThroughTenant(fixtureTenant, token, metadata, nar, source);
+	}
+	await drainInheritance();
+	const firstBundle = sigstoreBundleBytes(
+		narDigestHex(nar.narHash),
+		buildOriginPredicateType
+	);
+	const secondBundle = sigstoreBundleBytes(
+		narDigestHex(nar.narHash),
+		predicateType
+	);
+	await attachBundle(token, metadata.storePathHash, firstBundle, first);
+	await attachBundle(token, metadata.storePathHash, secondBundle, second);
+	await pushPathThroughTenant(fixtureTenant, token, metadata, nar, destination);
+
+	return {
+		token,
+		sources: [first, second],
+		digests: [
+			sha256HexDigestSchema.parse(await sha256HexBytes(firstBundle)),
+			sha256HexDigestSchema.parse(await sha256HexBytes(secondBundle))
+		]
+	};
+}
+
+// The predicate types and digests of `sources`, in the order that inheritance
+// reads them.
+async function sortedSources(
+	sources: readonly {
+		readonly predicateType: string;
+		readonly bundle: Uint8Array;
+	}[]
+): Promise<
+	{ readonly predicateType: string; readonly digest: Sha256HexDigest }[]
+> {
+	const digested = await Promise.all(
+		sources.map(async (source) => ({
+			predicateType: source.predicateType,
+			digest: sha256HexDigestSchema.parse(await sha256HexBytes(source.bundle))
 		}))
 	);
 
-	return sources.toSorted(
+	return digested.toSorted(
 		(left, right) =>
 			byCodeUnit(left.predicateType, right.predicateType) ||
 			byCodeUnit(left.digest, right.digest)
@@ -5463,6 +6086,20 @@ async function queuedBundleCursor(): Promise<unknown> {
 				sourceDigest: schema.attestationInheritances.sourceDigest,
 				sourceReferenceComplete:
 					schema.attestationInheritances.sourceReferenceComplete
+			})
+			.from(schema.attestationInheritances)
+			.all()
+	);
+}
+
+async function queuedRetryCounts(): Promise<
+	{ readonly attempts: number; readonly deferrals: number }[]
+> {
+	return runInDurableObject(fixtureWorkerServer(), (instance) =>
+		instance.context.db
+			.select({
+				attempts: schema.attestationInheritances.attempts,
+				deferrals: schema.attestationInheritances.deferrals
 			})
 			.from(schema.attestationInheritances)
 			.all()
