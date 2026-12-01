@@ -182,14 +182,14 @@ export const maxInheritedBundlesPerPass = 64;
 // The most queued paths that one maintenance pass reads.
 export const inheritanceDrainPageSize = 100;
 
-export const inheritanceRetryDelayMs = 60 * 1000;
 const inheritanceDiagnosticTtlMs = 7 * 24 * 60 * 60_000;
 const inheritanceContinuationDelayMs = 1;
 
 /**
 How an inheritance attempt ended. `budget-exhausted` means more work
-remains for another pass. `superseded` means the path no longer has
-the queued generation.
+remains for another pass. `lease-contended` means that the CAS object of
+a source bundle has a pending incarnation, and the attempt waits for its
+writer. `superseded` means the path no longer has the queued generation.
 */
 type InheritanceResult =
 	| 'complete'
@@ -198,6 +198,28 @@ type InheritanceResult =
 	| 'budget-exhausted'
 	| 'budget-exhausted-after-progress'
 	| 'superseded';
+
+/**
+Records the source cursor that an inheritance attempt reads. The drain keeps
+this object so it can read the cursor after the attempt returns or throws.
+*/
+class InheritanceAttempt {
+	#cursor: InheritanceCursor | undefined;
+
+	track(cursor: InheritanceCursor): void {
+		this.#cursor = cursor;
+	}
+
+	/**
+	Returns the deferral count that the next write of `row` builds on. A pause
+	writes this value, and a deferral writes it plus one. The value is 0 once
+	the attempt has saved a position that differs from the read position,
+	because that save resets the stored count.
+	*/
+	deferralsBefore(row: { readonly deferrals: number }): number {
+		return this.#cursor?.hasSavedDifferentPosition === true ? 0 : row.deferrals;
+	}
+}
 
 /**
 A queued path that the drain removed from the queue.
@@ -266,7 +288,10 @@ export class AttestationsService {
 		private readonly context: ServerContext,
 		private readonly registration: CacheRegistrationService,
 		private readonly attestationCas: AttestationCasService,
-		private readonly narInfoObjects: NarInfoObjectsService
+		private readonly narInfoObjects: NarInfoObjectsService,
+		// Fake timers replace the global `Date`. A `Date.now` reference taken
+		// here keeps the clock that was in place when the object was built.
+		private readonly now: () => number = () => Date.now()
 	) {}
 
 	private async finaliseAttach(
@@ -952,7 +977,7 @@ export class AttestationsService {
 		const live = current.map((row) => ({
 			...row,
 			retryStartedActiveMs:
-				row.retryStartedActiveMs ?? clock.elapsedAt(Date.now())
+				row.retryStartedActiveMs ?? clock.elapsedAt(this.now())
 		}));
 
 		let hasProgressed = stale.length > 0;
@@ -962,9 +987,13 @@ export class AttestationsService {
 			if (row === undefined) {
 				continue;
 			}
+			const eligibleAgeMs = clock.ageAt(
+				row.retryStartedActiveMs ?? 0,
+				this.now()
+			);
 			const reason = policy.exhaustion({
 				failures: row.attempts,
-				eligibleAgeMs: clock.ageAt(row.retryStartedActiveMs ?? 0, Date.now())
+				eligibleAgeMs
 			});
 			if (reason !== undefined) {
 				this.exhaustInheritance(
@@ -977,21 +1006,27 @@ export class AttestationsService {
 				continue;
 			}
 
+			const attempt = new InheritanceAttempt();
+
 			try {
-				const result = await this.inheritFromTenant(logger, {
-					cache,
-					storePathHash: row.storePathHash,
-					generation: row.generation,
-					narHash: row.narHash,
-					claimOwner: row.claimOwner ?? undefined
-				});
+				const result = await this.inheritFromTenant(
+					logger,
+					{
+						cache,
+						storePathHash: row.storePathHash,
+						generation: row.generation,
+						narHash: row.narHash,
+						claimOwner: row.claimOwner ?? undefined
+					},
+					attempt
+				);
 
 				if (
 					result === 'budget-exhausted' ||
 					result === 'budget-exhausted-after-progress'
 				) {
 					// Running out of subrequests is not a failed attempt.
-					this.restoreInheritanceRow(row);
+					this.restoreInheritanceRow(row, attempt.deferralsBefore(row));
 
 					return {
 						hasProgressed: true,
@@ -1000,11 +1035,16 @@ export class AttestationsService {
 				}
 
 				if (result === 'lease-contended') {
-					const retryAt = isoTimestamp(
-						new Date(Date.now() + inheritanceRetryDelayMs)
+					const deferrals = attempt.deferralsBefore(row) + 1;
+					const deferredAt = this.now();
+					const delayMs = policy.delayAfterDeferrals(
+						deferrals,
+						clock.ageAt(row.retryStartedActiveMs ?? 0, deferredAt)
 					);
+					const retryAt = isoTimestamp(new Date(deferredAt + delayMs));
 					this.updateInheritanceRow(row, {
 						attempts: row.attempts,
+						deferrals,
 						notBefore: retryAt
 					});
 					hasProgressed = true;
@@ -1025,7 +1065,7 @@ export class AttestationsService {
 					error instanceof SubrequestSliceExceededError ||
 					error instanceof TenantWritesStoppedError
 				) {
-					this.restoreInheritanceRow(row);
+					this.restoreInheritanceRow(row, attempt.deferralsBefore(row));
 					if (error instanceof TenantWritesStoppedError) {
 						await new RetryClockService(this.context).read();
 					}
@@ -1104,8 +1144,8 @@ export class AttestationsService {
 		row: typeof schema.attestationInheritances.$inferSelect
 	): typeof schema.attestationInheritances.$inferSelect | undefined {
 		const table = schema.attestationInheritances;
-		const now = isoTimestamp(new Date());
-		const notBefore = isoTimestamp(new Date(Date.now() + verifyClaimLeaseMs));
+		const now = isoTimestamp(new Date(this.now()));
+		const notBefore = isoTimestamp(new Date(this.now() + verifyClaimLeaseMs));
 		const due = and(
 			this.inheritanceClaimFilter(row),
 			lte(table.notBefore, now)
@@ -1124,11 +1164,13 @@ export class AttestationsService {
 	}
 
 	private restoreInheritanceRow(
-		row: typeof schema.attestationInheritances.$inferSelect
+		row: typeof schema.attestationInheritances.$inferSelect,
+		deferrals: number
 	): void {
-		const retryAt = new Date(Date.now() + inheritanceContinuationDelayMs);
+		const retryAt = new Date(this.now() + inheritanceContinuationDelayMs);
 		this.updateInheritanceRow(row, {
 			attempts: row.attempts,
+			deferrals,
 			notBefore: isoTimestamp(retryAt)
 		});
 	}
@@ -1137,6 +1179,7 @@ export class AttestationsService {
 		row: typeof schema.attestationInheritances.$inferSelect,
 		values: {
 			readonly attempts: number;
+			readonly deferrals?: number;
 			readonly notBefore: IsoTimestamp;
 			readonly retryStartedActiveMs?: number | null;
 		}
@@ -1171,9 +1214,9 @@ export class AttestationsService {
 		outcome: { readonly reason: RetryExhaustion; readonly failures: number },
 		dequeued: DequeuedInheritance[]
 	): void {
-		const exhaustedAt = isoTimestamp(new Date());
+		const exhaustedAt = isoTimestamp(new Date(this.now()));
 		const expiresAt = isoTimestamp(
-			new Date(Date.now() + inheritanceDiagnosticTtlMs)
+			new Date(this.now() + inheritanceDiagnosticTtlMs)
 		);
 		const current = and(
 			eq(schema.narInfos.cacheId, row.cacheId),
@@ -1228,7 +1271,7 @@ export class AttestationsService {
 		clock: EligibleRetryClock,
 		dequeued: DequeuedInheritance[]
 	): Promise<void> {
-		const now = Date.now();
+		const now = this.now();
 		const startedAt = row.retryStartedActiveMs ?? clock.elapsedAt(now);
 		const decision = new RetryPolicy('inheritance').afterFailure({
 			failures: row.attempts,
@@ -1243,9 +1286,10 @@ export class AttestationsService {
 			);
 			return;
 		}
-		const notBefore = isoTimestamp(new Date(Date.now() + decision.delayMs));
+		const notBefore = isoTimestamp(new Date(now + decision.delayMs));
 		this.updateInheritanceRow(row, {
 			attempts: decision.failures,
+			deferrals: 0,
 			retryStartedActiveMs: row.retryStartedActiveMs,
 			notBefore
 		});
@@ -1256,10 +1300,7 @@ export class AttestationsService {
 			failures: decision.failures,
 			category: 'inheritance-failed'
 		});
-		await armAlarmNoLaterThan(
-			this.context.ctx.storage,
-			Date.now() + decision.delayMs
-		);
+		await armAlarmNoLaterThan(this.context.ctx.storage, now + decision.delayMs);
 	}
 
 	private async checkBundleCharge(
@@ -2036,6 +2077,8 @@ export class AttestationsService {
 			return;
 		}
 
+		const now = this.now();
+		const notBefore = isoTimestamp(new Date(now));
 		this.context.db.transaction((tx) => {
 			tx.insert(schema.attestationInheritances)
 				.values({
@@ -2043,7 +2086,7 @@ export class AttestationsService {
 					storePathHash,
 					generation,
 					narHash,
-					notBefore: isoTimestamp(new Date()),
+					notBefore,
 					...new ProtectedInheritanceService(this.context).workFacts(
 						tx,
 						uploadId
@@ -2052,7 +2095,7 @@ export class AttestationsService {
 				.onConflictDoNothing()
 				.run();
 		});
-		await armAlarmNoLaterThan(this.context.ctx.storage, Date.now());
+		await armAlarmNoLaterThan(this.context.ctx.storage, now);
 	}
 
 	/**
@@ -2094,7 +2137,7 @@ export class AttestationsService {
 		logger: Logger
 	): Promise<InheritanceDrainOutcome> {
 		const table = schema.attestationInheritances;
-		const now = isoTimestamp(new Date());
+		const now = isoTimestamp(new Date(this.now()));
 		const expired = this.context.db
 			.select()
 			.from(schema.attestationInheritanceFailures)
@@ -2165,7 +2208,8 @@ export class AttestationsService {
 
 	async inheritFromTenant(
 		logger: Logger,
-		request: InheritanceRequest
+		request: InheritanceRequest,
+		attempt?: InheritanceAttempt
 	): Promise<InheritanceResult> {
 		const { cache, storePathHash, generation, narHash } = request;
 		if (!this.isQueuedGenerationCurrent(cache, request)) {
@@ -2196,6 +2240,7 @@ export class AttestationsService {
 			return 'superseded';
 		}
 
+		attempt?.track(cursor);
 		let result: InheritanceResult;
 
 		try {

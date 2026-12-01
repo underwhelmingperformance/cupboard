@@ -666,9 +666,21 @@ receives `settled`. Durable cleanup queues publication repair and inheritance
 before removing its pending marker. Failed cleanup retries after ten minutes
 without another verification attempt.
 
-Inheritance retries start after one minute and double up to one hour. Exhausted
-inheritance releases the queued source-deletion deferral and retains safe
-category, cache, path and generation diagnostics in
+Inheritance retries start after one minute and double up to one hour. When the
+CAS object of a source bundle is still being written, inheritance waits for it.
+The wait does not count as a failed attempt. Consecutive waits start at one
+minute and double up to one hour. The next wait starts at one minute again after
+an attempt fails, or after an attempt gets past the bundle that the previous
+attempt waited for. An attempt gets past that bundle when it inherits a bundle,
+skips a bundle that is unavailable or already inherited, or skips a source cache
+that has been deleted, made private or no longer has bundles for the path. The
+next wait can also start at one minute again when the path is published to
+another source cache. Neither a retry delay nor a wait extends past the point at
+which the path reaches 24 hours of eligible time. The next drain then exhausts
+inheritance.
+
+Exhausted inheritance releases the queued source-deletion deferral and retains
+safe category, cache, path and generation diagnostics in
 `attestation_inheritance_failure` for seven days. The same narinfo generation
 cannot restart inheritance after those diagnostics expire. A new generation gets
 a new retry budget. To restore evidence after exhaustion, attach existing

@@ -727,6 +727,7 @@ export const attestationInheritances = sqliteTable(
 		sourcePredicateType: text('source_predicate_type').$type<PredicateType>(),
 		sourceDigest: text('source_digest').$type<Sha256HexDigest>(),
 		attempts: integer('attempts').notNull().default(0),
+		deferrals: integer('deferrals').notNull().default(0),
 		retryStartedActiveMs: integer('retry_started_active_ms'),
 		claimOwner: text('claim_owner'),
 		notBefore: text('not_before').$type<IsoTimestamp>().notNull()
