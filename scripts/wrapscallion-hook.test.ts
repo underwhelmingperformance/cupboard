@@ -4,6 +4,7 @@ import {
 	mkdtemp,
 	readdir,
 	readFile,
+	rename,
 	rm,
 	stat,
 	writeFile
@@ -81,6 +82,7 @@ function fakeHost(
 		missingFiles?: readonly string[];
 		links?: Readonly<Record<string, string | undefined>>;
 		environment?: Readonly<Record<string, string | undefined>>;
+		rename?: (source: string, destination: string) => Promise<void>;
 	} = {}
 ): WrapscallionHost & { downloads: string[]; runs: Run[] } {
 	const downloads: string[] = [];
@@ -99,6 +101,7 @@ function fakeHost(
 					? undefined
 					: (options.links?.[file] ?? file)
 			),
+		rename: options.rename ?? rename,
 		download: (url) => {
 			downloads.push(url);
 
@@ -109,6 +112,26 @@ function fakeHost(
 
 			return Promise.resolve(options.status ?? 0);
 		}
+	};
+}
+
+const renameRefusal = Object.assign(new Error('operation not permitted'), {
+	code: 'EPERM'
+});
+
+// Windows refuses to replace an executable while it runs. The fake installs
+// `installed` at the destination and then refuses the rename. It writes the
+// file without the execute bit so the test detects whether the fallback sets
+// the mode.
+function refusingRename(
+	installed: Uint8Array | undefined
+): (source: string, destination: string) => Promise<void> {
+	return async (_source, destination) => {
+		if (installed !== undefined) {
+			await writeFile(destination, installed, { mode: 0o644 });
+		}
+
+		throw renameRefusal;
 	};
 }
 
@@ -615,6 +638,71 @@ describe('runWrapscallion', () => {
 						}
 					],
 					cached: { contents: 'wrapscallion test binary\n', ...executableMode }
+				});
+			});
+		}
+	);
+
+	it('runs the binary that another hook installed when the rename is refused', async () => {
+		await withCacheDirectory(async ({ directory, folder, destination }) => {
+			const host = fakeHost(directory, {
+				rename: refusingRename(binary)
+			});
+
+			const status = await runWrapscallion(asset, host, messagePath);
+
+			expect({
+				status,
+				downloads: host.downloads,
+				runs: host.runs,
+				cached: await cachedFile(destination),
+				files: await readdir(folder)
+			}).toStrictEqual({
+				status: 0,
+				downloads: [assetUrl],
+				runs: [
+					{
+						executable: destination,
+						commandArguments: [...wrapscallionArguments, messagePath]
+					}
+				],
+				cached: { contents: 'wrapscallion test binary\n', ...executableMode },
+				files: [asset.name]
+			});
+		});
+	});
+
+	it.each([
+		{
+			state: 'is missing',
+			installed: undefined,
+			files: []
+		},
+		{
+			state: 'has another digest',
+			installed: new TextEncoder().encode('corrupt\n'),
+			files: [asset.name]
+		}
+	])(
+		'reports a refused rename when the destination $state',
+		async ({ installed, files }) => {
+			await withCacheDirectory(async ({ directory, folder }) => {
+				const host = fakeHost(directory, {
+					rename: refusingRename(installed)
+				});
+
+				const error = await captureError(Error, () =>
+					runWrapscallion(asset, host, messagePath)
+				);
+
+				expect({
+					error,
+					runs: host.runs,
+					files: await readdir(folder)
+				}).toStrictEqual({
+					error: renameRefusal,
+					runs: [],
+					files
 				});
 			});
 		}

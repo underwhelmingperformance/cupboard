@@ -117,6 +117,7 @@ export interface WrapscallionHost {
 	readonly environment: Readonly<Record<string, string | undefined>>;
 	hasFile(file: string): Promise<boolean>;
 	realPath(file: string): Promise<string | undefined>;
+	rename(source: string, destination: string): Promise<void>;
 	download(url: string): Promise<Uint8Array>;
 	run(executable: string, commandArguments: readonly string[]): Promise<number>;
 }
@@ -393,11 +394,8 @@ async function installReleaseAsset(
 ): Promise<string> {
 	const directory = path.join(host.cacheDirectory, 'cupboard', 'wrapscallion');
 	const destination = path.join(directory, asset.name);
-	const cached = await readExistingFile(destination);
 
-	if (cached !== undefined && sha256(cached) === asset.sha256) {
-		await chmod(destination, 0o755);
-
+	if (await wasVerifiedAndMadeExecutable(destination, asset.sha256)) {
 		return destination;
 	}
 
@@ -416,13 +414,55 @@ async function installReleaseAsset(
 	try {
 		await writeFile(temporary, bytes, { flag: 'wx' });
 		await chmod(temporary, 0o755);
-		await rename(temporary, destination);
+		await host.rename(temporary, destination);
 	} catch (error) {
 		await bestEffort(() => rm(temporary, { force: true }));
+
+		// Windows refuses to replace an executable while it runs. When another
+		// hook has installed and started a verified copy, use that copy.
+		if (
+			await wasVerifiedAndMadeExecutableOrFalseOnError(
+				destination,
+				asset.sha256
+			)
+		) {
+			return destination;
+		}
+
 		throw error;
 	}
 
 	return destination;
+}
+
+// Makes `file` executable when it exists with the digest `expected`, and
+// returns whether it did. Errors from reading the file or from chmod propagate.
+async function wasVerifiedAndMadeExecutable(
+	file: string,
+	expected: string
+): Promise<boolean> {
+	const contents = await readExistingFile(file);
+
+	if (contents === undefined || sha256(contents) !== expected) {
+		return false;
+	}
+
+	await chmod(file, 0o755);
+
+	return true;
+}
+
+// Returns false when reading the file or making it executable throws, so the
+// caller rethrows its original error.
+async function wasVerifiedAndMadeExecutableOrFalseOnError(
+	file: string,
+	expected: string
+): Promise<boolean> {
+	try {
+		return await wasVerifiedAndMadeExecutable(file, expected);
+	} catch {
+		return false;
+	}
 }
 
 async function readExistingFile(file: string): Promise<Uint8Array | undefined> {
@@ -518,6 +558,7 @@ async function runMain(commandArguments: readonly string[]): Promise<number> {
 		environment: process.env,
 		hasFile,
 		realPath,
+		rename,
 		download,
 		run
 	};
