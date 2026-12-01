@@ -1606,24 +1606,56 @@ committed row has build inputs. A cache that was never created or has been
 removed has no rows, so every path is `absent`, as other reads answer for such a
 cache.
 
-For an absent path, the answer can include a `source`, another live cache of the
-tenant. The source has a committed row for the path, and `ReuseAuthority`
-permits the token to reuse from it. When several caches qualify, the source is
-the qualifying cache with the lowest identity. A private cache is never a source
-for a public destination. A destination that was never created or has been
-removed has the access that a write would create it with: the default cache's
-access for a named cache, and public when the tenant has no default cache. The
-procedure builds the authority from the tenant object's own cache identities,
-reuse views and view members, as negotiation does. The source is a hint. A copy
-from it is a reference publication, and the commit checks reuse again against
-D1. The procedure reads only tenant-object SQLite and writes nothing.
+The request declares its `sources`: up to 16 caches and reuse views of the
+tenant, in order, from which the run may copy. The CLI declares the run's
+reference source and its read caches. Declaring a reuse view declares every live
+cache that it includes. A declared private view counts only when the token has
+`view:content-read` for it, because the client reads the path through the view.
+For an absent path, the answer can include a `source`, one of the declared
+caches. The source is live, it is not the destination, it has a committed row
+for the path, and `ReuseAuthority` permits the token to reuse from it. When
+several declared caches qualify, the source is the first of them in the declared
+order, and a declared view supplies its caches in identity order. No other cache
+is ever a source, so an open pull request's cache supplies a path only to a run
+that declares it. A private cache is never a source for a public destination. A
+destination that was never created or has been removed has the access that a
+write would create it with: the default cache's access for a named cache, and
+public when the tenant has no default cache. The procedure builds the authority
+from the tenant object's own cache identities, reuse views and view members, as
+negotiation does.
 
-The source lookup considers only the first 16 caches in identity order that the
-token may reuse from, and it looks up each absent path in each of them. A source
-beyond those caches is missed. The answer depends only on caches that the token
-may reuse from, so other caches never change whether a source appears. A request
-with more than 1,024 hashes receives `UPLOAD_REQUEST_LIMIT_EXCEEDED`, HTTP 413
-and `data.maxPaths` before the object reads any narinfo or cache rows.
+When the rows of the qualifying caches describe different versions of the path,
+the path has no source. Two rows describe the same version when they have the
+same store path, NAR hash, NAR size, references, deriver and content address.
+`semanticVersionCount` defines that comparison once, for reads through a reuse
+view and for this procedure, so the caches of a declared view can prevent a copy
+from the reference source when their copies disagree with it, as a read through
+the view refuses the path. The source is a hint. The procedure reads only
+tenant-object SQLite: it does not check the committed edges in D1 or the NAR
+objects in R2, as a read through a view does. A copy is a reference publication,
+and its commit checks reuse again against D1.
+
+For each absent path, the procedure probes each declared cache through
+`narinfo_store_path_hash_cache_idx`, and reads the path's rows once for each
+declared view through an index that starts with the hash. The rows of a path
+grow with the number of caches that contain it, not with the number of caches
+that a view includes. Each read also selects the size of each row, and the
+procedure counts each row against the candidate budget of a metadata lookup as
+SQLite reads it. One budget of 8 MiB covers the whole request. At the first row
+over the budget, the procedure stops reading and refuses the request with
+HTTP 413. It reads no rows of a view that cannot supply the destination: a view
+that the token may not read, or a private view for a public destination. With a
+`source`, the answer includes `via`, the declared cache or view that includes
+it, so that the client reads the path through that declared source. A request
+without `sources` receives `DEPENDENCY_SOURCES_REQUIRED` and HTTP 400, with a
+message that says to update the CLI or the workflow pin. A request with more
+than 1,024 hashes receives `UPLOAD_REQUEST_LIMIT_EXCEEDED`, HTTP 413 and
+`data.maxPaths` before the object reads any narinfo or cache rows. A request
+with more than 16 sources receives `BAD_REQUEST` and HTTP 400. The Worker lists
+`dependency-sources-v1` in the `x-cupboard-read-capabilities` header of a
+cache's narinfo, `nix-cache-info` and read probes, including a refusal for a
+private cache. Earlier servers reject `sources`, so a client sends the field
+only to a server that lists the capability.
 
 `cupboard plan dependencies` is the client of these procedures. The flake
 publish workflow writes the dependency graph of a cohort's targets to a

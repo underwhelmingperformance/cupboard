@@ -7,17 +7,13 @@ import {
 	type CacheScope,
 	type NarInfoGeneration,
 	type NixSha256HashString,
-	referenceSet,
 	storedReferencesSchema,
 	type StorePathHash,
 	type StorePathString,
 	type TenantId
 } from '@cupboard/nix-store/scalars';
 import { byCodeUnit, StorePath } from '@cupboard/nix-store/store-path';
-import {
-	type CacheMetadataEntry,
-	cacheMetadataMaxCandidateBytes
-} from '@cupboard/protocol/cache-metadata';
+import { type CacheMetadataEntry } from '@cupboard/protocol/cache-metadata';
 import {
 	type AuthorizationDetails,
 	isCoveredByToken
@@ -33,12 +29,15 @@ import {
 	getTableColumns,
 	inArray,
 	isNull,
+	notExists,
 	type SQL,
 	sql
 } from 'drizzle-orm';
 import { type DrizzleD1Database } from 'drizzle-orm/d1';
+import { z } from 'zod';
 
 import {
+	type CacheId,
 	cacheScopeFromRow,
 	cacheSelectorsCondition,
 	type ResolvedCache
@@ -63,10 +62,16 @@ import { parseStored } from '../http/parse.ts';
 import { renderCacheMetadataEntry } from '../read/metadata-read.ts';
 
 import { batchNonEmpty, presentNarObjects } from './bulk.ts';
+import { CandidateBudget, candidateRowSchema } from './candidate-budget.ts';
 import { type ServerContext } from './context.ts';
+import { inFlightUploadSelect } from './in-flight-upload.ts';
 import { type JsonRowList, jsonRowLists, jsonValueLists } from './json-list.ts';
 import { ReuseAuthority, type ReuseViewMembership } from './reuse-authority.ts';
 import { reuseViewSelectorsFromRows } from './reuse-view-selectors.ts';
+import {
+	type SemanticFields,
+	semanticVersionCount
+} from './semantic-version.ts';
 import { storedSignaturesSchema } from './signing-keys.ts';
 import {
 	hasSubrequestsFor,
@@ -92,6 +97,25 @@ with the batch.
 export const reuseViewProbeD1CallsPerChunk = 3;
 
 type CandidateRow = typeof schema.narInfos.$inferSelect;
+
+/**
+A committed narinfo row in a cache that a reuse view includes.
+*/
+export interface ViewCandidate extends SemanticFields {
+	readonly storePathHash: StorePathHash;
+	readonly cacheId: CacheId;
+	readonly cache: CacheScope;
+}
+
+const viewCandidateRowSchema = candidateRowSchema.extend({
+	cacheKind: z.enum(['default', 'named']),
+	cacheName: z.string().nullable()
+});
+
+export interface ViewCandidates {
+	readonly access: CacheAccessMode;
+	readonly rows: readonly ViewCandidate[];
+}
 
 interface GateSnapshot {
 	readonly tenant: TenantId;
@@ -434,35 +458,19 @@ export class ReuseViewLookupService {
 		};
 	}
 
-	private requireMetadataCandidateBudget(
+	// Measures the candidate rows of `storePathHashes` in the view's caches and
+	// returns their size in the rendered metadata page. Throws
+	// `MetadataCandidateBudgetExceededError` when they exceed the budget.
+	private metadataCandidateBytes(
 		selectors: readonly ReuseViewSelector[],
 		access: CacheAccessMode,
 		storePathHashes: readonly StorePathHash[]
 	): number {
-		const columns = getTableColumns(schema.narInfos);
-		const keys = Object.keys(columns);
-		// A row's escaped JSON can exceed SQLite's value limit even when each
-		// stored column fits.
-		const fixedRowBytes =
-			new TextEncoder().encode(JSON.stringify(keys)).byteLength +
-			keys.length * 3;
-		const maximumRows = Math.floor(
-			cacheMetadataMaxCandidateBytes / fixedRowBytes
-		);
-		const scalarBytes = Object.values(columns).map(
-			(column) => sql<number>`coalesce(length(cast(${column} as blob)), 4)`
-		);
-		const rowBytes = sql<number>`${fixedRowBytes} + ${sql.join(scalarBytes, sql` + `)}`;
-		let candidates = 0;
-		let bytes = 2;
+		const budget = new CandidateBudget();
 
 		for (const hashes of jsonValueLists(storePathHashes)) {
 			const rows = this.context.db
-				.select({
-					cacheId: schema.narInfos.cacheId,
-					storePathHash: schema.narInfos.storePathHash,
-					bytes: rowBytes
-				})
+				.select({ bytes: CandidateBudget.rowBytes })
 				.from(schema.narInfos)
 				.innerJoin(
 					schema.cacheIdentities,
@@ -475,18 +483,12 @@ export class ReuseViewLookupService {
 						inArray(schema.narInfos.storePathHash, hashes)
 					)
 				)
-				.limit(maximumRows + 1 - candidates)
+				.limit(budget.rowLimit)
 				.all();
-			const separators =
-				rows.length === 0 ? 0 : rows.length - (candidates === 0 ? 1 : 0);
-			candidates += rows.length;
-			bytes += rows.reduce((total, row) => total + row.bytes, separators);
-
-			if (bytes > cacheMetadataMaxCandidateBytes) {
-				throw new MetadataCandidateBudgetExceededError(candidates, bytes);
-			}
+			budget.add(rows);
 		}
-		return bytes;
+
+		return budget.bytes;
 	}
 
 	private candidateRowFilter(candidate: CandidateRow): SQL | undefined {
@@ -568,7 +570,7 @@ export class ReuseViewLookupService {
 
 		const inputBytes =
 			options.metadata === true
-				? this.requireMetadataCandidateBudget(
+				? this.metadataCandidateBytes(
 						selectors,
 						viewRow.access,
 						storePathHashes
@@ -959,9 +961,6 @@ export class ReuseViewLookupService {
 		return verified;
 	}
 
-	// Signature sets may differ after key rotation without making two copies
-	// conflict. Compare the common fingerprint fields instead, with references as
-	// a set because the fingerprint lists each reference once, in order.
 	private hasSingleSemanticCandidate(
 		logger: Logger,
 		view: ReuseViewName,
@@ -972,28 +971,7 @@ export class ReuseViewLookupService {
 			return false;
 		}
 
-		const referencesFault = (cause: Error): StoredReferencesInvalidError =>
-			new StoredReferencesInvalidError(storePathHash, cause);
-		const semanticKeys = new Set(
-			candidates.map((candidate) =>
-				JSON.stringify([
-					candidate.storePath,
-					candidate.narHash,
-					candidate.narSize,
-					referenceSet(
-						parseStored(
-							storedReferencesSchema,
-							candidate.referencesJson,
-							referencesFault
-						)
-					),
-					candidate.deriver,
-					candidate.ca
-				])
-			)
-		);
-
-		if (semanticKeys.size > 1) {
+		if (semanticVersionCount(storePathHash, candidates) > 1) {
 			logger.warn('reuse lookup found conflicting candidates', {
 				view,
 				storePathHash,
@@ -1127,6 +1105,94 @@ export class ReuseViewLookupService {
 		} catch (error) {
 			throw sharedFactsRefusal(logger, tenant, step, error);
 		}
+	}
+
+	/**
+	Returns the view's access and the committed narinfo rows for
+	`storePathHashes` in the live caches that `view` includes, ordered by path
+	and cache identity. `canSupply` decides from the view's access whether the
+	caller can use the view's rows at all. When it refuses, or when the tenant
+	has no such view, this returns `undefined` without reading any narinfo row,
+	so the view's rows do not count towards `budget`.
+
+	This reads the same candidates as a lookup through the view, from the
+	tenant object's SQLite alone: it does not check the committed edges in D1
+	or the NAR objects in R2. SQLite finds the rows of each hash through an
+	index that starts with the hash, so the rows read grow with the caches
+	that contain a path, not with the caches that the view includes.
+
+	Each row counts towards `budget`, the candidate budget of a metadata
+	lookup, as SQLite reads it. At the first row that takes the request over
+	the budget, this throws `MetadataCandidateBudgetExceededError` and reads
+	no further rows.
+	*/
+	committedViewCandidates(
+		view: ReuseViewName,
+		storePathHashes: readonly StorePathHash[],
+		canSupply: (access: CacheAccessMode) => boolean,
+		budget: CandidateBudget
+	): ViewCandidates | undefined {
+		const viewRow = this.context.db
+			.select({ access: schema.reuseViews.access })
+			.from(schema.reuseViews)
+			.where(eq(schema.reuseViews.name, view))
+			.get();
+
+		if (viewRow === undefined || !canSupply(viewRow.access)) {
+			return undefined;
+		}
+
+		const selectors = this.viewSelectors(view);
+		const committed = notExists(
+			inFlightUploadSelect(this.context.db, schema.narInfos.cacheId)
+		);
+		const columns = schema.narInfos;
+		const caches = schema.cacheIdentities;
+		const reads: z.infer<typeof viewCandidateRowSchema>[][] = [];
+		// Without `INDEXED BY`, SQLite can choose an index whose order does not
+		// match the `ORDER BY`. It then sorts the rows and reads all of them
+		// before the budget counts the first.
+		const narInfoSource = sql`${schema.narInfos} INDEXED BY narinfo_store_path_hash_cache_idx`;
+
+		for (const hashes of jsonValueLists(storePathHashes)) {
+			const listed = inArray(columns.storePathHash, hashes);
+			const filter = and(
+				this.candidateFilter(selectors, viewRow.access, listed),
+				committed
+			);
+			const read = this.context.collectCandidateRows(
+				sql`
+				SELECT ${columns.storePathHash} AS storePathHash,
+				       ${columns.cacheId} AS cacheId,
+				       ${caches.kind} AS cacheKind,
+				       ${caches.name} AS cacheName,
+				       ${columns.storePath} AS storePath,
+				       ${columns.narHash} AS narHash,
+				       ${columns.narSize} AS narSize,
+				       ${columns.referencesJson} AS referencesJson,
+				       ${columns.deriver} AS deriver,
+				       ${columns.ca} AS ca,
+				       ${CandidateBudget.rowBytes} AS candidateBytes
+				FROM ${narInfoSource}
+				INNER JOIN ${schema.cacheIdentities} ON ${eq(caches.id, columns.cacheId)}
+				WHERE ${filter}
+				ORDER BY ${columns.storePathHash}, ${columns.cacheId}
+			`,
+				viewCandidateRowSchema,
+				budget
+			);
+			reads.push(read);
+		}
+
+		return {
+			access: viewRow.access,
+			rows: reads
+				.flat()
+				.map(({ cacheKind, cacheName, candidateBytes: _, ...row }) => ({
+					...row,
+					cache: cacheScopeFromRow({ kind: cacheKind, name: cacheName })
+				}))
+		};
 	}
 
 	/**

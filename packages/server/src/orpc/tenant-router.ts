@@ -540,7 +540,8 @@ export const tenantRouter = os.router({
 					context.services.dependencyStatus.status(
 						context.cache,
 						input.storePathHashes,
-						principalGrants(context.principal)
+						principalGrants(context.principal),
+						input.sources
 					)
 			),
 			inNamedCache: os.uploads.dependencyStatus.inNamedCache.handler(
@@ -548,7 +549,8 @@ export const tenantRouter = os.router({
 					context.services.dependencyStatus.status(
 						context.cache,
 						input.storePathHashes,
-						principalGrants(context.principal)
+						principalGrants(context.principal),
+						input.sources
 					)
 			)
 		},

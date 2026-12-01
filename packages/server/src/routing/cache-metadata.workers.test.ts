@@ -15,6 +15,7 @@ import {
 	cacheMetadataMaxNarInfoBytes,
 	cacheMetadataResponseSchema
 } from '@cupboard/protocol/cache-metadata';
+import { dependencySourcesCapability } from '@cupboard/protocol/dependency-status';
 import {
 	readTokenBasicUser,
 	readTokenPasswordPrefix
@@ -700,7 +701,7 @@ describe('cache metadata probe', () => {
 			}).toStrictEqual({
 				status: StatusCodes.OK,
 				cacheControl: 'no-store',
-				discoveryCapability: `${cacheMetadataCapability} ${attestationInfoCapability}`,
+				discoveryCapability: `${cacheMetadataCapability} ${attestationInfoCapability} ${dependencySourcesCapability}`,
 				body: {
 					scopeVersion: stringMatcher,
 					entries: [
@@ -745,6 +746,28 @@ describe('cache metadata probe', () => {
 						}
 					]
 				})
+			});
+		}
+	);
+
+	it.each([
+		{ access: 'public', status: StatusCodes.OK },
+		{ access: 'private', status: StatusCodes.UNAUTHORIZED }
+	] as const)(
+		'advertises its read capabilities on the cache information of a $access cache without credentials',
+		async ({ access, status }) => {
+			const owner = await initialiseViaWorker();
+			await provisionFixtureTenant();
+			await putWorkerTestCache(owner, namedCache('builds'), access);
+
+			const response = await readFetch('/cache/builds/nix-cache-info');
+
+			expect({
+				status: response.status,
+				capabilities: response.headers.get(cacheMetadataCapabilityHeader)
+			}).toStrictEqual({
+				status,
+				capabilities: `${cacheMetadataCapability} ${attestationInfoCapability} ${dependencySourcesCapability}`
 			});
 		}
 	);

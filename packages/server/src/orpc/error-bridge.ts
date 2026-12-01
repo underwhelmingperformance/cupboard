@@ -4,6 +4,7 @@ import {
 	accessKeyRefusedErrorCode
 } from '@cupboard/protocol/access-keys';
 import { buildInputsPageLimitErrorCode } from '@cupboard/protocol/build-inputs';
+import { dependencySourcesRequiredErrorCode } from '@cupboard/protocol/dependency-status';
 import { SelectorTemplateUnrepresentableError } from '@cupboard/protocol/grants';
 import { rootBatchLimitErrorCode } from '@cupboard/protocol/retention';
 import {
@@ -34,6 +35,7 @@ import {
 	CacheRetentionRuleLimitExceededError,
 	CacheRetirementTtlRequiredError,
 	ControlDatabaseMigrationPendingError,
+	DependencySourcesRequiredError,
 	OidcTrustRepositoryPinRequiredError,
 	OidcTrustRuleChangedError,
 	RootBatchLimitExceededError,
@@ -288,6 +290,14 @@ export function bridgedError(
 
 	if (error instanceof BuildInputsCapabilityRequiredError) {
 		return new ORPCError(buildInputsCapabilityRequiredErrorCode, {
+			status: error.status,
+			message: error.message,
+			defined: true
+		});
+	}
+
+	if (error instanceof DependencySourcesRequiredError) {
+		return new ORPCError(dependencySourcesRequiredErrorCode, {
 			status: error.status,
 			message: error.message,
 			defined: true

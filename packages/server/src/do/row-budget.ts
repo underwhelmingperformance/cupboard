@@ -44,8 +44,8 @@ class RowBudget {
 	constructor(private readonly rows: number) {}
 
 	get spent(): number {
-		// A cursor's totals are final only once Drizzle has consumed it, so settle
-		// the outstanding one before reporting.
+		// A cursor's totals are final only once nothing reads it any more, so
+		// record the outstanding cursor before reporting.
 		this.meter.recordOutstanding();
 
 		return this.meter.rowsRead + this.meter.rowsWritten;
