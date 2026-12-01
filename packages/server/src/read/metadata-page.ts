@@ -53,9 +53,25 @@ export async function parseCacheMetadataRequest(
 export async function cacheMetadataPageResponse(
 	scopeVersion: string,
 	requested: readonly StorePathString[],
+	source: AsyncIterable<CacheMetadataEntry> | Iterable<CacheMetadataEntry>
+): Promise<Response> {
+	return Response.json(
+		await cacheMetadataPage(scopeVersion, requested, source),
+		{ headers: { 'cache-control': 'no-store' } }
+	);
+}
+
+/**
+Builds the metadata page for `requested` from the entries of `source`, in
+request order. The page ends early, with `nextIndex`, before an entry that
+would take the response over its byte limit.
+*/
+export async function cacheMetadataPage(
+	scopeVersion: string,
+	requested: readonly StorePathString[],
 	source: AsyncIterable<CacheMetadataEntry> | Iterable<CacheMetadataEntry>,
 	onPage?: (page: CacheMetadataResponse) => void
-): Promise<Response> {
+): Promise<CacheMetadataResponse> {
 	const entries: CacheMetadataEntry[] = [];
 	let isPartial = false;
 	let bytes = utf8.encode(
@@ -116,5 +132,5 @@ export async function cacheMetadataPageResponse(
 		...(isPartial && { nextIndex: entries.length })
 	};
 	onPage?.(response);
-	return Response.json(response, { headers: { 'cache-control': 'no-store' } });
+	return response;
 }

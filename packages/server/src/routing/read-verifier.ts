@@ -1,4 +1,5 @@
 import { type TenantId } from '@cupboard/nix-store/scalars';
+import { cacheContentReadAuthority } from '@cupboard/protocol/contract';
 
 import { type AccessTokenClaims } from '../auth/auth.ts';
 import { type PresentedCredential } from '../auth/credential.ts';
@@ -11,10 +12,7 @@ import {
 import { boundedSubrequest, unboundedCapMs } from '../do/deadline.ts';
 import { InvalidAccessTokenError } from '../errors.ts';
 import { AccessKeyReadCache } from '../read/access-key-read-cache.ts';
-import {
-	cacheContentReadAuthority,
-	publicReadGrants
-} from '../read/cache-read-grants.ts';
+import { publicReadGrants } from '../read/cache-read-grants.ts';
 import { guardRead, type ReadDecision, type ReadScope } from '../read/read.ts';
 
 import { tenantServer } from './durable-object.ts';

@@ -773,11 +773,17 @@ async function answerReuseViewAvailability(
 		reuseViewAvailabilityMaxRequestBytes
 	);
 
-	return answerAvailabilityInChunks(
+	const result = await answerAvailabilityInChunks(
 		context,
 		request.storePathHashes,
 		reuseViewAvailabilityChunkSizeFor(subrequestsPerInvocation(context.env))
 	);
+
+	if (result.kind === 'refused') {
+		return result.response;
+	}
+
+	return Response.json(result.answer);
 }
 
 // Confirm mutable requests against authoritative D1 status before Durable

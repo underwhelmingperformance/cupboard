@@ -1,11 +1,16 @@
+import { attestationInfoMaxRequestBytes } from '@cupboard/protocol/attestations';
+import { cacheAvailabilityMaxRequestBytes } from '@cupboard/protocol/cache-availability';
+import { cacheMetadataMaxRequestBytes } from '@cupboard/protocol/cache-metadata';
 import {
-	cacheAvailabilityMaxRequestBytes,
-	cacheAvailabilityRequestSchema,
-	type CacheAvailabilityResponse
-} from '@cupboard/protocol/cache-availability';
+	type AuthzMeta,
+	readContract,
+	readRequestTooLargeErrorCode
+} from '@cupboard/protocol/contract';
+import { ORPCError } from '@orpc/server';
 import { type Context, Hono } from 'hono';
 import { StatusCodes } from 'http-status-codes';
 
+import { presentedCredential } from '../auth/credential.ts';
 import { keepAliveIn } from '../http/bounded-body.ts';
 import { ByteRangeRequest } from '../http/byte-range.ts';
 import {
@@ -15,23 +20,27 @@ import {
 	parseNarName,
 	uncachedNotFoundResponse
 } from '../http/http.ts';
-import { parseRequestBody } from '../http/parse.ts';
 import { readDeadline } from '../http/read-deadline.ts';
 import { withSpan } from '../observability/span.ts';
 import { upstreamTraceAttributes } from '../observability/trace-context.ts';
-import { subrequestsPerInvocation } from '../policy/subrequests.ts';
+import { authoriseCredential } from '../orpc/authorise.ts';
+import {
+	admitContractRequest,
+	authenticateOnce,
+	ContractRequest
+} from '../orpc/contract-request.ts';
+import { readOrpcHandler } from '../orpc/handler.ts';
+import { publicReadGrants } from '../read/cache-read-grants.ts';
 import { narAuthorityForScope, serveNar, serveNarInfo } from '../read/read.ts';
 
-import { answerAttestationInfo } from './attestation-info.ts';
-import { answerCacheMetadata } from './cache-metadata.ts';
-import {
-	answerAvailabilityInChunks,
-	cacheAvailabilityChunkSizeFor
-} from './chunked-availability.ts';
 import { tenantServer } from './durable-object.ts';
 import { type WorkerHonoEnv } from './hono-env.ts';
 import { forwardRead } from './read-forward.ts';
-import { guardCacheRead } from './read-verifier.ts';
+import {
+	guardCacheRead,
+	readCredentialVerifier,
+	type ReadPrincipal
+} from './read-verifier.ts';
 import {
 	cachedTenantRead,
 	tenantUncachedRead,
@@ -226,49 +235,109 @@ function buildReadApp(): Hono<WorkerHonoEnv> {
 		return tenantUncachedRead(context, 'admission-budget', true);
 	});
 
-	app.post(attestationInfoRoute, async (context) => {
-		const denied = await guardRead(context);
-		return denied ?? answerAttestationInfo(context);
-	});
-
-	app.post('/api/v1/missing-paths', async (context) => {
-		const denied = await guardRead(context);
-
-		if (denied !== undefined) {
-			return denied;
-		}
-
-		const request = await parseRequestBody(
-			cacheAvailabilityRequestSchema,
-			context.req.raw,
+	app.post(
+		attestationInfoRoute,
+		serveReadProbe(
+			readContract.attestationInfo['~orpc'].meta,
+			attestationInfoMaxRequestBytes
+		)
+	);
+	app.post(
+		'/api/v1/missing-paths',
+		serveReadProbe(
+			readContract.missingPaths['~orpc'].meta,
 			cacheAvailabilityMaxRequestBytes
-		);
-
-		// A deleted cache cannot satisfy an availability request, even while its
-		// teardown drain is still removing narinfo objects.
-		if (context.get('isCacheDeleted')) {
-			const response: CacheAvailabilityResponse = {
-				missingStorePathHashes: [...new Set(request.storePathHashes)]
-			};
-
-			return context.json(response, StatusCodes.OK, {
-				'cache-control': 'no-store'
-			});
-		}
-
-		return answerAvailabilityInChunks(
-			context,
-			request.storePathHashes,
-			cacheAvailabilityChunkSizeFor(subrequestsPerInvocation(context.env))
-		);
-	});
-
-	app.post(cacheMetadataRoute, async (context) => {
-		const denied = await guardRead(context);
-		return denied ?? answerCacheMetadata(context);
-	});
+		)
+	);
+	app.post(
+		cacheMetadataRoute,
+		serveReadProbe(
+			readContract.pathInfo['~orpc'].meta,
+			cacheMetadataMaxRequestBytes
+		)
+	);
 
 	return app;
+}
+
+/**
+Serves a read probe through the read contract's handler. The handler's
+routes are relative to the cache URL, so the request's cache prefix is the
+handler's prefix. The request is admitted and authorised against
+`authority`, the probe's authority in the contract, before the handler
+reads a body of at most `maximumBytes`.
+*/
+function serveReadProbe(authority: AuthzMeta, maximumBytes: number) {
+	return async (context: Context<WorkerHonoEnv>): Promise<Response> => {
+		const authorise = authenticateOnce(() =>
+			authoriseReadProbe(context, authority)
+		);
+		const contract = new ContractRequest(
+			context.req.raw,
+			authorise,
+			maximumBytes
+		);
+		const scope = context.get('readScope').scope;
+		const { matched: isMatched, response } = await readOrpcHandler.handle(
+			contract.request,
+			{
+				prefix: `/t/${context.get('tenant')}${scope.kind === 'named' ? `/cache/${scope.name}` : ''}`,
+				context: { hono: context, authorise, logger: context.get('logger') }
+			}
+		);
+
+		if (!isMatched) {
+			return notFoundResponse();
+		}
+
+		return contract.isOversize ? readRequestTooLarge(maximumBytes) : response;
+	};
+}
+
+// Authentication runs within what admission left of its budget, so admission
+// and the check of a read token together end before the client's attempt does.
+async function authoriseReadProbe(
+	context: Context<WorkerHonoEnv>,
+	authority: AuthzMeta
+): Promise<ReadPrincipal> {
+	admitContractRequest(context.req.raw);
+	const scope = context.get('readScope');
+	const principal = await context.get('admissionDeadline').run(
+		() =>
+			authoriseCredential(
+				() => presentedCredential(context.req.raw),
+				readCredentialVerifier(context.env, context.get('tenant')),
+				authority,
+				{},
+				{
+					pathCache: {
+						scope: scope.scope,
+						isAbsent: context.get('isCacheDeleted')
+					},
+					publicGrants: () => publicReadGrants(scope)
+				}
+			),
+		'read.authentication'
+	);
+	context.set('readPrincipal', principal);
+
+	return principal;
+}
+
+// The contract handler answers a body over the limit with a parse error, so
+// the probe replaces that response with the contract's typed refusal.
+function readRequestTooLarge(maximumBytes: number): Response {
+	const error = new ORPCError(readRequestTooLargeErrorCode, {
+		defined: true,
+		status: StatusCodes.REQUEST_TOO_LONG,
+		message: `The request body exceeds ${String(maximumBytes)} bytes.`,
+		data: { maxBytes: maximumBytes }
+	});
+
+	return Response.json(error.toJSON(), {
+		status: error.status,
+		headers: { 'cache-control': 'no-store' }
+	});
 }
 
 // Authentication runs within what admission left of its budget, so admission

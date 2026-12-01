@@ -8,7 +8,6 @@ import { discardResponseBody } from '@cupboard/shared/cleanup';
 import { chunk } from '@cupboard/shared/collections';
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
 import { type Context } from 'hono';
-import { StatusCodes } from 'http-status-codes';
 
 import { maxOutgoingConnections } from '../do/bulk.ts';
 import {
@@ -72,24 +71,33 @@ export function reuseViewAvailabilityChunkSizeFor(allowance: number): number {
 }
 
 /**
+The merged answer for an availability page, or the object's refusal of one
+of its chunks.
+*/
+export type AvailabilityChunksResult =
+	| { readonly kind: 'answered'; readonly answer: CacheAvailabilityResponse }
+	| { readonly kind: 'refused'; readonly response: Response };
+
+/**
 Answers an availability page through the tenant Durable Object a chunk at a
 time.
 
-The subrequest ceiling is per invocation, and each request the Worker sends
+The subrequest ceiling is per invocation, and each request from the Worker
 to the object is an invocation with its own allowance. A page whose R2 heads
-would exceed one allowance is therefore split into chunks the object answers
-within one, sent with bounded concurrency, and merged in request order. A
-chunk the object refuses is returned as it is, so its status and retry
-advice reach the client.
+would exceed one allowance is therefore split into chunks. The object can
+answer each chunk within one allowance. The chunks are sent with bounded
+concurrency and merged in request order. A chunk that the object refuses
+fails the page. The result then contains the refusal, so the caller can pass
+its status and retry advice on to the client.
 
-Each chunk carries the request's credential: the object authenticates a
+Each chunk includes the request's credential: the object authenticates a
 read of a private reuse view itself.
 */
 export async function answerAvailabilityInChunks(
 	context: Context<WorkerHonoEnv>,
 	storePathHashes: readonly StorePathHash[],
 	chunkSize: number
-): Promise<Response> {
+): Promise<AvailabilityChunksResult> {
 	const target = new URL(context.req.url);
 	target.pathname = context.get('tenantRest');
 	const object = tenantServer(context.env, context.get('tenant'));
@@ -116,13 +124,15 @@ export async function answerAvailabilityInChunks(
 
 /**
 Sends each chunk of `storePathHashes` through `sendChunk` and merges the
-answers. `sendChunk` receives at most `chunkSize` hashes per call.
+answers. `sendChunk` receives at most `chunkSize` hashes per call. The first
+refused chunk becomes the result, and the bodies of the other chunks are
+discarded.
 */
 export async function mergeAvailabilityChunks(
 	sendChunk: (storePathHashes: readonly StorePathHash[]) => Promise<Response>,
 	storePathHashes: readonly StorePathHash[],
 	chunkSize: number
-): Promise<Response> {
+): Promise<AvailabilityChunksResult> {
 	const unique = [...new Set(storePathHashes)];
 	const responses = await mapWithConcurrency(
 		chunk(unique, chunkSize),
@@ -138,7 +148,7 @@ export async function mergeAvailabilityChunks(
 				.map((response) => discardResponseBody(response))
 		);
 
-		return refused;
+		return { kind: 'refused', response: refused };
 	}
 
 	const missing: StorePathHash[] = [];
@@ -148,10 +158,5 @@ export async function mergeAvailabilityChunks(
 		missing.push(...answer.missingStorePathHashes);
 	}
 
-	const merged: CacheAvailabilityResponse = { missingStorePathHashes: missing };
-
-	return Response.json(merged, {
-		status: StatusCodes.OK,
-		headers: { 'cache-control': 'no-store' }
-	});
+	return { kind: 'answered', answer: { missingStorePathHashes: missing } };
 }

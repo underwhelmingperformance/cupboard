@@ -11,10 +11,14 @@ import {
 	cacheMetadataCapability,
 	cacheMetadataCapabilityHeader,
 	cacheMetadataErrorCodes,
-	cacheMetadataErrorSchema,
 	cacheMetadataMaxNarInfoBytes,
 	cacheMetadataResponseSchema
 } from '@cupboard/protocol/cache-metadata';
+import {
+	narInfoInvalidErrorCode,
+	narInfoTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { dependencySourcesCapability } from '@cupboard/protocol/dependency-status';
 import {
 	readTokenBasicUser,
@@ -892,14 +896,19 @@ describe('cache metadata probe', () => {
 			status: response.status,
 			cacheControl: response.headers.get('cache-control'),
 			retryAfter: response.headers.get('retry-after'),
-			body: await response.text(),
+			body: await response.json(),
 			authorityAttempts,
 			canonicalCalls: canonical.mock.calls
 		}).toStrictEqual({
 			status: StatusCodes.SERVICE_UNAVAILABLE,
 			cacheControl: 'no-store',
 			retryAfter: '5',
-			body: 'Cache facts are temporarily unavailable\n',
+			body: {
+				defined: false,
+				code: 'SERVICE_UNAVAILABLE',
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				message: stringMatcher
+			},
 			authorityAttempts: 2,
 			canonicalCalls: []
 		});
@@ -1004,7 +1013,9 @@ describe('cache metadata probe', () => {
 		expect({ status: raced.status, body: racedBody }).toStrictEqual({
 			status: StatusCodes.CONFLICT,
 			body: {
-				code: cacheMetadataErrorCodes.scopeChanged,
+				defined: true,
+				code: readScopeChangedErrorCode,
+				status: StatusCodes.CONFLICT,
 				message: stringMatcher
 			}
 		});
@@ -1047,9 +1058,11 @@ describe('cache metadata probe', () => {
 		expect({ status: response.status, body: result }).toStrictEqual({
 			status: StatusCodes.REQUEST_TOO_LONG,
 			body: {
-				code: cacheMetadataErrorCodes.narInfoTooLarge,
+				defined: true,
+				code: narInfoTooLargeErrorCode,
+				status: StatusCodes.REQUEST_TOO_LONG,
 				message: stringMatcher,
-				storePath: path.storePath
+				data: { storePath: path.storePath }
 			}
 		});
 	});
@@ -1091,13 +1104,15 @@ describe('cache metadata probe', () => {
 			context
 		);
 		await waitOnExecutionContext(context);
-		const body = cacheMetadataErrorSchema.parse(await response.json());
+		const body: unknown = await response.json();
 		expect({ status: response.status, body }).toStrictEqual({
 			status: StatusCodes.INTERNAL_SERVER_ERROR,
 			body: {
-				code: cacheMetadataErrorCodes.narInfoInvalid,
+				defined: true,
+				code: narInfoInvalidErrorCode,
+				status: StatusCodes.INTERNAL_SERVER_ERROR,
 				message: stringMatcher,
-				storePath: second.storePath
+				data: { storePath: second.storePath }
 			}
 		});
 	});
@@ -1107,13 +1122,13 @@ describe('cache metadata probe', () => {
 			'invalid UTF-8',
 			() => new Response(new Uint8Array([0xc3, 0x28])),
 			StatusCodes.INTERNAL_SERVER_ERROR,
-			cacheMetadataErrorCodes.narInfoInvalid
+			{ code: narInfoInvalidErrorCode, defined: true, isPathKnown: true }
 		],
 		[
 			'not-modified response',
 			() => new Response(undefined, { status: StatusCodes.NOT_MODIFIED }),
 			StatusCodes.INTERNAL_SERVER_ERROR,
-			cacheMetadataErrorCodes.narInfoInvalid
+			{ code: narInfoInvalidErrorCode, defined: true, isPathKnown: true }
 		],
 		[
 			'failed body stream',
@@ -1126,7 +1141,7 @@ describe('cache metadata probe', () => {
 					})
 				),
 			StatusCodes.SERVICE_UNAVAILABLE,
-			undefined
+			{ code: 'SERVICE_UNAVAILABLE', defined: false, isPathKnown: false }
 		],
 		[
 			'authentication refusal',
@@ -1135,7 +1150,7 @@ describe('cache metadata probe', () => {
 					status: StatusCodes.UNAUTHORIZED
 				}),
 			StatusCodes.UNAUTHORIZED,
-			undefined
+			{ code: 'UNAUTHORIZED', defined: true, isPathKnown: false }
 		],
 		[
 			'backend refusal',
@@ -1144,11 +1159,11 @@ describe('cache metadata probe', () => {
 					status: StatusCodes.SERVICE_UNAVAILABLE
 				}),
 			StatusCodes.SERVICE_UNAVAILABLE,
-			undefined
+			{ code: 'SERVICE_UNAVAILABLE', defined: false, isPathKnown: false }
 		]
 	] as const)(
 		'does not report %s as missing metadata',
-		async (_description, canonicalResponse, status, code) => {
+		async (_description, canonicalResponse, status, error) => {
 			await initialiseViaWorker();
 			const path = await committedPath(
 				'metadata-canonical-fault',
@@ -1172,8 +1187,7 @@ describe('cache metadata probe', () => {
 				context
 			);
 			await waitOnExecutionContext(context);
-			const body: unknown =
-				code === undefined ? await response.text() : await response.json();
+			const body: unknown = await response.json();
 			expect({
 				status: response.status,
 				cacheControl: response.headers.get('cache-control'),
@@ -1181,10 +1195,13 @@ describe('cache metadata probe', () => {
 			}).toStrictEqual({
 				status,
 				cacheControl: 'no-store',
-				body:
-					code === undefined
-						? stringMatcher
-						: { code, message: stringMatcher, storePath: path.storePath }
+				body: {
+					defined: error.defined,
+					code: error.code,
+					status,
+					message: stringMatcher,
+					...(error.isPathKnown && { data: { storePath: path.storePath } })
+				}
 			});
 		}
 	);
@@ -1321,7 +1338,9 @@ describe('cache metadata probe', () => {
 		}).toStrictEqual({
 			status: StatusCodes.CONFLICT,
 			body: {
-				code: cacheMetadataErrorCodes.scopeChanged,
+				defined: true,
+				code: readScopeChangedErrorCode,
+				status: StatusCodes.CONFLICT,
 				message: stringMatcher
 			}
 		});

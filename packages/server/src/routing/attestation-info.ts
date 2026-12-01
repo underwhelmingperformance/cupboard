@@ -2,19 +2,13 @@ import { type StorePathHash } from '@cupboard/nix-store/scalars';
 import {
 	type AttestationInfoEntry,
 	attestationInfoMaxListBytes,
-	attestationInfoMaxRequestBytes,
 	attestationInfoMaxResponseBytes,
 	type AttestationInfoRequest,
-	attestationInfoRequestSchema,
 	type AttestationInfoResponse,
 	attestationListSchema
 } from '@cupboard/protocol/attestations';
 import { chunk } from '@cupboard/shared/collections';
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
-import {
-	readResponseText,
-	RemoteBodyTooLargeError
-} from '@cupboard/shared/response-body';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import { type Context } from 'hono';
 
@@ -23,7 +17,6 @@ import { logGroupRefusal } from '../db/transient.ts';
 import { maxOutgoingConnections } from '../do/bulk.ts';
 import {
 	AttestationInfoHttpError,
-	MalformedRequestBodyError,
 	SharedFactsUnavailableError
 } from '../errors.ts';
 import {
@@ -32,7 +25,6 @@ import {
 	keepAliveIn
 } from '../http/bounded-body.ts';
 import { attestationListObjectKey } from '../http/http.ts';
-import { parseRequestValue } from '../http/parse.ts';
 import { remainingReadBudgetMs } from '../http/read-deadline.ts';
 import { isListOfCommittedGeneration } from '../read/attestation-generation.ts';
 import { authorisedNarInfoVersions } from '../read/read.ts';
@@ -49,34 +41,6 @@ function scopeChanged(): AttestationInfoHttpError {
 		'scope-changed',
 		'The cache changed during attestation discovery. Refresh the discovery page before retrying.'
 	);
-}
-
-async function parseRequest(request: Request): Promise<AttestationInfoRequest> {
-	let text: string;
-	try {
-		text = await readResponseText(request, {
-			description: 'Attestation discovery request',
-			maximumBytes: attestationInfoMaxRequestBytes
-		});
-	} catch (error) {
-		if (error instanceof RemoteBodyTooLargeError) {
-			throw new AttestationInfoHttpError(
-				'request-too-large',
-				'The attestation discovery request exceeds 64 KiB. Split the paths into smaller pages.'
-			);
-		}
-		throw error;
-	}
-	let value: unknown;
-	try {
-		value = JSON.parse(text);
-	} catch (error) {
-		if (error instanceof SyntaxError) {
-			throw new MalformedRequestBodyError(error);
-		}
-		throw error;
-	}
-	return parseRequestValue(attestationInfoRequestSchema, value);
 }
 
 async function* entriesFor(
@@ -197,11 +161,11 @@ async function* entriesFor(
 	}
 }
 
-async function pageResponse(
+async function attestationPage(
 	version: string,
 	requested: readonly StorePathHash[],
 	source: AsyncIterable<AttestationInfoEntry> | Iterable<AttestationInfoEntry>
-): Promise<Response> {
+): Promise<AttestationInfoResponse> {
 	const entries: AttestationInfoEntry[] = [];
 	const utf8 = new TextEncoder();
 	let bytes = utf8.encode(
@@ -223,18 +187,17 @@ async function pageResponse(
 		entries.push(entry);
 		bytes += entryBytes;
 	}
-	const response: AttestationInfoResponse = {
+	return {
 		scopeVersion: version,
 		entries,
 		...(entries.length < requested.length && { nextIndex: entries.length })
 	};
-	return Response.json(response, { headers: { 'cache-control': 'no-store' } });
 }
 
 export async function answerAttestationInfo(
-	context: Context<WorkerHonoEnv>
-): Promise<Response> {
-	const request = await parseRequest(context.req.raw);
+	context: Context<WorkerHonoEnv>,
+	request: AttestationInfoRequest
+): Promise<AttestationInfoResponse> {
 	const version = cacheReadScopeVersion(context);
 	if (
 		request.expectedScopeVersion !== undefined &&
@@ -248,8 +211,8 @@ export async function answerAttestationInfo(
 				status: 'missing'
 			}))
 		: entriesFor(context, request);
-	const response = await pageResponse(version, request.storePathHashes, source);
+	const page = await attestationPage(version, request.storePathHashes, source);
 	await revalidateCacheReadScope(context, version, scopeChanged());
 	await revalidateCacheReadAuthority(context);
-	return response;
+	return page;
 }
