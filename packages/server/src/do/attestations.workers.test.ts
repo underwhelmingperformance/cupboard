@@ -83,6 +83,7 @@ import {
 	commitUploadViaWorker,
 	currentCasObjectKey,
 	currentNarObjectKey,
+	fakeD1Database,
 	fileAttestationReference,
 	fixtureReaderAuthorization,
 	fixtureWorkerServer,
@@ -611,7 +612,7 @@ describe('attestation attach and reads', () => {
 			const reads: number[] = [];
 			const found: string[] = [];
 			const statements: { query: string; values: unknown[] }[] = [];
-			const binding: D1Database = {
+			const binding = fakeD1Database({
 				prepare: (query) => {
 					const statement = env.CUPBOARD_DB.prepare(query);
 					if (!query.includes('inheritance_source_reference')) {
@@ -652,7 +653,7 @@ describe('attestation attach and reads', () => {
 				withSession: (constraint) => env.CUPBOARD_DB.withSession(constraint),
 				dump: () =>
 					Promise.reject(new Error('The scale fixture does not dump D1.'))
-			};
+			});
 			const result = await runInDurableObject(
 				fixtureWorkerServer(),
 				async (instance, state) => {
@@ -3198,7 +3199,7 @@ describe('attestation attach and reads', () => {
 			.bind(fixtureTenant, metadata.storePathHash)
 			.run();
 		const statements: { query: string; values: unknown[] }[] = [];
-		const binding: D1Database = {
+		const binding = fakeD1Database({
 			prepare(query) {
 				const statement = env.CUPBOARD_DB.prepare(query);
 				if (
@@ -3218,7 +3219,7 @@ describe('attestation attach and reads', () => {
 			withSession: (constraint) => env.CUPBOARD_DB.withSession(constraint),
 			dump: () =>
 				Promise.reject(new Error('The bundle scale fixture does not dump D1.'))
-		};
+		});
 		await runInDurableObject(fixtureWorkerServer(), async (instance, state) => {
 			const context = new ServerContext(state, {
 				...instance.context.env,
@@ -4998,7 +4999,7 @@ async function interruptExplicitDeletion(
 					readonly pending: unknown;
 			  }
 			| undefined;
-		const binding: D1Database = {
+		const binding = fakeD1Database({
 			prepare(query) {
 				if (query.startsWith('insert into "path_read_revocation"')) {
 					isRevocation = true;
@@ -5028,7 +5029,7 @@ async function interruptExplicitDeletion(
 			withSession: (constraint) => inner.withSession(constraint),
 			dump: () =>
 				Promise.reject(new Error('The fault fixture does not dump D1.'))
-		};
+		});
 		const context = new ServerContext(state, {
 			...instance.context.env,
 			CUPBOARD_DB: binding

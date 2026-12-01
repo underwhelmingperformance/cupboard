@@ -153,6 +153,7 @@ import {
 import { testControlDatabase } from './control-database.test-support.ts';
 import { generateSigningKey, parseJwk, sha256Hex } from './crypto/crypto.ts';
 import { recordD1Statements } from './d1-statements.test-support.ts';
+import { fakeD1Database } from './d1-test-double.ts';
 import {
 	cacheIdentityColumns,
 	cacheIdSchema,
@@ -225,6 +226,7 @@ import { isDurableObjectReset } from './runtime-fault.ts';
 import worker from './worker.ts';
 
 export { testControlDatabase } from './control-database.test-support.ts';
+export { fakeD1Database } from './d1-test-double.ts';
 
 // The control-plane bindings live only on the public `cupboard` Worker in
 // production, never on the `cupboard-tenant` script the Durable Object runs in. The
@@ -1831,7 +1833,7 @@ all later operations. This models a transient control-plane fault during an
 authoritative D1 read.
 */
 export function flakyD1(inner: D1Database, plan: FlakyD1Plan): D1Database {
-	return {
+	return fakeD1Database({
 		prepare(query) {
 			if (plan.matches?.(query) ?? true) {
 				plan.onMatch?.();
@@ -1850,7 +1852,7 @@ export function flakyD1(inner: D1Database, plan: FlakyD1Plan): D1Database {
 		// The request-path reads never dump; the member exists only to satisfy
 		// the binding's shape.
 		dump: () => Promise.reject(new Error('dump is not supported here'))
-	};
+	});
 }
 
 /**
@@ -1922,7 +1924,7 @@ export function countingD1(inner: D1Database): {
 
 	return {
 		statementsSent: () => sent,
-		binding: {
+		binding: fakeD1Database({
 			prepare: (query) => {
 				sent += 1;
 
@@ -1936,7 +1938,7 @@ export function countingD1(inner: D1Database): {
 			},
 			withSession: (constraint) => inner.withSession(constraint),
 			dump: () => Promise.reject(new Error('dump is not supported here'))
-		}
+		})
 	};
 }
 

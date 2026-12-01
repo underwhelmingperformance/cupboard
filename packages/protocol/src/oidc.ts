@@ -288,7 +288,7 @@ export type OidcTrustAddBodyInput = z.input<typeof oidcTrustAddBodySchema>;
 export const controlOidcTrustAddBodySchema = oidcTrustAddBodySchema.refine(
 	(body) => typeof body.claims.sub === 'string' && body.claims.sub.length > 0,
 	{
-		message: 'claims.sub must be an exact non-empty string for control trust',
+		error: 'claims.sub must be an exact non-empty string for control trust',
 		path: ['claims', 'sub']
 	}
 );

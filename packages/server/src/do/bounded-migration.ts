@@ -114,7 +114,7 @@ function readProgress<TSchema extends Record<string, unknown>>(
 }
 
 function saveProgress<TSchema extends Record<string, unknown>>(
-	database: MigrationDatabase<TSchema>,
+	database: Pick<MigrationDatabase<TSchema>, 'run'>,
 	tag: string,
 	progress: Progress
 ): void {
@@ -129,7 +129,7 @@ function saveProgress<TSchema extends Record<string, unknown>>(
 }
 
 function pageEnd<TSchema extends Record<string, unknown>>(
-	database: MigrationDatabase<TSchema>,
+	database: Pick<MigrationDatabase<TSchema>, 'values'>,
 	stage: LocalMigrationPage,
 	cursor: number,
 	limit: number
@@ -315,6 +315,6 @@ export function runBoundedLocalMigration<
 
 export function clearBoundedLocalMigration<
 	TSchema extends Record<string, unknown>
->(database: MigrationDatabase<TSchema>): void {
+>(database: Pick<MigrationDatabase<TSchema>, 'run'>): void {
 	database.run(sql.raw(`DROP TABLE ${progressTable}`));
 }

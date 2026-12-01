@@ -232,7 +232,10 @@ describe('runWhoami', () => {
 		}
 	);
 
-	it.each([
+	it.each<{
+		failure: Error;
+		status: number;
+	}>([
 		{ failure: new OwnerLoginRequiredError(), status: 77 },
 		{ failure: new UploadWaitTimeoutError(1, 600), status: 75 }
 	])(

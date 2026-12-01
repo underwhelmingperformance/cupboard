@@ -9,6 +9,7 @@ import {
 	PublicationResendRequiredError,
 	PublicationStagingDeletePendingError,
 	QuotaExceededError,
+	ServerHttpError,
 	SharedFactsUnavailableError,
 	UploadNotFoundError
 } from '../errors.ts';
@@ -52,7 +53,11 @@ describe('errorFacts', () => {
 });
 
 describe('isServerFault', () => {
-	it.each([
+	it.each<{
+		name: string;
+		error: ServerHttpError;
+		isFault: boolean;
+	}>([
 		{
 			name: 'a 503',
 			error: new SharedFactsUnavailableError(new Error('cause')),

@@ -8,7 +8,7 @@ import {
 	storeDirectorySchema,
 	storePathSchema
 } from '@cupboard/nix-store/scalars';
-import { fetch as undiciFetch, Response } from 'undici';
+import { fetch as undiciFetch, Headers, Response } from 'undici';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const never: typeof undiciFetch = () => {

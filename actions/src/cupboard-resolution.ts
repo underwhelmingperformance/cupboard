@@ -30,7 +30,7 @@ const tagSchema = z
 	.string()
 	.min(1)
 	.refine((tag) => tag.trim() === tag, {
-		message: 'must not have leading or trailing whitespace'
+		error: 'must not have leading or trailing whitespace'
 	});
 
 const resolvedReleaseSchema = z.strictObject({

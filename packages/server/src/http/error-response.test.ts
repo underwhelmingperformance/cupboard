@@ -17,6 +17,7 @@ import {
 	InvalidAccessTokenError,
 	MetadataNarInfoInvalidError,
 	MetadataNarInfoTooLargeError,
+	ServerHttpError,
 	UnauthenticatedError,
 	UploadRequestLimitExceededError
 } from '../errors.ts';
@@ -75,7 +76,14 @@ describe('serverErrorHandler', () => {
 		capture.stop();
 	});
 
-	it.each([
+	it.each<{
+		name: string;
+		error: ServerHttpError;
+		status: number;
+		challenge: string;
+		cacheControl: string;
+		body: string;
+	}>([
 		{
 			name: 'a missing credential',
 			error: new UnauthenticatedError(),

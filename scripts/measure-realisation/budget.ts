@@ -47,14 +47,14 @@ const targetBudgetsSchema = z
 	.refine(
 		(entries) =>
 			new Set(entries.map((entry) => entry.attr)).size === entries.length,
-		{ message: 'target attributes must be unique' }
+		{ error: 'target attributes must be unique' }
 	);
 const groupBudgetsSchema = z
 	.array(groupBudgetSchema)
 	.refine(
 		(entries) =>
 			new Set(entries.map((entry) => entry.key)).size === entries.length,
-		{ message: 'group keys must be unique' }
+		{ error: 'group keys must be unique' }
 	);
 
 /**

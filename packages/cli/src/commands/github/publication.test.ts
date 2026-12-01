@@ -35,6 +35,7 @@ import {
 	PresetPushFilterFinding,
 	PresetTagPushFinding,
 	PublicationUnmodelledFinding,
+	type PublishingJobFinding,
 	PushCoverageFinding,
 	ReferenceFilterExcludesFinding,
 	ReferenceFilterUnsupportedFinding,
@@ -1446,7 +1447,14 @@ describe('modelPublishingJob event filters', () => {
 		requests: installableRequests
 	};
 
-	it.each([
+	it.each<{
+		name: string;
+		job: DiscoveredPublishingJob;
+		expected: {
+			cases: readonly unknown[];
+			findings: readonly PublishingJobFinding[];
+		};
+	}>([
 		{
 			name: 'an exact tag-only push as a tag ref',
 			job: filtered('push', { tags: ['v1.2.3'] }),
@@ -1650,7 +1658,11 @@ function presetPush(
 }
 
 describe('modelPublishingJob push coverage', () => {
-	it.each([
+	it.each<{
+		name: string;
+		job: DiscoveredPublishingJob;
+		findings: readonly PublishingJobFinding[];
+	}>([
 		{
 			name: 'an unfiltered push without the preset',
 			job: installableJob,

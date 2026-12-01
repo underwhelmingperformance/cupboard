@@ -67,13 +67,15 @@ export async function cacheAccess(
 
 	return fetchWithProbeRetries(fetcher, target, undefined, async (response) => {
 		await discardResponseBody(response);
-		const status: StatusCodes = response.status;
+		const status = response.status;
+		const okStatus: number = StatusCodes.OK;
 
-		if (status === StatusCodes.OK) {
+		if (status === okStatus) {
 			return 'public';
 		}
 
-		if (status === StatusCodes.UNAUTHORIZED) {
+		const unauthorizedStatus: number = StatusCodes.UNAUTHORIZED;
+		if (status === unauthorizedStatus) {
 			return 'private';
 		}
 

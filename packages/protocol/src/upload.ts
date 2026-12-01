@@ -293,7 +293,7 @@ export const uploadGraceFactSchema = z
 	.refine(
 		(fact) => fact.retainUntil === undefined || fact.graceSeconds === undefined,
 		{
-			message: 'Set either retainUntil or graceSeconds, not both'
+			error: 'Set either retainUntil or graceSeconds, not both'
 		}
 	);
 export type UploadGraceFact = z.output<typeof uploadGraceFactSchema>;

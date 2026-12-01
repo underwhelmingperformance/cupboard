@@ -230,11 +230,12 @@ function cachedGithubFetch(cachePath: string): typeof fetch {
 		response.headers.forEach((value, name) => {
 			responseHeaders.append(name, value);
 		});
-		const hasNoBody = [
+		const noBodyStatuses: readonly number[] = [
 			StatusCodes.NO_CONTENT,
 			StatusCodes.RESET_CONTENT,
 			StatusCodes.NOT_MODIFIED
-		].includes(response.status);
+		];
+		const hasNoBody = noBodyStatuses.includes(response.status);
 		const responseBody: unknown = response.body;
 
 		let body: ReadableStream<Uint8Array> | undefined;

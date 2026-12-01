@@ -43,14 +43,15 @@ function bindingsFor(
 ): Binding[] {
 	const bindings: Binding[] = Array.from(
 		worker.durableObjects,
-		(durableObject) => ({
-			type: 'durable_object_namespace',
-			name: durableObject.binding,
-			class_name: durableObject.className,
-			...(durableObject.scriptName !== undefined && {
-				script_name: durableObject.scriptName
-			})
-		})
+		(durableObject) =>
+			({
+				type: 'durable_object_namespace',
+				name: durableObject.binding,
+				class_name: durableObject.className,
+				...(durableObject.scriptName !== undefined && {
+					script_name: durableObject.scriptName
+				})
+			}) satisfies ScriptUpdateParams.Metadata.WorkersBindingKindDurableObjectNamespace
 	);
 
 	for (const bucket of worker.r2Buckets) {
@@ -58,7 +59,7 @@ function bindingsFor(
 			type: 'r2_bucket',
 			name: bucket.binding,
 			bucket_name: bucket.bucketName
-		});
+		} satisfies ScriptUpdateParams.Metadata.WorkersBindingKindR2Bucket);
 	}
 
 	for (const namespace of worker.kvNamespaces) {
@@ -72,7 +73,7 @@ function bindingsFor(
 			type: 'kv_namespace',
 			name: namespace.binding,
 			namespace_id: namespaceId
-		});
+		} satisfies ScriptUpdateParams.Metadata.WorkersBindingKindKVNamespace);
 	}
 
 	for (const database of worker.d1Databases) {
@@ -86,7 +87,7 @@ function bindingsFor(
 			type: 'd1',
 			name: database.binding,
 			database_id: databaseId
-		});
+		} satisfies ScriptUpdateParams.Metadata.WorkersBindingKindD1);
 	}
 
 	for (const rateLimit of worker.rateLimits) {
@@ -95,7 +96,7 @@ function bindingsFor(
 			name: rateLimit.binding,
 			namespace_id: rateLimit.namespaceId,
 			simple: { limit: rateLimit.limit, period: rateLimit.period }
-		});
+		} satisfies ScriptUpdateParams.Metadata.WorkersBindingKindRatelimit);
 	}
 
 	for (const producer of worker.queueProducers) {
@@ -103,7 +104,7 @@ function bindingsFor(
 			type: 'queue',
 			name: producer.binding,
 			queue_name: producer.queue
-		});
+		} satisfies ScriptUpdateParams.Metadata.WorkersBindingKindQueue);
 	}
 
 	for (const service of worker.services) {
@@ -114,11 +115,15 @@ function bindingsFor(
 			...(service.entrypoint !== undefined && {
 				entrypoint: service.entrypoint
 			})
-		});
+		} satisfies ScriptUpdateParams.Metadata.WorkersBindingKindService);
 	}
 
 	for (const [name, text] of Object.entries(worker.vars)) {
-		bindings.push({ type: 'plain_text', name, text });
+		bindings.push({
+			type: 'plain_text',
+			name,
+			text
+		} satisfies ScriptUpdateParams.Metadata.WorkersBindingKindPlainText);
 	}
 
 	return bindings;

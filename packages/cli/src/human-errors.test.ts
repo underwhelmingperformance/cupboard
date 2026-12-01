@@ -72,7 +72,10 @@ describe('human error presentation', () => {
 		}
 	);
 
-	it.each([
+	it.each<{
+		error: Error;
+		expected: string;
+	}>([
 		{
 			error: new AuthorizationAccessDeniedError(),
 			expected:

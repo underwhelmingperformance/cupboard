@@ -1075,7 +1075,7 @@ describe('rebuildMembershipPages', () => {
 		expect(failure).toStrictEqual(new MembershipRebuildError(900, { cause }));
 	});
 
-	it.each([
+	it.each<[string, Error]>([
 		['an abort', new CliAbortError()],
 		['a missing sign-in', new OwnerLoginRequiredError()],
 		['a rejected token', new ORPCError('UNAUTHORIZED')],

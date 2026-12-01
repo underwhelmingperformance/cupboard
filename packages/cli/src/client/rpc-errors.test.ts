@@ -66,7 +66,12 @@ describe('translateRpcError', () => {
 		}
 	});
 
-	it.each([
+	it.each<{
+		code: string;
+		status: number;
+		keepAuthCause: boolean;
+		expected: (cause: ORPCError<string, unknown>) => Error;
+	}>([
 		{
 			code: 'UNAUTHORIZED',
 			status: 401,

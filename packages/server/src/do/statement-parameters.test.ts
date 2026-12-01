@@ -30,6 +30,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { drizzle as drizzleDurable } from 'drizzle-orm/durable-sqlite';
 import { describe, expect, it } from 'vitest';
 
+import { fakeD1Database } from '../d1-test-double.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import * as schema from '../db/schema.ts';
 import { narInfoReferenceQuery } from '../read/read.ts';
@@ -73,13 +74,13 @@ const throwStub = (): never => {
 	throw new Error('D1 stub: not executed');
 };
 
-const stubD1 = {
+const stubD1 = fakeD1Database({
 	prepare: throwStub,
 	batch: throwStub,
 	exec: throwStub,
 	withSession: throwStub,
 	dump: throwStub
-} satisfies D1Database;
+});
 
 const database = drizzle(stubD1, { schema: d1Schema });
 // The verification and garbage-collection statements run on Durable Object

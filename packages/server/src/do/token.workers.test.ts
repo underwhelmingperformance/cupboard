@@ -59,7 +59,13 @@ import { runInDurableObject } from 'cloudflare:test';
 import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
 import { StatusCodes } from 'http-status-codes';
-import { decodeJwt, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import {
+	decodeJwt,
+	exportJWK,
+	generateKeyPair,
+	type KeyInput,
+	SignJWT
+} from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -6968,7 +6974,7 @@ async function installGithubBranchRule(
 	});
 
 	const signWith =
-		(key: CryptoKey) =>
+		(key: KeyInput) =>
 		(claims: Record<string, string>): Promise<string> =>
 			new SignJWT(claims)
 				.setProtectedHeader({ alg: 'RS256', kid: 'idp' })

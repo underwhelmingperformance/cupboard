@@ -51,6 +51,7 @@ import { requestLogger } from '../observability/logging.ts';
 import {
 	adminGrants,
 	defaultCache,
+	fakeD1Database,
 	flakyD1,
 	issueTokenForTenant,
 	loggedAtWarning,
@@ -989,7 +990,7 @@ function namespaceWithStub(stub: object) {
 // Counts the D1 batches a call issues, so a test can show that admission reads
 // the tenant row, the cache verifier and the cache lifecycle in one round trip.
 function countingD1(inner: D1Database, batches: number[]): D1Database {
-	return {
+	return fakeD1Database({
 		prepare: (query) => inner.prepare(query),
 		batch: (statements) => {
 			batches.push(statements.length);
@@ -999,7 +1000,7 @@ function countingD1(inner: D1Database, batches: number[]): D1Database {
 		exec: (query) => inner.exec(query),
 		withSession: (constraint) => inner.withSession(constraint),
 		dump: () => Promise.reject(new Error('dump is not supported here'))
-	};
+	});
 }
 
 interface CacheAdmission {

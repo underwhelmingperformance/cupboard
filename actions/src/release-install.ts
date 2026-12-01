@@ -2226,7 +2226,7 @@ const attestationSchema = z
 	.refine(
 		(attestation) =>
 			attestation.bundle !== undefined || attestation.bundle_url !== undefined,
-		{ message: 'must contain bundle or bundle_url' }
+		{ error: 'must contain bundle or bundle_url' }
 	);
 
 const attestationPageSchema = z.strictObject({

@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../db/schema.ts';
 import {
 	PushIdSigningKeyMissingError,
+	ServerHttpError,
 	TenantNotConfiguredError
 } from '../errors.ts';
 import {
@@ -737,7 +738,10 @@ describe('orphan staging reconciliation', () => {
 		]);
 	});
 
-	it.each([
+	it.each<{
+		name: string;
+		issuerError: ServerHttpError;
+	}>([
 		{
 			name: 'TenantNotConfiguredError',
 			issuerError: new TenantNotConfiguredError()

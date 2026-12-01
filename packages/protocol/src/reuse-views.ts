@@ -56,7 +56,7 @@ export const reuseViewSelectorsSchema = z
 	.min(1)
 	.max(reuseViewMaxSelectors)
 	.refine((selectors) => !hasDuplicateSelector(selectors), {
-		message: 'Selectors must not repeat the same selector'
+		error: 'Selectors must not repeat the same selector'
 	});
 
 // A reuse view has its own branded Nix substituter priority, where lower numbers
