@@ -5,6 +5,8 @@ import {
 	parseBasicAuthHeader
 } from '@cupboard/shared/http';
 
+import { AmbiguousAuthorizationError } from '../errors.ts';
+
 /**
 The credential that a request presents, before verification. A secret with
 the access-key prefix is an access key; verification refuses one that is not
@@ -20,17 +22,28 @@ Reads the credential from `Authorization: Bearer`, or from the password of
 credential only when it is an access key or starts with the read-token
 prefix. For any other password the function returns `undefined`, and the
 request is anonymous.
+
+Throws {@link AmbiguousAuthorizationError} for a request with more than one
+`Authorization` header.
 */
 export function presentedCredential(
 	request: Request
 ): PresentedCredential | undefined {
-	const bearer = bearerCredential(request);
+	const authorization = request.headers.get('authorization') ?? undefined;
 
-	if (bearer !== undefined) {
-		return bearer;
+	if (authorization?.includes(',') === true) {
+		throw new AmbiguousAuthorizationError();
 	}
 
-	const parsed = parseBasicAuthHeader(authorizationOf(request));
+	const bearer = parseAuthenticationHeader(authorization, 'Bearer');
+
+	if (bearer !== undefined) {
+		return bearer.startsWith(accessKeySecretPrefix)
+			? { kind: 'access-key', secret: bearer }
+			: { kind: 'access-token', token: bearer };
+	}
+
+	const parsed = parseBasicAuthHeader(authorization);
 
 	if (!parsed.ok) {
 		return undefined;
@@ -48,25 +61,4 @@ export function presentedCredential(
 				token: password.slice(readTokenPasswordPrefix.length)
 			}
 		: undefined;
-}
-
-/**
-Reads the credential from `Authorization: Bearer` only.
-*/
-export function bearerCredential(
-	request: Request
-): PresentedCredential | undefined {
-	const value = parseAuthenticationHeader(authorizationOf(request), 'Bearer');
-
-	if (value === undefined) {
-		return undefined;
-	}
-
-	return value.startsWith(accessKeySecretPrefix)
-		? { kind: 'access-key', secret: value }
-		: { kind: 'access-token', token: value };
-}
-
-function authorizationOf(request: Request): string | undefined {
-	return request.headers.get('authorization') ?? undefined;
 }

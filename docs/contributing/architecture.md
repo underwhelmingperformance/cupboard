@@ -1483,16 +1483,22 @@ Nix sends a credential through HTTP Basic authentication. A password that starts
 with `cupboard_ak_` is an access key, and a password of the form
 `cupboard-access+jwt:<token>` is an access token. For either, the control Worker
 ignores the user name. Any other password presents no credential, so the request
-has only the resource's public grants. Read endpoints also accept either kind of
-credential through Bearer authentication, without the `cupboard-access+jwt:`
-prefix. `cupboard run` exchanges a fresh GitHub OIDC token for narrowly scoped
-read access and renews it while its child command runs. It writes each
-replacement to a temporary netrc atomically, and selects that file through the
-child's `NIX_CONFIG`. Nix and Cupboard's direct HTTP readers reread the netrc
-for subsequent requests. When the command exits, the wrapper stops renewal and
-removes the file. Removing the file does not revoke issued JWTs; normal token
-expiry and key retirement still apply. This lifecycle adds no per-token
-revocation state.
+has only the resource's public grants. Every route except the OAuth endpoints
+also accepts either kind of credential through Bearer authentication, without
+the `cupboard-access+jwt:` prefix, and the admin API, uploads and the commit
+WebSocket accept the same Basic passwords as the read routes. At the OAuth
+endpoints, HTTP Basic authenticates the OAuth client. The server reads the
+credential only when the resource's public grants do not already allow the
+request. The Fetch API joins repeated headers with a comma, which neither form
+of credential contains, so a request whose credential the server reads gets
+status 400 when its `Authorization` header has a comma. `cupboard run` exchanges
+a fresh GitHub OIDC token for narrowly scoped read access and renews it while
+its child command runs. It writes each replacement to a temporary netrc
+atomically, and selects that file through the child's `NIX_CONFIG`. Nix and
+Cupboard's direct HTTP readers reread the netrc for subsequent requests. When
+the command exits, the wrapper stops renewal and removes the file. Removing the
+file does not revoke issued JWTs; normal token expiry and key retirement still
+apply. This lifecycle adds no per-token revocation state.
 
 ### Pushing store paths
 

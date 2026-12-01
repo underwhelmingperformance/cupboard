@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { bearerCredential, presentedCredential } from './credential.ts';
+import { AmbiguousAuthorizationError } from '../errors.ts';
+
+import { presentedCredential } from './credential.ts';
 
 const keySecret = `cupboard_ak_00000000-0000-4000-8000-000000000001_${'a'.repeat(64)}`;
 
@@ -59,21 +61,30 @@ describe('presentedCredential', () => {
 	});
 });
 
-describe('bearerCredential', () => {
+describe('presentedCredential with several Authorization headers', () => {
 	it.each([
 		{
-			name: 'a bearer access key',
-			authorization: `Bearer ${keySecret}`,
-			expected: { kind: 'access-key', secret: keySecret }
+			name: 'two bearer tokens',
+			values: ['Bearer eyJ.first', 'Bearer eyJ.second']
 		},
 		{
-			name: 'an access key in a Basic password',
-			authorization: basic('machine-7', keySecret),
-			expected: undefined
+			name: 'a bearer token and a Basic password',
+			values: ['Bearer eyJ.token', basic('machine-7', keySecret)]
 		}
-	])('reads $name', ({ authorization, expected }) => {
-		expect(bearerCredential(requestWith(authorization))).toStrictEqual(
-			expected
-		);
+	])('refuses $name', ({ values }) => {
+		const headers = new Headers();
+
+		for (const value of values) {
+			headers.append('authorization', value);
+		}
+
+		expect(() =>
+			presentedCredential(
+				new Request(
+					'https://cupboard.example.workers.dev/t/acme/nix-cache-info',
+					{ headers }
+				)
+			)
+		).toThrow(AmbiguousAuthorizationError);
 	});
 });

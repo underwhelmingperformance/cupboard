@@ -89,6 +89,17 @@ function basic(secret: string): RequestInit {
 	return { headers: { authorization: `Basic ${btoa(`cupboard:${secret}`)}` } };
 }
 
+function negotiation(): RequestInit {
+	return {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({
+			pushId: testPushId,
+			paths: [uploadPathNegotiation(uploadMetadata({ fileSize: 1234 }))]
+		})
+	};
+}
+
 function withCredential(init: RequestInit = {}): RequestInit {
 	const headers = new Headers(init.headers);
 	headers.set('authorization', fixtureReaderAuthorization);
@@ -876,24 +887,23 @@ describe('private cache access', () => {
 		}
 	);
 
-	it('refuses an access key sent with Basic authentication on a cache write route', async () => {
+	it('accepts an access key sent with Basic authentication on a cache write route', async () => {
 		await publishToPrivateCache();
 
 		const anonymous = await readFetch(`${cachePrefix}/uploads`, {
-			init: {
-				method: 'POST'
-			}
+			init: negotiation()
 		});
 		const reader = await readFetch(`${cachePrefix}/uploads`, {
-			init: withCredential({ method: 'POST' })
+			init: withCredential(negotiation())
 		});
+		await Promise.all([anonymous.body?.cancel(), reader.body?.cancel()]);
 
 		expect({
 			anonymous: anonymous.status,
 			reader: reader.status
 		}).toStrictEqual({
 			anonymous: StatusCodes.UNAUTHORIZED,
-			reader: StatusCodes.UNAUTHORIZED
+			reader: StatusCodes.OK
 		});
 	});
 

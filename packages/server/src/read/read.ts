@@ -122,7 +122,7 @@ export async function guardRead<
 ): Promise<ReadDecision<Authenticated>> {
 	try {
 		const principal = await authoriseCredential(
-			presentedCredential(request),
+			() => presentedCredential(request),
 			verify,
 			meta,
 			{},

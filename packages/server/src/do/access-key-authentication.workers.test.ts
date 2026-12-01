@@ -19,8 +19,10 @@ import {
 	authorisedFetch,
 	bootstrap,
 	cacheWriteGrants,
+	closeSessionAndWait,
 	createTestAccessKey,
 	currentServer,
+	fetchPath,
 	narBytes,
 	pushPath,
 	resetTestServer,
@@ -208,6 +210,46 @@ describe('access-key authentication in the tenant object', () => {
 			{ storePathHash: metadata.storePathHash }
 		]);
 	});
+
+	it.each(['cupboard', 'machine-7'])(
+		'authenticates an admin call, an upload and a commit upgrade with a key in the Basic password of user %s',
+		async (user) => {
+			const key = await aliceKey([...cacheWriteGrants(), ...listGrants]);
+			const authorization = `Basic ${btoa(`${user}:${key.secret}`)}`;
+			const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
+
+			const listed = await fetchPath('/access-keys', {
+				headers: { authorization }
+			});
+			const negotiated = await fetchPath('/uploads', {
+				method: 'POST',
+				headers: { authorization, 'content-type': 'application/json' },
+				body: JSON.stringify({
+					pushId: testPushId,
+					paths: [uploadPathNegotiation(metadata)]
+				})
+			});
+			const upgraded = await fetchPath('/commit', {
+				headers: { authorization, upgrade: 'websocket' }
+			});
+			const statuses = {
+				listed: listed.status,
+				negotiated: negotiated.status,
+				upgraded: upgraded.status
+			};
+			await Promise.all([listed.body?.cancel(), negotiated.body?.cancel()]);
+			if (upgraded.webSocket !== null) {
+				upgraded.webSocket.accept();
+				await closeSessionAndWait(upgraded.webSocket);
+			}
+
+			expect(statuses).toStrictEqual({
+				listed: StatusCodes.OK,
+				negotiated: StatusCodes.OK,
+				upgraded: StatusCodes.SWITCHING_PROTOCOLS
+			});
+		}
+	);
 
 	it('refuses a publication to a key with only read grants', async () => {
 		const key = await aliceKey(readDefault);

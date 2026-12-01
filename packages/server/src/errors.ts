@@ -1192,6 +1192,19 @@ export class InsufficientScopeError extends ServerHttpError {
 	}
 }
 
+/**
+The request has more than one `Authorization` header. The Fetch API joins
+them with a comma, which neither a Bearer nor a Basic credential contains.
+*/
+export class AmbiguousAuthorizationError extends ServerHttpError {
+	readonly status = StatusCodes.BAD_REQUEST;
+
+	constructor() {
+		super('Send one Authorization header.');
+		this.name = 'AmbiguousAuthorizationError';
+	}
+}
+
 export class RootNotPermittedError extends ServerHttpError {
 	readonly status = StatusCodes.FORBIDDEN;
 

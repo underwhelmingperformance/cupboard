@@ -677,7 +677,7 @@ describe('authoriseCredential', () => {
 		};
 		const outcome = await principalKind(
 			authoriseCredential(
-				credential,
+				() => credential,
 				verify,
 				contentRead,
 				{},

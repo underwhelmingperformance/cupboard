@@ -20,7 +20,6 @@ import {
 	type RefreshSessionId,
 	refreshSessionIdSchema
 } from '@cupboard/protocol/sessions';
-import { parseAuthenticationHeader } from '@cupboard/shared/http';
 import { importJWK, type JWTPayload, jwtVerify, SignJWT } from 'jose';
 import { type z } from 'zod';
 
@@ -87,13 +86,6 @@ export const accessJwtRetirementMarginSeconds = 5 * 60;
 export interface AuthPublicKey {
 	readonly kid: AuthKeyId;
 	readonly publicJwk: JsonWebKey;
-}
-
-export function bearerToken(request: Request): string | undefined {
-	return parseAuthenticationHeader(
-		request.headers.get('authorization') ?? undefined,
-		'Bearer'
-	);
 }
 
 export interface IssueAccessJwtOptions {

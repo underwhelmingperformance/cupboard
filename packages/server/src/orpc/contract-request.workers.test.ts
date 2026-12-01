@@ -1,3 +1,4 @@
+import { readTokenPasswordPrefix } from '@cupboard/protocol/read-access';
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -252,6 +253,38 @@ describe('admin API request bodies', () => {
 			await response.body?.cancel();
 
 			expect(response.status).toBe(StatusCodes.BAD_REQUEST);
+		}
+	);
+
+	it.each(surfaces)(
+		'refuses $name with two Authorization headers',
+		async ({ send, token }) => {
+			const headers = new Headers();
+			headers.append('authorization', `Bearer ${await token()}`);
+			headers.append('authorization', `Bearer ${await token()}`);
+
+			const response = await send({ headers });
+			await response.body?.cancel();
+
+			expect(response.status).toBe(StatusCodes.BAD_REQUEST);
+		}
+	);
+
+	it.each(surfaces)(
+		'accepts a token in a Basic password with any username for $name',
+		async ({ send, token }) => {
+			const credential = `${readTokenPasswordPrefix}${await token()}`;
+			const statuses: number[] = [];
+
+			for (const user of ['cupboard', 'machine-7']) {
+				const response = await send({
+					headers: { authorization: `Basic ${btoa(`${user}:${credential}`)}` }
+				});
+				await response.body?.cancel();
+				statuses.push(response.status);
+			}
+
+			expect(statuses).toStrictEqual([StatusCodes.OK, StatusCodes.OK]);
 		}
 	);
 

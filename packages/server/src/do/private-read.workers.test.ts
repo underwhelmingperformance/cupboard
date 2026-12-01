@@ -613,4 +613,28 @@ describe('access-key reads', () => {
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
 	});
+
+	it.each([
+		{ access: 'public', expected: StatusCodes.OK },
+		{ access: 'private', expected: StatusCodes.BAD_REQUEST }
+	] as const)(
+		'answers a narinfo read of a $access cache with two Authorization headers with $expected',
+		async ({ access, expected }) => {
+			const admin = await initialiseViaWorker();
+			const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
+			await pushPathToTenant(fixtureTenant, admin, metadata);
+			await provisionReader();
+			await putCache(admin, { kind: 'default' }, access);
+			const headers = new Headers();
+			headers.append('authorization', `Bearer ${admin}`);
+			headers.append('authorization', fixtureReaderAuthorization);
+
+			const response = await readFetch(`/${metadata.storePathHash}.narinfo`, {
+				init: { headers }
+			});
+			await response.body?.cancel();
+
+			expect(response.status).toBe(expected);
+		}
+	);
 });
