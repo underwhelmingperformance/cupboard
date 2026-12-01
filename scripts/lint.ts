@@ -144,6 +144,30 @@ export function runLint(
 	return exitStatus;
 }
 
+/**
+Heap for each ESLint scope process, in MiB. The typescript-eslint project
+service keeps every TypeScript program the scope opens until its process
+exits; the `packages` and `.` scopes need more than Node's default heap
+since the typescript-eslint 8.74 upgrade, measured at 5 GiB.
+*/
+const lintHeapMegabytes = 5120;
+
+/**
+Environment for an ESLint scope process: the caller's environment, with the
+lint heap applied unless the caller already chose a heap size.
+*/
+function lintEnvironment(): NodeJS.ProcessEnv {
+	const existing = process.env.NODE_OPTIONS ?? '';
+	if (existing.includes('max-old-space-size')) {
+		return process.env;
+	}
+	return {
+		...process.env,
+		NODE_OPTIONS:
+			`${existing} --max-old-space-size=${String(lintHeapMegabytes)}`.trim()
+	};
+}
+
 function main(): void {
 	const eslintPackage = fileURLToPath(
 		import.meta.resolve('eslint/package.json')
@@ -158,6 +182,7 @@ function main(): void {
 		spawn(eslintArguments) {
 			const result = spawnSync(process.execPath, [eslint, ...eslintArguments], {
 				cwd: root,
+				env: lintEnvironment(),
 				stdio: 'inherit'
 			});
 			if (result.error !== undefined) {
