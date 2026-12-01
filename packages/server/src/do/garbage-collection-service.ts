@@ -1,4 +1,4 @@
-import { type Logger } from '@cupboard/logger';
+import { type Logger, rootLogger } from '@cupboard/logger';
 import {
 	storePathBasenameSchema,
 	type StorePathHash,
@@ -268,6 +268,13 @@ interface EdgePosition {
 interface MarkEdge extends EdgePosition {
 	readonly entry: unknown;
 }
+
+interface MarkWalkPosition {
+	markStorePathHash: StorePathHash | undefined;
+	referenceCursor: number;
+}
+
+type MarkWalkStop = 'frontier-empty' | 'paused';
 
 interface UnreachableCollection {
 	readonly rootsExpired: number;
@@ -958,25 +965,102 @@ export class GarbageCollectionService {
 	/**
 	Walks the frontier until the budget is spent or the mark completes.
 
-	Each iteration is one step: it pops a path from the frontier and marks it,
-	or it walks a step of one path's references and build inputs. The budget is
-	consulted after a step, so the first one always runs.
-
-	The path being walked and the reference cursor are kept in local
-	variables. Nothing else writes the scan row while the pass runs, so they
-	stay equal to what the row holds.
+	The walk keeps its position in memory and writes it to the scan row once,
+	when the run of steps stops. A step that throws can leave a path marked
+	and off the frontier before its edges are queued, so the position is also
+	written before the error propagates. The run and the position write share
+	one transaction. When the position write fails, the transaction rolls back
+	the run's pops and marks, so the next pass repeats the run; committing the
+	marks without the position would leave the path's edges unqueued.
 	*/
 	private advanceMark(
 		cache: ResolvedCache,
 		scan: typeof schema.garbageCollectionScans.$inferSelect
 	): { readonly complete: boolean } {
-		let pending = scan.markStorePathHash ?? undefined;
-		let referenceCursor = scan.referenceCursor;
+		type MarkRun =
+			| { readonly kind: MarkWalkStop }
+			| { readonly kind: 'failed'; readonly error: unknown };
 
+		const position: MarkWalkPosition = {
+			markStorePathHash: scan.markStorePathHash ?? undefined,
+			referenceCursor: scan.referenceCursor
+		};
+		const failure: { step?: { readonly error: unknown } } = {};
+		let run: MarkRun;
+
+		try {
+			run = this.context.db.transaction((): MarkRun => {
+				let stop: MarkWalkStop;
+
+				try {
+					stop = this.walkFrontier(cache, position);
+				} catch (error) {
+					failure.step = { error };
+					this.saveMarkWalkPosition(cache, scan, position);
+
+					return { kind: 'failed', error };
+				}
+
+				if (stop === 'paused') {
+					this.saveMarkWalkPosition(cache, scan, position);
+				}
+
+				return { kind: stop };
+			});
+		} catch (error) {
+			if (failure.step === undefined) {
+				throw error;
+			}
+
+			rootLogger().warn('mark walk position write failed', {
+				cache: cache.scope,
+				error
+			});
+			throw failure.step.error;
+		}
+
+		if (run.kind === 'failed') {
+			throw run.error;
+		}
+
+		if (run.kind === 'paused') {
+			return { complete: false };
+		}
+
+		return { complete: this.finishMark(cache, scan) };
+	}
+
+	private saveMarkWalkPosition(
+		cache: ResolvedCache,
+		scan: typeof schema.garbageCollectionScans.$inferSelect,
+		position: MarkWalkPosition
+	): void {
+		if (
+			position.markStorePathHash === (scan.markStorePathHash ?? undefined) &&
+			position.referenceCursor === scan.referenceCursor
+		) {
+			return;
+		}
+
+		this.updateScan(cache, {
+			markStorePathHash: position.markStorePathHash ?? sql`null`,
+			referenceCursor: position.referenceCursor
+		});
+	}
+
+	/**
+	Each iteration is one step: it pops a path from the frontier and marks it,
+	or it walks a step of one path's references and build inputs. The budget is
+	consulted after a step, so the first one always runs.
+	*/
+	private walkFrontier(
+		cache: ResolvedCache,
+		position: MarkWalkPosition
+	): MarkWalkStop {
 		for (;;) {
 			let storePathHash: StorePathHash;
 
-			if (pending === undefined) {
+			if (position.markStorePathHash === undefined) {
 				const frontier = this.context.db
 					.select({
 						storePathHash: schema.garbageCollectionFrontier.storePathHash
@@ -988,7 +1072,7 @@ export class GarbageCollectionService {
 					.get();
 
 				if (frontier === undefined) {
-					return { complete: this.finishMark(cache, scan) };
+					return 'frontier-empty';
 				}
 
 				const row = this.context.db
@@ -1021,39 +1105,30 @@ export class GarbageCollectionService {
 						})
 						.onConflictDoNothing()
 						.run();
-
-					if (row !== undefined) {
-						tx.update(schema.garbageCollectionScans)
-							.set({
-								markStorePathHash: row.storePathHash,
-								referenceCursor: -1
-							})
-							.where(eq(schema.garbageCollectionScans.cacheId, cache.id))
-							.run();
-					}
 				});
 
 				if (row === undefined) {
 					if (isRowBudgetExhausted()) {
-						return { complete: false };
+						return 'paused';
 					}
 
 					continue;
 				}
 
 				storePathHash = row.storePathHash;
-				referenceCursor = -1;
+				position.markStorePathHash = storePathHash;
+				position.referenceCursor = -1;
 
 				if (isRowBudgetExhausted()) {
-					return { complete: false };
+					return 'paused';
 				}
 			} else {
-				storePathHash = pending;
+				storePathHash = position.markStorePathHash;
 			}
 
 			const counts = this.edgeCounts(cache, storePathHash);
 			const edgeCount = counts.references + counts.buildInputs;
-			const first = referenceCursor + 1;
+			const first = position.referenceCursor + 1;
 			const end = Math.min(first + phaseStepSize, edgeCount);
 			const positions: EdgePosition[] = [];
 
@@ -1092,20 +1167,16 @@ export class GarbageCollectionService {
 			this.insertPresentFrontier(cache, unmarked(buildInputs));
 
 			if (end < edgeCount) {
-				this.updateScan(cache, { referenceCursor: end - 1 });
+				position.referenceCursor = end - 1;
 
-				return { complete: false };
+				return 'paused';
 			}
 
-			this.updateScan(cache, {
-				markStorePathHash: sql`null`,
-				referenceCursor: -1
-			});
-			pending = undefined;
-			referenceCursor = -1;
+			position.markStorePathHash = undefined;
+			position.referenceCursor = -1;
 
 			if (isRowBudgetExhausted()) {
-				return { complete: false };
+				return 'paused';
 			}
 		}
 	}
@@ -1135,7 +1206,11 @@ export class GarbageCollectionService {
 			return true;
 		}
 
-		this.updateScan(cache, { phase: 'collect' });
+		this.updateScan(cache, {
+			phase: 'collect',
+			markStorePathHash: sql`null`,
+			referenceCursor: -1
+		});
 		return false;
 	}
 
