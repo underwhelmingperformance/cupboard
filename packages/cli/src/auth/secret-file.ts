@@ -115,6 +115,10 @@ interface SecretFileOperations {
 	readonly write?: typeof writeFile;
 }
 
+interface WriteSecretFileOptions extends SecretFileOperations {
+	readonly signal?: AbortSignal;
+}
+
 /**
 Persists a secret in a `0600` file inside a `0700` directory owned by the
 current user. It creates the temporary file exclusively with its final mode,
@@ -124,9 +128,9 @@ temporary file over the target atomically.
 export async function writeSecretFile(
 	file: string,
 	contents: string,
-	signal?: AbortSignal,
-	operations: SecretFileOperations = {}
+	options: WriteSecretFileOptions = {}
 ): Promise<void> {
+	const { signal, ...operations } = options;
 	throwIfAborted(signal);
 	const directory = path.dirname(file);
 	const inspect = operations.inspect ?? lstat;

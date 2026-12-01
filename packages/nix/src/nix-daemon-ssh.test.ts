@@ -362,7 +362,8 @@ describe('createSshNixDaemonConnector', () => {
 			};
 			const client = new NixDaemonStoreClient({
 				shouldPreserveDaemonOptions: true,
-				connect: createSshNixDaemonConnector(spec, run, {
+				connect: createSshNixDaemonConnector(spec, {
+					run,
 					disableRemoteBuilders: true,
 					env: {}
 				})
@@ -385,12 +386,12 @@ describe('createSshNixDaemonConnector', () => {
 				host: 'example.test',
 				sshPublicHostKey: 'ssh-ed25519 AAAA'
 			},
-			(_command, commandArguments) => {
-				commands.push([...commandArguments]);
-
-				return new FakeDaemonChild(new FakeDaemonTransport({}));
-			},
 			{
+				run: (_command, commandArguments) => {
+					commands.push([...commandArguments]);
+
+					return new FakeDaemonChild(new FakeDaemonTransport({}));
+				},
 				knownHostsFile: () => ({
 					path: `/tmp/cupboard-known-hosts-${String(knownHostsIndex)}`,
 					dispose: disposeKnownHosts[knownHostsIndex++] ?? vi.fn()
@@ -558,7 +559,7 @@ describe('createSshNixDaemonConnector', () => {
 			return new FakeDaemonChild(new FakeDaemonTransport({}));
 		};
 		const client = new NixDaemonStoreClient({
-			connect: createSshNixDaemonConnector(spec, run)
+			connect: createSshNixDaemonConnector(spec, { run })
 		});
 
 		await expect(client.queryValidPaths([appPath])).resolves.toStrictEqual([]);
@@ -586,37 +587,37 @@ describe('createSshNixDaemonConnector', () => {
 		const client = new NixDaemonStoreClient({
 			connect: createSshNixDaemonConnector(
 				{ ...spec, sshPublicHostKey: 'ssh-ed25519 AAAA' },
-				() => {
-					activeChildren += 1;
-					greatestActiveChildren = Math.max(
-						greatestActiveChildren,
-						activeChildren
-					);
-
-					return new FakeDaemonChild(
-						new FakeDaemonTransport(
-							{},
-							{
-								expectSetOptions: false,
-								derivationOutputs: {
-									[appDrvPath]: { out: appPath },
-									[libraryDrvPath]: { out: libraryPath }
-								},
-								async beforeOperation() {
-									startedQueries += 1;
-
-									if (startedQueries !== 1) {
-										return;
-									}
-
-									firstStarted.resolve(undefined);
-									await releaseFirst.promise;
-								}
-							}
-						)
-					);
-				},
 				{
+					run: () => {
+						activeChildren += 1;
+						greatestActiveChildren = Math.max(
+							greatestActiveChildren,
+							activeChildren
+						);
+
+						return new FakeDaemonChild(
+							new FakeDaemonTransport(
+								{},
+								{
+									expectSetOptions: false,
+									derivationOutputs: {
+										[appDrvPath]: { out: appPath },
+										[libraryDrvPath]: { out: libraryPath }
+									},
+									async beforeOperation() {
+										startedQueries += 1;
+
+										if (startedQueries !== 1) {
+											return;
+										}
+
+										firstStarted.resolve(undefined);
+										await releaseFirst.promise;
+									}
+								}
+							)
+						);
+					},
 					knownHostsFile: () => ({
 						path: '/tmp/known-hosts',
 						dispose: () => {
@@ -676,8 +677,8 @@ describe('createSshNixDaemonConnector', () => {
 					host: 'example.test',
 					sshPublicHostKey: 'ssh-ed25519 AAAA'
 				},
-				() => child,
 				{
+					run: () => child,
 					knownHostsFile: () => ({
 						path: '/tmp/known-hosts',
 						dispose: disposeKnownHosts
@@ -721,8 +722,8 @@ describe('createSshNixDaemonConnector', () => {
 					sshPublicHostKey: 'ssh-ed25519 AAAA',
 					compress: true
 				},
-				run,
 				{
+					run,
 					env: {
 						NIX_SSHOPTS:
 							'-F "/run/ssh config" -o BatchMode=yes -oUserKnownHostsFile=/run/managed-known-hosts'
@@ -775,12 +776,12 @@ describe('createSshNixDaemonConnector', () => {
 					host: 'example.test',
 					sshPublicHostKey: 'ssh-ed25519 AAAA'
 				},
-				(_command, commandArguments) => {
-					commands.push([...commandArguments]);
-
-					return new FakeDaemonChild(new FakeDaemonTransport({}));
-				},
 				{
+					run: (_command, commandArguments) => {
+						commands.push([...commandArguments]);
+
+						return new FakeDaemonChild(new FakeDaemonTransport({}));
+					},
 					env: {
 						NIX_SSHOPTS:
 							'-oStrictHostKeyChecking=no -o UserKnownHostsFile=/tmp/inherited -oGlobalKnownHostsFile=/tmp/global -o BatchMode=yes'
@@ -823,12 +824,14 @@ describe('createSshNixDaemonConnector', () => {
 					destination: 'build@example.test',
 					remoteProgram: ['/opt/nix/bin/nix-daemon']
 				},
-				(_command, commandArguments) => {
-					commands.push([...commandArguments]);
+				{
+					run: (_command, commandArguments) => {
+						commands.push([...commandArguments]);
 
-					return new FakeDaemonChild(new FakeDaemonTransport({}));
-				},
-				{ env: { NIX_SSHOPTS: '-oRemoteCommand=/tmp/inherited' } }
+						return new FakeDaemonChild(new FakeDaemonTransport({}));
+					},
+					env: { NIX_SSHOPTS: '-oRemoteCommand=/tmp/inherited' }
+				}
 			)
 		});
 
@@ -865,12 +868,14 @@ describe('createSshNixDaemonConnector', () => {
 					destination: 'build@example.test',
 					port: 2222
 				},
-				(_command, commandArguments) => {
-					commands.push([...commandArguments]);
+				{
+					run: (_command, commandArguments) => {
+						commands.push([...commandArguments]);
 
-					return new FakeDaemonChild(new FakeDaemonTransport({}));
-				},
-				{ env: { NIX_SSHOPTS: fixture.sshOptions } }
+						return new FakeDaemonChild(new FakeDaemonTransport({}));
+					},
+					env: { NIX_SSHOPTS: fixture.sshOptions }
+				}
 			)
 		});
 
@@ -949,12 +954,14 @@ describe('createSshNixDaemonConnector', () => {
 						compress: fixture.compress
 					})
 				},
-				(_command, commandArguments) => {
-					commands.push([...commandArguments]);
+				{
+					run: (_command, commandArguments) => {
+						commands.push([...commandArguments]);
 
-					return new FakeDaemonChild(new FakeDaemonTransport({}));
-				},
-				{ env: { NIX_SSHOPTS: fixture.inheritedOptions } }
+						return new FakeDaemonChild(new FakeDaemonTransport({}));
+					},
+					env: { NIX_SSHOPTS: fixture.inheritedOptions }
+				}
 			)
 		});
 
@@ -998,8 +1005,8 @@ describe('createSshNixDaemonConnector', () => {
 					port: fixture.port,
 					sshPublicHostKey: 'ssh-ed25519 AAAA'
 				},
-				() => new FakeDaemonChild(new FakeDaemonTransport({})),
 				{
+					run: () => new FakeDaemonChild(new FakeDaemonTransport({})),
 					knownHostsFile: (host) => {
 						knownHosts.push(host);
 
@@ -1023,8 +1030,8 @@ describe('createSshNixDaemonConnector', () => {
 		const client = new NixDaemonStoreClient({
 			connect: createSshNixDaemonConnector(
 				{ destination: 'example.test' },
-				run,
 				{
+					run,
 					env: {
 						NIX_SSHOPTS:
 							'-o "ProxyCommand=echo\\ q" -o IdentityAgent=one\\ two\nthree'
@@ -1054,8 +1061,10 @@ describe('createSshNixDaemonConnector', () => {
 		const client = new NixDaemonStoreClient({
 			connect: createSshNixDaemonConnector(
 				{ destination: 'example.test' },
-				() => new FakeDaemonChild(new FakeDaemonTransport({})),
-				{ env: { NIX_SSHOPTS: '"unfinished' } }
+				{
+					run: () => new FakeDaemonChild(new FakeDaemonTransport({})),
+					env: { NIX_SSHOPTS: '"unfinished' }
+				}
 			)
 		});
 
@@ -1074,10 +1083,10 @@ describe('createSshNixDaemonConnector', () => {
 					host: 'example.test',
 					sshPublicHostKey: 'ssh-ed25519 AAAA'
 				},
-				() => {
-					throw failure;
-				},
 				{
+					run: () => {
+						throw failure;
+					},
 					knownHostsFile: () => ({
 						path: '/tmp/known-hosts',
 						dispose: disposeKnownHosts
@@ -1126,8 +1135,8 @@ describe('createSshNixDaemonConnector', () => {
 					host: 'example.test',
 					sshPublicHostKey: 'ssh-ed25519 AAAA'
 				},
-				() => children[childIndex++] ?? new StalledHandshakeChild(),
 				{
+					run: () => children[childIndex++] ?? new StalledHandshakeChild(),
 					knownHostsFile: () => ({
 						path: `/tmp/known-hosts-${String(knownHostsIndex)}`,
 						dispose: disposeKnownHosts[knownHostsIndex++] ?? vi.fn()

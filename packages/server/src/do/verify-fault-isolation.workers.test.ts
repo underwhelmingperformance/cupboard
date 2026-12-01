@@ -95,7 +95,7 @@ describe('verification RPC compatibility', () => {
 			compatibleEnv,
 			new NarReadBufferPool(),
 			currentServerTenant(),
-			10
+			{ batchSize: 10 }
 		);
 
 		expect({
@@ -190,7 +190,7 @@ describe('batched verify fault isolation', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 
 			// One invocation applies one verdict, so give the drain a turn for each
@@ -251,7 +251,7 @@ describe('batched verify fault isolation', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 
 			const isSameInstance = await runInDurableObject(
@@ -329,7 +329,7 @@ describe('batched verify fault isolation', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				2
+				{ batchSize: 2 }
 			);
 
 			expect({
@@ -384,7 +384,7 @@ describe('batched verify fault isolation', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				1
+				{ batchSize: 1 }
 			);
 
 			await reached;
@@ -1159,9 +1159,7 @@ describe('batched verify fault isolation', () => {
 			env,
 			new NarReadBufferPool(),
 			currentServerTenant(),
-			5,
-			Number.MAX_SAFE_INTEGER,
-			500
+			{ batchSize: 5, maxNarBytes: Number.MAX_SAFE_INTEGER, budgetMs: 500 }
 		);
 		const observedPass = (async (): Promise<
 			| { readonly outcome: 'resolved' }

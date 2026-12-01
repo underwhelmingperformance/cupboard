@@ -30,13 +30,14 @@ import {
 	type NixDaemonClientOptions,
 	type NixStoreKind,
 	resolveStoreBackend,
+	resolveStoreClientOptions,
 	type StoreClientEnvironment,
 	storeClientForBackend,
 	storeDirectoriesOf,
 	storeKindOf,
 	substituterClientOver
 } from './store-client.ts';
-import { discoverNixStoreConfig } from './store-config.ts';
+import { discoverNixStoreConfig, type NixStoreConfig } from './store-config.ts';
 import {
 	type QuerySubstitutablePathInfos,
 	resolveSubstitutableClosure,
@@ -123,10 +124,11 @@ export class Nix {
 	queried in either case.
 	*/
 	static openForAvailability(
-		dependencies: NixDependencies = defaultStoreClientEnvironment,
-		options: NixDaemonClientOptions = {}
+		options: Partial<NixDependencies> & {
+			readonly config?: NixStoreConfig;
+		} & NixDaemonClientOptions = {}
 	): Nix {
-		const config = discoverNixStoreConfig(dependencies);
+		const { config } = resolveStoreClientOptions(options);
 		const {
 			client,
 			kind,
@@ -134,7 +136,7 @@ export class Nix {
 			stateDirectory,
 			storeDirectory,
 			substituters
-		} = createAvailabilityStoreClient(dependencies, config, options);
+		} = createAvailabilityStoreClient({ ...options, config });
 
 		return new Nix(
 			client,
@@ -142,7 +144,7 @@ export class Nix {
 			storeDirectory,
 			stateDirectory,
 			realStoreDirectory ?? storeDirectory,
-			dependencies.realpath ?? defaultRealPath,
+			options.realpath ?? defaultRealPath,
 			kind,
 			config.unknownSettings
 		);

@@ -30,14 +30,40 @@ export function listingLimits(
 }
 
 /**
+Adapts an oRPC procedure call to a listing interface: the procedure's input
+fields and the call options share one options object, and the adapter splits
+them back apart. The oRPC client is proxy-based, so its methods are called
+through the closure rather than spread or bound.
+*/
+export function procedureLister<Input extends object, Output>(
+	list: (
+		...arguments_: [input?: Input, options?: CallOptions]
+	) => Promise<Output>
+): {
+	list: (options?: Input & CallOptions) => Promise<Output>;
+} {
+	return {
+		list: (options) => {
+			const { signal, ...input } = options ?? {};
+			return list(input as Input, { signal });
+		}
+	};
+}
+
+/**
 The `caches.list` procedure, with the result narrowed to the fields that the
 caller reads.
 */
 export interface CacheLister<Entry> {
 	list(
-		input?: { readonly namePrefix?: string; readonly cursor?: string },
-		options?: CallOptions
-	): Promise<{ readonly caches: readonly Entry[]; readonly cursor?: string }>;
+		options?: {
+			readonly namePrefix?: string;
+			readonly cursor?: string;
+		} & CallOptions
+	): Promise<{
+		readonly caches: readonly Entry[];
+		readonly cursor?: string;
+	}>;
 }
 
 /**
@@ -54,13 +80,11 @@ export function cachePages<Entry>(
 ): Promise<ProgressivePage<Entry>> {
 	return cursorPages<Entry, string>(
 		async (cursor, signal) => {
-			const page = await client.list(
-				{
-					...(namePrefix !== undefined && { namePrefix }),
-					...(cursor !== undefined && { cursor })
-				},
-				{ signal }
-			);
+			const page = await client.list({
+				...(namePrefix !== undefined && { namePrefix }),
+				...(cursor !== undefined && { cursor }),
+				signal
+			});
 
 			return { items: page.caches, next: page.cursor };
 		},
@@ -74,9 +98,14 @@ caller reads.
 */
 export interface TenantLister<Entry> {
 	list(
-		input?: { readonly cursor?: string; readonly limit?: number },
-		options?: CallOptions
-	): Promise<{ readonly tenants: readonly Entry[]; readonly cursor?: string }>;
+		options?: {
+			readonly cursor?: string;
+			readonly limit?: number;
+		} & CallOptions
+	): Promise<{
+		readonly tenants: readonly Entry[];
+		readonly cursor?: string;
+	}>;
 }
 
 /**
@@ -92,10 +121,11 @@ export function tenantPages<Entry>(
 ): Promise<ProgressivePage<Entry>> {
 	return cursorPages<Entry, string>(
 		async (cursor, signal) => {
-			const page = await client.list(
-				{ limit: tenantListPageSize, ...(cursor !== undefined && { cursor }) },
-				{ signal }
-			);
+			const page = await client.list({
+				limit: tenantListPageSize,
+				...(cursor !== undefined && { cursor }),
+				signal
+			});
 
 			return { items: page.tenants, next: page.cursor };
 		},

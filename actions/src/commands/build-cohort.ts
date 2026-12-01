@@ -841,8 +841,11 @@ export function registerBuildCohortCommand(
 			"the plan job's archive of the cohort derivations, imported instead of evaluating the targets"
 		)
 		.action((options: BuildCohortOptions) =>
-			buildCohortAction(options, environment, {
-				...(signal !== undefined && { signal })
+			buildCohortAction(options, {
+				environment,
+				dependencies: {
+					...(signal !== undefined && { signal })
+				}
 			})
 		);
 }
@@ -997,9 +1000,13 @@ function cachedClosureSources(
 
 export async function buildCohortAction(
 	options: BuildCohortOptions,
-	environment: Environment = env,
-	dependencies: BuildCohortDependencies = {}
+	injected: {
+		environment?: Environment;
+		dependencies?: BuildCohortDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const dependencies = injected.dependencies ?? {};
 	dependencies.signal?.throwIfAborted();
 
 	const now = dependencies.now ?? (() => Date.now());
@@ -1101,6 +1108,12 @@ export async function buildCohortAction(
 			? await dependencyPublicationSupport(inputs, dependencies, reporter)
 			: noDependencyPublicationSupport;
 
+	type CohortExecution =
+		| { readonly kind: 'local'; readonly graph?: LocalDerivationGraph }
+		| {
+				readonly kind: 'remote';
+				readonly preparation: RemoteCohortPreparation;
+		  };
 	const planAndBuild = async (execution: CohortExecution): Promise<void> => {
 		// The capacity check and every build need the space that the prepare
 		// action frees in the background on macOS.
@@ -1327,10 +1340,10 @@ export async function buildCohortAction(
 			}
 
 			if (inputs.maxJobs !== '') {
-				reporter.warn(
-					'remote max-jobs ignored',
-					'max-jobs controls local nix build processes only; configure the selected remote store daemon to limit its own build parallelism'
-				);
+				reporter.warn('remote max-jobs ignored', {
+					value:
+						'max-jobs controls local nix build processes only; configure the selected remote store daemon to limit its own build parallelism'
+				});
 			}
 
 			const bindingByTarget = new Map(
@@ -1481,8 +1494,8 @@ export async function buildCohortAction(
 							inputs.maxJobs,
 							inputs.store,
 							publishRemoteResults,
-							dependencies.signal,
 							{
+								signal: dependencies.signal,
 								copyPaths: copiedPaths,
 								...(dependencyBuilds.length > 0 && { dependencyBuilds }),
 								...(inputs.build === 'rebuild' && {
@@ -1531,7 +1544,9 @@ export async function buildCohortAction(
 								copy: () =>
 									copiedPaths.length === 0
 										? Promise.resolve()
-										: runCopy(copiedPaths, inputs.store, dependencies.signal)
+										: runCopy(copiedPaths, inputs.store, {
+												signal: dependencies.signal
+											})
 							}
 						)
 				);
@@ -1568,8 +1583,10 @@ export async function buildCohortAction(
 									inputs.maxJobs,
 									inputs.store,
 									inputs.outLinkDirectory,
-									dependencies.signal,
-									...buildPolicy
+									{
+										signal: dependencies.signal,
+										...buildPolicy[0]
+									}
 								);
 								phase.fact('Target outputs', outputs.paths.length);
 								return outputs;
@@ -1723,10 +1740,9 @@ export async function buildCohortAction(
 			plannedDerivations,
 			async () => {
 				const bindings = await prepareDerivations(targets);
-				const graph = await resolveLocalGraph(
-					plannedDerivations,
-					dependencies.signal
-				);
+				const graph = await resolveLocalGraph(plannedDerivations, {
+					signal: dependencies.signal
+				});
 
 				await planAndBuild({
 					kind: 'remote',
@@ -1758,7 +1774,7 @@ export async function buildCohortAction(
 				const graph = inputs.push
 					? await resolveLocalGraph(
 							targets.map((target) => derivationPathOf(target)),
-							dependencies.signal
+							{ signal: dependencies.signal }
 						)
 					: undefined;
 
@@ -1790,10 +1806,9 @@ function reportTargetBuildFailure(
 		failed.length === 0
 			? target
 			: failed.map(({ attr, root }) => `${attr} (root ${root})`).join(', ');
-	reporter.warn(
-		'Target build failed',
-		`${description}; ${firstFailingDerivation === undefined ? 'build derivation' : 'first failing derivation'}: ${derivation}; nix log ${derivation}${message === undefined ? '' : `; ${message}`}`
-	);
+	reporter.warn('Target build failed', {
+		value: `${description}; ${firstFailingDerivation === undefined ? 'build derivation' : 'first failing derivation'}: ${derivation}; nix log ${derivation}${message === undefined ? '' : `; ${message}`}`
+	});
 }
 
 async function settledTargetBuildFailure(
@@ -2603,9 +2618,13 @@ its target.
 export function buildPushCohortsFile(
 	installables: readonly string[],
 	maxJobs: string,
-	shouldSeparateTargets = false,
-	rebuildInstallables: ReadonlySet<string> = new Set()
+	options: {
+		shouldSeparateTargets?: boolean;
+		rebuildInstallables?: ReadonlySet<string>;
+	} = {}
 ): { readonly cohorts: readonly Record<string, unknown>[] } {
+	const shouldSeparateTargets = options.shouldSeparateTargets ?? false;
+	const rebuildInstallables = options.rebuildInstallables ?? new Set();
 	const unique = [...new Set(installables)];
 	const groups = shouldSeparateTargets
 		? unique.map((installable) => [installable])
@@ -2690,12 +2709,10 @@ function supervisedCohortsFile(
 	shouldSeparateTargets: boolean,
 	provenanceRebuilds: ReadonlySet<string>
 ): { readonly cohorts: readonly Record<string, unknown>[] } {
-	const { cohorts } = buildPushCohortsFile(
-		buildInstallables,
-		maxJobs,
+	const { cohorts } = buildPushCohortsFile(buildInstallables, maxJobs, {
 		shouldSeparateTargets,
-		provenanceRebuilds
-	);
+		rebuildInstallables: provenanceRebuilds
+	});
 	return {
 		cohorts: cohorts.map((cohort, index) => ({
 			...cohort,
@@ -3182,10 +3199,9 @@ function reportReferenceUploads(
 				? failure.storePath
 				: `${attributes.join(', ')} (${failure.storePath})`;
 
-		reporter.warn(
-			'cannot publish by reference',
-			`${target} from ${failure.source}: the destination requested an upload, but this run has no bytes for the path. Check the push token's read access to the source and whether the tenant still stores the NAR.`
-		);
+		reporter.warn('cannot publish by reference', {
+			value: `${target} from ${failure.source}: the destination requested an upload, but this run has no bytes for the path. Check the push token's read access to the source and whether the tenant still stores the NAR.`
+		});
 	}
 }
 
@@ -4006,7 +4022,7 @@ async function reprobeCohort(
 
 		reporter.warn(
 			'Availability confirmation failed; building the complete cohort build set',
-			error instanceof Error ? error.message : String(error)
+			{ value: error instanceof Error ? error.message : String(error) }
 		);
 
 		return undefined;
@@ -4477,7 +4493,7 @@ function planReprobeResult(
 
 		reporter.warn(
 			'Availability confirmation returned an invalid result; building the complete cohort build set',
-			z.prettifyError(parsed.error)
+			{ value: z.prettifyError(parsed.error) }
 		);
 
 		return undefined;
@@ -4712,10 +4728,6 @@ interface RemoteCohortPreparation {
 	readonly graph: LocalDerivationGraph;
 }
 
-type CohortExecution =
-	| { readonly kind: 'local'; readonly graph?: LocalDerivationGraph }
-	| { readonly kind: 'remote'; readonly preparation: RemoteCohortPreparation };
-
 function retainedDependencyBuilds(
 	partition: PartitionData | undefined,
 	buildInstallables: readonly string[]
@@ -4786,7 +4798,7 @@ async function realiseLocalDependency(
 				String(dependencyIndex),
 				String(candidateIndex)
 			),
-			signal
+			{ signal }
 		);
 
 		if (result.paths.includes(dependency.path)) {
@@ -4850,7 +4862,7 @@ async function materialisePlannedDerivations(
 	// Materialising the graph writes every derivation the build and `nix
 	// copy` need into the store; the individual evaluations preserve the
 	// one-to-one drift check.
-	await materialiseGraph(installables, signal);
+	await materialiseGraph(installables, { signal });
 	const evaluations = await mapWithConcurrency(
 		bindings.flatMap((binding) =>
 			binding.installables.map((installable) => ({ binding, installable }))
@@ -4859,7 +4871,10 @@ async function materialisePlannedDerivations(
 		async ({ binding, installable }) => ({
 			binding,
 			installable,
-			evaluated: await runDerivationShow([installable], signal, false)
+			evaluated: await runDerivationShow([installable], {
+				signal,
+				isRecursive: false
+			})
 		})
 	);
 
@@ -5068,20 +5083,16 @@ export function parseNixDerivationShow(
 	try {
 		graph = JSON.parse(stdout);
 	} catch (error) {
-		throw new CommandFailedError(
-			'nix derivation show',
-			0,
-			'the command returned invalid JSON',
-			{ cause: error }
-		);
+		throw new CommandFailedError('nix derivation show', 0, {
+			detail: 'the command returned invalid JSON',
+			cause: error
+		});
 	}
 
 	if (typeof graph !== 'object' || graph === null || Array.isArray(graph)) {
-		throw new CommandFailedError(
-			'nix derivation show',
-			0,
-			'the command returned a non-object derivation graph'
-		);
+		throw new CommandFailedError('nix derivation show', 0, {
+			detail: 'the command returned a non-object derivation graph'
+		});
 	}
 
 	const envelope = nixDerivationShowEnvelopeSchema.safeParse(graph);
@@ -5093,11 +5104,9 @@ export function parseNixDerivationShow(
 			: storePathSchema.safeParse(reported);
 
 		if (!derivation.success || !derivation.data.endsWith('.drv')) {
-			throw new CommandFailedError(
-				'nix derivation show',
-				0,
-				`the command reported a non-derivation path: ${reported}`
-			);
+			throw new CommandFailedError('nix derivation show', 0, {
+				detail: `the command reported a non-derivation path: ${reported}`
+			});
 		}
 
 		return derivation.data;
@@ -5109,10 +5118,15 @@ Evaluate and materialise a cohort's complete derivation graph locally.
 */
 export async function runNixDerivationShow(
 	installables: readonly string[],
-	signal?: AbortSignal,
-	isRecursive = true,
-	dependencies: NixDerivationShowDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		isRecursive?: boolean;
+		dependencies?: NixDerivationShowDependencies;
+	} = {}
 ): Promise<readonly (StorePathBasename | StorePathString)[]> {
+	const signal = options.signal;
+	const isRecursive = options.isRecursive ?? true;
+	const dependencies = options.dependencies ?? {};
 	signal?.throwIfAborted();
 	const processDependencies: CapturedNixProcessDependencies = {
 		start: dependencies.start ?? defaultCapturedNixProcessDependencies.start,
@@ -5140,7 +5154,7 @@ export async function runNixDerivationShow(
 	);
 
 	if (status !== 0) {
-		throw new CommandFailedError('nix derivation show', status, undefined, {
+		throw new CommandFailedError('nix derivation show', status, {
 			signal: terminationSignal
 		});
 	}
@@ -5178,9 +5192,13 @@ a large closure, so discard it at the child process rather than capturing it.
 */
 export async function materialiseDerivationGraph(
 	installables: readonly string[],
-	signal?: AbortSignal,
-	dependencies: MaterialiseDerivationGraphDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		dependencies?: MaterialiseDerivationGraphDependencies;
+	} = {}
 ): Promise<void> {
+	const signal = options.signal;
+	const dependencies = options.dependencies ?? {};
 	signal?.throwIfAborted();
 
 	const result = await waitForAbortableChildProcess(
@@ -5260,9 +5278,7 @@ export interface LocalDerivationGraphDependencies {
 const defaultLocalDerivationGraphReader = (
 	signal?: AbortSignal
 ): LocalDerivationGraphReader =>
-	Nix.openForAvailability(undefined, {
-		...(signal !== undefined && { signal })
-	});
+	Nix.openForAvailability({ ...(signal !== undefined && { signal }) });
 
 /**
 Returns the closure of the top-level derivations, their declared outputs with
@@ -5272,8 +5288,10 @@ it.
 */
 export async function resolveLocalDerivationGraph(
 	derivations: readonly StorePathString[],
-	signal?: AbortSignal,
-	dependencies: LocalDerivationGraphDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		dependencies?: LocalDerivationGraphDependencies;
+	} = {}
 ): Promise<LocalDerivationGraph> {
 	if (derivations.length === 0) {
 		return {
@@ -5285,6 +5303,8 @@ export async function resolveLocalDerivationGraph(
 			outputs: []
 		};
 	}
+	const signal = options.signal;
+	const dependencies = options.dependencies ?? {};
 
 	const nix = (dependencies.openNix ?? defaultLocalDerivationGraphReader)(
 		signal
@@ -5370,7 +5390,7 @@ const localDerivationRootStoreUri =
 	'ssh-ng://localhost?remote-program=nix%20daemon&remote-store=local';
 
 const defaultOpenNixForAvailability: OpenNixForAvailability = (options) =>
-	Nix.openForAvailability(undefined, options);
+	Nix.openForAvailability({ ...options });
 
 function systemDaemonRootStoreOptions(
 	signal: AbortSignal | undefined
@@ -5445,9 +5465,13 @@ them.
 export async function runWithLocalDerivationRoots<T>(
 	derivations: readonly StorePathString[],
 	use: () => Promise<T>,
-	signal?: AbortSignal,
-	dependencies: LocalDerivationRootDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		dependencies?: LocalDerivationRootDependencies;
+	} = {}
 ): Promise<T> {
+	const signal = options.signal;
+	const dependencies = options.dependencies ?? {};
 	signal?.throwIfAborted();
 	const { nix } = openLocalDerivationRootStore(signal, dependencies);
 
@@ -5468,10 +5492,12 @@ Copies the required local store paths to the remote build store.
 export async function runNixCopy(
 	paths: readonly StorePathString[],
 	store: string,
-	signal?: AbortSignal,
-	dependencies: NixCopyDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		dependencies?: NixCopyDependencies;
+	} = {}
 ): Promise<void> {
-	await copyNixPaths({ paths, to: store }, signal, dependencies);
+	await copyNixPaths({ paths, to: store }, options);
 }
 
 /**
@@ -5481,7 +5507,7 @@ export function remoteBuildSetOptions(maxJobs: string): NixDaemonSetOptions {
 	return maxJobs === '' ? {} : { maxBuildJobs: Number(maxJobs) };
 }
 
-type RemoteBuildPublisher = (
+export type RemoteBuildPublisher = (
 	results: readonly NixBuildResult[],
 	failures: readonly RemoteCohortBuildFailure[],
 	publicationPaths: readonly StorePathString[],
@@ -5504,22 +5530,21 @@ export async function runNixBuildWithResults(
 	maxJobs: string,
 	store: string,
 	publish: RemoteBuildPublisher,
-	signal?: AbortSignal,
-	options?: RemoteBuildSessionOptions
+	options?: RemoteBuildSessionOptions & { signal?: AbortSignal }
 ): Promise<void> {
-	const discovered = Nix.openForAvailability(undefined, {
+	const discovered = Nix.openForAvailability({
 		storeUri: store,
 		...(options?.rebuild === true && { disableRemoteBuilders: true }),
-		...(signal !== undefined && { signal })
+		...(options?.signal !== undefined && { signal: options.signal })
 	});
 	const nix =
 		maxJobs === '' || discovered.preservesDaemonOptions
 			? discovered
-			: Nix.openForAvailability(undefined, {
+			: Nix.openForAvailability({
 					storeUri: store,
 					...(options?.rebuild === true && { disableRemoteBuilders: true }),
 					setOptions: remoteBuildSetOptions(maxJobs),
-					...(signal !== undefined && { signal })
+					...(options?.signal !== undefined && { signal: options.signal })
 				});
 
 	// The store reports each copy on the connection that requested the build.
@@ -6449,7 +6474,7 @@ async function resolveLocalBuildOwners(options: {
 				'owners',
 				String(unknownIndex)
 			),
-			options.signal
+			{ signal: options.signal }
 		);
 		unknownIndex += 1;
 
@@ -6519,9 +6544,9 @@ export async function runNixBuild(
 	maxJobs: string,
 	store: string,
 	outLinkDirectory: string,
-	signal?: AbortSignal,
-	options: RunNixBuildOptions = {}
+	options: RunNixBuildOptions & { signal?: AbortSignal } = {}
 ): Promise<NixBuildCommandResult> {
+	const signal = options.signal;
 	signal?.throwIfAborted();
 
 	if (
@@ -6538,7 +6563,7 @@ export async function runNixBuild(
 	const nix =
 		options.rebuild === true
 			? (options.nix ??
-				Nix.openForAvailability(undefined, {
+				Nix.openForAvailability({
 					storeUri: store === '' ? 'auto' : store,
 					...(signal !== undefined && { signal })
 				}))
@@ -6549,7 +6574,7 @@ export async function runNixBuild(
 			: (options.evaluationNix ??
 				(store === ''
 					? nix
-					: Nix.openForAvailability(undefined, {
+					: Nix.openForAvailability({
 							storeUri: 'auto',
 							...(signal !== undefined && { signal })
 						})));

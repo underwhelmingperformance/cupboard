@@ -144,7 +144,7 @@ describe('named caches', () => {
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
 
 		await pushPath(init.token, metadata);
-		await pushPath(init.token, metadata, buildsCache);
+		await pushPath(init.token, metadata, { cache: buildsCache });
 
 		const narinfoCaches = await runInDurableObject(
 			testServerFor('named-cache-share'),
@@ -227,7 +227,7 @@ describe('named caches', () => {
 
 		await pushPath(init.token, kept);
 		await pushPath(init.token, collected);
-		await pushPath(init.token, collected, buildsCache);
+		await pushPath(init.token, collected, { cache: buildsCache });
 
 		// The default cache retains only `kept`, so the other path is unreachable
 		// there; the builds cache retains it, so the shared NAR stays referenced.
@@ -286,9 +286,9 @@ describe('named caches', () => {
 			name: 'collectable-b'
 		});
 
-		await pushPath(init.token, keptInA, aCache);
-		await pushPath(init.token, keptInB, bCache);
-		await pushPath(init.token, collectableInB, bCache);
+		await pushPath(init.token, keptInA, { cache: aCache });
+		await pushPath(init.token, keptInB, { cache: bCache });
+		await pushPath(init.token, collectableInB, { cache: bCache });
 		await putRoot(init.token, aCache, keptInA.storePath);
 		await putRoot(init.token, bCache, keptInB.storePath);
 		await seedCollectablePaths(aCache, 2);
@@ -381,7 +381,9 @@ describe('named caches', () => {
 	it('mirrors the per-route scope under a cache prefix', async () => {
 		await useTestServer('named-cache-scope');
 		await bootstrap({ caches: [{ scope: buildsCache }] });
-		const admin = await issueServerSignedToken(adminGrants(), 'owner');
+		const admin = await issueServerSignedToken(adminGrants(), {
+			subject: 'owner'
+		});
 		// Activation gates on servability, so the target must be committed first.
 		await pushPath(
 			admin,
@@ -390,11 +392,11 @@ describe('named caches', () => {
 				storePathHash: 'a'.repeat(32),
 				name: 'x'
 			}),
-			buildsCache
+			{ cache: buildsCache }
 		);
 		const writeToken = await issueServerSignedToken(
-			cacheWriteGrants(['channel'], buildsCache),
-			'ci'
+			cacheWriteGrants({ roots: ['channel'], cache: buildsCache }),
+			{ subject: 'ci' }
 		);
 
 		const rootPut = await authorisedFetch(
@@ -465,11 +467,9 @@ describe('named caches', () => {
 
 		// The same upload still completes through the cache it was negotiated under.
 		await putNarBytes(decision.r2Key);
-		const committed = await commitUpload(
-			init.token,
-			decision.uploadId,
-			buildsCache
-		);
+		const committed = await commitUpload(init.token, decision.uploadId, {
+			cache: buildsCache
+		});
 		const defaultStats = await statsForCache(init.token, defaultCache());
 		const buildsStats = await statsForCache(init.token, buildsCache);
 

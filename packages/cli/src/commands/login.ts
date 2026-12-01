@@ -263,12 +263,9 @@ export async function signInTo(
 ): Promise<void> {
 	const target = canonicalTarget(url);
 	const session = await dependencies.signIn.present([target], target, (token) =>
-		dependencies.client.tokenExchange(
-			token.idToken,
-			subjectTokenTypeIdToken,
-			undefined,
-			token.binding
-		)
+		dependencies.client.tokenExchange(token.idToken, subjectTokenTypeIdToken, {
+			binding: token.binding
+		})
 	);
 
 	await dependencies.cacheSession(session, url);
@@ -279,6 +276,10 @@ interface LoginSessionDependencies {
 	readonly withSessionLock: typeof withCachedSessionLock;
 }
 
+interface CacheLoginSessionOptions extends Partial<LoginSessionDependencies> {
+	readonly signal?: AbortSignal;
+}
+
 const defaultLoginSessionDependencies: LoginSessionDependencies = {
 	writeSession: writeCachedSession,
 	withSessionLock: withCachedSessionLock
@@ -287,12 +288,16 @@ const defaultLoginSessionDependencies: LoginSessionDependencies = {
 export async function cacheLoginSession(
 	response: TokenResponse,
 	target: URL,
-	signal?: AbortSignal,
-	dependencies: LoginSessionDependencies = defaultLoginSessionDependencies
+	options: CacheLoginSessionOptions = {}
 ): Promise<void> {
+	const { signal, ...provided } = options;
+	const dependencies: LoginSessionDependencies = {
+		...defaultLoginSessionDependencies,
+		...provided
+	};
 	await dependencies.withSessionLock(
 		target,
-		(lockSignal) =>
+		({ signal: lockSignal }) =>
 			dependencies.writeSession(
 				sessionFromTokenResponse(response),
 				target,
@@ -379,7 +384,7 @@ export function registerLoginCommand(
 			signIn,
 			client,
 			cacheSession: (response, target) =>
-				cacheLoginSession(response, target, programOptions.signal)
+				cacheLoginSession(response, target, { signal: programOptions.signal })
 		});
 
 		const target = canonicalHref(url);

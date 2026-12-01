@@ -460,30 +460,26 @@ describe('Nix.openForAvailability', () => {
 		});
 		const uri = pathToFileURL(directory).href;
 		const transports: FakeDaemonTransport[] = [];
-		const nix = Nix.openForAvailability(
-			{
-				...daemonDependencies(true),
-				env: { NIX_CONFIG: `substituters = ${uri}` }
-			},
-			{
-				connect: () => {
-					const transport = new FakeDaemonTransport(
-						{
-							[appPath]: {
-								hash: '11'.repeat(32),
-								narSize: 1000,
-								references: [],
-								signatures: []
-							}
-						},
-						{ expectedOverrides: { substituters: uri } }
-					);
-					transports.push(transport);
+		const nix = Nix.openForAvailability({
+			...daemonDependencies(true),
+			env: { NIX_CONFIG: `substituters = ${uri}` },
+			connect: () => {
+				const transport = new FakeDaemonTransport(
+					{
+						[appPath]: {
+							hash: '11'.repeat(32),
+							narSize: 1000,
+							references: [],
+							signatures: []
+						}
+					},
+					{ expectedOverrides: { substituters: uri } }
+				);
+				transports.push(transport);
 
-					return Promise.resolve(transport);
-				}
+				return Promise.resolve(transport);
 			}
-		);
+		});
 
 		const verdict = await nix.resolveSubstitutableClosure(appPath);
 
@@ -504,7 +500,8 @@ describe('Nix.openForAvailability', () => {
 	});
 
 	it('reads through the daemon even when the state directory is writable', async () => {
-		const nix = Nix.openForAvailability(daemonDependencies(true), {
+		const nix = Nix.openForAvailability({
+			...daemonDependencies(true),
 			connect: () =>
 				Promise.resolve(
 					new FakeDaemonTransport({
@@ -537,9 +534,9 @@ describe('Nix.openForAvailability', () => {
 	});
 
 	it('opens the store this process drives when no daemon is running', () => {
-		expect(Nix.openForAvailability(daemonDependencies(false)).storeKind).toBe(
-			'local-filesystem'
-		);
+		expect(
+			Nix.openForAvailability({ ...daemonDependencies(false) }).storeKind
+		).toBe('local-filesystem');
 	});
 
 	// A daemon caches substituter queries and may reject option overrides from
@@ -606,7 +603,8 @@ describe('Nix.openForAvailability', () => {
 	])(
 		'reports substituter-query and option-override behaviour for $name',
 		async ({ hasSocket, storeUri, trust, expected }) => {
-			const nix = Nix.openForAvailability(daemonDependencies(hasSocket), {
+			const nix = Nix.openForAvailability({
+				...daemonDependencies(hasSocket),
 				...(storeUri !== undefined && { storeUri }),
 				connect: () => Promise.resolve(new FakeDaemonTransport({}, { trust }))
 			});
@@ -695,12 +693,14 @@ describe('Nix.storeKind', () => {
 
 	it('reports the explicitly opened daemon store by its remote form', () => {
 		expect({
-			daemon: Nix.openForAvailability(daemonDependencies(true)).storeKind,
+			daemon: Nix.openForAvailability({ ...daemonDependencies(true) })
+				.storeKind,
 			sshNg: Nix.openForAvailability({
 				...daemonDependencies(true),
 				env: { NIX_REMOTE: 'ssh-ng://builder.example' }
 			}).storeKind,
-			selectedSshNg: Nix.openForAvailability(daemonDependencies(true), {
+			selectedSshNg: Nix.openForAvailability({
+				...daemonDependencies(true),
 				storeUri: 'ssh-ng://builder.example'
 			}).storeKind
 		}).toStrictEqual({

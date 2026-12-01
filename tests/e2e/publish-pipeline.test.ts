@@ -334,14 +334,16 @@ async function runStep(
 	const status = await runAction(
 		['node', 'cupboard-action', ...stepArguments],
 		{
-			RUNNER_TEMP: job.runnerTemporary,
-			GITHUB_OUTPUT: outputFile,
-			GITHUB_SERVER_URL: 'https://github.com',
-			GITHUB_REPOSITORY: consumerRepository.fullName,
-			GITHUB_RUN_ID: '1',
-			GITHUB_RUN_ATTEMPT: '1'
-		},
-		unhandledSignals
+			environment: {
+				RUNNER_TEMP: job.runnerTemporary,
+				GITHUB_OUTPUT: outputFile,
+				GITHUB_SERVER_URL: 'https://github.com',
+				GITHUB_REPOSITORY: consumerRepository.fullName,
+				GITHUB_RUN_ID: '1',
+				GITHUB_RUN_ATTEMPT: '1'
+			},
+			signalSource: unhandledSignals
+		}
 	);
 
 	return { status, outputs: parseOutputs(await readFile(outputFile, 'utf8')) };
@@ -1567,7 +1569,7 @@ describe.skipIf(!isNixPresent)('a consumer repository publish run', () => {
 				});
 				const built = await builtPaths(
 					flakeDirectory,
-					Nix.openForAvailability(undefined, {
+					Nix.openForAvailability({
 						storeUri: store.transportConfiguredStoreUri,
 						overrides: { substituters: '' }
 					})
@@ -1705,9 +1707,7 @@ describe.skipIf(!isNixPresent)('a consumer repository publish run', () => {
 					].join('\n')
 				);
 				const remoteStoreUri = store.transportConfiguredStoreUri;
-				const remoteNix = Nix.openForAvailability(undefined, {
-					storeUri: remoteStoreUri
-				});
+				const remoteNix = Nix.openForAvailability({ storeUri: remoteStoreUri });
 				const targets: NixDerivedPathString[] = derivations.map(
 					(derivation): NixDerivedPathString => `${derivation}^out`
 				);

@@ -497,6 +497,20 @@ export function checkD1Migrations(
 }
 
 function main(): void {
+	try {
+		runMain();
+	} catch (error: unknown) {
+		if (error instanceof CodedError) {
+			console.error(error.message);
+			process.exitCode = error.exitCode;
+		} else {
+			console.error(error);
+			process.exitCode = genericExitCode;
+		}
+	}
+}
+
+function runMain(): void {
 	const server = path.resolve(import.meta.dirname, '..', 'packages/server');
 	const bindings = mergeD1Bindings(
 		['wrangler.jsonc', 'wrangler.tenant.jsonc'].flatMap((file) =>
@@ -529,15 +543,5 @@ if (
 	process.argv[1] !== undefined &&
 	import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-	try {
-		main();
-	} catch (error: unknown) {
-		if (error instanceof CodedError) {
-			console.error(error.message);
-			process.exitCode = error.exitCode;
-		} else {
-			console.error(error);
-			process.exitCode = genericExitCode;
-		}
-	}
+	main();
 }

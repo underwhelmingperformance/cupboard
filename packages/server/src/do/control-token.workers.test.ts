@@ -115,22 +115,23 @@ function postToken(
 	envOverride: Readonly<Record<string, string>> = {}
 ): Promise<Response> {
 	const body = new URLSearchParams(withBinding(form));
-	return controlFetch(
-		'/token',
-		{
+	return controlFetch('/token', {
+		init: {
 			method: 'POST',
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
 			body: body.toString()
 		},
 		envOverride
-	);
+	});
 }
 
 function postRawToken(body: string): Promise<Response> {
 	return controlFetch('/token', {
-		method: 'POST',
-		headers: { 'content-type': 'application/x-www-form-urlencoded' },
-		body
+		init: {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body
+		}
 	});
 }
 
@@ -184,10 +185,10 @@ interface TrustedControlIdentity {
 
 async function trustedControlIdentity(
 	protectedType: string,
-	permittedGrants?: readonly PermittedGrant[],
-	additionalAudiences: readonly string[] = [],
-	audience = 'cupboard-control',
-	token: {
+	options: {
+		readonly permittedGrants?: readonly PermittedGrant[];
+		readonly additionalAudiences?: readonly string[];
+		readonly audience?: string;
 		readonly claims?: Readonly<Record<string, unknown>>;
 		readonly issuedAt?: number;
 		/**
@@ -202,6 +203,12 @@ async function trustedControlIdentity(
 		readonly issuer?: string;
 	} = {}
 ): Promise<TrustedControlIdentity> {
+	const {
+		permittedGrants,
+		additionalAudiences = [],
+		audience = 'cupboard-control',
+		...token
+	} = options;
 	const issuer =
 		token.issuer ?? `https://idp-${crypto.randomUUID()}.example.test`;
 	const { publicKey, privateKey } = await generateKeyPair('RS256', {
@@ -344,9 +351,11 @@ async function refusalOf(
 
 function postRevoke(form: Record<string, string>): Promise<Response> {
 	return controlFetch('/revoke', {
-		method: 'POST',
-		headers: { 'content-type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams(form).toString()
+		init: {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams(form).toString()
+		}
 	});
 }
 
@@ -733,7 +742,9 @@ describe('control plane POST /token', () => {
 			actions: ['tenant:suspend'],
 			resources: { tenant: { exact: 'beta', validate: 'tenant' } }
 		};
-		const identity = await trustedControlIdentity('JWT', [acmeGrant]);
+		const identity = await trustedControlIdentity('JWT', {
+			permittedGrants: [acmeGrant]
+		});
 		await seedControlTrust({
 			issuer: identity.issuer,
 			audience: identity.audience,
@@ -765,13 +776,15 @@ describe('control plane POST /token', () => {
 	});
 
 	it('composes control actions and resources without implicit authority expansion', async () => {
-		const identity = await trustedControlIdentity('JWT', [
-			{
-				type: 'cupboard_tenant',
-				actions: ['tenant:suspend'],
-				resources: { tenant: { exact: 'acme', validate: 'tenant' } }
-			}
-		]);
+		const identity = await trustedControlIdentity('JWT', {
+			permittedGrants: [
+				{
+					type: 'cupboard_tenant',
+					actions: ['tenant:suspend'],
+					resources: { tenant: { exact: 'acme', validate: 'tenant' } }
+				}
+			]
+		});
 		await seedControlTrust({
 			issuer: identity.issuer,
 			audience: identity.audience,
@@ -839,9 +852,9 @@ describe('control plane POST /token', () => {
 			accepted: false
 		}
 	])('$name', async ({ otherIssuer, accepted }) => {
-		const identity = await trustedControlIdentity('JWT', undefined, [
-			'cupboard-control-2'
-		]);
+		const identity = await trustedControlIdentity('JWT', {
+			additionalAudiences: ['cupboard-control-2']
+		});
 		await seedControlTrust({
 			issuer: otherIssuer
 				? `https://idp-${crypto.randomUUID()}.example.test`
@@ -916,13 +929,15 @@ describe('control plane POST /token', () => {
 	it.each(['first', 'second'] as const)(
 		'refuses composed control authority after %s rule removal',
 		async (removed) => {
-			const identity = await trustedControlIdentity('JWT', [
-				{
-					type: 'cupboard_tenant',
-					actions: ['tenant:suspend'],
-					resources: { tenant: { exact: 'acme', validate: 'tenant' } }
-				}
-			]);
+			const identity = await trustedControlIdentity('JWT', {
+				permittedGrants: [
+					{
+						type: 'cupboard_tenant',
+						actions: ['tenant:suspend'],
+						resources: { tenant: { exact: 'acme', validate: 'tenant' } }
+					}
+				]
+			});
 			const additional = await seedControlTrust({
 				issuer: identity.issuer,
 				audience: identity.audience,
@@ -1113,8 +1128,7 @@ describe('control plane POST /token', () => {
 	it('reports 500 for authorization-server metadata when the control audience is unset', async () => {
 		const response = await controlFetch(
 			'/.well-known/oauth-authorization-server',
-			undefined,
-			{ CUPBOARD_CONTROL_AUDIENCE: '' }
+			{ envOverride: { CUPBOARD_CONTROL_AUDIENCE: '' } }
 		);
 		await response.text();
 
@@ -1194,16 +1208,13 @@ describe('control plane refresh sessions', () => {
 	});
 
 	it('exchanges a token through a stored GitHub Actions control rule that pins only the subject, and logs the match', async () => {
-		const identity = await trustedControlIdentity(
-			'JWT',
-			[{ type: 'cupboard_wildcard' }],
-			[],
-			'cupboard-control',
-			{
-				issuer: 'https://token.actions.githubusercontent.com',
-				claims: { repository_id: '1234', repository_owner_id: '5678' }
-			}
-		);
+		const identity = await trustedControlIdentity('JWT', {
+			permittedGrants: [{ type: 'cupboard_wildcard' }],
+			additionalAudiences: [],
+			audience: 'cupboard-control',
+			issuer: 'https://token.actions.githubusercontent.com',
+			claims: { repository_id: '1234', repository_owner_id: '5678' }
+		});
 		const capture = startCapture();
 		let response: Response;
 
@@ -1321,7 +1332,9 @@ describe('control plane refresh sessions', () => {
 		'starts no session for a token whose audience is $name',
 		async ({ audience }) => {
 			const exchanged = await exchangeControlIdentity(
-				await trustedControlIdentity('JWT', undefined, [], audience())
+				await trustedControlIdentity('JWT', {
+					audience: audience()
+				})
 			);
 
 			expect({
@@ -1787,17 +1800,12 @@ async function boundControlIdentity(
 ): Promise<BoundControlIdentity> {
 	const seed = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 	const nonce = await subjectBindingNonce(targets, seed);
-	const identity = await trustedControlIdentity(
-		'JWT',
-		undefined,
-		[],
-		options.audience,
-		{
-			isNonceBound: false,
-			...(options.hasNonce !== false && { claims: { nonce } }),
-			...(options.issuedAt !== undefined && { issuedAt: options.issuedAt })
-		}
-	);
+	const identity = await trustedControlIdentity('JWT', {
+		audience: options.audience,
+		isNonceBound: false,
+		...(options.hasNonce !== false && { claims: { nonce } }),
+		...(options.issuedAt !== undefined && { issuedAt: options.issuedAt })
+	});
 
 	return {
 		identity,
@@ -2003,12 +2011,9 @@ describe('control plane target-bound subject tokens', () => {
 	});
 
 	it('accepts an audience-bound exchange without a session', async () => {
-		const identity = await trustedControlIdentity(
-			'JWT',
-			undefined,
-			[],
-			currentOrigin()
-		);
+		const identity = await trustedControlIdentity('JWT', {
+			audience: currentOrigin()
+		});
 		const response = await postToken({
 			grant_type: tokenExchangeGrantType,
 			subject_token: identity.token,

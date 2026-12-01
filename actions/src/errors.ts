@@ -1482,18 +1482,18 @@ export class CommandFailedError extends CodedError {
 	constructor(
 		public readonly command: string,
 		public readonly status: number | null,
-		detail?: string,
 		options: {
+			readonly detail?: string;
 			readonly cause?: unknown;
 			readonly signal?: NodeJS.Signals;
 		} = {}
 	) {
 		super(
-			detail === undefined
+			options.detail === undefined
 				? options.signal === undefined
 					? `${command} failed with status ${String(status)}`
 					: `${command} terminated by ${options.signal}`
-				: `${command} could not run: ${detail}`,
+				: `${command} could not run: ${options.detail}`,
 			withCause(options.cause)
 		);
 		this.name = 'CommandFailedError';

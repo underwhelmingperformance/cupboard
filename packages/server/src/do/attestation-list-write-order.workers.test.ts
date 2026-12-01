@@ -153,7 +153,7 @@ describe('attestation list write ordering', () => {
 			narSize: nar.narSize
 		});
 
-		await pushPath(token, metadata, defaultCache(), nar);
+		await pushPath(token, metadata, { cache: defaultCache(), nar });
 		await fileAttestationReference({
 			uploadId: '00000000-0000-4000-8000-000000000001',
 			bytes: new TextEncoder().encode('{"bundle":"current"}'),

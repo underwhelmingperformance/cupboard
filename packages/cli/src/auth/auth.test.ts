@@ -33,6 +33,7 @@ import {
 	GithubOidcAudienceRefusedError,
 	type GithubOidcEnvironment
 } from './github-oidc.ts';
+import type { SecretFileLockAction } from './secret-lock.ts';
 import { type CachedSession, writeCachedSession } from './token-store.ts';
 
 const githubEnvironment: GithubOidcEnvironment = {
@@ -524,7 +525,7 @@ function sessionHarness(initial?: CachedSession): {
 
 				return Promise.resolve();
 			},
-			withSessionLock: (_target, action) => action(),
+			withSessionLock: (_target, action) => action({}),
 			now: () => past * 1000
 		},
 		clientCalls: () => clientCalls,
@@ -641,7 +642,7 @@ describe('cachedOwnerProvider', () => {
 		let tail: Promise<undefined> = Promise.resolve(undefined);
 		const withSessionLock = async <T>(
 			_unusedTarget: URL,
-			action: () => Promise<T>
+			action: SecretFileLockAction<T>
 		): Promise<T> => {
 			entrants += 1;
 
@@ -655,7 +656,7 @@ describe('cachedOwnerProvider', () => {
 			await preceding;
 
 			try {
-				return await action();
+				return await action({});
 			} finally {
 				next.resolve(undefined);
 			}
@@ -720,14 +721,14 @@ describe('cachedOwnerProvider', () => {
 		let lockSignal: AbortSignal | undefined;
 		const withSessionLock = async <T>(
 			_unusedTarget: URL,
-			action: () => Promise<T>,
+			action: SecretFileLockAction<T>,
 			signal?: AbortSignal
 		): Promise<T> => {
 			lockSignal = signal;
 			enteredLock.resolve(undefined);
 			await releaseLock.promise;
 
-			return action();
+			return action({ signal });
 		};
 		const provider = cachedOwnerProvider(target, {
 			...harness,
@@ -760,7 +761,8 @@ describe('cachedOwnerProvider', () => {
 		const provider = cachedOwnerProvider(target, {
 			readSession: harness.readSession,
 			writeSession: harness.writeSession,
-			withSessionLock: (_target, action) => action(compromise.signal),
+			withSessionLock: (_target, action) =>
+				action({ signal: compromise.signal }),
 			now: harness.now
 		});
 		const renewing = provider.get();
@@ -1114,7 +1116,8 @@ describe('cachedOwnerProvider', () => {
 				...harness,
 				client,
 				signal: caller.signal,
-				withSessionLock: (_target, action) => action(lockSignal, lock),
+				withSessionLock: (_target, action) =>
+					action({ signal: lockSignal, lock }),
 				writeSession: async (session, at, signal) => {
 					await harness.writeSession?.(session, at, signal);
 

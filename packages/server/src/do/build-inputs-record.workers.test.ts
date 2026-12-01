@@ -124,7 +124,9 @@ async function insertPaths(
 ): Promise<void> {
 	await runInDurableObject(currentServer(), (instance) => {
 		for (const [index, storePathHash] of storePathHashes.entries()) {
-			insertNarInfo(instance.context, storePathHash, index + 1, cache);
+			insertNarInfo(instance.context, storePathHash, index + 1, {
+				scope: cache
+			});
 		}
 	});
 }

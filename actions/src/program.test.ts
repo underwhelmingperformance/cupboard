@@ -31,23 +31,26 @@ describe('buildProgram', () => {
 		const files: (readonly [string, string])[] = [];
 		const subject = `${'11'.repeat(32)}  example`;
 
-		await buildProgram(noRunnerEnvironment, undefined, {
-			attestSign: {
-				io: {
-					readText(filePath) {
-						return Promise.resolve(filePath === 'subjects' ? subject : '');
-					},
-					writeText(filePath, contents) {
-						files.push([filePath, contents]);
+		await buildProgram({
+			environment: noRunnerEnvironment,
+			dependencies: {
+				attestSign: {
+					io: {
+						readText(filePath) {
+							return Promise.resolve(filePath === 'subjects' ? subject : '');
+						},
+						writeText(filePath, contents) {
+							files.push([filePath, contents]);
 
-						return Promise.resolve();
+							return Promise.resolve();
+						},
+						writeBundle() {
+							return Promise.reject(new Error('no bundle should be written'));
+						}
 					},
-					writeBundle() {
-						return Promise.reject(new Error('no bundle should be written'));
+					setOutput(name, value) {
+						outputs.push([name, value]);
 					}
-				},
-				setOutput(name, value) {
-					outputs.push([name, value]);
 				}
 			}
 		}).parseAsync([
@@ -81,12 +84,12 @@ describe('buildProgram', () => {
 		['a missing required option', ['node', 'cupboard-action', 'push']]
 	])('rejects %s with a commander usage error', async (_name, argv) => {
 		await expect(
-			buildProgram(noRunnerEnvironment).parseAsync(argv)
+			buildProgram({ environment: noRunnerEnvironment }).parseAsync(argv)
 		).rejects.toBeInstanceOf(CommanderError);
 	});
 
 	it('exits zero after displaying help', async () => {
-		const program = buildProgram(noRunnerEnvironment);
+		const program = buildProgram({ environment: noRunnerEnvironment });
 		program.configureOutput({
 			writeOut() {
 				return;
@@ -110,7 +113,7 @@ describe('buildProgram', () => {
 
 	it('maps the build installables option into the typed command input', async () => {
 		await expect(
-			buildProgram(noRunnerEnvironment).parseAsync([
+			buildProgram({ environment: noRunnerEnvironment }).parseAsync([
 				'node',
 				'cupboard-action',
 				'build',
@@ -185,11 +188,10 @@ describe('buildProgram', () => {
 		const reason = new Error('cancel action command');
 
 		await expect(
-			buildProgram(noRunnerEnvironment, AbortSignal.abort(reason)).parseAsync([
-				'node',
-				'cupboard-action',
-				...arguments_
-			])
+			buildProgram({
+				environment: noRunnerEnvironment,
+				signal: AbortSignal.abort(reason)
+			}).parseAsync(['node', 'cupboard-action', ...arguments_])
 		).rejects.toBe(reason);
 	});
 });
@@ -198,7 +200,9 @@ describe('runAction', () => {
 	it('does not install signal handlers for a command that cannot honour them', async () => {
 		const added: string[] = [];
 		const removed: string[] = [];
-		const signalSource: NonNullable<Parameters<typeof runAction>[2]> = {
+		const signalSource: NonNullable<
+			NonNullable<Parameters<typeof runAction>[1]>['signalSource']
+		> = {
 			once(signal) {
 				added.push(signal);
 			},
@@ -208,8 +212,7 @@ describe('runAction', () => {
 		};
 		const exitCode = await runAction(
 			['node', 'cupboard-action', 'frobnicate'],
-			noRunnerEnvironment,
-			signalSource
+			{ environment: noRunnerEnvironment, signalSource }
 		);
 
 		expect({ exitCode, added, removed }).toStrictEqual({
@@ -295,7 +298,9 @@ describe('runAction', () => {
 			const active = new Map<string, () => void>();
 			const added: string[] = [];
 			const removed: string[] = [];
-			const signalSource: NonNullable<Parameters<typeof runAction>[2]> = {
+			const signalSource: NonNullable<
+				NonNullable<Parameters<typeof runAction>[1]>['signalSource']
+			> = {
 				once(signal, listener) {
 					added.push(signal);
 					active.set(signal, listener);
@@ -315,8 +320,7 @@ describe('runAction', () => {
 
 			const exitCode = await runAction(
 				['node', 'cupboard-action', ...arguments_],
-				noRunnerEnvironment,
-				signalSource
+				{ environment: noRunnerEnvironment, signalSource }
 			);
 
 			expect({
@@ -361,7 +365,9 @@ describe('runAction', () => {
 		['an unknown option', ['node', 'cupboard-action', 'setup', '--frobnicate']],
 		['a missing required option', ['node', 'cupboard-action', 'push']]
 	])('maps %s to the usage exit code', async (_name, argv) => {
-		expect(await runAction(argv, noRunnerEnvironment)).toBe(usageExitCode);
+		expect(await runAction(argv, { environment: noRunnerEnvironment })).toBe(
+			usageExitCode
+		);
 	});
 
 	it('does not annotate a result-file failure the child already reported', () => {

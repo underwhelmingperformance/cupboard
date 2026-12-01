@@ -157,7 +157,8 @@ export async function verifyRemoteAttestations(
 	const fetcher =
 		dependencies.fetch ??
 		resilientFetcher('replay-safe', keepAliveFetch, options.url.origin);
-	const readFetcher = cacheReadFetcher(options.url, dependencies.fetch, {
+	const readFetcher = cacheReadFetcher(options.url, {
+		fetcher: dependencies.fetch,
 		trustedOrigin: options.url.origin
 	});
 	const base = canonicalHref(cacheUrl(options.url, options.cache));

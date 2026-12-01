@@ -155,9 +155,12 @@ async function withRecordedAlarm<T>(
 }
 
 function wake(
-	required: LocalStep = expansionLocalStep,
-	server: DurableObjectStub<CupboardServer> = currentServer()
+	options: {
+		readonly required?: LocalStep;
+		readonly server?: DurableObjectStub<CupboardServer>;
+	} = {}
 ): Promise<LocalStepOutcome> {
+	const { required = expansionLocalStep, server = currentServer() } = options;
 	return runInDurableObject(server, (instance) =>
 		instance.reportLocalStep(required)
 	);
@@ -312,7 +315,7 @@ describe('local-step work on the alarm', () => {
 		const server = await serverBeforePublicationRecovery('schema-wake');
 
 		await withRecordedAlarm(async (alarm) => {
-			const first = await wake(currentLocalStep, server);
+			const first = await wake({ required: currentLocalStep, server });
 			const status = await controlLocalStepStatus(env);
 
 			expect({ first, status }).toStrictEqual({
@@ -667,7 +670,7 @@ describe('local-step work on the alarm', () => {
 		await recordTransition('cache-identity', 'complete');
 
 		const value = await withRecordedAlarm(async (alarm) => {
-			const first = await wake(currentLocalStep);
+			const first = await wake({ required: currentLocalStep });
 			let alarms = 0;
 
 			// Each alarm arrives thirty seconds after the previous one, as it would
@@ -744,7 +747,7 @@ describe('local-step work on the alarm', () => {
 		});
 
 		const value = await withRecordedAlarm(async (alarm) => {
-			const first = await wake(expansionLocalStep, server);
+			const first = await wake({ required: expansionLocalStep, server });
 			let alarms = 0;
 
 			// The first alarm continues the pending migrations, and the object writes
@@ -902,7 +905,9 @@ describe('local-step work on the alarm', () => {
 	it('keeps the attempt time when a page records a step below the requested one', async () => {
 		await useServerWithCaches('local-step-below', 1);
 
-		const outcome = await withRecordedAlarm(() => wake(currentLocalStep));
+		const outcome = await withRecordedAlarm(() =>
+			wake({ required: currentLocalStep })
+		);
 
 		expect({
 			outcome,

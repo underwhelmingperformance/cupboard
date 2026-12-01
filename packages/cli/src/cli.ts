@@ -210,8 +210,8 @@ export function buildProgram(options: ProgramOptions = {}): Command {
 	registerLoginCommand(program, options);
 	registerLogoutCommand(program, options);
 	registerWhoamiCommand(program, options);
-	registerAttestCommands(program, options);
-	registerPushCommand(program, options);
+	registerAttestCommands(program, { ...options });
+	registerPushCommand(program, { ...options });
 	registerBuildPushCommand(program, options);
 	registerRunCommand(program, options);
 	registerConfigCommand(program, options);
@@ -220,7 +220,7 @@ export function buildProgram(options: ProgramOptions = {}): Command {
 	registerDeleteCommand(program, options);
 	registerBuildInputsCommands(program, options);
 	registerRootCommands(program, options);
-	registerConfirmCommand(program, options);
+	registerConfirmCommand(program, { ...options });
 	registerKeyCommands(program, options);
 	registerAuthKeyCommands(program, options);
 	registerSessionCommands(program, options);
@@ -232,7 +232,7 @@ export function buildProgram(options: ProgramOptions = {}): Command {
 	registerPolicyCommands(program, options);
 	registerReuseViewCommands(program, options);
 	registerOidcTrustCommands(program, options);
-	registerGithubCommands(program, options);
+	registerGithubCommands(program, { ...options });
 	registerCheckCommand(program, options);
 	registerPlanCommands(program, options);
 	registerDocumentVersionsCommand(program, options);

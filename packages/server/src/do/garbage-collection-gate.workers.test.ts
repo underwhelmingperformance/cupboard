@@ -147,7 +147,7 @@ describe('garbage collection critical section', () => {
 			});
 
 			await pushPath(token, rooted);
-			await pushPath(token, recommitted, defaultCache(), nar);
+			await pushPath(token, recommitted, { cache: defaultCache(), nar });
 			await setRoot(token, { name: 'channel', targets: [rooted.storePath] });
 			await seedQueuedDeletions(maxNarInfoDeletionsFlushedPerRun);
 
@@ -172,7 +172,7 @@ describe('garbage collection critical section', () => {
 				]
 			});
 
-			await pushPath(token, recommitted, defaultCache(), nar);
+			await pushPath(token, recommitted, { cache: defaultCache(), nar });
 			expect(await narInfoDeletionRows()).toStrictEqual(queuedAfterCollect);
 			// The recommit inherits attestations from generation 0 before the
 			// queued edge of generation 0 can retire.

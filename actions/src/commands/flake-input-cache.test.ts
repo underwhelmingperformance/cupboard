@@ -240,21 +240,23 @@ describe('flakeInputCacheAction', () => {
 
 		await flakeInputCacheAction(
 			{ directory: cache, flakeLock },
-			{ GITHUB_OUTPUT: output },
-			scenario.signal,
 			{
-				reporter: recording.reporter,
-				nix: {
-					storeDirectory: storeDirectorySchema.parse('/nix/store'),
-					queryValidPathsInfo: () => Promise.resolve([pathInfo()])
-				},
-				...scenario.dependencies,
-				copy: (options) => {
-					copies.push(options);
+				environment: { GITHUB_OUTPUT: output },
+				signal: scenario.signal,
+				dependencies: {
+					reporter: recording.reporter,
+					nix: {
+						storeDirectory: storeDirectorySchema.parse('/nix/store'),
+						queryValidPathsInfo: () => Promise.resolve([pathInfo()])
+					},
+					...scenario.dependencies,
+					copy: (options) => {
+						copies.push(options);
 
-					return scenario.copyFails === true
-						? Promise.reject(new NixCopyFailedError())
-						: Promise.resolve();
+						return scenario.copyFails === true
+							? Promise.reject(new NixCopyFailedError())
+							: Promise.resolve();
+					}
 				}
 			}
 		);
@@ -374,16 +376,17 @@ describe('flakeInputCacheAction', () => {
 
 			await flakeInputCacheAction(
 				{ directory: path.join(directory, 'cache'), flakeLock },
-				{},
-				undefined,
 				{
-					reporter: recording.reporter,
-					nix: {
-						storeDirectory: storeDirectorySchema.parse('/nix/store'),
-						queryValidPathsInfo: () => Promise.resolve([pathInfo()])
-					},
-					probeOrigin: answering('public'),
-					copy: () => Promise.resolve()
+					environment: {},
+					dependencies: {
+						reporter: recording.reporter,
+						nix: {
+							storeDirectory: storeDirectorySchema.parse('/nix/store'),
+							queryValidPathsInfo: () => Promise.resolve([pathInfo()])
+						},
+						probeOrigin: answering('public'),
+						copy: () => Promise.resolve()
+					}
 				}
 			);
 

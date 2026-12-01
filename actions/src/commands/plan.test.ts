@@ -163,15 +163,16 @@ describe('planAction', () => {
 					optimise: 'true',
 					referenceSource
 				},
-				{ RUNNER_TEMP: '/tmp', VIEW_ACCESS_KEY: viewAccessKey },
-				undefined,
 				{
-					evaluator,
-					runner,
-					fetcher,
-					storeDirectory: storeDirectorySchema.parse('/nix/store'),
-					inspectCommandOptions: completeTargetsOption,
-					buildSettings: { systems: ['x86_64-linux'], features: [] }
+					environment: { RUNNER_TEMP: '/tmp', VIEW_ACCESS_KEY: viewAccessKey },
+					dependencies: {
+						evaluator,
+						runner,
+						fetcher,
+						storeDirectory: storeDirectorySchema.parse('/nix/store'),
+						inspectCommandOptions: completeTargetsOption,
+						buildSettings: { systems: ['x86_64-linux'], features: [] }
+					}
 				}
 			)
 		).rejects.toMatchObject({ name: 'ReferenceSourceInvalidError' });
@@ -203,15 +204,16 @@ describe('planAction', () => {
 							{ ...secondTarget, remote }
 						])
 					},
-					{ RUNNER_TEMP: '/tmp' },
-					undefined,
 					{
-						evaluator,
-						runner,
-						buildSettings: {
-							systems: ['x86_64-linux'],
-							features: [],
-							...(builders !== undefined && { builders })
+						environment: { RUNNER_TEMP: '/tmp' },
+						dependencies: {
+							evaluator,
+							runner,
+							buildSettings: {
+								systems: ['x86_64-linux'],
+								features: [],
+								...(builders !== undefined && { builders })
+							}
 						}
 					}
 				)
@@ -271,16 +273,17 @@ describe('planAction', () => {
 					optimise: 'true',
 					referenceSource: 'https://cupboard.example/t/acme/cache/source'
 				},
-				{ RUNNER_TEMP: '/tmp', ...environment },
-				undefined,
 				{
-					evaluator,
-					runner,
-					fetcher,
-					inspectVersion,
-					storeDirectory: storeDirectorySchema.parse('/nix/store'),
-					inspectCommandOptions: completeTargetsOption,
-					buildSettings: { systems: ['x86_64-linux'], features: [] }
+					environment: { RUNNER_TEMP: '/tmp', ...environment },
+					dependencies: {
+						evaluator,
+						runner,
+						fetcher,
+						inspectVersion,
+						storeDirectory: storeDirectorySchema.parse('/nix/store'),
+						inspectCommandOptions: completeTargetsOption,
+						buildSettings: { systems: ['x86_64-linux'], features: [] }
+					}
 				}
 			);
 		} catch (error_) {
@@ -310,16 +313,14 @@ describe('planAction', () => {
 		const directory = await mkdtemp(path.join(tmpdir(), 'cupboard-plan-'));
 		const output = path.join(directory, 'output');
 
-		await planAction(
-			baseOptions,
-			{
+		await planAction(baseOptions, {
+			environment: {
 				RUNNER_TEMP: directory,
 				GITHUB_RUN_ID: '12345',
 				GITHUB_OUTPUT: output
 			},
-			undefined,
-			{ createArtifactName: () => 'cupboard-publish-plan-test' }
-		);
+			dependencies: { createArtifactName: () => 'cupboard-publish-plan-test' }
+		});
 
 		const plan: unknown = JSON.parse(
 			await readFile(path.join(directory, 'cupboard-publish-plan.json'), 'utf8')
@@ -395,12 +396,15 @@ describe('planAction', () => {
 			await planAction(
 				{ ...baseOptions, targets: JSON.stringify(targets) },
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_RUN_ID: '12345',
-					GITHUB_OUTPUT: output
-				},
-				undefined,
-				{ createArtifactName: () => 'cupboard-publish-plan-test' }
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_RUN_ID: '12345',
+						GITHUB_OUTPUT: output
+					},
+					dependencies: {
+						createArtifactName: () => 'cupboard-publish-plan-test'
+					}
+				}
 			);
 
 			expect(
@@ -422,8 +426,10 @@ describe('planAction', () => {
 					])
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_RUN_ID: '12345'
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_RUN_ID: '12345'
+					}
 				}
 			)
 		).rejects.toStrictEqual(
@@ -435,7 +441,7 @@ describe('planAction', () => {
 		await expect(
 			planAction(
 				{ ...baseOptions, optimise: 'perhaps' },
-				{ RUNNER_TEMP: '/tmp', GITHUB_RUN_ID: '12345' }
+				{ environment: { RUNNER_TEMP: '/tmp', GITHUB_RUN_ID: '12345' } }
 			)
 		).rejects.toThrow(BooleanInputInvalidError);
 	});
@@ -445,9 +451,11 @@ describe('planAction', () => {
 		async (variable) => {
 			await expect(
 				planAction(baseOptions, {
-					RUNNER_TEMP: '/tmp',
-					GITHUB_RUN_ID: '12345',
-					[variable]: 'eyJhbGciOiJFZERTQSJ9.e30.signature'
+					environment: {
+						RUNNER_TEMP: '/tmp',
+						GITHUB_RUN_ID: '12345',
+						[variable]: 'eyJhbGciOiJFZERTQSJ9.e30.signature'
+					}
 				})
 			).rejects.toThrow(AccessKeyInvalidError);
 		}
@@ -489,17 +497,18 @@ describe('planAction', () => {
 				...(build === 'rebuild' && { store: 'ssh-ng://build@example.test' })
 			},
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_RUN_ID: '12345',
-				GITHUB_OUTPUT: path.join(directory, 'output')
-			},
-			undefined,
-			{
-				evaluator,
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				inspectCommandOptions: completeTargetsOption,
-				fetcher: probe.fetcher,
-				runner: preFilterRunner({})
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_RUN_ID: '12345',
+					GITHUB_OUTPUT: path.join(directory, 'output')
+				},
+				dependencies: {
+					evaluator,
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					inspectCommandOptions: completeTargetsOption,
+					fetcher: probe.fetcher,
+					runner: preFilterRunner({})
+				}
 			}
 		);
 
@@ -548,36 +557,43 @@ describe('planAction', () => {
 				store: 'ssh-ng://build@example.test',
 				...(exportDerivations !== undefined && { exportDerivations })
 			},
-			{ RUNNER_TEMP: directory, GITHUB_RUN_ID: '12345', GITHUB_OUTPUT: output },
-			undefined,
 			{
-				evaluator,
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				fetcher: recordingFetcher().fetcher,
-				runner: preFilterRunner({}),
-				createDerivationArtifactName: () => 'cupboard-derivations-test',
-				withLocalDerivationRoots: async (derivations, use) => {
-					events.push(`root ${derivations.join(',')}`);
-
-					const result = await use();
-
-					events.push('unroot');
-
-					return result;
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_RUN_ID: '12345',
+					GITHUB_OUTPUT: output
 				},
-				exportEncryptedDerivations: (derivations, cacheDirectory) => {
-					events.push(`export ${derivations.join(',')} into ${cacheDirectory}`);
+				dependencies: {
+					evaluator,
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					fetcher: recordingFetcher().fetcher,
+					runner: preFilterRunner({}),
+					createDerivationArtifactName: () => 'cupboard-derivations-test',
+					withLocalDerivationRoots: async (derivations, use) => {
+						events.push(`root ${derivations.join(',')}`);
 
-					return Promise.resolve({
-						archive,
-						ticket: 'test-ticket',
-						archiveBytes: 1024,
-						paths: 2000,
-						checkMs: 300,
-						copyMs: 1000,
-						encryptMs: 10,
-						packMs: 500
-					});
+						const result = await use();
+
+						events.push('unroot');
+
+						return result;
+					},
+					exportEncryptedDerivations: (derivations, cacheDirectory) => {
+						events.push(
+							`export ${derivations.join(',')} into ${cacheDirectory}`
+						);
+
+						return Promise.resolve({
+							archive,
+							ticket: 'test-ticket',
+							archiveBytes: 1024,
+							paths: 2000,
+							checkMs: 300,
+							copyMs: 1000,
+							encryptMs: 10,
+							packMs: 500
+						});
+					}
 				}
 			}
 		);
@@ -2399,8 +2415,10 @@ describe('cohort-matrix output', () => {
 
 		await planAction(
 			{ ...baseOptions, targets: JSON.stringify(targets) },
-			{ RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
-			recordingGithubReporter().reporter
+			{
+				environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
+				reporter: recordingGithubReporter().reporter
+			}
 		);
 
 		const outputs = await readFile(output, 'utf8');
@@ -2450,10 +2468,12 @@ describe('cohort-matrix output', () => {
 			planAction(
 				{ ...baseOptions, targets: JSON.stringify(targets) },
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'output')
-				},
-				recordingGithubReporter().reporter
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'output')
+					},
+					reporter: recordingGithubReporter().reporter
+				}
 			)
 		).rejects.toThrow(
 			new MatrixJobLimitError('cohort', targets.length, maximumMatrixJobs)
@@ -2509,17 +2529,18 @@ describe('cohort-matrix output', () => {
 				})
 			},
 			{
-				GITHUB_RUN_ID: '12345',
-				RUNNER_TEMP: planDirectory,
-				GITHUB_OUTPUT: path.join(planDirectory, 'output')
-			},
-			undefined,
-			{
-				evaluator,
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				inspectCommandOptions: completeTargetsOption,
-				fetcher: alwaysAvailableFetcher,
-				runner
+				environment: {
+					GITHUB_RUN_ID: '12345',
+					RUNNER_TEMP: planDirectory,
+					GITHUB_OUTPUT: path.join(planDirectory, 'output')
+				},
+				dependencies: {
+					evaluator,
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					inspectCommandOptions: completeTargetsOption,
+					fetcher: alwaysAvailableFetcher,
+					runner
+				}
 			}
 		);
 
@@ -2575,17 +2596,18 @@ describe('cohort-matrix output', () => {
 		await planAction(
 			{ ...baseOptions, optimise: 'true', publish: 'outputs' },
 			{
-				GITHUB_RUN_ID: '12345',
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'output')
-			},
-			undefined,
-			{
-				evaluator,
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				inspectCommandOptions: completeTargetsOption,
-				fetcher: alwaysAvailableFetcher,
-				runner
+				environment: {
+					GITHUB_RUN_ID: '12345',
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'output')
+				},
+				dependencies: {
+					evaluator,
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					inspectCommandOptions: completeTargetsOption,
+					fetcher: alwaysAvailableFetcher,
+					runner
+				}
 			}
 		);
 
@@ -2670,19 +2692,20 @@ describe('cohort-matrix output', () => {
 			await planAction(
 				{ ...baseOptions, optimise: 'true', publish: 'outputs' },
 				{
-					GITHUB_RUN_ID: '12345',
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'output'),
-					...variables
-				},
-				undefined,
-				{
-					evaluator,
-					storeDirectory: storeDirectorySchema.parse('/nix/store'),
-					inspectCommandOptions: completeTargetsOption,
-					fetcher: alwaysAvailableFetcher,
-					inspectVersion: () => Promise.resolve('v0.0.56'),
-					runner
+					environment: {
+						GITHUB_RUN_ID: '12345',
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'output'),
+						...variables
+					},
+					dependencies: {
+						evaluator,
+						storeDirectory: storeDirectorySchema.parse('/nix/store'),
+						inspectCommandOptions: completeTargetsOption,
+						fetcher: alwaysAvailableFetcher,
+						inspectVersion: () => Promise.resolve('v0.0.56'),
+						runner
+					}
 				}
 			);
 
@@ -2733,17 +2756,18 @@ describe('cohort-matrix output', () => {
 			await planAction(
 				{ ...baseOptions, optimise: 'true', publish },
 				{
-					GITHUB_RUN_ID: '12345',
-					RUNNER_TEMP: planDirectory,
-					GITHUB_OUTPUT: path.join(planDirectory, 'output')
-				},
-				undefined,
-				{
-					evaluator,
-					storeDirectory: storeDirectorySchema.parse('/nix/store'),
-					inspectCommandOptions: completeTargetsOption,
-					fetcher: alwaysAvailableFetcher,
-					runner
+					environment: {
+						GITHUB_RUN_ID: '12345',
+						RUNNER_TEMP: planDirectory,
+						GITHUB_OUTPUT: path.join(planDirectory, 'output')
+					},
+					dependencies: {
+						evaluator,
+						storeDirectory: storeDirectorySchema.parse('/nix/store'),
+						inspectCommandOptions: completeTargetsOption,
+						fetcher: alwaysAvailableFetcher,
+						runner
+					}
 				}
 			);
 
@@ -2782,17 +2806,18 @@ describe('cohort-matrix output', () => {
 		await planAction(
 			{ ...baseOptions, optimise: 'true' },
 			{
-				GITHUB_RUN_ID: '12345',
-				RUNNER_TEMP: planDirectory,
-				GITHUB_OUTPUT: path.join(planDirectory, 'output')
-			},
-			undefined,
-			{
-				evaluator,
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				inspectCommandOptions: completeTargetsOption,
-				fetcher: alwaysAvailableFetcher,
-				runner: preFilterRunner({})
+				environment: {
+					GITHUB_RUN_ID: '12345',
+					RUNNER_TEMP: planDirectory,
+					GITHUB_OUTPUT: path.join(planDirectory, 'output')
+				},
+				dependencies: {
+					evaluator,
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					inspectCommandOptions: completeTargetsOption,
+					fetcher: alwaysAvailableFetcher,
+					runner: preFilterRunner({})
+				}
 			}
 		);
 
@@ -3392,26 +3417,28 @@ async function plannedCohorts(
 	await planAction(
 		{ ...baseOptions, optimise: 'true', maximiseSpace: 'true', ...options },
 		{
-			GITHUB_RUN_ID: '12345',
-			RUNNER_TEMP: planDirectory,
-			GITHUB_OUTPUT: output
-		},
-		{
-			...warningReporter(warnings),
-			info: (message: string) => {
-				infos.push(message);
+			environment: {
+				GITHUB_RUN_ID: '12345',
+				RUNNER_TEMP: planDirectory,
+				GITHUB_OUTPUT: output
 			},
-			result: (payload: ResultPayload) => {
-				results.push(payload);
+			reporter: {
+				...warningReporter(warnings),
+				info: (message: string) => {
+					infos.push(message);
+				},
+				result: (payload: ResultPayload) => {
+					results.push(payload);
+				}
+			},
+			dependencies: {
+				evaluator: () =>
+					Promise.resolve({ stdout: JSON.stringify({ derivations }) }),
+				storeDirectory: storeDirectorySchema.parse('/nix/store'),
+				inspectVersion: releasedCupboard,
+				inspectCommandOptions: completeTargetsOption,
+				...dependencies
 			}
-		},
-		{
-			evaluator: () =>
-				Promise.resolve({ stdout: JSON.stringify({ derivations }) }),
-			storeDirectory: storeDirectorySchema.parse('/nix/store'),
-			inspectVersion: releasedCupboard,
-			inspectCommandOptions: completeTargetsOption,
-			...dependencies
 		}
 	);
 
@@ -3718,18 +3745,19 @@ describe('cohort packing', () => {
 				...options
 			},
 			{
-				GITHUB_RUN_ID: '12345',
-				RUNNER_TEMP: planDirectory,
-				GITHUB_OUTPUT: path.join(planDirectory, 'output')
-			},
-			undefined,
-			{
-				evaluator: twoTargetEvaluator,
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				inspectCommandOptions: completeTargetsOption,
-				fetcher: alwaysAvailableFetcher,
-				runner,
-				...(measurer !== undefined && { measurer })
+				environment: {
+					GITHUB_RUN_ID: '12345',
+					RUNNER_TEMP: planDirectory,
+					GITHUB_OUTPUT: path.join(planDirectory, 'output')
+				},
+				dependencies: {
+					evaluator: twoTargetEvaluator,
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					inspectCommandOptions: completeTargetsOption,
+					fetcher: alwaysAvailableFetcher,
+					runner,
+					...(measurer !== undefined && { measurer })
+				}
 			}
 		);
 
@@ -4474,29 +4502,31 @@ it.each([
 				optimise: 'true',
 				referenceSource: 'https://cupboard.example/t/acme'
 			},
-			{ RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
-			reporter,
 			{
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				inspectCommandOptions: completeTargetsOption,
-				evaluator,
-				runner,
-				fetcher: (url) =>
-					Promise.resolve(
-						Response.json({
-							missingStorePathHashes: (typeof url === 'string'
-								? url
-								: url instanceof URL
-									? url.href
-									: url.url
-							).includes('/cache/pr-cache/')
-								? ['1'.repeat(32), '2'.repeat(32)]
-								: missingSecond
-									? ['2'.repeat(32)]
-									: []
-						})
-					),
-				createArtifactName: () => 'reference-plan-test'
+				environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
+				reporter,
+				dependencies: {
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					inspectCommandOptions: completeTargetsOption,
+					evaluator,
+					runner,
+					fetcher: (url) =>
+						Promise.resolve(
+							Response.json({
+								missingStorePathHashes: (typeof url === 'string'
+									? url
+									: url instanceof URL
+										? url.href
+										: url.url
+								).includes('/cache/pr-cache/')
+									? ['1'.repeat(32), '2'.repeat(32)]
+									: missingSecond
+										? ['2'.repeat(32)]
+										: []
+							})
+						),
+					createArtifactName: () => 'reference-plan-test'
+				}
 			}
 		);
 		const recorded = await readFile(output, 'utf8');
@@ -4627,46 +4657,48 @@ it.each(['outputs', 'built'] as const)(
 				referenceSource: 'https://cupboard.example/t/acme',
 				maximiseSpace: 'true'
 			},
-			{ RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
-			warningReporter([]),
 			{
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				inspectVersion: releasedCupboard,
-				inspectCommandOptions: completeTargetsOption,
-				runner,
-				evaluator: () =>
-					Promise.resolve({
-						stdout: JSON.stringify({
-							derivations: {
-								[targetRootDrvPath]: {
-									env: { out: appPath },
-									inputs: {
-										drvs: {
-											[toolDrvPath]: { dynamicOutputs: {}, outputs: ['out'] }
-										}
+				environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
+				reporter: warningReporter([]),
+				dependencies: {
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					inspectVersion: releasedCupboard,
+					inspectCommandOptions: completeTargetsOption,
+					runner,
+					evaluator: () =>
+						Promise.resolve({
+							stdout: JSON.stringify({
+								derivations: {
+									[targetRootDrvPath]: {
+										env: { out: appPath },
+										inputs: {
+											drvs: {
+												[toolDrvPath]: { dynamicOutputs: {}, outputs: ['out'] }
+											}
+										},
+										outputs: { out: { path: appPath } }
 									},
-									outputs: { out: { path: appPath } }
-								},
-								[toolDrvPath]: {
-									env: { out: toolPath },
-									inputs: { drvs: {} },
-									outputs: { out: { path: toolPath } }
+									[toolDrvPath]: {
+										env: { out: toolPath },
+										inputs: { drvs: {} },
+										outputs: { out: { path: toolPath } }
+									}
 								}
-							}
-						})
-					}),
-				fetcher: (input) => {
-					const url = input instanceof Request ? input.url : String(input);
+							})
+						}),
+					fetcher: (input) => {
+						const url = input instanceof Request ? input.url : String(input);
 
-					return Promise.resolve(
-						Response.json({
-							missingStorePathHashes: url.includes('/cache/pr-cache/')
-								? ['1'.repeat(32)]
-								: []
-						})
-					);
-				},
-				createArtifactName: () => 'cached-dependency-plan-test'
+						return Promise.resolve(
+							Response.json({
+								missingStorePathHashes: url.includes('/cache/pr-cache/')
+									? ['1'.repeat(32)]
+									: []
+							})
+						);
+					},
+					createArtifactName: () => 'cached-dependency-plan-test'
+				}
 			}
 		);
 		const recorded = await readFile(output, 'utf8');
@@ -4768,44 +4800,48 @@ it.each([
 					referenceSource: 'https://cupboard.example/t/acme/cache/source'
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'output'),
-					...variables
-				},
-				warningReporter([]),
-				{
-					storeDirectory: storeDirectorySchema.parse('/nix/store'),
-					inspectCommandOptions: completeTargetsOption,
-					runner,
-					inspectVersion: () => Promise.resolve('v0.0.56'),
-					evaluator: () =>
-						Promise.resolve({
-							stdout: JSON.stringify({
-								derivations: {
-									[targetRootDrvPath]: {
-										env: { out: appPath },
-										inputs: { drvs: {} },
-										outputs: { out: { path: appPath } }
-									}
-								}
-							})
-						}),
-					fetcher: (input, init) => {
-						const request = new Request(input, init);
-						probes.push({
-							url: request.url,
-							authorization: request.headers.get('authorization') ?? undefined
-						});
-
-						return Promise.resolve(
-							Response.json({
-								missingStorePathHashes: request.url.includes('/cache/pr-cache/')
-									? ['1'.repeat(32)]
-									: []
-							})
-						);
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'output'),
+						...variables
 					},
-					createArtifactName: () => 'job-credential-plan-test'
+					reporter: warningReporter([]),
+					dependencies: {
+						storeDirectory: storeDirectorySchema.parse('/nix/store'),
+						inspectCommandOptions: completeTargetsOption,
+						runner,
+						inspectVersion: () => Promise.resolve('v0.0.56'),
+						evaluator: () =>
+							Promise.resolve({
+								stdout: JSON.stringify({
+									derivations: {
+										[targetRootDrvPath]: {
+											env: { out: appPath },
+											inputs: { drvs: {} },
+											outputs: { out: { path: appPath } }
+										}
+									}
+								})
+							}),
+						fetcher: (input, init) => {
+							const request = new Request(input, init);
+							probes.push({
+								url: request.url,
+								authorization: request.headers.get('authorization') ?? undefined
+							});
+
+							return Promise.resolve(
+								Response.json({
+									missingStorePathHashes: request.url.includes(
+										'/cache/pr-cache/'
+									)
+										? ['1'.repeat(32)]
+										: []
+								})
+							);
+						},
+						createArtifactName: () => 'job-credential-plan-test'
+					}
 				}
 			);
 
@@ -4859,22 +4895,24 @@ it('keeps duplicate-attribute output paths when reference publication is unavail
 			optimise: 'true',
 			referenceSource: 'https://cupboard.example/t/acme'
 		},
-		{ RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
-		warningReporter([]),
 		{
-			storeDirectory: storeDirectorySchema.parse('/nix/store'),
-			inspectCommandOptions: completeTargetsOption,
-			evaluator,
-			runner: preFilterRunner({
-				targetsByRoot: new Map([
-					['github:owner/repo/main/app/dev', [developmentPath]]
-				]),
-				ensureRetainedRoots: new Set(['github:owner/repo/main/app/dev'])
-			}),
-			fetcher: () =>
-				Promise.resolve(
-					Response.json({ missingStorePathHashes: ['1'.repeat(32)] })
-				)
+			environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
+			reporter: warningReporter([]),
+			dependencies: {
+				storeDirectory: storeDirectorySchema.parse('/nix/store'),
+				inspectCommandOptions: completeTargetsOption,
+				evaluator,
+				runner: preFilterRunner({
+					targetsByRoot: new Map([
+						['github:owner/repo/main/app/dev', [developmentPath]]
+					]),
+					ensureRetainedRoots: new Set(['github:owner/repo/main/app/dev'])
+				}),
+				fetcher: () =>
+					Promise.resolve(
+						Response.json({ missingStorePathHashes: ['1'.repeat(32)] })
+					)
+			}
 		}
 	);
 	const recorded = await readFile(output, 'utf8');
@@ -4985,17 +5023,19 @@ describe('plan job summary', () => {
 					'ssh://ci@eu.nixbuild.net aarch64-linux - 8 1 big-parallel; ssh://ci@x86.example.test x86_64-linux'
 			},
 			{
-				GITHUB_RUN_ID: '12345',
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'output')
-			},
-			reporter,
-			{
-				evaluator,
-				storeDirectory: storeDirectorySchema.parse('/nix/store'),
-				inspectCommandOptions: completeTargetsOption,
-				fetcher: alwaysAvailableFetcher,
-				runner
+				environment: {
+					GITHUB_RUN_ID: '12345',
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'output')
+				},
+				reporter,
+				dependencies: {
+					evaluator,
+					storeDirectory: storeDirectorySchema.parse('/nix/store'),
+					inspectCommandOptions: completeTargetsOption,
+					fetcher: alwaysAvailableFetcher,
+					runner
+				}
 			}
 		);
 

@@ -74,8 +74,7 @@ async function withReadDeadline(
 				await next();
 				handler.hasReturned = true;
 			},
-			subrequest,
-			options.clock
+			{ subrequest, clock: options.clock }
 		);
 	} catch (error) {
 		if (!handler.hasReturned) {

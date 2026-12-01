@@ -97,7 +97,7 @@ async function committedTenantPath(seed: string, emitted?: unknown[]) {
 		});
 	}
 
-	await pushPathToTenant(tenant, token, metadata, nar);
+	await pushPathToTenant(tenant, token, metadata, { nar });
 
 	return { tenant, token, metadata, nar, narHash: nar.narHash };
 }
@@ -154,12 +154,9 @@ describe('missing blob demotion', () => {
 	it('does not queue another global refresh when a later tenant uploads the same NAR', async () => {
 		const first = await committedTenantPath('replacement-later-upload');
 		await env.BLOBS.delete(await currentNarObjectKey(first.narHash));
-		await pushPathToTenant(
-			first.tenant,
-			first.token,
-			first.metadata,
-			first.nar
-		);
+		await pushPathToTenant(first.tenant, first.token, first.metadata, {
+			nar: first.nar
+		});
 
 		const laterTenant = tenantIdSchema.parse(
 			`demote-test-${String(tenantNumbers.next().value)}`
@@ -188,7 +185,9 @@ describe('missing blob demotion', () => {
 
 			return Promise.resolve();
 		});
-		await pushPathToTenant(laterTenant, token, first.metadata, first.nar);
+		await pushPathToTenant(laterTenant, token, first.metadata, {
+			nar: first.nar
+		});
 
 		const object = await env.BLOBS.get(
 			narInfoObjectKey(laterTenant, first.metadata.storePathHash, {
@@ -224,12 +223,9 @@ describe('missing blob demotion', () => {
 			issuer,
 			cacheWriteGrants()
 		);
-		await pushPathToTenant(
-			secondTenant,
-			secondToken,
-			first.metadata,
-			first.nar
-		);
+		await pushPathToTenant(secondTenant, secondToken, first.metadata, {
+			nar: first.nar
+		});
 		const emitted: unknown[] = [];
 		await runInDurableObject(testServerFor(first.tenant), (instance) => {
 			const queue = instance.context.env.MAINTENANCE_QUEUE;
@@ -250,12 +246,9 @@ describe('missing blob demotion', () => {
 		});
 		const lostKey = await currentNarObjectKey(first.narHash);
 		await env.BLOBS.delete(lostKey);
-		await pushPathToTenant(
-			first.tenant,
-			first.token,
-			first.metadata,
-			first.nar
-		);
+		await pushPathToTenant(first.tenant, first.token, first.metadata, {
+			nar: first.nar
+		});
 		const refreshes = emitted.filter(
 			(message) =>
 				message !== null &&
@@ -326,19 +319,13 @@ describe('missing blob demotion', () => {
 			issuer,
 			cacheWriteGrants()
 		);
-		await pushPathToTenant(
-			secondTenant,
-			secondToken,
-			first.metadata,
-			first.nar
-		);
+		await pushPathToTenant(secondTenant, secondToken, first.metadata, {
+			nar: first.nar
+		});
 		await env.BLOBS.delete(await currentNarObjectKey(first.narHash));
-		await pushPathToTenant(
-			first.tenant,
-			first.token,
-			first.metadata,
-			first.nar
-		);
+		await pushPathToTenant(first.tenant, first.token, first.metadata, {
+			nar: first.nar
+		});
 		const messages: MaintenanceQueueMessage[] = [];
 		await enqueueNarInfoRefreshTenants(env, first.narHash, undefined, {
 			sendBatch: (batch) => {
@@ -377,7 +364,7 @@ describe('missing blob demotion', () => {
 		const read = async (init?: RequestInit) => {
 			const response = await handlerFetch(
 				`/t/${secondTenant}/${first.metadata.storePathHash}.narinfo`,
-				init
+				{ init }
 			);
 			await response.arrayBuffer();
 
@@ -508,7 +495,7 @@ describe('missing blob demotion', () => {
 		await env.BLOBS.delete(await currentNarObjectKey(narHash));
 		await runReaperDemote(rootLogger(), env);
 
-		await pushPathToTenant(tenant, token, metadata, nar);
+		await pushPathToTenant(tenant, token, metadata, { nar });
 
 		expect({
 			blobState: await blobStateNarHashes(),

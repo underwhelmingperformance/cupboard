@@ -82,7 +82,7 @@ describe('writeSecretFile', () => {
 		const failure = new Error('secret write failed');
 
 		await expect(
-			writeSecretFile(destination, 'secret', undefined, {
+			writeSecretFile(destination, 'secret', {
 				write: async (...arguments_) => {
 					await writeFile(...arguments_);
 					throw failure;
@@ -101,7 +101,7 @@ describe('writeSecretFile', () => {
 		let error: unknown;
 
 		try {
-			await writeSecretFile(destination, 'secret', undefined, {
+			await writeSecretFile(destination, 'secret', {
 				write: async (...arguments_) => {
 					await writeFile(...arguments_);
 					throw failure;
@@ -133,7 +133,7 @@ describe('writeSecretFile', () => {
 		await symlink(target, linked);
 
 		await expect(
-			writeSecretFile(path.join(linked, 'session'), 'secret', undefined, {
+			writeSecretFile(path.join(linked, 'session'), 'secret', {
 				inspect: reportOwner(linked, unprivilegedUid)
 			})
 		).rejects.toStrictEqual(new SecretDirectorySymlinkError(linked));
@@ -154,14 +154,9 @@ describe('writeSecretFile', () => {
 		await symlink(target, linked);
 
 		await expect(
-			writeSecretFile(
-				path.join(linked, 'nested', 'session'),
-				'secret',
-				undefined,
-				{
-					inspect: reportOwner(linked, unprivilegedUid)
-				}
-			)
+			writeSecretFile(path.join(linked, 'nested', 'session'), 'secret', {
+				inspect: reportOwner(linked, unprivilegedUid)
+			})
 		).rejects.toStrictEqual(new SecretDirectorySymlinkError(linked));
 
 		expect(await readdir(target)).toStrictEqual([]);
@@ -174,7 +169,7 @@ describe('writeSecretFile', () => {
 		await writeFile(regularFile, '');
 
 		await expect(
-			writeSecretFile(path.join(directory, 'session'), 'secret', undefined, {
+			writeSecretFile(path.join(directory, 'session'), 'secret', {
 				inspect: (file) => lstat(file === directory ? regularFile : file)
 			})
 		).rejects.toStrictEqual(new SecretDirectoryNotDirectoryError(directory));
@@ -188,14 +183,9 @@ describe('writeSecretFile', () => {
 		await mkdir(target);
 		await symlink(target, linked);
 
-		await writeSecretFile(
-			path.join(linked, 'nested', 'session'),
-			'secret',
-			undefined,
-			{
-				inspect: reportOwner(linked, rootUid)
-			}
-		);
+		await writeSecretFile(path.join(linked, 'nested', 'session'), 'secret', {
+			inspect: reportOwner(linked, rootUid)
+		});
 
 		const secretStats = await lstat(secret);
 		expect({

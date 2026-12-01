@@ -28,7 +28,11 @@ import type { Command } from 'commander';
 import { cachedOwnerProvider } from '../auth/auth.ts';
 import { parseCacheAccess } from '../cache-access.ts';
 import { commandUi, type ProgramOptions } from '../cli.ts';
-import { listingLimits, tenantPages } from '../client/listings.ts';
+import {
+	listingLimits,
+	procedureLister,
+	tenantPages
+} from '../client/listings.ts';
 import { type CallOptions, controlRpc } from '../client/orpc.ts';
 import { tenantMembershipUnpublishedErrorOf } from '../client/rpc-errors.ts';
 import { parseWorkerUrl } from '../client/transport.ts';
@@ -41,8 +45,10 @@ import { deploymentUrlArgument } from '../url-argument.ts';
 
 export interface TenantClient {
 	list(
-		input?: { readonly cursor?: string; readonly limit?: number },
-		options?: CallOptions
+		options?: {
+			readonly cursor?: string;
+			readonly limit?: number;
+		} & CallOptions
 	): Promise<TenantListResponse>;
 	create(input: TenantCreateBody): Promise<TenantSummary>;
 	suspend(input: { id: TenantId }): Promise<TenantMutateResponse>;
@@ -298,10 +304,23 @@ export function registerTenantCommands(
 }
 
 function tenantClient(url: URL, options: ProgramOptions): TenantClient {
-	return controlRpc(url, {
+	const tenants = controlRpc(url, {
 		credential: cachedOwnerProvider(url, { signal: options.signal }),
 		signal: options.signal
 	}).tenants;
+	const list = procedureLister((input, options) =>
+		tenants.list(input, options)
+	).list;
+
+	return {
+		list,
+		create: (input) => tenants.create(input),
+		suspend: (input) => tenants.suspend(input),
+		resume: (input) => tenants.resume(input),
+		getQuota: (input) => tenants.getQuota(input),
+		setQuota: (input) => tenants.setQuota(input),
+		remove: (input) => tenants.remove(input)
+	};
 }
 
 // The most create requests, and the longest wait between two of them, when the

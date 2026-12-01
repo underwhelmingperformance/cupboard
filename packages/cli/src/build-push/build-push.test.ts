@@ -34,10 +34,10 @@ import {
 	createGithubReporter,
 	formatBytes,
 	formatDuration,
-	type MessagePresentation,
 	type PresentationLevel,
 	type Reporter,
-	type ResultPayload
+	type ResultPayload,
+	type WarnOptions
 } from '@cupboard/reporter';
 import {
 	genericExitCode,
@@ -303,16 +303,12 @@ function recordingReporter(
 	phaseStarted?: (label: string) => void,
 	presentation?: PresentationLevel
 ): Reporter {
-	const recordWarn = (
-		label: string,
-		value?: string,
-		display?: MessagePresentation
-	): void => {
+	const recordWarn = (label: string, options?: WarnOptions): void => {
 		record.warnings.push({
 			label,
-			value,
-			...(display?.humanMessage !== undefined && {
-				humanMessage: display.humanMessage
+			value: options?.value,
+			...(options?.humanMessage !== undefined && {
+				humanMessage: options.humanMessage
 			})
 		});
 	};

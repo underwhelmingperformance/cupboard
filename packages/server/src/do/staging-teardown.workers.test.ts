@@ -218,11 +218,9 @@ describe('staged cache teardown', () => {
 			0
 		);
 		await withoutAlarmArming(async () => {
-			await pushPath(
-				token,
-				uploadMetadata({ fileSize: narBytes.byteLength }),
-				scope
-			);
+			await pushPath(token, uploadMetadata({ fileSize: narBytes.byteLength }), {
+				cache: scope
+			});
 			await currentServer().runCacheTeardown(scope, origin);
 			await runInDurableObject(currentServer(), async (_instance, state) => {
 				await state.storage.delete(`${teardownEntryPrefix}${String(cache.id)}`);

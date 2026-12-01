@@ -130,7 +130,7 @@ describe('commit publication ownership', () => {
 	it('reports a losing reused-NAR upload as already present', async () => {
 		const { token } = await bootstrap();
 		const { metadata, nar } = await verifiablePath('competing-reuse', {});
-		await pushPath(token, metadata, defaultCache(), nar);
+		await pushPath(token, metadata, { cache: defaultCache(), nar });
 		const cache = namedCache('reuse-target');
 		await putTestCache(token, cache, 'public');
 		const first = expectSingleCommitDecision(
@@ -159,8 +159,8 @@ describe('commit publication ownership', () => {
 			});
 		try {
 			const results = await Promise.all([
-				commitUpload(token, first.uploadId, cache),
-				commitUpload(token, winner.uploadId, cache)
+				commitUpload(token, first.uploadId, { cache }),
+				commitUpload(token, winner.uploadId, { cache })
 			]);
 			expect(
 				results.toSorted((left, right) =>
@@ -194,7 +194,7 @@ describe('commit publication ownership', () => {
 				{}
 			);
 			if (method === 'reused-nar') {
-				await pushPath(administrator, metadata, defaultCache(), nar);
+				await pushPath(administrator, metadata, { cache: defaultCache(), nar });
 			}
 			const prepare = env.CUPBOARD_DB.prepare.bind(env.CUPBOARD_DB);
 			const batch = env.CUPBOARD_DB.batch.bind(env.CUPBOARD_DB);
@@ -219,7 +219,7 @@ describe('commit publication ownership', () => {
 					return result;
 				});
 			try {
-				await pushPath(administrator, metadata, cache, nar);
+				await pushPath(administrator, metadata, { cache, nar });
 			} finally {
 				prepareSpy.mockRestore();
 				batchSpy.mockRestore();
@@ -233,7 +233,7 @@ describe('commit publication ownership', () => {
 				throw new Error('expected a committed upload owner');
 			}
 			expect(ownerBeforeRetry).toStrictEqual([{ uploadId: ownerUploadId }]);
-			await pushPath(administrator, metadata, cache, nar);
+			await pushPath(administrator, metadata, { cache, nar });
 			expect({
 				didLoseResponse,
 				owners: await publicationOwners(metadata.storePathHash, cache.name),
@@ -265,7 +265,7 @@ describe('commit publication ownership', () => {
 				{}
 			);
 			if (method === 'reused-nar') {
-				await pushPath(administrator, metadata, defaultCache(), nar);
+				await pushPath(administrator, metadata, { cache: defaultCache(), nar });
 			}
 			const choose =
 				method === 'reused-nar'
@@ -306,11 +306,13 @@ describe('commit publication ownership', () => {
 				});
 			try {
 				if (method === 'reused-nar') {
-					await commitUploadRejection(administrator, upload.uploadId, cache, {
+					await commitUploadRejection(administrator, upload.uploadId, {
+						cache,
 						wait: false
 					});
 				} else {
-					await commitUpload(administrator, upload.uploadId, cache, {
+					await commitUpload(administrator, upload.uploadId, {
+						cache,
 						wait: false
 					});
 					await verifyCurrentTenant();
@@ -321,7 +323,7 @@ describe('commit publication ownership', () => {
 			const competingResult = await commitUpload(
 				administrator,
 				competing.uploadId,
-				cache
+				{ cache }
 			);
 			expect({
 				didInterrupt,

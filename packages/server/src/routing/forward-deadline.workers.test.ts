@@ -421,12 +421,11 @@ async function stalledResponse(
 	const capture = startCapture();
 
 	try {
-		const response = await readFetch(
-			request.path,
-			request.init,
-			{ CUPBOARD_DO: stalledTenantObjects() },
-			controlWorker(clock)
-		);
+		const response = await readFetch(request.path, {
+			init: request.init,
+			envOverride: { CUPBOARD_DO: stalledTenantObjects() },
+			handler: controlWorker(clock)
+		});
 
 		return { ...refusalFacts(response, capture.logs), requested };
 	} finally {
@@ -439,16 +438,15 @@ async function unboundedResponse(
 	answer: unknown = answered
 ): Promise<Record<string, unknown>> {
 	const { clock, requested } = passingClock();
-	const response = await readFetch(
-		request.path,
-		request.init,
-		{
+	const response = await readFetch(request.path, {
+		init: request.init,
+		envOverride: {
 			CUPBOARD_DO: tenantObjectsAnswering(() =>
 				Promise.resolve(Response.json(answer))
 			)
 		},
-		controlWorker(clock)
-	);
+		handler: controlWorker(clock)
+	});
 
 	return { status: response.status, body: await response.json(), requested };
 }
@@ -482,9 +480,11 @@ describe('a request that the control Worker forwards to the tenant object', () =
 		try {
 			const response = await handlerFetch(
 				`/.well-known/oauth-authorization-server/t/${fixtureTenant}`,
-				{},
-				{ CUPBOARD_DO: stalledTenantObjects() },
-				controlWorker(clock)
+				{
+					init: {},
+					envOverride: { CUPBOARD_DO: stalledTenantObjects() },
+					handler: controlWorker(clock)
+				}
 			);
 
 			expect({
@@ -502,17 +502,16 @@ describe('a request that the control Worker forwards to the tenant object', () =
 		const capture = startCapture();
 
 		try {
-			const response = await readFetch(
-				nixCacheInfo.path,
-				nixCacheInfo.init,
-				{
+			const response = await readFetch(nixCacheInfo.path, {
+				init: nixCacheInfo.init,
+				envOverride: {
 					CUPBOARD_DO: stalledTenantObjects(),
 					TENANT_CACHE: onMarkerRead(() => {
 						advance(admissionMs);
 					})
 				},
-				controlWorker(clock)
-			);
+				handler: controlWorker(clock)
+			});
 
 			expect({
 				...refusalFacts(response, capture.logs),
@@ -533,10 +532,9 @@ describe('a request that the control Worker forwards to the tenant object', () =
 		const capture = startCapture();
 
 		try {
-			const response = await readFetch(
-				'/pubkey',
-				authorisedGet,
-				{
+			const response = await readFetch('/pubkey', {
+				init: authorisedGet,
+				envOverride: {
 					CUPBOARD_DO: tenantObjectsAnswering((request) => {
 						sent.push(new URL(request.url).pathname);
 
@@ -546,8 +544,8 @@ describe('a request that the control Worker forwards to the tenant object', () =
 						advance(readRequestBudgetMs);
 					})
 				},
-				controlWorker(clock)
-			);
+				handler: controlWorker(clock)
+			});
 
 			expect({
 				...refusalFacts(response, capture.logs),
@@ -620,12 +618,11 @@ describe('a request that the control Worker forwards to the tenant object', () =
 					)
 				);
 
-			const response = await readFetch(
-				request.path,
-				request.init,
-				{ CUPBOARD_DO: tenantObjectsAnswering(answer) },
-				controlWorker(clock)
-			);
+			const response = await readFetch(request.path, {
+				init: request.init,
+				envOverride: { CUPBOARD_DO: tenantObjectsAnswering(answer) },
+				handler: controlWorker(clock)
+			});
 
 			expect({
 				status: response.status,
@@ -648,12 +645,11 @@ describe('a request that the control Worker forwards to the tenant object', () =
 			return Promise.resolve(upgradeResponse(client));
 		};
 
-		const response = await readFetch(
-			commitUpgrade.path,
-			commitUpgrade.init,
-			{ CUPBOARD_DO: tenantObjectsAnswering(answer) },
-			controlWorker(clock)
-		);
+		const response = await readFetch(commitUpgrade.path, {
+			init: commitUpgrade.init,
+			envOverride: { CUPBOARD_DO: tenantObjectsAnswering(answer) },
+			handler: controlWorker(clock)
+		});
 		pass();
 		const received = Promise.withResolvers<unknown>();
 		response.webSocket?.accept();
@@ -680,18 +676,17 @@ describe('a request that the control Worker forwards to the tenant object', () =
 		const { clock } = passingClock();
 		const signals: AbortSignal[] = [];
 
-		const response = await readFetch(
-			nixCacheInfo.path,
-			nixCacheInfo.init,
-			{
+		const response = await readFetch(nixCacheInfo.path, {
+			init: nixCacheInfo.init,
+			envOverride: {
 				CUPBOARD_DO: tenantObjectsAnswering((request) => {
 					signals.push(request.signal);
 
 					return stalledUntilCancelled(request);
 				})
 			},
-			controlWorker(clock)
-		);
+			handler: controlWorker(clock)
+		});
 
 		expect({
 			status: response.status,
@@ -885,18 +880,17 @@ describe('a public read that the control Worker sends to the tenant Worker', () 
 			const capture = startCapture();
 
 			try {
-				const response = await readFetch(
-					request.path,
-					request.init,
-					{
+				const response = await readFetch(request.path, {
+					init: request.init,
+					envOverride: {
 						CUPBOARD_TENANT: tenantWorkerAnswering((forwarded) => {
 							signals.push(forwarded.signal);
 
 							return stalledUntilCancelled(forwarded);
 						})
 					},
-					controlWorker(clock)
-				);
+					handler: controlWorker(clock)
+				});
 
 				expect({
 					...refusalFacts(response, capture.logs),
@@ -915,17 +909,16 @@ describe('a public read that the control Worker sends to the tenant Worker', () 
 		const capture = startCapture();
 
 		try {
-			const response = await readFetch(
-				publicNarinfo.path,
-				publicNarinfo.init,
-				{
+			const response = await readFetch(publicNarinfo.path, {
+				init: publicNarinfo.init,
+				envOverride: {
 					CUPBOARD_TENANT: tenantWorkerAnswering(stalledUntilCancelled),
 					TENANT_CACHE: onMarkerRead(() => {
 						advance(admissionMs);
 					})
 				},
-				controlWorker(clock)
-			);
+				handler: controlWorker(clock)
+			});
 
 			expect({
 				...refusalFacts(response, capture.logs),
@@ -955,12 +948,11 @@ describe('a public read that the control Worker sends to the tenant Worker', () 
 				)
 			);
 
-		const response = await readFetch(
-			publicNar.path,
-			publicNar.init,
-			{ CUPBOARD_TENANT: tenantWorkerAnswering(answer) },
-			controlWorker(clock)
-		);
+		const response = await readFetch(publicNar.path, {
+			init: publicNar.init,
+			envOverride: { CUPBOARD_TENANT: tenantWorkerAnswering(answer) },
+			handler: controlWorker(clock)
+		});
 
 		expect({
 			status: response.status,
@@ -994,12 +986,13 @@ describe('the path-info probe of a public cache', () => {
 		const capture = startCapture();
 
 		try {
-			const response = await readFetch(
-				'/api/v1/path-info',
-				pathInfoProbe([path.storePath]),
-				{ CUPBOARD_TENANT: tenantWorkerAnswering(stalledUntilCancelled) },
-				controlWorker(clock)
-			);
+			const response = await readFetch('/api/v1/path-info', {
+				init: pathInfoProbe([path.storePath]),
+				envOverride: {
+					CUPBOARD_TENANT: tenantWorkerAnswering(stalledUntilCancelled)
+				},
+				handler: controlWorker(clock)
+			});
 
 			expect({
 				...refusalFacts(response, capture.logs),
@@ -1046,10 +1039,9 @@ describe('the path-info probe of a public cache', () => {
 		const { clock, requested, advance } = heldClock();
 		const sent: string[] = [];
 
-		const response = await readFetch(
-			'/api/v1/path-info',
-			pathInfoProbe(paths.map((path) => path.storePath)),
-			{
+		const response = await readFetch('/api/v1/path-info', {
+			init: pathInfoProbe(paths.map((path) => path.storePath)),
+			envOverride: {
 				CUPBOARD_TENANT: tenantWorkerAnswering((request) => {
 					if (sent.length === 0) {
 						advance(usedMs);
@@ -1062,8 +1054,8 @@ describe('the path-info probe of a public cache', () => {
 					);
 				})
 			},
-			controlWorker(clock)
-		);
+			handler: controlWorker(clock)
+		});
 
 		expect({
 			status: response.status,

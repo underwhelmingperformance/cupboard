@@ -126,12 +126,11 @@ describe('attestation discovery', () => {
 			),
 			JSON.stringify({ attestations: descriptors })
 		);
-		const response = await readFetch(
-			'/api/v1/attestation-info',
-			probe([path.storePathHash], {
+		const response = await readFetch('/api/v1/attestation-info', {
+			init: probe([path.storePathHash], {
 				...(predicateTypes !== undefined && { predicateTypes })
 			})
-		);
+		});
 		expect({
 			status: response.status,
 			body: attestationInfoResponseSchema.parse(await response.json())
@@ -189,10 +188,9 @@ describe('attestation discovery', () => {
 						recorded === undefined ? {} : { 'narinfo-generation': recorded }
 				}
 			);
-			const response = await readFetch(
-				'/api/v1/attestation-info',
-				probe([path.storePathHash], {}, true)
-			);
+			const response = await readFetch('/api/v1/attestation-info', {
+				init: probe([path.storePathHash], {}, true)
+			});
 			expect({
 				status: response.status,
 				body: attestationInfoResponseSchema.parse(await response.json())
@@ -238,10 +236,9 @@ describe('attestation discovery', () => {
 			),
 			body
 		);
-		const response = await readFetch(
-			'/api/v1/attestation-info',
-			probe([path.storePathHash])
-		);
+		const response = await readFetch('/api/v1/attestation-info', {
+			init: probe([path.storePathHash])
+		});
 		expect({
 			status: response.status,
 			body: await response.json()
@@ -297,11 +294,10 @@ describe('attestation discovery', () => {
 				return typeof value === 'function' ? value.bind(target) : value;
 			}
 		});
-		const response = await readFetch(
-			'/api/v1/attestation-info',
-			probe([path.storePathHash]),
-			{ BLOBS: bucket }
-		);
+		const response = await readFetch('/api/v1/attestation-info', {
+			init: probe([path.storePathHash]),
+			envOverride: { BLOBS: bucket }
+		});
 		const { code, storePathHash } = attestationInfoErrorSchema.parse(
 			await response.json()
 		);
@@ -361,11 +357,10 @@ describe('attestation discovery', () => {
 			}
 		});
 		const hashes = paths.map((path) => path.storePathHash);
-		const response = await readFetch(
-			'/api/v1/attestation-info',
-			probe(hashes),
-			{ BLOBS: bucket }
-		);
+		const response = await readFetch('/api/v1/attestation-info', {
+			init: probe(hashes),
+			envOverride: { BLOBS: bucket }
+		});
 		const text = await response.text();
 		const body = attestationInfoResponseSchema.parse(JSON.parse(text));
 		expect({ maximum, calls, status: response.status, body }).toStrictEqual({
@@ -386,12 +381,11 @@ describe('attestation discovery', () => {
 		expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(
 			4 * 1024 * 1024
 		);
-		const continuation = await readFetch(
-			'/api/v1/attestation-info',
-			probe(hashes.slice(body.nextIndex), {
+		const continuation = await readFetch('/api/v1/attestation-info', {
+			init: probe(hashes.slice(body.nextIndex), {
 				expectedScopeVersion: body.scopeVersion
 			})
-		);
+		});
 		expect(
 			attestationInfoResponseSchema.parse(await continuation.json())
 		).toStrictEqual({
@@ -408,11 +402,13 @@ describe('attestation discovery', () => {
 	it('bounds request bytes before reading stored lists', async () => {
 		const path = await committedPath('discovery-request-size', defaultCache());
 		const response = await readFetch('/api/v1/attestation-info', {
-			method: 'POST',
-			body: JSON.stringify({
-				storePathHashes: [path.storePathHash],
-				predicateTypes: ['x'.repeat(64 * 1024)]
-			})
+			init: {
+				method: 'POST',
+				body: JSON.stringify({
+					storePathHashes: [path.storePathHash],
+					predicateTypes: ['x'.repeat(64 * 1024)]
+				})
+			}
 		});
 		expect({
 			status: response.status,
@@ -441,11 +437,10 @@ describe('attestation discovery', () => {
 				return typeof value === 'function' ? value.bind(target) : value;
 			}
 		});
-		const response = await readFetch(
-			'/api/v1/attestation-info',
-			probe([path.storePathHash]),
-			{ BLOBS: bucket }
-		);
+		const response = await readFetch('/api/v1/attestation-info', {
+			init: probe([path.storePathHash]),
+			envOverride: { BLOBS: bucket }
+		});
 		expect({
 			status: response.status,
 			cacheControl: response.headers.get('cache-control')
@@ -459,11 +454,10 @@ describe('attestation discovery', () => {
 			matches: (query) => query.includes('requested_path_reference')
 		});
 		const logged = await loggedAtWarning(async () => {
-			const response = await readFetch(
-				'/api/v1/attestation-info',
-				probe([path.storePathHash]),
-				{ CUPBOARD_DB: failing }
-			);
+			const response = await readFetch('/api/v1/attestation-info', {
+				init: probe([path.storePathHash]),
+				envOverride: { CUPBOARD_DB: failing }
+			});
 			expect(response.status).toBe(StatusCodes.SERVICE_UNAVAILABLE);
 		});
 
@@ -504,11 +498,10 @@ describe('attestation discovery', () => {
 			}
 		});
 		const logged = await loggedAtWarning(async () => {
-			const response = await readFetch(
-				'/api/v1/attestation-info',
-				probe(paths.map((path) => path.storePathHash)),
-				{ BLOBS: bucket }
-			);
+			const response = await readFetch('/api/v1/attestation-info', {
+				init: probe(paths.map((path) => path.storePathHash)),
+				envOverride: { BLOBS: bucket }
+			});
 			expect(response.status).toBe(StatusCodes.SERVICE_UNAVAILABLE);
 		});
 
@@ -561,11 +554,10 @@ describe('attestation discovery', () => {
 				return typeof value === 'function' ? value.bind(target) : value;
 			}
 		});
-		const response = await readFetch(
-			'/api/v1/attestation-info',
-			probe([path.storePathHash]),
-			{ BLOBS: bucket, CUPBOARD_TENANT: tenant }
-		);
+		const response = await readFetch('/api/v1/attestation-info', {
+			init: probe([path.storePathHash]),
+			envOverride: { BLOBS: bucket, CUPBOARD_TENANT: tenant }
+		});
 		expect({
 			forwarded,
 			status: response.status,
@@ -606,11 +598,10 @@ describe('attestation discovery', () => {
 				return typeof value === 'function' ? value.bind(target) : value;
 			}
 		});
-		const response = await readFetch(
-			'/api/v1/attestation-info',
-			probe([path.storePathHash], {}, true),
-			{ BLOBS: bucket }
-		);
+		const response = await readFetch('/api/v1/attestation-info', {
+			init: probe([path.storePathHash], {}, true),
+			envOverride: { BLOBS: bucket }
+		});
 		expect({
 			status: response.status,
 			cacheControl: response.headers.get('cache-control')
@@ -627,18 +618,16 @@ describe('attestation discovery', () => {
 		const path = await committedPath('discovery-private', defaultCache(), {
 			access: 'private'
 		});
-		const denied = await readFetch(
-			'/api/v1/attestation-info',
-			probe([path.storePathHash])
-		);
-		const stale = await readFetch(
-			'/api/v1/attestation-info',
-			probe(
+		const denied = await readFetch('/api/v1/attestation-info', {
+			init: probe([path.storePathHash])
+		});
+		const stale = await readFetch('/api/v1/attestation-info', {
+			init: probe(
 				[path.storePathHash],
 				{ expectedScopeVersion: 'cache:1:1:public:false' },
 				true
 			)
-		);
+		});
 		expect({
 			denied: denied.status,
 			stale: stale.status,
@@ -665,7 +654,9 @@ describe('attestation discovery', () => {
 		]
 	])('refuses invalid path hashes %j', async (hashes) => {
 		await committedPath('discovery-validation', defaultCache());
-		const response = await readFetch('/api/v1/attestation-info', probe(hashes));
+		const response = await readFetch('/api/v1/attestation-info', {
+			init: probe(hashes)
+		});
 		expect(response.status).toBe(400);
 	});
 });

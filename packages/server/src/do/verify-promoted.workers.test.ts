@@ -443,7 +443,7 @@ describe('consumer verify pass', () => {
 			env,
 			new NarReadBufferPool(),
 			currentServerTenant(),
-			10
+			{ batchSize: 10 }
 		);
 
 		expect({
@@ -486,7 +486,7 @@ describe('consumer verify pass', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 		} finally {
 			get.mockRestore();
@@ -503,7 +503,7 @@ describe('consumer verify pass', () => {
 			env,
 			new NarReadBufferPool(),
 			currentServerTenant(),
-			10
+			{ batchSize: 10 }
 		);
 
 		expect({
@@ -550,7 +550,7 @@ describe('consumer verify pass', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 		} finally {
 			get.mockRestore();
@@ -613,7 +613,7 @@ describe('consumer verify pass', () => {
 			env,
 			new NarReadBufferPool(),
 			currentServerTenant(),
-			10
+			{ batchSize: 10 }
 		);
 
 		expect({
@@ -679,7 +679,7 @@ describe('consumer verify pass', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 
 			expect(await pendingUploadVerdict(reuse.uploadId)).toBe('pending');
@@ -689,7 +689,7 @@ describe('consumer verify pass', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 			expect(await pendingUploadVerdict(reuse.uploadId)).toBe('pending');
 
@@ -699,7 +699,7 @@ describe('consumer verify pass', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 		} finally {
 			head.mockRestore();

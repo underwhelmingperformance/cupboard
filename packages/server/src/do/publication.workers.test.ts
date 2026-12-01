@@ -3498,7 +3498,7 @@ async function completedPublication(
 					)
 				)
 			: undefined;
-	await commitUpload(token, entry.operationId, cache);
+	await commitUpload(token, entry.operationId, { cache });
 	if (pending !== undefined) {
 		await runInDurableObject(currentServer(), (instance) => {
 			instance.context.db
@@ -3633,12 +3633,10 @@ async function lostPathUpload(token: string, label: string) {
 		publicationStagingKey(fixtureTenant, testPushId, entry.operationId),
 		nar
 	);
-	const committed = await commitUpload(
-		token,
-		entry.operationId,
-		defaultCache(),
-		{ wait: false }
-	);
+	const committed = await commitUpload(token, entry.operationId, {
+		cache: defaultCache(),
+		wait: false
+	});
 	return { lost, canonical, lostBytes, nar, metadata, entry, committed };
 }
 

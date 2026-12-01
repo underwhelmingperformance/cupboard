@@ -411,8 +411,8 @@ describe('runOidcTrustList', () => {
 		await runOidcTrustList(
 			{
 				...reporter([]),
-				warn: (label, value) => {
-					details.push({ label, value });
+				warn: (label, options) => {
+					details.push({ label, value: options?.value });
 				}
 			},
 			{

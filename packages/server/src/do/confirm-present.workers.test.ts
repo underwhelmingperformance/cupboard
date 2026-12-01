@@ -1415,7 +1415,7 @@ async function repairablePaths(): Promise<UploadPathMetadata[]> {
 			storePathHash: syntheticStorePathHash(index),
 			name: `repair-${String(index)}`
 		});
-		await pushPath(token, path, defaultCache(), nar);
+		await pushPath(token, path, { cache: defaultCache(), nar });
 		paths.push(path);
 	}
 	return paths;

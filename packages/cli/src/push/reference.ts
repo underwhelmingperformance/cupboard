@@ -45,7 +45,7 @@ export async function fetchReferenceMetadata(
 	storePathHash: StorePathHash,
 	dependencies: ReferenceFetchDependencies = {}
 ): Promise<ReferenceMetadata> {
-	const fetcher = cacheReadFetcher(source.url, dependencies.fetch);
+	const fetcher = cacheReadFetcher(source.url, { fetcher: dependencies.fetch });
 	const target = new URL(
 		`${canonicalHref(source.url)}/${storePathHash}.narinfo`
 	);

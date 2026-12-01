@@ -140,16 +140,12 @@ describe('attachment input validation', () => {
 				return;
 			}
 		});
-		registerAttestCommands(
-			program,
-			{},
-			{
-				authenticate: (client) => {
-					authenticated.push(client.cache);
-					throw new Error('Authentication started');
-				}
+		registerAttestCommands(program, {
+			authenticate: (client) => {
+				authenticated.push(client.cache);
+				throw new Error('Authentication started');
 			}
-		);
+		});
 
 		try {
 			await writeFile(bundleFile, attachmentBundle());
@@ -255,16 +251,12 @@ describe('attachment input validation', () => {
 		const authenticated: unknown[] = [];
 		const refused = new Error('Authentication started');
 		const program = new Command().exitOverride();
-		registerAttestCommands(
-			program,
-			{},
-			{
-				authenticate: (client) => {
-					authenticated.push(client.cache);
-					throw refused;
-				}
+		registerAttestCommands(program, {
+			authenticate: (client) => {
+				authenticated.push(client.cache);
+				throw refused;
 			}
-		);
+		});
 
 		try {
 			await writeFile(bundleFile, attachmentBundle());

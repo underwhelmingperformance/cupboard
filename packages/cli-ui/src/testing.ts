@@ -6,7 +6,8 @@ import {
 	type ResultRow,
 	shouldDisplay,
 	type StepGroup,
-	type StepLog
+	type StepLog,
+	type WarnOptions
 } from '@cupboard/reporter';
 
 import type {
@@ -104,14 +105,10 @@ export function fakeCliUi(script: CliUiScript = {}): FakeCliUi {
 			destination.push(options?.humanMessage ?? message);
 		}
 	};
-	const recordWarn = (
-		label: string,
-		value?: string,
-		options?: MessagePresentation
-	): void => {
+	const recordWarn = (label: string, options?: WarnOptions): void => {
 		record(
 			captured.warnings,
-			value === undefined ? label : `${label}: ${value}`,
+			options?.value === undefined ? label : `${label}: ${options.value}`,
 			options
 		);
 	};
@@ -267,13 +264,13 @@ export function capturingReporter(
 		steps: (_label, body) => Promise.resolve(body(silentStepLog)),
 		result: recordResult,
 		data: noop,
-		warn: (label, value, options) => {
+		warn: (label, options) => {
 			if (!shouldDisplay('summary', options?.level)) {
 				return;
 			}
 			warns.push(
 				options?.humanMessage ??
-					(value === undefined ? label : `${label}: ${value}`)
+					(options?.value === undefined ? label : `${label}: ${options.value}`)
 			);
 		},
 		info: (message, options) => {

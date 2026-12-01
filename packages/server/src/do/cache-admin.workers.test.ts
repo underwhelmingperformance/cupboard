@@ -681,7 +681,7 @@ describe('cache registry admin', () => {
 		await pushPath(
 			init.token,
 			uploadMetadata({ fileSize: narBytes.byteLength }),
-			defaultCache()
+			{ cache: defaultCache() }
 		);
 
 		const request = (method: string, body?: object): Request =>
@@ -813,7 +813,7 @@ describe('cache registry admin', () => {
 		await pushPath(
 			init.token,
 			uploadMetadata({ fileSize: narBytes.byteLength }),
-			buildsCache
+			{ cache: buildsCache }
 		);
 
 		const { caches } = await listCaches(init.token);
@@ -1111,7 +1111,7 @@ describe('cache registry admin', () => {
 		await pushPath(
 			init.token,
 			uploadMetadata({ fileSize: narBytes.byteLength }),
-			buildsCache
+			{ cache: buildsCache }
 		);
 
 		// A commit deletes the pending row, so negotiate a second path and leave
@@ -1157,7 +1157,7 @@ describe('cache registry admin', () => {
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
 
 		await putCache(init.token, 'builds', 40);
-		await pushPath(init.token, metadata, buildsCache);
+		await pushPath(init.token, metadata, { cache: buildsCache });
 
 		const set = await authorisedFetch(
 			'/cache/builds/roots/channel',
@@ -1223,7 +1223,7 @@ describe('cache registry admin', () => {
 		await pushPath(
 			init.token,
 			uploadMetadata({ fileSize: narBytes.byteLength }),
-			buildsCache
+			{ cache: buildsCache }
 		);
 
 		const narInfoDeletions = await tearDownAndReadQueue(buildsCache);
@@ -1613,7 +1613,7 @@ describe('cache registry admin', () => {
 		await pushPath(
 			init.token,
 			uploadMetadata({ fileSize: narBytes.byteLength }),
-			buildsCache
+			{ cache: buildsCache }
 		);
 
 		const afterPush = await cacheIdentities();
@@ -1651,7 +1651,7 @@ describe('cache registry admin', () => {
 				fileSize: narBytes.byteLength,
 				storePathHash: repeated('b')
 			}),
-			buildsCache
+			{ cache: buildsCache }
 		);
 
 		const afterReuse = await cacheIdentities();
@@ -1762,7 +1762,7 @@ describe('cache registry admin', () => {
 		const init = await bootstrap();
 		await putCache(init.token, 'builds', 40);
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-		await pushPath(init.token, metadata, buildsCache);
+		await pushPath(init.token, metadata, { cache: buildsCache });
 		const buildsId = await runInDurableObject(
 			currentServer(),
 			(instance) => resolvedCache(instance.context, buildsCache).id
@@ -1842,14 +1842,14 @@ describe('cache registry admin', () => {
 		const init = await bootstrap();
 		await putCache(init.token, 'builds', 30);
 		const buildsToken = await issueServerSignedToken(
-			cacheWriteGrants([], buildsCache)
+			cacheWriteGrants({ roots: [], cache: buildsCache })
 		);
 
 		const exact = await authorisedFetch('/caches/builds', buildsToken);
 		const other = await authorisedFetch('/cache', buildsToken);
 		const list = await authorisedFetch('/caches', buildsToken);
 		const missingToken = await issueServerSignedToken(
-			cacheWriteGrants([], namedCache('missing'))
+			cacheWriteGrants({ roots: [], cache: namedCache('missing') })
 		);
 		const missing = await authorisedFetch('/caches/missing', missingToken);
 
@@ -1914,7 +1914,7 @@ describe('cache registry admin', () => {
 		const commitError = await commitUploadRejection(
 			init.token,
 			decision.uploadId,
-			buildsCache
+			{ cache: buildsCache }
 		);
 
 		expectCommitUpgradeError(commitError);

@@ -95,16 +95,22 @@ describe('per-cache private reads', () => {
 			{ type: 'cupboard_cache', cache, actions: ['cache:read'] }
 		]);
 		const credential = tokenBasic(metadata);
-		const absent = await readFetch('/cache/pending/nix-cache-info', credential);
-		const other = await readFetch('/cache/other/nix-cache-info', credential);
+		const absent = await readFetch('/cache/pending/nix-cache-info', {
+			init: credential
+		});
+		const other = await readFetch('/cache/other/nix-cache-info', {
+			init: credential
+		});
 		const missing = await readFetch('/cache/pending/api/v1/missing-paths', {
-			...credential,
-			method: 'POST',
-			headers: {
-				...Object.fromEntries(new Headers(credential.headers)),
-				'content-type': 'application/json'
-			},
-			body: JSON.stringify({ storePathHashes: ['0'.repeat(32)] })
+			init: {
+				...credential,
+				method: 'POST',
+				headers: {
+					...Object.fromEntries(new Headers(credential.headers)),
+					'content-type': 'application/json'
+				},
+				body: JSON.stringify({ storePathHashes: ['0'.repeat(32)] })
+			}
 		});
 
 		expect({
@@ -120,13 +126,12 @@ describe('per-cache private reads', () => {
 		});
 
 		await putCache(admin, cache, 'private');
-		const existing = await readFetch(
-			'/cache/pending/nix-cache-info',
-			credential
-		);
+		const existing = await readFetch('/cache/pending/nix-cache-info', {
+			init: credential
+		});
 		const content = await readFetch(
 			`/cache/pending/${'0'.repeat(32)}.narinfo`,
-			credential
+			{ init: credential }
 		);
 
 		expect({
@@ -160,12 +165,16 @@ describe('per-cache private reads', () => {
 		const narinfoPath = `/${metadata.storePathHash}.narinfo`;
 		const narPath = `/${await currentNarObjectKey(metadata.narHash)}`;
 
-		const unauthorised = await readFetch(narinfoPath, {});
-		const narinfo = await readFetch(narinfoPath, authorised());
-		const narUnauthorised = await readFetch(narPath, {});
-		const nar = await readFetch(narPath, authorised());
-		const cacheInfoUnauthorised = await readFetch('/nix-cache-info', {});
-		const cacheInfo = await readFetch('/nix-cache-info', authorised());
+		const unauthorised = await readFetch(narinfoPath, { init: {} });
+		const narinfo = await readFetch(narinfoPath, { init: authorised() });
+		const narUnauthorised = await readFetch(narPath, { init: {} });
+		const nar = await readFetch(narPath, { init: authorised() });
+		const cacheInfoUnauthorised = await readFetch('/nix-cache-info', {
+			init: {}
+		});
+		const cacheInfo = await readFetch('/nix-cache-info', {
+			init: authorised()
+		});
 
 		expect({
 			unauthorisedStatus: unauthorised.status,
@@ -207,7 +216,9 @@ describe('per-cache private reads', () => {
 			.run();
 
 		const response = await readFetch('/nix-cache-info', {
-			headers: { authorization: `Basic ${btoa('alice:legacy-password')}` }
+			init: {
+				headers: { authorization: `Basic ${btoa('alice:legacy-password')}` }
+			}
 		});
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
@@ -228,7 +239,7 @@ describe('per-cache private reads', () => {
 			}
 		]);
 		const writeToken = await issueWorkerSignedToken(
-			cacheWriteGrants([], { kind: 'default' })
+			cacheWriteGrants({ roots: [], cache: { kind: 'default' } })
 		);
 		const otherTenantToken = await issueTokenForTenant(
 			fixtureWorkerServer(),
@@ -273,8 +284,10 @@ describe('per-cache private reads', () => {
 					new Headers(tokenBasic(readToken).headers).get('authorization') ?? ''
 				);
 				const response = await readFetch(route.path, {
-					...route.init,
-					headers
+					init: {
+						...route.init,
+						headers
+					}
 				});
 
 				return {
@@ -285,14 +298,17 @@ describe('per-cache private reads', () => {
 			})
 		);
 		const bearer = await readFetch(path, {
-			headers: { authorization: `Bearer ${readToken}` }
+			init: {
+				headers: { authorization: `Bearer ${readToken}` }
+			}
 		});
-		const wrongCache = await readFetch(
-			'/cache/other/nix-cache-info',
-			tokenBasic(readToken)
-		);
-		const writeOnly = await readFetch(path, tokenBasic(writeToken));
-		const otherTenant = await readFetch(path, tokenBasic(otherTenantToken));
+		const wrongCache = await readFetch('/cache/other/nix-cache-info', {
+			init: tokenBasic(readToken)
+		});
+		const writeOnly = await readFetch(path, { init: tokenBasic(writeToken) });
+		const otherTenant = await readFetch(path, {
+			init: tokenBasic(otherTenantToken)
+		});
 
 		expect({
 			observed,
@@ -373,9 +389,13 @@ describe('per-cache private reads', () => {
 									`.${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`
 							)
 						: validToken;
-			const basic = await readFetch('/nix-cache-info', tokenBasic(token));
+			const basic = await readFetch('/nix-cache-info', {
+				init: tokenBasic(token)
+			});
 			const bearer = await readFetch('/nix-cache-info', {
-				headers: { authorization: `Bearer ${token}` }
+				init: {
+					headers: { authorization: `Bearer ${token}` }
+				}
 			});
 
 			expect({
@@ -396,19 +416,14 @@ describe('per-cache private reads', () => {
 		const token = await initialiseViaWorker();
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
 		await putCache(token, namedCache('builds'), 'private');
-		await pushPathToTenant(
-			fixtureTenant,
-			token,
-			metadata,
-			undefined,
-			namedCache('builds')
-		);
+		await pushPathToTenant(fixtureTenant, token, metadata, {
+			cache: namedCache('builds')
+		});
 		await provisionReader();
 
-		const cacheInfo = await readFetch(
-			'/cache/builds/nix-cache-info',
-			authorised()
-		);
+		const cacheInfo = await readFetch('/cache/builds/nix-cache-info', {
+			init: authorised()
+		});
 
 		expect({
 			status: cacheInfo.status,
@@ -420,9 +435,9 @@ describe('per-cache private reads', () => {
 		const token = await initialiseViaWorker();
 		await makeDefaultPrivate(token);
 
-		const pubkey = await readFetch('/pubkey', {});
-		const health = await readFetch('/_health', {});
-		const version = await readFetch('/_version', {});
+		const pubkey = await readFetch('/pubkey', { init: {} });
+		const health = await readFetch('/_health', { init: {} });
+		const version = await readFetch('/_version', { init: {} });
 
 		expect({
 			pubkey: pubkey.status,
@@ -449,18 +464,14 @@ describe('per-cache private reads', () => {
 		});
 		await putCache(token, namedCache('builds'), 'public');
 		await pushPathToTenant(fixtureTenant, token, privatePath);
-		await pushPathToTenant(
-			fixtureTenant,
-			token,
-			publicPath,
-			undefined,
-			namedCache('builds')
-		);
+		await pushPathToTenant(fixtureTenant, token, publicPath, {
+			cache: namedCache('builds')
+		});
 
 		await makeDefaultPrivate(token);
 		const privateResponse = await readFetch(
 			`/${privatePath.storePathHash}.narinfo`,
-			authorised()
+			{ init: authorised() }
 		);
 
 		const publicResponse = await readFetch(
@@ -492,15 +503,16 @@ describe('access-key reads', () => {
 		const path = `/${metadata.storePathHash}.narinfo`;
 
 		const responses = {
-			basic: await readFetch(path, keyBasic(key.secret)),
-			otherUser: await readFetch(path, keyBasic(key.secret, 'nix')),
+			basic: await readFetch(path, { init: keyBasic(key.secret) }),
+			otherUser: await readFetch(path, { init: keyBasic(key.secret, 'nix') }),
 			bearer: await readFetch(path, {
-				headers: { authorization: `Bearer ${key.secret}` }
+				init: {
+					headers: { authorization: `Bearer ${key.secret}` }
+				}
 			}),
-			nar: await readFetch(
-				`/${await currentNarObjectKey(metadata.narHash)}`,
-				keyBasic(key.secret)
-			)
+			nar: await readFetch(`/${await currentNarObjectKey(metadata.narHash)}`, {
+				init: keyBasic(key.secret)
+			})
 		};
 
 		expect(
@@ -524,11 +536,12 @@ describe('access-key reads', () => {
 		await putCache(admin, namedCache('other'), 'private');
 		const key = await createTestAccessKey(fixtureWorkerServer(), readDefault);
 
-		const inside = await readFetch('/nix-cache-info', keyBasic(key.secret));
-		const outside = await readFetch(
-			'/cache/other/nix-cache-info',
-			keyBasic(key.secret)
-		);
+		const inside = await readFetch('/nix-cache-info', {
+			init: keyBasic(key.secret)
+		});
+		const outside = await readFetch('/cache/other/nix-cache-info', {
+			init: keyBasic(key.secret)
+		});
 
 		expect({ inside: inside.status, outside: outside.status }).toStrictEqual({
 			inside: StatusCodes.OK,
@@ -542,9 +555,15 @@ describe('access-key reads', () => {
 		const key = await createTestAccessKey(fixtureWorkerServer(), readDefault);
 		const wrongSecret = key.secret.replace(/[\da-f]{64}$/u, '0'.repeat(64));
 
-		const warm = await readFetch('/nix-cache-info', keyBasic(key.secret));
-		const wrong = await readFetch('/nix-cache-info', keyBasic(wrongSecret));
-		const right = await readFetch('/nix-cache-info', keyBasic(key.secret));
+		const warm = await readFetch('/nix-cache-info', {
+			init: keyBasic(key.secret)
+		});
+		const wrong = await readFetch('/nix-cache-info', {
+			init: keyBasic(wrongSecret)
+		});
+		const right = await readFetch('/nix-cache-info', {
+			init: keyBasic(key.secret)
+		});
 
 		expect({
 			warm: warm.status,
@@ -572,7 +591,7 @@ describe('access-key reads', () => {
 			const path = `/${metadata.storePathHash}.narinfo`;
 
 			const anonymous = await readFetch(path);
-			const presented = await readFetch(path, credential());
+			const presented = await readFetch(path, { init: credential() });
 
 			expect({
 				status: presented.status,
@@ -588,7 +607,9 @@ describe('access-key reads', () => {
 		const admin = await initialiseViaWorker();
 		await putCache(admin, { kind: 'default' }, 'private');
 
-		const response = await readFetch('/nix-cache-info', unknownKeyBasic());
+		const response = await readFetch('/nix-cache-info', {
+			init: unknownKeyBasic()
+		});
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
 	});

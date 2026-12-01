@@ -150,16 +150,13 @@ describe('OIDC federation', () => {
 				canonicalTarget(new URL(server.url))
 			]);
 			const unbound = await refusal(
-				client.tokenExchange(
-					elsewhere.idToken,
-					subjectTokenTypeIdToken,
-					undefined,
-					elsewhere.binding
-				)
+				client.tokenExchange(elsewhere.idToken, subjectTokenTypeIdToken, {
+					binding: elsewhere.binding
+				})
 			);
 
 			expect({
-				targets: presented?.[3]?.targets,
+				targets: presented?.[2]?.binding?.targets,
 				hasRefreshToken: sessions.map(
 					(session) => session.refresh_token !== undefined
 				),

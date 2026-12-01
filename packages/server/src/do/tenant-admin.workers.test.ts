@@ -42,9 +42,11 @@ describe('control plane tenant administration', () => {
 
 	it('rejects an unauthenticated create', async () => {
 		const response = await controlFetch('/control/tenants', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(creationBody)
+			init: {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(creationBody)
+			}
 		});
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
@@ -53,25 +55,24 @@ describe('control plane tenant administration', () => {
 	it('creates, lists, suspends, and offboards a tenant', async () => {
 		const token = await issueControlAdminToken();
 
-		const create = await controlFetch(
-			'/control/tenants',
-			authed(token, 'POST', creationBody)
-		);
+		const create = await controlFetch('/control/tenants', {
+			init: authed(token, 'POST', creationBody)
+		});
 		const created = tenantSummarySchema.parse(await create.json());
 
-		const list = await controlFetch('/control/tenants', authed(token, 'GET'));
+		const list = await controlFetch('/control/tenants', {
+			init: authed(token, 'GET')
+		});
 		const listed = tenantListResponseSchema.parse(await list.json());
 
-		const suspend = await controlFetch(
-			'/control/tenants/acme/suspend',
-			authed(token, 'POST')
-		);
+		const suspend = await controlFetch('/control/tenants/acme/suspend', {
+			init: authed(token, 'POST')
+		});
 		const suspended = tenantMutateResponseSchema.parse(await suspend.json());
 
-		const offboard = await controlFetch(
-			'/control/tenants/acme',
-			authed(token, 'DELETE')
-		);
+		const offboard = await controlFetch('/control/tenants/acme', {
+			init: authed(token, 'DELETE')
+		});
 		const offboarded = tenantMutateResponseSchema.parse(await offboard.json());
 
 		expect({
@@ -95,24 +96,26 @@ describe('control plane tenant administration', () => {
 	it('treats repeated delete of an offboarded tenant as idempotent', async () => {
 		const token = await issueControlAdminToken();
 
-		await controlFetch('/control/tenants', authed(token, 'POST', creationBody));
-		await controlFetch('/control/tenants/acme', authed(token, 'DELETE'));
+		await controlFetch('/control/tenants', {
+			init: authed(token, 'POST', creationBody)
+		});
+		await controlFetch('/control/tenants/acme', {
+			init: authed(token, 'DELETE')
+		});
 		await finaliseOffboardedTenant(
 			drizzleD1(env.CUPBOARD_DB, { schema: d1Schema }),
 			tenantIdSchema.parse('acme')
 		);
 
-		const repeatedDelete = await controlFetch(
-			'/control/tenants/acme',
-			authed(token, 'DELETE')
-		);
+		const repeatedDelete = await controlFetch('/control/tenants/acme', {
+			init: authed(token, 'DELETE')
+		});
 		const repeatedBody = tenantMutateResponseSchema.parse(
 			await repeatedDelete.json()
 		);
-		const suspend = await controlFetch(
-			'/control/tenants/acme/suspend',
-			authed(token, 'POST')
-		);
+		const suspend = await controlFetch('/control/tenants/acme/suspend', {
+			init: authed(token, 'POST')
+		});
 
 		expect({
 			repeatedDelete: repeatedDelete.status,
@@ -128,18 +131,18 @@ describe('control plane tenant administration', () => {
 	it('accepts a repeated create with matching configuration and rejects a conflict', async () => {
 		const token = await issueControlAdminToken();
 
-		const first = await controlFetch(
-			'/control/tenants',
-			authed(token, 'POST', creationBody)
-		);
-		const same = await controlFetch(
-			'/control/tenants',
-			authed(token, 'POST', creationBody)
-		);
-		const conflicting = await controlFetch(
-			'/control/tenants',
-			authed(token, 'POST', { ...creationBody, defaultCacheAccess: 'public' })
-		);
+		const first = await controlFetch('/control/tenants', {
+			init: authed(token, 'POST', creationBody)
+		});
+		const same = await controlFetch('/control/tenants', {
+			init: authed(token, 'POST', creationBody)
+		});
+		const conflicting = await controlFetch('/control/tenants', {
+			init: authed(token, 'POST', {
+				...creationBody,
+				defaultCacheAccess: 'public'
+			})
+		});
 
 		expect({
 			first: first.status,

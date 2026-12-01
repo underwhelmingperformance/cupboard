@@ -550,15 +550,17 @@ describe('attestAction', () => {
 					cache: 'builds'
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'output')
-				},
-				createGithubReporter(),
-				{
-					fetch: (input) => {
-						requests.push(requestUrl(input));
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'output')
+					},
+					reporter: createGithubReporter(),
+					dependencies: {
+						fetch: (input) => {
+							requests.push(requestUrl(input));
 
-						return Promise.resolve(new Response());
+							return Promise.resolve(new Response());
+						}
 					}
 				}
 			);
@@ -608,15 +610,17 @@ describe('attestAction', () => {
 					url: 'https://cache.example.test/t/acme'
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: outputFile,
-					GITHUB_SERVER_URL: 'https://github.com',
-					GITHUB_REPOSITORY: 'acme/app',
-					GITHUB_RUN_ID: '123',
-					GITHUB_RUN_ATTEMPT: '1'
-				},
-				createGithubReporter(),
-				{ fetch: publicCache }
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: outputFile,
+						GITHUB_SERVER_URL: 'https://github.com',
+						GITHUB_REPOSITORY: 'acme/app',
+						GITHUB_RUN_ID: '123',
+						GITHUB_RUN_ATTEMPT: '1'
+					},
+					reporter: createGithubReporter(),
+					dependencies: { fetch: publicCache }
+				}
 			);
 
 			const outputs = await readFile(outputFile, 'utf8');
@@ -671,9 +675,11 @@ describe('attestAction', () => {
 						checksumsFile: path.join(directory, 'subjects.txt'),
 						url: 'https://cache.example.test/t/acme'
 					},
-					{ RUNNER_TEMP: directory, GITHUB_OUTPUT: outputFile },
-					createGithubReporter(),
-					{ fetch: publicCache }
+					{
+						environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: outputFile },
+						reporter: createGithubReporter(),
+						dependencies: { fetch: publicCache }
+					}
 				);
 
 				const outputs = await readFile(outputFile, 'utf8');
@@ -731,28 +737,30 @@ describe('attestAction', () => {
 					url: 'https://cache.example.test/t/acme',
 					cache: 'builds'
 				},
-				{ RUNNER_TEMP: directory, GITHUB_OUTPUT: outputFile },
-				createGithubReporter(),
 				{
-					fetch: (input) => {
-						requests.push(requestUrl(input));
-						return Promise.resolve(
-							requestUrl(input).includes('/attestations/')
-								? Response.json(
-										{
-											attestations: Array.from(
-												{ length: 1600 },
-												(_, index) => ({
-													digest: index.toString(16).padStart(64, '0'),
-													predicateType: scaiPredicateType,
-													size: 2048
-												})
-											)
-										},
-										{ headers: { 'content-type': 'application/json' } }
-									)
-								: new Response()
-						);
+					environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: outputFile },
+					reporter: createGithubReporter(),
+					dependencies: {
+						fetch: (input) => {
+							requests.push(requestUrl(input));
+							return Promise.resolve(
+								requestUrl(input).includes('/attestations/')
+									? Response.json(
+											{
+												attestations: Array.from(
+													{ length: 1600 },
+													(_, index) => ({
+														digest: index.toString(16).padStart(64, '0'),
+														predicateType: scaiPredicateType,
+														size: 2048
+													})
+												)
+											},
+											{ headers: { 'content-type': 'application/json' } }
+										)
+									: new Response()
+							);
+						}
 					}
 				}
 			);
@@ -802,10 +810,12 @@ describe('attestAction', () => {
 						url: 'https://cache.example.test/t/acme',
 						...selection
 					},
-					{ RUNNER_TEMP: directory, GITHUB_OUTPUT: outputFile },
-					createGithubReporter(),
 					{
-						fetch: () => Promise.resolve(new Response(undefined, { status }))
+						environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: outputFile },
+						reporter: createGithubReporter(),
+						dependencies: {
+							fetch: () => Promise.resolve(new Response(undefined, { status }))
+						}
 					}
 				);
 
@@ -834,13 +844,15 @@ describe('attestAction', () => {
 						checksumsFile: path.join(directory, 'subjects.txt'),
 						url: 'https://cache.example.test/t/acme'
 					},
-					{ RUNNER_TEMP: directory },
-					createGithubReporter(),
 					{
-						fetch: () =>
-							Promise.resolve(
-								new Response(undefined, { status: StatusCodes.NOT_FOUND })
-							)
+						environment: { RUNNER_TEMP: directory },
+						reporter: createGithubReporter(),
+						dependencies: {
+							fetch: () =>
+								Promise.resolve(
+									new Response(undefined, { status: StatusCodes.NOT_FOUND })
+								)
+						}
 					}
 				)
 			).rejects.toBeInstanceOf(CacheAccessProbeError);
@@ -878,9 +890,11 @@ describe('attestAction', () => {
 					checksumsFile: path.join(directory, 'subjects.txt'),
 					url: 'https://cache.example.test/t/acme'
 				},
-				{ RUNNER_TEMP: directory, GITHUB_OUTPUT: outputFile },
-				createGithubReporter(),
-				{ fetch: publicCache }
+				{
+					environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: outputFile },
+					reporter: createGithubReporter(),
+					dependencies: { fetch: publicCache }
+				}
 			);
 
 			const outputs = await readFile(outputFile, 'utf8');

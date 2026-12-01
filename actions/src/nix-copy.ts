@@ -156,9 +156,13 @@ Copies paths between Nix stores without putting the path list in argv.
 */
 export async function copyNixPaths(
 	options: NixCopyOptions,
-	signal?: AbortSignal,
-	dependencies: NixCopyDependencies = {}
+	injected: {
+		signal?: AbortSignal;
+		dependencies?: NixCopyDependencies;
+	} = {}
 ): Promise<void> {
+	const signal = injected.signal;
+	const dependencies = injected.dependencies ?? {};
 	signal?.throwIfAborted();
 	const child = (dependencies.start ?? startNixCopy)(
 		[
@@ -190,9 +194,13 @@ process's Nix configuration trusts. It does not read the NARs.
 */
 export async function verifyNixPaths(
 	options: NixVerifyOptions,
-	signal?: AbortSignal,
-	dependencies: NixCopyDependencies = {}
+	injected: {
+		signal?: AbortSignal;
+		dependencies?: NixCopyDependencies;
+	} = {}
 ): Promise<void> {
+	const signal = injected.signal;
+	const dependencies = injected.dependencies ?? {};
 	signal?.throwIfAborted();
 	const child = (dependencies.start ?? startNixCopy)(
 		[

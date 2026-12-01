@@ -133,20 +133,18 @@ export function uploadObserver(
 			);
 		},
 		onRecompression: (report) => {
-			reporter.warn(
-				storePathName,
-				`part ${String(report.partNumber)} failed (${report.reason}), so ${formatBytes(report.narBytes)} of NAR were recompressed from the store in ${formatDuration(Math.round(report.durationMs))} to send ${formatBytes(report.compressedBytes)} again`
-			);
+			reporter.warn(storePathName, {
+				value: `part ${String(report.partNumber)} failed (${report.reason}), so ${formatBytes(report.narBytes)} of NAR were recompressed from the store in ${formatDuration(Math.round(report.durationMs))} to send ${formatBytes(report.compressedBytes)} again`
+			});
 		},
 		onPadding: (report) => {
 			const parts = report.continuesIntoNextPart
 				? 'the rest of the part and one more part'
 				: 'the rest of the part';
 
-			reporter.warn(
-				storePathName,
-				`the compressed NAR ended inside part ${String(report.partNumber)}, so a skippable frame of ${formatBytes(report.bytes)} filled ${parts}`
-			);
+			reporter.warn(storePathName, {
+				value: `the compressed NAR ended inside part ${String(report.partNumber)}, so a skippable frame of ${formatBytes(report.bytes)} filled ${parts}`
+			});
 		}
 	};
 }

@@ -298,16 +298,16 @@ function readTracking<TSchema extends Record<string, unknown>>(
 
 	return rows.map((row) => {
 		const hash = String(row[1]);
-		const verificationState = row[4];
+		const verificationState = String(row[4]);
 
 		if (
-			verificationState !== 'verified' &&
-			verificationState !== 'verified-contraction' &&
-			verificationState !== 'unverified-baseline'
+			!['verified', 'verified-contraction', 'unverified-baseline'].includes(
+				verificationState
+			)
 		) {
 			throw new DurableObjectMigrationVerificationStateError(
 				hash,
-				String(verificationState)
+				verificationState
 			);
 		}
 
@@ -316,7 +316,8 @@ function readTracking<TSchema extends Record<string, unknown>>(
 			hash,
 			when: Number(row[2]),
 			digest: typeof row[3] === 'string' ? row[3] : undefined,
-			verificationState
+			// The check above throws unless the state is one of the three.
+			verificationState: verificationState as VerificationState
 		};
 	});
 }

@@ -36,7 +36,9 @@ describe('control key administration', () => {
 
 	it('rejects key rotation without authentication', async () => {
 		const response = await controlFetch('/control/keys/rotate', {
-			method: 'POST'
+			init: {
+				method: 'POST'
+			}
 		});
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
@@ -44,10 +46,9 @@ describe('control key administration', () => {
 
 	it('rejects a tenant token at the control surface', async () => {
 		const tenantToken = await issueServerSignedToken(adminGrants());
-		const response = await controlFetch(
-			'/control/keys/rotate',
-			authed(tenantToken)
-		);
+		const response = await controlFetch('/control/keys/rotate', {
+			init: authed(tenantToken)
+		});
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
 	});
@@ -57,35 +58,32 @@ describe('control key administration', () => {
 		const beforeRotate = await liveControlKids();
 		const [firstKid] = z.tuple([z.string()]).parse(beforeRotate);
 
-		const rotateResponse = await controlFetch(
-			'/control/keys/rotate',
-			authed(token)
-		);
+		const rotateResponse = await controlFetch('/control/keys/rotate', {
+			init: authed(token)
+		});
 		const rotated = controlKeyRotateResponseSchema.parse(
 			await rotateResponse.json()
 		);
 		const afterRotate = await liveControlKids();
 
-		const listResponse = await controlFetch(
-			'/control/keys',
-			authed(token, 'GET')
-		);
+		const listResponse = await controlFetch('/control/keys', {
+			init: authed(token, 'GET')
+		});
 		const listed = controlKeyListResponseSchema.parse(
 			await listResponse.json()
 		);
 
 		const retireSecond = await controlFetch(
 			`/control/keys/retire/${rotated.kid}`,
-			authed(token)
+			{ init: authed(token) }
 		);
 		const afterRetire = await liveControlKids();
 
 		// Keep the first key live until this request because it signed the admin
 		// token. The request must reach the last-key guard after authentication.
-		const retireLast = await controlFetch(
-			`/control/keys/retire/${firstKid}`,
-			authed(token)
-		);
+		const retireLast = await controlFetch(`/control/keys/retire/${firstKid}`, {
+			init: authed(token)
+		});
 		const issuedAfterManualRetire = await issueControlAdminToken();
 
 		expect({

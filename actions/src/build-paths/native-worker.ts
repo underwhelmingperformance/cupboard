@@ -6,9 +6,12 @@ export function runNativeBuildWorker(
 	dependencies: Pick<BuildDependencies, 'sleep'> = {}
 ): Promise<void> {
 	return runNativeBuild(async (environment, signal) => {
-		await buildAction(buildPathInputs(environment), environment, {
-			...dependencies,
-			signal
+		await buildAction(buildPathInputs(environment), {
+			environment,
+			dependencies: {
+				...dependencies,
+				signal
+			}
 		});
 	});
 }

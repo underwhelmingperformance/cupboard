@@ -443,7 +443,7 @@ describe('garbage collection cap', () => {
 				storePathHash: repeated('d'),
 				name: 'zebra-path'
 			}),
-			namedCache('zebra')
+			{ cache: namedCache('zebra') }
 		);
 		await pushPath(
 			token,
@@ -452,7 +452,7 @@ describe('garbage collection cap', () => {
 				storePathHash: repeated('f'),
 				name: 'alpha-path'
 			}),
-			namedCache('alpha')
+			{ cache: namedCache('alpha') }
 		);
 
 		// The default cache sorts first in both orders and would hide the mismatch.
@@ -851,15 +851,12 @@ describe('garbage collection cap', () => {
 
 		await runInDurableObject(currentServer(), (instance) => {
 			for (let index = 0; index < chainLength; index += 1) {
-				insertNarInfo(
-					instance.context,
-					chainPath(index),
-					1000 + index,
-					defaultCache(),
-					{
+				insertNarInfo(instance.context, chainPath(index), 1000 + index, {
+					scope: defaultCache(),
+					edges: {
 						references: index + 1 < chainLength ? [chainPath(index + 1)] : []
 					}
-				);
+				});
 			}
 
 			insertNarInfo(instance.context, collectable, 5000);
@@ -972,9 +969,12 @@ describe('garbage collection cap', () => {
 		);
 
 		await runInDurableObject(currentServer(), (instance) => {
-			insertNarInfo(instance.context, parent, 10_000, defaultCache(), {
-				references,
-				buildInputs
+			insertNarInfo(instance.context, parent, 10_000, {
+				scope: defaultCache(),
+				edges: {
+					references,
+					buildInputs
+				}
 			});
 			insertRoot(instance.context, { name: 'channel', target: parent });
 
@@ -1218,8 +1218,8 @@ describe('garbage collection identity columns', () => {
 			references: []
 		});
 
-		await pushPath(token, kept, namedCache('builds'));
-		await pushPath(token, collectable, namedCache('builds'));
+		await pushPath(token, kept, { cache: namedCache('builds') });
+		await pushPath(token, collectable, { cache: namedCache('builds') });
 		await authorisedFetch('/cache/builds/roots/channel', token, {
 			body: JSON.stringify({ targets: [kept.storePath] }),
 			headers: { 'content-type': 'application/json' },
@@ -1359,13 +1359,13 @@ describe('garbage collection identity columns', () => {
 						cacheId: cacheIdSchema.parse(2)
 					})
 					.run();
-				insertNarInfo(instance.context, kept, 1, nextCache);
+				insertNarInfo(instance.context, kept, 1, { scope: nextCache });
 				insertRoot(instance.context, {
 					name: 'live',
 					target: kept,
 					scope: nextCache
 				});
-				insertNarInfo(instance.context, released, 2, nextCache);
+				insertNarInfo(instance.context, released, 2, { scope: nextCache });
 			});
 
 			await currentServer().runGarbageCollection();

@@ -245,6 +245,7 @@ function absentString(): string | undefined {
 }
 
 interface RecordingApiOptions {
+	readonly alreadyDeployed?: Readonly<Record<string, DeployedBuild>>;
 	// Whether `findD1Database` finds the D1 database. Only the plan's
 	// observation calls it.
 	readonly existing?: boolean;
@@ -264,10 +265,7 @@ D1 is an in-memory SQLite database, so the walk reads back the rows that its
 own writes and migrations produced. It starts empty; a test seeds it
 through `database` for a deployment in an earlier state.
 */
-function recordingApi(
-	alreadyDeployed: Readonly<Record<string, DeployedBuild>> = {},
-	options: RecordingApiOptions = {}
-): {
+function recordingApi(options: RecordingApiOptions = {}): {
 	api: CloudflareApi;
 	calls: string[];
 	database: DatabaseSync;
@@ -276,7 +274,7 @@ function recordingApi(
 	const calls: string[] = [];
 	const database = new DatabaseSync(':memory:');
 	const deployedBuilds = new Map<string, DeployedBuild>(
-		Object.entries(alreadyDeployed)
+		Object.entries(options.alreadyDeployed ?? {})
 	);
 	const secretBindings = new Map<string, Set<string>>();
 
@@ -770,8 +768,10 @@ describe('runDeploy', () => {
 		'restores $script build metadata after setting its secret',
 		async ({ script, secret, secrets }) => {
 			const { api, calls, secretBindings } = recordingApi({
-				cupboard: artifact.buildVersion,
-				'cupboard-tenant': artifact.buildVersion
+				alreadyDeployed: {
+					cupboard: artifact.buildVersion,
+					'cupboard-tenant': artifact.buildVersion
+				}
 			});
 
 			await runDeploy({
@@ -798,8 +798,10 @@ describe('runDeploy', () => {
 
 	it('retries a build restoration upload that failed after a secret update', async () => {
 		const { api, calls, secretBindings } = recordingApi({
-			cupboard: artifact.buildVersion,
-			'cupboard-tenant': artifact.buildVersion
+			alreadyDeployed: {
+				cupboard: artifact.buildVersion,
+				'cupboard-tenant': artifact.buildVersion
+			}
 		});
 		const secret = { name: 'CONTROL_KEY_WRAP_SECRET', text: 'control-key' };
 		const secrets = { control: [secret], tenant: [] };
@@ -1167,8 +1169,8 @@ describe('runDeploy', () => {
 					Promise.resolve(
 						body({
 							fact: vi.fn(),
-							warn: (label, value = '') => {
-								warnings.push(`${label}: ${value}`);
+							warn: (label, options) => {
+								warnings.push(`${label}: ${options?.value ?? ''}`);
 							},
 							result: vi.fn()
 						})
@@ -1188,8 +1190,10 @@ describe('runDeploy', () => {
 
 	it('reconciles cache settings when the live build and bindings match', async () => {
 		const { api, calls } = recordingApi({
-			cupboard: artifact.buildVersion,
-			'cupboard-tenant': artifact.buildVersion
+			alreadyDeployed: {
+				cupboard: artifact.buildVersion,
+				'cupboard-tenant': artifact.buildVersion
+			}
 		});
 		const skipped: string[] = [];
 		const succeeded: string[] = [];
@@ -1242,8 +1246,10 @@ describe('runDeploy', () => {
 
 	it('uploads only the Worker whose deployed build does not match', async () => {
 		const { api, calls } = recordingApi({
-			cupboard: artifact.buildVersion,
-			'cupboard-tenant': 'previous-build'
+			alreadyDeployed: {
+				cupboard: artifact.buildVersion,
+				'cupboard-tenant': 'previous-build'
+			}
 		});
 
 		await runDeploy({
@@ -1260,8 +1266,10 @@ describe('runDeploy', () => {
 
 	it('uploads a Worker when a settings update removed its build tag', async () => {
 		const { api, calls } = recordingApi({
-			cupboard: noBuildVersion,
-			'cupboard-tenant': artifact.buildVersion
+			alreadyDeployed: {
+				cupboard: noBuildVersion,
+				'cupboard-tenant': artifact.buildVersion
+			}
 		});
 
 		await runDeploy({
@@ -1352,8 +1360,8 @@ describe('runDeploy', () => {
 					Promise.resolve(
 						body({
 							fact: vi.fn(),
-							warn: (label, value = '') => {
-								warnings.push(`${label}: ${value}`);
+							warn: (label, options) => {
+								warnings.push(`${label}: ${options?.value ?? ''}`);
 							},
 							result: vi.fn()
 						})
@@ -1582,7 +1590,7 @@ describe('runDeploy', () => {
 	// A run that created the database and stopped before its first migration
 	// leaves an existing database without a tenant table.
 	it('treats an existing database without a tenant table as fresh in the plan and the run', async () => {
-		const recording = recordingApi({}, { existing: true });
+		const recording = recordingApi({ alreadyDeployed: {}, existing: true });
 		const order: string[] = [];
 		const observed: CloudflareApi = {
 			...recording.api,
@@ -2211,7 +2219,7 @@ describe('reviewed deployment plan', () => {
 	// A database with an empty tenant table and no Worker scripts looks fresh,
 	// but a row that this build refuses must still stop the plan.
 	it('refuses a row before it reports a new deployment', async () => {
-		const recording = recordingApi({}, { existing: true });
+		const recording = recordingApi({ alreadyDeployed: {}, existing: true });
 		recording.database.exec(
 			"CREATE TABLE tenant (id TEXT PRIMARY KEY, status TEXT NOT NULL, local_step INTEGER); CREATE TABLE deployment_transition (id TEXT PRIMARY KEY NOT NULL, state TEXT NOT NULL, updated_at TEXT NOT NULL, contracted_at TEXT); INSERT INTO deployment_transition VALUES ('later-transition', 'complete', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')"
 		);
@@ -2224,7 +2232,7 @@ describe('reviewed deployment plan', () => {
 	});
 
 	it('shows and returns the blocking error when a transition that is not independent follows an incomplete one', async () => {
-		const recording = recordingApi({}, { existing: true });
+		const recording = recordingApi({ alreadyDeployed: {}, existing: true });
 		await seedApplied(recording, [expandMigration]);
 		// A tenant makes this an existing deployment, not a fresh one.
 		insertTenants(recording.database, [{ id: 'alpha', localStep: 5 }]);
@@ -2430,9 +2438,7 @@ describe('deployment review for operators', () => {
 			planDeployment(artifact, { kind: 'offline' }, undefined, testTransitions),
 			{ control: [], tenant: [] },
 			domain,
-			[],
-			'summary',
-			target
+			{ annotatedSecrets: [], presentation: 'summary', target }
 		);
 
 		expect(
@@ -2457,9 +2463,11 @@ describe('deployment review for operators', () => {
 			),
 			{ control: [], tenant: [] },
 			undefined,
-			[],
-			'summary',
-			{ isExisting: false, domainChange: undefined }
+			{
+				annotatedSecrets: [],
+				presentation: 'summary',
+				target: { isExisting: false, domainChange: undefined }
+			}
 		);
 
 		expect(rows.filter((row) => row.label === 'Deployment')).toStrictEqual([
@@ -2495,8 +2503,7 @@ describe('deployment review for operators', () => {
 			planDeployment(planned, { kind: 'offline' }, undefined, testTransitions),
 			{ control: [], tenant: [] },
 			undefined,
-			[],
-			'details'
+			{ annotatedSecrets: [], presentation: 'details' }
 		);
 		expect(rows.filter((row) => row.label.includes('queue'))).toStrictEqual([
 			{ label: 'Dead-letter queue', value: 'failed' },

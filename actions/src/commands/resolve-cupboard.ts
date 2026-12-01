@@ -60,15 +60,19 @@ export function registerResolveCupboardCommand(
 		.option('--github-api-url <url>', 'GitHub REST API base URL')
 		.option('--github-graphql-url <url>', 'GitHub GraphQL API URL')
 		.action((options: ResolveCupboardCommandOptions) =>
-			resolveCupboardAction(options, environment)
+			resolveCupboardAction(options, { environment })
 		);
 }
 
 export async function resolveCupboardAction(
 	options: ResolveCupboardCommandOptions,
-	environment: Environment = env,
-	dependencies: ResolveCupboardCommandDependencies = defaultDependencies
+	injected: {
+		environment?: Environment;
+		dependencies?: ResolveCupboardCommandDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const dependencies = injected.dependencies ?? defaultDependencies;
 	const resolved = await dependencies.resolve(
 		resolveOptions(options, environment)
 	);

@@ -403,7 +403,8 @@ async function parsePush(
 			return;
 		}
 	});
-	registerPushCommand(program, programOptions, {
+	registerPushCommand(program, {
+		...programOptions,
 		authenticate: (client) => {
 			tokenProviderRequests.push(client.cache);
 
@@ -1337,7 +1338,8 @@ async function requestedAuthority(
 	const program = new Command();
 
 	program.exitOverride();
-	registerPushCommand(program, interrupted, {
+	registerPushCommand(program, {
+		...interrupted,
 		authenticate: (_client, options) => {
 			requested.push(options.authorizationDetails);
 
@@ -1522,7 +1524,8 @@ describe('a refused reference source read grant', () => {
 			const program = new Command();
 
 			program.exitOverride();
-			registerPushCommand(program, interrupted, {
+			registerPushCommand(program, {
+				...interrupted,
 				authenticate: () => Promise.reject(refusal),
 				fetchCacheAccess: () => Promise.resolve(access)
 			});

@@ -146,7 +146,10 @@ function activityOutcome(
 	};
 	const outcomes = new Set([
 		...(trigger.undecidedConditions ?? []).map((condition) =>
-			jobConditionOutcome(condition, 'pull_request', 'repository', activity)
+			jobConditionOutcome(condition, 'pull_request', {
+				source: 'repository',
+				activity
+			})
 		),
 		...(trigger.dependencyGates ?? []).map((gate) =>
 			jobDependencyOutcome(gate, activity)

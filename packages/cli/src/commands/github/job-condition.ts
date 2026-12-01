@@ -678,12 +678,10 @@ function dependencyState(
 		...(isGraphVerified ? [] : [undefined])
 	]);
 	const explicitStatus = hasStatusFunction(gate.condition);
-	const condition = jobConditionOutcome(
-		gate.condition,
-		'pull_request',
-		'repository',
-		{ ...activity, dependencies }
-	);
+	const condition = jobConditionOutcome(gate.condition, 'pull_request', {
+		source: 'repository',
+		activity: { ...activity, dependencies }
+	});
 	if (
 		condition === false ||
 		(explicitStatus === false && dependencies === false)
@@ -747,9 +745,12 @@ caller does not supply a cancellation state.
 export function jobConditionOutcome(
 	condition: string | boolean,
 	event: string,
-	source: PullRequestSource = 'repository',
-	activity?: JobConditionContext
+	options: {
+		readonly source?: PullRequestSource;
+		readonly activity?: JobConditionContext;
+	} = {}
 ): ConditionOutcome {
+	const { source = 'repository', activity } = options;
 	if (typeof condition === 'boolean') {
 		return condition;
 	}

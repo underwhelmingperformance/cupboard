@@ -147,13 +147,15 @@ describe('setupAction acquisition outputs', () => {
 				addToPath: 'false'
 			},
 			{
-				GITHUB_OUTPUT: outputFile,
-				CUPBOARD_ACTION_REPOSITORY: 'actions/cupboard'
-			},
-			createGithubReporter(),
-			{
-				acquire: () =>
-					Promise.resolve({ binaryPath, cupboard: testCase.cupboard })
+				environment: {
+					GITHUB_OUTPUT: outputFile,
+					CUPBOARD_ACTION_REPOSITORY: 'actions/cupboard'
+				},
+				reporter: createGithubReporter(),
+				dependencies: {
+					acquire: () =>
+						Promise.resolve({ binaryPath, cupboard: testCase.cupboard })
+				}
 			}
 		);
 
@@ -194,11 +196,13 @@ describe('setupAction acquisition outputs', () => {
 					addToPath: 'false'
 				},
 				{
-					GITHUB_ACTION_REPOSITORY: 'owner/cupboard',
-					GITHUB_OUTPUT: outputFile
-				},
-				createGithubReporter(),
-				{ installRelease }
+					environment: {
+						GITHUB_ACTION_REPOSITORY: 'owner/cupboard',
+						GITHUB_OUTPUT: outputFile
+					},
+					reporter: createGithubReporter(),
+					dependencies: { installRelease }
+				}
 			);
 
 			expect({
@@ -1154,37 +1158,39 @@ describe('setupAction cache-credential masking', () => {
 				trustedPublicKey: 'acme:AAAA'
 			},
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_ENV: environmentFile,
-				GITHUB_OUTPUT: outputFile
-			},
-			createGithubReporter(),
-			{
-				installRelease: () =>
-					Promise.resolve({
-						binaryPath: path.join(directory, 'bin', 'cupboard'),
-						version: 'v1.2.3',
-						sourceCommit: 'd'.repeat(40)
-					}),
-				fetch: (input, init) => {
-					probes += 1;
-
-					return stubFetch((url) =>
-						cacheInfoBody(url.includes('/reuse/') ? 50 : 40)
-					)(input, init);
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_ENV: environmentFile,
+					GITHUB_OUTPUT: outputFile
 				},
-				// The written state is read synchronously, so each record describes
-				// the run when setup registered the mask.
-				mask: (value) => {
-					masked.push({
-						value,
-						probes,
-						wroteNetrc: existsSync(netrcFile),
-						wroteNixConfig: readdirSync(directory).some((entry) =>
-							entry.startsWith('cupboard-nix-')
-						),
-						wroteEnvironment: existsSync(environmentFile)
-					});
+				reporter: createGithubReporter(),
+				dependencies: {
+					installRelease: () =>
+						Promise.resolve({
+							binaryPath: path.join(directory, 'bin', 'cupboard'),
+							version: 'v1.2.3',
+							sourceCommit: 'd'.repeat(40)
+						}),
+					fetch: (input, init) => {
+						probes += 1;
+
+						return stubFetch((url) =>
+							cacheInfoBody(url.includes('/reuse/') ? 50 : 40)
+						)(input, init);
+					},
+					// The written state is read synchronously, so each record describes
+					// the run when setup registered the mask.
+					mask: (value) => {
+						masked.push({
+							value,
+							probes,
+							wroteNetrc: existsSync(netrcFile),
+							wroteNixConfig: readdirSync(directory).some((entry) =>
+								entry.startsWith('cupboard-nix-')
+							),
+							wroteEnvironment: existsSync(environmentFile)
+						});
+					}
 				}
 			}
 		);
@@ -1262,117 +1268,123 @@ describe('setupAction Nix configuration', () => {
 							),
 							trustedPublicKey: 'acme:AAAA'
 						},
-						environment,
-						createGithubReporter(),
 						{
-							installRelease: () =>
-								Promise.resolve({
-									binaryPath: '/cupboard',
-									version: 'v1.2.3',
-									sourceCommit: 'd'.repeat(40)
+							environment,
+							reporter: createGithubReporter(),
+							dependencies: {
+								installRelease: () =>
+									Promise.resolve({
+										binaryPath: '/cupboard',
+										version: 'v1.2.3',
+										sourceCommit: 'd'.repeat(40)
+									}),
+								fetch: stubFetch(() => cacheInfoBody(40), {
+									status: (url) =>
+										url.includes('/cache/fresh/') ||
+										url.includes('/cache/archive/')
+											? 404
+											: 401
 								}),
-							fetch: stubFetch(() => cacheInfoBody(40), {
-								status: (url) =>
-									url.includes('/cache/fresh/') ||
-									url.includes('/cache/archive/')
-										? 404
-										: 401
-							}),
-							configureWithReadAccess: async (_binary, inputs, target) => {
-								const payloadFile = path.join(directory, 'payload.json');
-								await writeFile(
-									payloadFile,
-									JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
-								);
-								await runWithReadAccess(
-									parseTenantCacheUrl(target),
-									['setup-configure', payloadFile],
-									{
-										githubOidc: true,
-										cacheMetadata: true,
-										readCache: [
-											parseTenantCacheUrl(
-												new URL(`${tenant.href}/cache/builds`)
-											)
-										],
-										readCacheMetadata: [
-											parseTenantCacheUrl(
-												new URL(`${tenant.href}/cache/archive`)
-											)
-										]
-									},
-									{
-										environment: inputs.environment,
-										storeConfig: discoverNixStoreConfig(),
-										readFile: () => Promise.resolve(''),
-										issue: (input) => {
-											requests.push(input.resources);
-											let resources: ReadResourceState[] = input.resources.map(
-												(resource) => ({
-													...resource,
-													state: {
-														kind: 'existing',
-														access: 'private',
-														priority
-													}
-												})
-											);
-											switch (mutation) {
-												case 'mode': {
-													resources = resources.map((resource) =>
-														resource.type === 'cupboard_cache' &&
-														resource.cache.kind === 'named' &&
-														resource.cache.name === 'archive'
-															? { ...resource, mode: 'content' }
-															: resource
-													);
-													break;
-												}
-												case 'missing': {
-													resources = resources.slice(0, 2);
-													break;
-												}
-												case 'extra': {
-													resources.push({
-														type: 'cupboard_cache',
-														cache: namedCache('unrelated'),
-														mode: 'content',
+								configureWithReadAccess: async (_binary, inputs, target) => {
+									const payloadFile = path.join(directory, 'payload.json');
+									await writeFile(
+										payloadFile,
+										JSON.stringify({
+											...inputs,
+											cacheUrl: inputs.cacheUrl.href
+										})
+									);
+									await runWithReadAccess(
+										parseTenantCacheUrl(target),
+										['setup-configure', payloadFile],
+										{
+											githubOidc: true,
+											cacheMetadata: true,
+											readCache: [
+												parseTenantCacheUrl(
+													new URL(`${tenant.href}/cache/builds`)
+												)
+											],
+											readCacheMetadata: [
+												parseTenantCacheUrl(
+													new URL(`${tenant.href}/cache/archive`)
+												)
+											]
+										},
+										{
+											environment: inputs.environment,
+											storeConfig: discoverNixStoreConfig(),
+											readFile: () => Promise.resolve(''),
+											issue: (input) => {
+												requests.push(input.resources);
+												let resources: ReadResourceState[] =
+													input.resources.map((resource) => ({
+														...resource,
 														state: {
 															kind: 'existing',
 															access: 'private',
 															priority
 														}
-													});
-													break;
-												}
-												case 'exact': {
-													break;
-												}
-											}
-											return Promise.resolve({
-												user: 'cupboard-oidc',
-												password: 'cupboard-access+jwt:example',
-												expiresAtMs: Date.now() + 900_000,
-												resources
-											});
-										},
-										runChild: async ({ environment }) => {
-											await setupConfigureAction(
-												payloadFile,
-												{ ...inputs.environment, ...environment },
-												createGithubReporter(),
-												{
-													fetch: () => {
-														throw new Error(
-															'All configuration facts must come from the session'
+													}));
+												switch (mutation) {
+													case 'mode': {
+														resources = resources.map((resource) =>
+															resource.type === 'cupboard_cache' &&
+															resource.cache.kind === 'named' &&
+															resource.cache.name === 'archive'
+																? { ...resource, mode: 'content' }
+																: resource
 														);
+														break;
+													}
+													case 'missing': {
+														resources = resources.slice(0, 2);
+														break;
+													}
+													case 'extra': {
+														resources.push({
+															type: 'cupboard_cache',
+															cache: namedCache('unrelated'),
+															mode: 'content',
+															state: {
+																kind: 'existing',
+																access: 'private',
+																priority
+															}
+														});
+														break;
+													}
+													case 'exact': {
+														break;
 													}
 												}
-											);
-											return { status: 0, signal: undefined };
+												return Promise.resolve({
+													user: 'cupboard-oidc',
+													password: 'cupboard-access+jwt:example',
+													expiresAtMs: Date.now() + 900_000,
+													resources
+												});
+											},
+											runChild: async ({ environment }) => {
+												await setupConfigureAction(payloadFile, {
+													environment: {
+														...inputs.environment,
+														...environment
+													},
+													reporter: createGithubReporter(),
+													dependencies: {
+														fetch: () => {
+															throw new Error(
+																'All configuration facts must come from the session'
+															);
+														}
+													}
+												});
+												return { status: 0, signal: undefined };
+											}
 										}
-									}
-								);
+									);
+								}
 							}
 						}
 					);
@@ -1495,29 +1507,32 @@ describe('setupAction Nix configuration', () => {
 						trustedPublicKey: 'acme:AAAA'
 					},
 					{
-						RUNNER_TEMP: directory,
-						GITHUB_OUTPUT: path.join(directory, 'output')
-					},
-					createGithubReporter(),
-					{
-						installRelease: () =>
-							Promise.resolve({
-								binaryPath: '/cupboard',
-								version: 'v1.2.3',
-								sourceCommit: 'd'.repeat(40)
+						environment: {
+							RUNNER_TEMP: directory,
+							GITHUB_OUTPUT: path.join(directory, 'output')
+						},
+						reporter: createGithubReporter(),
+						dependencies: {
+							installRelease: () =>
+								Promise.resolve({
+									binaryPath: '/cupboard',
+									version: 'v1.2.3',
+									sourceCommit: 'd'.repeat(40)
+								}),
+							fetch: stubFetch(() => cacheInfoBody(40), {
+								status: (url) =>
+									url.includes('/cache/fresh/') ||
+									url.includes('/cache/archive/')
+										? 404
+										: 401
 							}),
-						fetch: stubFetch(() => cacheInfoBody(40), {
-							status: (url) =>
-								url.includes('/cache/fresh/') || url.includes('/cache/archive/')
-									? 404
-									: 401
-						}),
-						configureWithReadAccess: (_binary, inputs, target) => {
-							sessions.push({
-								target: target.href,
-								resources: inputs.readResources
-							});
-							return Promise.resolve();
+							configureWithReadAccess: (_binary, inputs, target) => {
+								sessions.push({
+									target: target.href,
+									resources: inputs.readResources
+								});
+								return Promise.resolve();
+							}
 						}
 					}
 				);
@@ -1577,21 +1592,23 @@ describe('setupAction Nix configuration', () => {
 						trustedPublicKey: 'acme:AAAA'
 					},
 					{
-						RUNNER_TEMP: directory,
-						GITHUB_OUTPUT: path.join(directory, 'output')
-					},
-					createGithubReporter(),
-					{
-						installRelease: () =>
-							Promise.resolve({
-								binaryPath: binary,
-								version: 'v1.2.3',
-								sourceCommit: 'd'.repeat(40)
-							}),
-						fetch: stubFetch(() => cacheInfoBody(40), {
-							status: (url) =>
-								mode === 'metadata' && url.includes('/cache/') ? 404 : 401
-						})
+						environment: {
+							RUNNER_TEMP: directory,
+							GITHUB_OUTPUT: path.join(directory, 'output')
+						},
+						reporter: createGithubReporter(),
+						dependencies: {
+							installRelease: () =>
+								Promise.resolve({
+									binaryPath: binary,
+									version: 'v1.2.3',
+									sourceCommit: 'd'.repeat(40)
+								}),
+							fetch: stubFetch(() => cacheInfoBody(40), {
+								status: (url) =>
+									mode === 'metadata' && url.includes('/cache/') ? 404 : 401
+							})
+						}
 					}
 				);
 				expect(JSON.parse(await readFile(captured, 'utf8'))).toStrictEqual({
@@ -1653,20 +1670,22 @@ describe('setupAction Nix configuration', () => {
 					trustedPublicKey: 'acme:AAAA'
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_ENV: environmentFile,
-					GITHUB_OUTPUT: outputFile,
-					NIX_CONFIG: inheritedConfig
-				},
-				createGithubReporter(),
-				{
-					installRelease: () =>
-						Promise.resolve({
-							binaryPath: path.join(directory, 'bin', 'cupboard'),
-							version: 'v1.2.3',
-							sourceCommit: 'd'.repeat(40)
-						}),
-					fetch: fetcher
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_ENV: environmentFile,
+						GITHUB_OUTPUT: outputFile,
+						NIX_CONFIG: inheritedConfig
+					},
+					reporter: createGithubReporter(),
+					dependencies: {
+						installRelease: () =>
+							Promise.resolve({
+								binaryPath: path.join(directory, 'bin', 'cupboard'),
+								version: 'v1.2.3',
+								sourceCommit: 'd'.repeat(40)
+							}),
+						fetch: fetcher
+					}
 				}
 			);
 
@@ -1733,65 +1752,70 @@ describe('setupAction Nix configuration', () => {
 						trustedPublicKey: 'acme:AAAA'
 					},
 					{
-						RUNNER_TEMP: directory,
-						GITHUB_ENV: path.join(directory, 'github-env'),
-						GITHUB_OUTPUT: outputFile,
-						NIX_CONFIG: 'max-jobs = 2'
-					},
-					createGithubReporter(),
-					{
-						installRelease: () =>
-							Promise.resolve({
-								binaryPath: path.join(directory, 'bin', 'cupboard'),
-								version: 'v1.2.3',
-								sourceCommit: 'd'.repeat(40)
-							}),
-						fetch: fetcher,
-						configureWithReadAccess: async (
-							_binaryPath,
-							inputs,
-							target,
-							view
-						) => {
-							sessions.push({
-								target: target.href,
-								view,
-								resources: inputs.readResources
-							});
-							const payloadFile = path.join(directory, 'payload.json');
-							const factsFile = path.join(directory, 'facts.json');
+						environment: {
+							RUNNER_TEMP: directory,
+							GITHUB_ENV: path.join(directory, 'github-env'),
+							GITHUB_OUTPUT: outputFile,
+							NIX_CONFIG: 'max-jobs = 2'
+						},
+						reporter: createGithubReporter(),
+						dependencies: {
+							installRelease: () =>
+								Promise.resolve({
+									binaryPath: path.join(directory, 'bin', 'cupboard'),
+									version: 'v1.2.3',
+									sourceCommit: 'd'.repeat(40)
+								}),
+							fetch: fetcher,
+							configureWithReadAccess: async (
+								_binaryPath,
+								inputs,
+								target,
+								view
+							) => {
+								sessions.push({
+									target: target.href,
+									view,
+									resources: inputs.readResources
+								});
+								const payloadFile = path.join(directory, 'payload.json');
+								const factsFile = path.join(directory, 'facts.json');
 
-							await writeFile(
-								factsFile,
-								JSON.stringify({
-									authorization_details: [],
-									read_resources: inputs.readResources?.map((resource) => ({
-										...resource,
-										state:
-											state === 'absent'
-												? {
-														kind: 'absent',
-														firstWrite: { access: 'public', priority: 40 }
-													}
-												: { kind: 'existing', access: 'private', priority: 40 }
-									}))
-								})
-							);
-							await writeFile(
-								payloadFile,
-								JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
-							);
-							await setupConfigureAction(
-								payloadFile,
-								{
-									...inputs.environment,
-									NIX_CONFIG:
-										'max-jobs = 2\nnetrc-file = /temporary/session-netrc',
-									CUPBOARD_READ_ACCESS_FILE: factsFile
-								},
-								createGithubReporter(),
-								{ fetch: fetcher }
-							);
+								await writeFile(
+									factsFile,
+									JSON.stringify({
+										authorization_details: [],
+										read_resources: inputs.readResources?.map((resource) => ({
+											...resource,
+											state:
+												state === 'absent'
+													? {
+															kind: 'absent',
+															firstWrite: { access: 'public', priority: 40 }
+														}
+													: {
+															kind: 'existing',
+															access: 'private',
+															priority: 40
+														}
+										}))
+									})
+								);
+								await writeFile(
+									payloadFile,
+									JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
+								);
+								await setupConfigureAction(payloadFile, {
+									environment: {
+										...inputs.environment,
+										NIX_CONFIG:
+											'max-jobs = 2\nnetrc-file = /temporary/session-netrc',
+										CUPBOARD_READ_ACCESS_FILE: factsFile
+									},
+									reporter: createGithubReporter(),
+									dependencies: { fetch: fetcher }
+								});
+							}
 						}
 					}
 				);
@@ -1860,26 +1884,28 @@ describe('setupAction Nix configuration', () => {
 					trustedPublicKey: 'acme:AAAA'
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'outputs')
-				},
-				createGithubReporter(),
-				{
-					installRelease: () =>
-						Promise.resolve({
-							binaryPath: '/cupboard',
-							version: 'v1.2.3',
-							sourceCommit: 'd'.repeat(40)
-						}),
-					fetch: stubFetch(() => cacheInfoBody(40), { status: () => 401 }),
-					configureWithReadAccess: (_binary, inputs, target, view) => {
-						sessions.push({
-							target: target.href,
-							view,
-							audience: inputs.audience,
-							resources: inputs.readResources
-						});
-						return Promise.resolve();
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'outputs')
+					},
+					reporter: createGithubReporter(),
+					dependencies: {
+						installRelease: () =>
+							Promise.resolve({
+								binaryPath: '/cupboard',
+								version: 'v1.2.3',
+								sourceCommit: 'd'.repeat(40)
+							}),
+						fetch: stubFetch(() => cacheInfoBody(40), { status: () => 401 }),
+						configureWithReadAccess: (_binary, inputs, target, view) => {
+							sessions.push({
+								target: target.href,
+								view,
+								audience: inputs.audience,
+								resources: inputs.readResources
+							});
+							return Promise.resolve();
+						}
 					}
 				}
 			);
@@ -1934,19 +1960,21 @@ describe('setupAction Nix configuration', () => {
 				nixConfigFile: callerConfigFile
 			},
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_ENV: environmentFile,
-				GITHUB_OUTPUT: outputFile
-			},
-			createGithubReporter(),
-			{
-				installRelease: () =>
-					Promise.resolve({
-						binaryPath: path.join(directory, 'bin', 'cupboard'),
-						version: 'v1.2.3',
-						sourceCommit: 'd'.repeat(40)
-					}),
-				fetch: stubFetch(() => cacheInfoBody(40))
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_ENV: environmentFile,
+					GITHUB_OUTPUT: outputFile
+				},
+				reporter: createGithubReporter(),
+				dependencies: {
+					installRelease: () =>
+						Promise.resolve({
+							binaryPath: path.join(directory, 'bin', 'cupboard'),
+							version: 'v1.2.3',
+							sourceCommit: 'd'.repeat(40)
+						}),
+					fetch: stubFetch(() => cacheInfoBody(40))
+				}
 			}
 		);
 
@@ -2001,27 +2029,29 @@ describe('setupAction Nix configuration', () => {
 					nixConfigFile: path.join(directory, 'caller-nix.conf')
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_ENV: path.join(directory, 'github-env'),
-					GITHUB_OUTPUT: outputFile
-				},
-				createGithubReporter(),
-				{
-					installRelease: () =>
-						Promise.resolve({
-							binaryPath: path.join(directory, 'bin', 'cupboard'),
-							version: 'v1.2.3',
-							sourceCommit: 'd'.repeat(40)
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_ENV: path.join(directory, 'github-env'),
+						GITHUB_OUTPUT: outputFile
+					},
+					reporter: createGithubReporter(),
+					dependencies: {
+						installRelease: () =>
+							Promise.resolve({
+								binaryPath: path.join(directory, 'bin', 'cupboard'),
+								version: 'v1.2.3',
+								sourceCommit: 'd'.repeat(40)
+							}),
+						fetch: stubFetch(() => cacheInfoBody(40), {
+							status: (url) =>
+								url.includes('/cache/fresh')
+									? StatusCodes.UNAUTHORIZED
+									: StatusCodes.OK
 						}),
-					fetch: stubFetch(() => cacheInfoBody(40), {
-						status: (url) =>
-							url.includes('/cache/fresh')
-								? StatusCodes.UNAUTHORIZED
-								: StatusCodes.OK
-					}),
-					configureWithReadAccess: (_binaryPath, _inputs, target) => {
-						readSessions.push(canonicalHref(target));
-						return Promise.resolve();
+						configureWithReadAccess: (_binaryPath, _inputs, target) => {
+							readSessions.push(canonicalHref(target));
+							return Promise.resolve();
+						}
 					}
 				}
 			);
@@ -2060,53 +2090,57 @@ describe('setupAction Nix configuration', () => {
 						nixConfigFile: path.join(directory, 'caller-nix.conf')
 					},
 					{
-						RUNNER_TEMP: directory,
-						GITHUB_ENV: path.join(directory, 'github-env'),
-						GITHUB_OUTPUT: path.join(directory, 'github-output')
-					},
-					createGithubReporter(),
-					{
-						installRelease: () =>
-							Promise.resolve({
-								binaryPath: path.join(directory, 'bin', 'cupboard'),
-								version: 'v1.2.3',
-								sourceCommit: 'd'.repeat(40)
+						environment: {
+							RUNNER_TEMP: directory,
+							GITHUB_ENV: path.join(directory, 'github-env'),
+							GITHUB_OUTPUT: path.join(directory, 'github-output')
+						},
+						reporter: createGithubReporter(),
+						dependencies: {
+							installRelease: () =>
+								Promise.resolve({
+									binaryPath: path.join(directory, 'bin', 'cupboard'),
+									version: 'v1.2.3',
+									sourceCommit: 'd'.repeat(40)
+								}),
+							fetch: stubFetch(() => cacheInfoBody(40), {
+								status: (url) =>
+									url.includes('/cache/fresh')
+										? StatusCodes.UNAUTHORIZED
+										: StatusCodes.OK
 							}),
-						fetch: stubFetch(() => cacheInfoBody(40), {
-							status: (url) =>
-								url.includes('/cache/fresh')
-									? StatusCodes.UNAUTHORIZED
-									: StatusCodes.OK
-						}),
-						configureWithReadAccess: async (_binaryPath, inputs) => {
-							const factsFile = path.join(directory, 'facts.json');
-							const payloadFile = path.join(directory, 'payload.json');
+							configureWithReadAccess: async (_binaryPath, inputs) => {
+								const factsFile = path.join(directory, 'facts.json');
+								const payloadFile = path.join(directory, 'payload.json');
 
-							await writeFile(
-								factsFile,
-								JSON.stringify({
-									authorization_details: [],
-									read_resources: [
-										{
-											type: 'cupboard_cache',
-											cache: namedCache('fresh'),
-											mode: 'content',
-											state: {
-												kind: 'absent',
-												firstWrite: { access: 'public', priority: 40 }
+								await writeFile(
+									factsFile,
+									JSON.stringify({
+										authorization_details: [],
+										read_resources: [
+											{
+												type: 'cupboard_cache',
+												cache: namedCache('fresh'),
+												mode: 'content',
+												state: {
+													kind: 'absent',
+													firstWrite: { access: 'public', priority: 40 }
+												}
 											}
-										}
-									]
-								})
-							);
-							await writeFile(
-								payloadFile,
-								JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
-							);
-							await setupConfigureAction(payloadFile, {
-								...inputs.environment,
-								CUPBOARD_READ_ACCESS_FILE: factsFile
-							});
+										]
+									})
+								);
+								await writeFile(
+									payloadFile,
+									JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
+								);
+								await setupConfigureAction(payloadFile, {
+									environment: {
+										...inputs.environment,
+										CUPBOARD_READ_ACCESS_FILE: factsFile
+									}
+								});
+							}
 						}
 					}
 				)
@@ -2133,22 +2167,24 @@ describe('setupAction Nix configuration', () => {
 						nixConfigFile: path.join(directory, 'caller-nix.conf')
 					},
 					{
-						ACCESS_KEY: destinationAccessKey,
-						RUNNER_TEMP: directory,
-						GITHUB_ENV: path.join(directory, 'github-env'),
-						GITHUB_OUTPUT: path.join(directory, 'github-output')
-					},
-					createGithubReporter(),
-					{
-						installRelease: () =>
-							Promise.resolve({
-								binaryPath: path.join(directory, 'bin', 'cupboard'),
-								version: 'v1.2.3',
-								sourceCommit: 'd'.repeat(40)
-							}),
-						fetch: stubFetch(() => cacheInfoBody(40), {
-							status: () => StatusCodes.UNAUTHORIZED
-						})
+						environment: {
+							ACCESS_KEY: destinationAccessKey,
+							RUNNER_TEMP: directory,
+							GITHUB_ENV: path.join(directory, 'github-env'),
+							GITHUB_OUTPUT: path.join(directory, 'github-output')
+						},
+						reporter: createGithubReporter(),
+						dependencies: {
+							installRelease: () =>
+								Promise.resolve({
+									binaryPath: path.join(directory, 'bin', 'cupboard'),
+									version: 'v1.2.3',
+									sourceCommit: 'd'.repeat(40)
+								}),
+							fetch: stubFetch(() => cacheInfoBody(40), {
+								status: () => StatusCodes.UNAUTHORIZED
+							})
+						}
 					}
 				)
 			).rejects.toBeInstanceOf(AccessKeyRejectedError);
@@ -2199,24 +2235,26 @@ describe('setupAction cancellation', () => {
 				cacheUrl: 'https://cache.example.test/t/acme'
 			},
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_ACTION_PATH: directory,
-				GITHUB_ENV: environmentFile,
-				GITHUB_OUTPUT: outputFile
-			},
-			createGithubReporter(),
-			{
-				signal: controller.signal,
-				fetch: fetcher,
-				acquire: () =>
-					Promise.resolve({
-						binaryPath: '/nix/store/cupboard/bin/cupboard',
-						cupboard: {
-							kind: 'source',
-							repository: 'owner/cupboard',
-							sourceCommit
-						}
-					})
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_ACTION_PATH: directory,
+					GITHUB_ENV: environmentFile,
+					GITHUB_OUTPUT: outputFile
+				},
+				reporter: createGithubReporter(),
+				dependencies: {
+					signal: controller.signal,
+					fetch: fetcher,
+					acquire: () =>
+						Promise.resolve({
+							binaryPath: '/nix/store/cupboard/bin/cupboard',
+							cupboard: {
+								kind: 'source',
+								repository: 'owner/cupboard',
+								sourceCommit
+							}
+						})
+				}
 			}
 		);
 
@@ -2294,109 +2332,115 @@ describe('additional runner read caches', () => {
 						trustedPublicKey: 'acme:AAAA',
 						readCaches: `${base}/cache/falcon\n${base}/cache/extra\n${base}/cache/falcon\n${destinationUrl}`
 					},
-					environment,
-					createGithubReporter(),
 					{
-						installRelease: () =>
-							Promise.resolve({
-								binaryPath: '/installed/cupboard',
-								version: 'v1.2.3',
-								sourceCommit: 'd'.repeat(40)
-							}),
-						fetch: stubFetch(
-							(url) => cacheInfoBody(url.includes('/reuse/') ? 50 : 10),
-							{
-								status: (url) =>
-									url.includes('/cache/falcon/')
-										? StatusCodes.UNAUTHORIZED
-										: StatusCodes.OK
-							}
-						),
-						configureWithReadAccess: async (_binary, inputs, target, view) => {
-							const payload = path.join(directory, 'payload.json');
-							await writeFile(
-								payload,
-								JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
-							);
-							const additional = (inputs.readResources ?? []).flatMap(
-								(resource) => {
-									if (resource.type !== 'cupboard_cache') {
-										return [];
-									}
-									const url = new URL(
-										resource.cache.kind === 'default'
-											? base
-											: `${base}/cache/${resource.cache.name}`
-									);
-									return canonicalHref(url) === canonicalHref(target)
-										? []
-										: [parseTenantCacheUrl(url)];
+						environment,
+						reporter: createGithubReporter(),
+						dependencies: {
+							installRelease: () =>
+								Promise.resolve({
+									binaryPath: '/installed/cupboard',
+									version: 'v1.2.3',
+									sourceCommit: 'd'.repeat(40)
+								}),
+							fetch: stubFetch(
+								(url) => cacheInfoBody(url.includes('/reuse/') ? 50 : 10),
+								{
+									status: (url) =>
+										url.includes('/cache/falcon/')
+											? StatusCodes.UNAUTHORIZED
+											: StatusCodes.OK
 								}
-							);
-							await runWithReadAccess(
-								parseTenantCacheUrl(target),
-								['setup-configure', payload],
-								{
-									githubOidc: true,
-									reuseView: reuseViewNameSchema.parse(view),
-									readCache: additional
-								},
-								{
-									environment,
-									storeConfig: discoverNixStoreConfig(),
-									readFile: () => Promise.resolve(''),
-									issue: (input) => {
-										requests.push(input.resources);
-										return Promise.resolve({
-											user: 'cupboard-oidc',
-											password: 'cupboard-access+jwt:example',
-											expiresAtMs: Date.now() + 900_000,
-											resources: input.resources.map(
-												(resource): ReadResourceState => {
-													if (resource.type === 'cupboard_view') {
+							),
+							configureWithReadAccess: async (
+								_binary,
+								inputs,
+								target,
+								view
+							) => {
+								const payload = path.join(directory, 'payload.json');
+								await writeFile(
+									payload,
+									JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
+								);
+								const additional = (inputs.readResources ?? []).flatMap(
+									(resource) => {
+										if (resource.type !== 'cupboard_cache') {
+											return [];
+										}
+										const url = new URL(
+											resource.cache.kind === 'default'
+												? base
+												: `${base}/cache/${resource.cache.name}`
+										);
+										return canonicalHref(url) === canonicalHref(target)
+											? []
+											: [parseTenantCacheUrl(url)];
+									}
+								);
+								await runWithReadAccess(
+									parseTenantCacheUrl(target),
+									['setup-configure', payload],
+									{
+										githubOidc: true,
+										reuseView: reuseViewNameSchema.parse(view),
+										readCache: additional
+									},
+									{
+										environment,
+										storeConfig: discoverNixStoreConfig(),
+										readFile: () => Promise.resolve(''),
+										issue: (input) => {
+											requests.push(input.resources);
+											return Promise.resolve({
+												user: 'cupboard-oidc',
+												password: 'cupboard-access+jwt:example',
+												expiresAtMs: Date.now() + 900_000,
+												resources: input.resources.map(
+													(resource): ReadResourceState => {
+														if (resource.type === 'cupboard_view') {
+															return {
+																...resource,
+																state: {
+																	kind: 'existing',
+																	access: 'public',
+																	priority: cachePrioritySchema.parse(50)
+																}
+															};
+														}
+														const isFalcon =
+															resource.cache.kind === 'named' &&
+															resource.cache.name === 'falcon';
 														return {
 															...resource,
 															state: {
 																kind: 'existing',
-																access: 'public',
-																priority: cachePrioritySchema.parse(50)
+																access: isFalcon ? 'private' : 'public',
+																priority: cachePrioritySchema.parse(
+																	isFalcon ? 80 : 10
+																)
 															}
 														};
 													}
-													const isFalcon =
-														resource.cache.kind === 'named' &&
-														resource.cache.name === 'falcon';
-													return {
-														...resource,
-														state: {
-															kind: 'existing',
-															access: isFalcon ? 'private' : 'public',
-															priority: cachePrioritySchema.parse(
-																isFalcon ? 80 : 10
-															)
-														}
-													};
+												)
+											});
+										},
+										runChild: async ({ environment: childEnvironment }) => {
+											await setupConfigureAction(payload, {
+												environment: { ...environment, ...childEnvironment },
+												reporter: createGithubReporter(),
+												dependencies: {
+													fetch: () => {
+														throw new Error(
+															'All read facts must come from the session'
+														);
+													}
 												}
-											)
-										});
-									},
-									runChild: async ({ environment: childEnvironment }) => {
-										await setupConfigureAction(
-											payload,
-											{ ...environment, ...childEnvironment },
-											createGithubReporter(),
-											{
-												fetch: () => {
-													throw new Error(
-														'All read facts must come from the session'
-													);
-												}
-											}
-										);
-										return { status: 0, signal: undefined };
+											});
+											return { status: 0, signal: undefined };
+										}
 									}
-								}
-							);
+								);
+							}
 						}
 					}
 				);
@@ -2494,9 +2538,14 @@ describe('additional runner read caches', () => {
 						cacheUrl: 'https://cache.example.test/t/acme',
 						...options
 					},
-					{ RUNNER_TEMP: '/unused', GITHUB_ACTION_PATH: '/action' },
-					createGithubReporter(),
-					{ acquire, fetch: fetcher }
+					{
+						environment: {
+							RUNNER_TEMP: '/unused',
+							GITHUB_ACTION_PATH: '/action'
+						},
+						reporter: createGithubReporter(),
+						dependencies: { acquire, fetch: fetcher }
+					}
 				);
 			} catch (error_) {
 				error = error_;
@@ -2612,11 +2661,10 @@ describe('cross-tenant setup', () => {
 					'--trusted-public-key',
 					'acme:AAAA'
 				]);
-				await setupAction(
-					setup.opts<SetupOptions>(),
+				await setupAction(setup.opts<SetupOptions>(), {
 					environment,
-					createGithubReporter(),
-					{
+					reporter: createGithubReporter(),
+					dependencies: {
 						installRelease: () =>
 							Promise.resolve({
 								binaryPath: '/cupboard',
@@ -2656,21 +2704,23 @@ describe('cross-tenant setup', () => {
 									}))
 								})
 							);
-							await setupConfigureAction(
-								payload,
-								{ ...environment, CUPBOARD_READ_ACCESS_FILE: facts },
-								createGithubReporter(),
-								{
+							await setupConfigureAction(payload, {
+								environment: {
+									...environment,
+									CUPBOARD_READ_ACCESS_FILE: facts
+								},
+								reporter: createGithubReporter(),
+								dependencies: {
 									fetch: () => {
 										throw new Error(
 											'Private substituters must keep their URL credentials and remain outside the OIDC session'
 										);
 									}
 								}
-							);
+							});
 						}
 					}
-				);
+				});
 				const outputs = await readActionOutputs(environment.GITHUB_OUTPUT);
 				const config = outputs['nix-config-file'];
 				if (config === undefined) {
@@ -2716,9 +2766,11 @@ describe('cross-tenant setup', () => {
 						cacheUrl: 'https://cache.example.test/t/acme',
 						privateSubstituters: url
 					},
-					{},
-					createGithubReporter(),
-					{ installRelease: acquire }
+					{
+						environment: {},
+						reporter: createGithubReporter(),
+						dependencies: { installRelease: acquire }
+					}
 				)
 			).rejects.toThrow('private-substituters');
 			expect(acquire.mock.calls).toStrictEqual([]);
@@ -2849,186 +2901,198 @@ async function runSetup(options: {
 				...options
 			},
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_ENV: path.join(directory, 'github-env'),
-				GITHUB_OUTPUT: path.join(directory, 'github-output'),
-				...(options.accessKey !== undefined && {
-					ACCESS_KEY: options.accessKey
-				})
-			},
-			createGithubReporter(),
-			{
-				installRelease: () =>
-					Promise.resolve({
-						binaryPath: path.join(directory, 'bin', 'cupboard'),
-						version: 'v1.2.3',
-						sourceCommit: 'd'.repeat(40)
-					}),
-				run,
-				configureWithReadAccess: async (
-					_binaryPath,
-					inputs,
-					target,
-					reuseView
-				) => {
-					readConfigurations.push({
-						target: canonicalHref(target),
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_ENV: path.join(directory, 'github-env'),
+					GITHUB_OUTPUT: path.join(directory, 'github-output'),
+					...(options.accessKey !== undefined && {
+						ACCESS_KEY: options.accessKey
+					})
+				},
+				reporter: createGithubReporter(),
+				dependencies: {
+					installRelease: () =>
+						Promise.resolve({
+							binaryPath: path.join(directory, 'bin', 'cupboard'),
+							version: 'v1.2.3',
+							sourceCommit: 'd'.repeat(40)
+						}),
+					run,
+					configureWithReadAccess: async (
+						_binaryPath,
+						inputs,
+						target,
 						reuseView
-					});
+					) => {
+						readConfigurations.push({
+							target: canonicalHref(target),
+							reuseView
+						});
 
-					if (options.defaultStatus === StatusCodes.NOT_FOUND) {
-						throw new CacheAccessProbeError(
-							`${inputs.cacheUrl.href}/nix-cache-info`,
-							StatusCodes.NOT_FOUND
-						);
-					}
-					const payloadFile = path.join(directory, 'payload.json');
-					const factsFile = path.join(directory, 'facts.json');
-					const facts = [
-						...inputs.caches
-							.filter(
-								(selection) =>
-									selection.credential === undefined && inputs.accessKey === ''
-							)
-							.map((selection) => ({
-								type: 'cupboard_cache',
-								cache: selection.cache,
-								mode: 'content',
-								state:
-									options.existingAccess === undefined
-										? {
-												kind: 'absent',
-												firstWrite: {
-													access: options.defaultAccess ?? 'public',
+						if (options.defaultStatus === StatusCodes.NOT_FOUND) {
+							throw new CacheAccessProbeError(
+								`${inputs.cacheUrl.href}/nix-cache-info`,
+								StatusCodes.NOT_FOUND
+							);
+						}
+						const payloadFile = path.join(directory, 'payload.json');
+						const factsFile = path.join(directory, 'facts.json');
+						const facts = [
+							...inputs.caches
+								.filter(
+									(selection) =>
+										selection.credential === undefined &&
+										inputs.accessKey === ''
+								)
+								.map((selection) => ({
+									type: 'cupboard_cache',
+									cache: selection.cache,
+									mode: 'content',
+									state:
+										options.existingAccess === undefined
+											? {
+													kind: 'absent',
+													firstWrite: {
+														access: options.defaultAccess ?? 'public',
+														priority: 40
+													}
+												}
+											: {
+													kind: 'existing',
+													access: options.existingAccess,
 													priority: 40
 												}
-											}
-										: {
-												kind: 'existing',
-												access: options.existingAccess,
-												priority: 40
-											}
-							})),
-						...(inputs.reuseView !== '' && inputs.accessKey === ''
-							? [
-									{
-										type: 'cupboard_view',
-										view: inputs.reuseView,
-										state:
-											options.viewStatus === 404
-												? { kind: 'absent' }
-												: {
-														kind: 'existing',
-														access: options.viewAccess ?? 'public',
-														priority: 80
-													}
-									}
-								]
-							: [])
-					];
-
-					await writeFile(
-						factsFile,
-						JSON.stringify({ read_resources: facts, authorization_details: [] })
-					);
-					await writeFile(
-						payloadFile,
-						JSON.stringify({
-							...inputs,
-							cacheUrl: inputs.cacheUrl.href,
-							privateSubstituters: inputs.privateSubstituters.map(
-								(url) => url.href
-							)
-						})
-					);
-					await setupConfigureAction(
-						payloadFile,
-						{ ...inputs.environment, CUPBOARD_READ_ACCESS_FILE: factsFile },
-						createGithubReporter(),
-						{
-							run,
-							fetch: stubFetch(
-								(url) => cacheInfoBody(url.includes('/reuse/') ? 80 : 40),
-								{
-									status: (url, authorization) => {
-										if (url.includes('/cache/pr-1/')) {
-											if (
-												createdAccess === undefined &&
-												options.existingAccess === undefined
-											) {
-												return 404;
-											}
-
-											if (
-												authorization === undefined &&
-												options.cacheAccessKeys !== undefined &&
-												options.existingAccess === 'private'
-											) {
-												return 401;
-											}
+								})),
+							...(inputs.reuseView !== '' && inputs.accessKey === ''
+								? [
+										{
+											type: 'cupboard_view',
+											view: inputs.reuseView,
+											state:
+												options.viewStatus === 404
+													? { kind: 'absent' }
+													: {
+															kind: 'existing',
+															access: options.viewAccess ?? 'public',
+															priority: 80
+														}
 										}
+									]
+								: [])
+						];
 
-										return 200;
+						await writeFile(
+							factsFile,
+							JSON.stringify({
+								read_resources: facts,
+								authorization_details: []
+							})
+						);
+						await writeFile(
+							payloadFile,
+							JSON.stringify({
+								...inputs,
+								cacheUrl: inputs.cacheUrl.href,
+								privateSubstituters: inputs.privateSubstituters.map(
+									(url) => url.href
+								)
+							})
+						);
+						await setupConfigureAction(payloadFile, {
+							environment: {
+								...inputs.environment,
+								CUPBOARD_READ_ACCESS_FILE: factsFile
+							},
+							reporter: createGithubReporter(),
+							dependencies: {
+								run,
+								fetch: stubFetch(
+									(url) => cacheInfoBody(url.includes('/reuse/') ? 80 : 40),
+									{
+										status: (url, authorization) => {
+											if (url.includes('/cache/pr-1/')) {
+												if (
+													createdAccess === undefined &&
+													options.existingAccess === undefined
+												) {
+													return 404;
+												}
+
+												if (
+													authorization === undefined &&
+													options.cacheAccessKeys !== undefined &&
+													options.existingAccess === 'private'
+												) {
+													return 401;
+												}
+											}
+
+											return 200;
+										}
 									}
-								}
-							)
-						}
-					);
-				},
-				fetch: stubFetch(
-					(url) =>
-						options.malformedAccessBody &&
-						url.endsWith('/cache/pr-1/nix-cache-info')
-							? '<html>Sign in</html>'
-							: cacheInfoBody(url.includes('/reuse/') ? 80 : 40),
-					{
-						status: (url, authorization) => {
-							if (url.includes('/reuse/') && options.viewStatus !== undefined) {
-								return options.viewStatus;
+								)
 							}
-							const challengedPrivateStatus = () =>
-								authorization === undefined
-									? StatusCodes.UNAUTHORIZED
-									: StatusCodes.OK;
+						});
+					},
+					fetch: stubFetch(
+						(url) =>
+							options.malformedAccessBody &&
+							url.endsWith('/cache/pr-1/nix-cache-info')
+								? '<html>Sign in</html>'
+								: cacheInfoBody(url.includes('/reuse/') ? 80 : 40),
+						{
+							status: (url, authorization) => {
+								if (
+									url.includes('/reuse/') &&
+									options.viewStatus !== undefined
+								) {
+									return options.viewStatus;
+								}
+								const challengedPrivateStatus = () =>
+									authorization === undefined
+										? StatusCodes.UNAUTHORIZED
+										: StatusCodes.OK;
 
-							if (url.endsWith('/cache/pr-1/nix-cache-info')) {
-								const access = options.existingAccess ?? createdAccess;
+								if (url.endsWith('/cache/pr-1/nix-cache-info')) {
+									const access = options.existingAccess ?? createdAccess;
+
+									if (
+										access === 'private' &&
+										options.expectedDestinationAuthorization !== undefined &&
+										authorization !== options.expectedDestinationAuthorization
+									) {
+										return StatusCodes.UNAUTHORIZED;
+									}
+									if (access === undefined) {
+										return StatusCodes.NOT_FOUND;
+									}
+
+									return access === 'private'
+										? challengedPrivateStatus()
+										: StatusCodes.OK;
+								}
+								if (
+									!url.includes('/reuse/') &&
+									options.defaultStatus !== undefined
+								) {
+									return options.defaultStatus;
+								}
 
 								if (
-									access === 'private' &&
-									options.expectedDestinationAuthorization !== undefined &&
-									authorization !== options.expectedDestinationAuthorization
+									(url.includes('/reuse/') &&
+										options.viewAccess === 'private') ||
+									(url.endsWith('/nix-cache-info') &&
+										!url.includes('/cache/') &&
+										options.defaultAccess === 'private')
 								) {
-									return StatusCodes.UNAUTHORIZED;
-								}
-								if (access === undefined) {
-									return StatusCodes.NOT_FOUND;
+									return challengedPrivateStatus();
 								}
 
-								return access === 'private'
-									? challengedPrivateStatus()
-									: StatusCodes.OK;
+								return StatusCodes.OK;
 							}
-							if (
-								!url.includes('/reuse/') &&
-								options.defaultStatus !== undefined
-							) {
-								return options.defaultStatus;
-							}
-
-							if (
-								(url.includes('/reuse/') && options.viewAccess === 'private') ||
-								(url.endsWith('/nix-cache-info') &&
-									!url.includes('/cache/') &&
-									options.defaultAccess === 'private')
-							) {
-								return challengedPrivateStatus();
-							}
-
-							return StatusCodes.OK;
 						}
-					}
-				)
+					)
+				}
 			}
 		);
 
@@ -3553,17 +3617,19 @@ it.each([
 		try {
 			await setupAction(
 				{ audience, addToPath: 'false' },
-				environment,
-				createGithubReporter(),
 				{
-					installRelease: () =>
-						Promise.resolve({
-							binaryPath: '/cupboard',
-							version: 'v1.2.3',
-							sourceCommit: 'd'.repeat(40)
-						}),
-					fetch: () => {
-						throw new Error('Install-only setup must not query a cache');
+					environment,
+					reporter: createGithubReporter(),
+					dependencies: {
+						installRelease: () =>
+							Promise.resolve({
+								binaryPath: '/cupboard',
+								version: 'v1.2.3',
+								sourceCommit: 'd'.repeat(40)
+							}),
+						fetch: () => {
+							throw new Error('Install-only setup must not query a cache');
+						}
 					}
 				}
 			);
@@ -3629,25 +3695,27 @@ it.each([
 				trustedPublicKey: 'acme:AAAA'
 			},
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_ENV: path.join(directory, 'env'),
-				GITHUB_OUTPUT: path.join(directory, 'output'),
-				...(accessKey && { ACCESS_KEY: destinationAccessKey })
-			},
-			createGithubReporter(),
-			{
-				installRelease: () =>
-					Promise.resolve({
-						binaryPath: '/installed/cupboard',
-						version: 'v1.2.3',
-						sourceCommit: 'd'.repeat(40)
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_ENV: path.join(directory, 'env'),
+					GITHUB_OUTPUT: path.join(directory, 'output'),
+					...(accessKey && { ACCESS_KEY: destinationAccessKey })
+				},
+				reporter: createGithubReporter(),
+				dependencies: {
+					installRelease: () =>
+						Promise.resolve({
+							binaryPath: '/installed/cupboard',
+							version: 'v1.2.3',
+							sourceCommit: 'd'.repeat(40)
+						}),
+					fetch: stubFetch(() => cacheInfoBody(40), {
+						status: (url) => (url.includes('/cache/source/') ? status : 200)
 					}),
-				fetch: stubFetch(() => cacheInfoBody(40), {
-					status: (url) => (url.includes('/cache/source/') ? status : 200)
-				}),
-				configureWithReadAccess: (_binary, inputs) => {
-					sessions.push(inputs.readResources);
-					return Promise.resolve();
+					configureWithReadAccess: (_binary, inputs) => {
+						sessions.push(inputs.readResources);
+						return Promise.resolve();
+					}
 				}
 			}
 		);
@@ -3712,74 +3780,75 @@ it.each([
 				referenceSource: `${tenant.href}/cache/source`,
 				trustedPublicKey: 'acme:AAAA'
 			},
-			environment,
-			createGithubReporter(),
 			{
-				installRelease: () =>
-					Promise.resolve({
-						binaryPath: '/cupboard',
-						version: 'v1.2.3',
-						sourceCommit: 'd'.repeat(40)
+				environment,
+				reporter: createGithubReporter(),
+				dependencies: {
+					installRelease: () =>
+						Promise.resolve({
+							binaryPath: '/cupboard',
+							version: 'v1.2.3',
+							sourceCommit: 'd'.repeat(40)
+						}),
+					fetch: stubFetch(() => cacheInfoBody(40), {
+						status: (url) => (url.includes('/cache/source/') ? 401 : 200)
 					}),
-				fetch: stubFetch(() => cacheInfoBody(40), {
-					status: (url) => (url.includes('/cache/source/') ? 401 : 200)
-				}),
-				configureWithReadAccess: async (_binary, inputs) => {
-					const payloadFile = path.join(directory, 'payload.json');
-					await writeFile(
-						payloadFile,
-						JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
-					);
-					await runWithReadAccess(
-						source,
-						['setup-configure', payloadFile],
-						{
-							githubOidc: true,
-							readCache: [parseTenantCacheUrl(tenant)],
-							readCacheIfPermitted: [source]
-						},
-						{
-							environment: inputs.environment,
-							storeConfig: discoverNixStoreConfig(),
-							readFile: () => Promise.resolve(''),
-							issue: (input) => {
-								requests.push(input.resources);
-								return Promise.resolve({
-									user: 'cupboard-oidc',
-									password: 'cupboard-access+jwt:example',
-									expiresAtMs: Date.now() + 900_000,
-									resources: input.resources.map((resource) =>
-										resource.type === 'cupboard_cache' &&
-										resource.cache.kind === 'named'
-											? { ...resource, state }
-											: {
-													...resource,
-													state: {
-														kind: 'existing',
-														access: 'public',
-														priority: cachePrioritySchema.parse(40)
-													}
-												}
-									)
-								});
+					configureWithReadAccess: async (_binary, inputs) => {
+						const payloadFile = path.join(directory, 'payload.json');
+						await writeFile(
+							payloadFile,
+							JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
+						);
+						await runWithReadAccess(
+							source,
+							['setup-configure', payloadFile],
+							{
+								githubOidc: true,
+								readCache: [parseTenantCacheUrl(tenant)],
+								readCacheIfPermitted: [source]
 							},
-							runChild: async ({ environment: childEnvironment }) => {
-								await setupConfigureAction(
-									payloadFile,
-									{ ...inputs.environment, ...childEnvironment },
-									createGithubReporter(),
-									{
-										fetch: () => {
-											throw new Error(
-												'All configuration facts must come from the session'
-											);
+							{
+								environment: inputs.environment,
+								storeConfig: discoverNixStoreConfig(),
+								readFile: () => Promise.resolve(''),
+								issue: (input) => {
+									requests.push(input.resources);
+									return Promise.resolve({
+										user: 'cupboard-oidc',
+										password: 'cupboard-access+jwt:example',
+										expiresAtMs: Date.now() + 900_000,
+										resources: input.resources.map((resource) =>
+											resource.type === 'cupboard_cache' &&
+											resource.cache.kind === 'named'
+												? { ...resource, state }
+												: {
+														...resource,
+														state: {
+															kind: 'existing',
+															access: 'public',
+															priority: cachePrioritySchema.parse(40)
+														}
+													}
+										)
+									});
+								},
+								runChild: async ({ environment: childEnvironment }) => {
+									await setupConfigureAction(payloadFile, {
+										environment: { ...inputs.environment, ...childEnvironment },
+										reporter: createGithubReporter(),
+										dependencies: {
+											fetch: () => {
+												throw new Error(
+													'All configuration facts must come from the session'
+												);
+											}
 										}
-									}
-								);
-								return { status: 0, signal: undefined };
+									});
+									return { status: 0, signal: undefined };
+								}
 							}
-						}
-					);
+						);
+					}
 				}
 			}
 		);
@@ -3855,74 +3924,75 @@ it('omits a reference that an ambient credential shows is absent', async () => {
 			referenceSource: `${tenant.href}/cache/source`,
 			trustedPublicKey: 'acme:AAAA'
 		},
-		environment,
-		createGithubReporter(),
 		{
-			installRelease: () =>
-				Promise.resolve({
-					binaryPath: '/cupboard',
-					version: 'v1.2.3',
-					sourceCommit: 'd'.repeat(40)
-				}),
-			fetch: stubFetch(() => cacheInfoBody(40), {
-				status: (url, supplied) => {
-					if (url.includes('/cache/source/')) {
-						return supplied === ambient ? 404 : 401;
-					}
-					return url.includes('/cache/falcon/') ? 401 : 200;
-				}
-			}),
-			configureWithReadAccess: async (_binary, inputs, target) => {
-				const payloadFile = path.join(directory, 'payload.json');
-				await writeFile(
-					payloadFile,
-					JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
-				);
-				await runWithReadAccess(
-					parseTenantCacheUrl(target),
-					['setup-configure', payloadFile],
-					{ githubOidc: true, readCache: [parseTenantCacheUrl(tenant)] },
-					{
-						environment: inputs.environment,
-						storeConfig: discoverNixStoreConfig(),
-						readFile: () => Promise.resolve(''),
-						issue: (input) => {
-							requests.push(input.resources);
-							return Promise.resolve({
-								user: 'cupboard-oidc',
-								password: 'cupboard-access+jwt:example',
-								expiresAtMs: Date.now() + 900_000,
-								resources: input.resources.map((resource) => ({
-									...resource,
-									state: {
-										kind: 'existing',
-										access:
-											resource.type === 'cupboard_cache' &&
-											resource.cache.kind === 'named'
-												? 'private'
-												: 'public',
-										priority: cachePrioritySchema.parse(40)
-									}
-								}))
-							});
-						},
-						runChild: async ({ environment: childEnvironment }) => {
-							await setupConfigureAction(
-								payloadFile,
-								{ ...inputs.environment, ...childEnvironment },
-								createGithubReporter(),
-								{
-									fetch: () => {
-										throw new Error(
-											'All configuration facts must come from the session'
-										);
-									}
-								}
-							);
-							return { status: 0, signal: undefined };
+			environment,
+			reporter: createGithubReporter(),
+			dependencies: {
+				installRelease: () =>
+					Promise.resolve({
+						binaryPath: '/cupboard',
+						version: 'v1.2.3',
+						sourceCommit: 'd'.repeat(40)
+					}),
+				fetch: stubFetch(() => cacheInfoBody(40), {
+					status: (url, supplied) => {
+						if (url.includes('/cache/source/')) {
+							return supplied === ambient ? 404 : 401;
 						}
+						return url.includes('/cache/falcon/') ? 401 : 200;
 					}
-				);
+				}),
+				configureWithReadAccess: async (_binary, inputs, target) => {
+					const payloadFile = path.join(directory, 'payload.json');
+					await writeFile(
+						payloadFile,
+						JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
+					);
+					await runWithReadAccess(
+						parseTenantCacheUrl(target),
+						['setup-configure', payloadFile],
+						{ githubOidc: true, readCache: [parseTenantCacheUrl(tenant)] },
+						{
+							environment: inputs.environment,
+							storeConfig: discoverNixStoreConfig(),
+							readFile: () => Promise.resolve(''),
+							issue: (input) => {
+								requests.push(input.resources);
+								return Promise.resolve({
+									user: 'cupboard-oidc',
+									password: 'cupboard-access+jwt:example',
+									expiresAtMs: Date.now() + 900_000,
+									resources: input.resources.map((resource) => ({
+										...resource,
+										state: {
+											kind: 'existing',
+											access:
+												resource.type === 'cupboard_cache' &&
+												resource.cache.kind === 'named'
+													? 'private'
+													: 'public',
+											priority: cachePrioritySchema.parse(40)
+										}
+									}))
+								});
+							},
+							runChild: async ({ environment: childEnvironment }) => {
+								await setupConfigureAction(payloadFile, {
+									environment: { ...inputs.environment, ...childEnvironment },
+									reporter: createGithubReporter(),
+									dependencies: {
+										fetch: () => {
+											throw new Error(
+												'All configuration facts must come from the session'
+											);
+										}
+									}
+								});
+								return { status: 0, signal: undefined };
+							}
+						}
+					);
+				}
 			}
 		}
 	);
@@ -3995,25 +4065,27 @@ it('warns about an absent reference when no read session is needed', async () =>
 			referenceSource: `${tenant.href}/cache/source`,
 			trustedPublicKey: 'acme:AAAA'
 		},
-		environment,
-		createGithubReporter(),
 		{
-			installRelease: () =>
-				Promise.resolve({
-					binaryPath: '/cupboard',
-					version: 'v1.2.3',
-					sourceCommit: 'd'.repeat(40)
-				}),
-			fetch: stubFetch(() => cacheInfoBody(40), {
-				status: (url, supplied) => {
-					if (url.includes('/cache/source/')) {
-						return supplied === ambient ? 404 : 401;
+			environment,
+			reporter: createGithubReporter(),
+			dependencies: {
+				installRelease: () =>
+					Promise.resolve({
+						binaryPath: '/cupboard',
+						version: 'v1.2.3',
+						sourceCommit: 'd'.repeat(40)
+					}),
+				fetch: stubFetch(() => cacheInfoBody(40), {
+					status: (url, supplied) => {
+						if (url.includes('/cache/source/')) {
+							return supplied === ambient ? 404 : 401;
+						}
+						return 200;
 					}
-					return 200;
+				}),
+				configureWithReadAccess: () => {
+					throw new Error('A public destination needs no read session');
 				}
-			}),
-			configureWithReadAccess: () => {
-				throw new Error('A public destination needs no read session');
 			}
 		}
 	);
@@ -4055,20 +4127,22 @@ it('requests a reference-only cache through the optional run option', async () =
 			trustedPublicKey: 'acme:AAAA'
 		},
 		{
-			RUNNER_TEMP: directory,
-			GITHUB_OUTPUT: path.join(directory, 'output')
-		},
-		createGithubReporter(),
-		{
-			installRelease: () =>
-				Promise.resolve({
-					binaryPath: binary,
-					version: 'v1.2.3',
-					sourceCommit: 'd'.repeat(40)
-				}),
-			fetch: stubFetch(() => cacheInfoBody(40), {
-				status: (url) => (url.includes('/cache/') ? 401 : 200)
-			})
+			environment: {
+				RUNNER_TEMP: directory,
+				GITHUB_OUTPUT: path.join(directory, 'output')
+			},
+			reporter: createGithubReporter(),
+			dependencies: {
+				installRelease: () =>
+					Promise.resolve({
+						binaryPath: binary,
+						version: 'v1.2.3',
+						sourceCommit: 'd'.repeat(40)
+					}),
+				fetch: stubFetch(() => cacheInfoBody(40), {
+					status: (url) => (url.includes('/cache/') ? 401 : 200)
+				})
+			}
 		}
 	);
 	expect(JSON.parse(await readFile(captured, 'utf8'))).toStrictEqual([
@@ -4098,22 +4172,24 @@ it.each([401, 403])(
 					trustedPublicKey: 'acme:AAAA'
 				},
 				{
-					ACCESS_KEY: destinationAccessKey,
-					RUNNER_TEMP: directory,
-					GITHUB_ENV: path.join(directory, 'env'),
-					GITHUB_OUTPUT: path.join(directory, 'output')
-				},
-				createGithubReporter(),
-				{
-					installRelease: () =>
-						Promise.resolve({
-							binaryPath: '/installed/cupboard',
-							version: 'v1.2.3',
-							sourceCommit: 'd'.repeat(40)
-						}),
-					fetch: stubFetch(() => cacheInfoBody(40), {
-						status: (url) => (url.includes('/cache/source/') ? status : 200)
-					})
+					environment: {
+						ACCESS_KEY: destinationAccessKey,
+						RUNNER_TEMP: directory,
+						GITHUB_ENV: path.join(directory, 'env'),
+						GITHUB_OUTPUT: path.join(directory, 'output')
+					},
+					reporter: createGithubReporter(),
+					dependencies: {
+						installRelease: () =>
+							Promise.resolve({
+								binaryPath: '/installed/cupboard',
+								version: 'v1.2.3',
+								sourceCommit: 'd'.repeat(40)
+							}),
+						fetch: stubFetch(() => cacheInfoBody(40), {
+							status: (url) => (url.includes('/cache/source/') ? status : 200)
+						})
+					}
 				}
 			)
 		).rejects.toThrow();

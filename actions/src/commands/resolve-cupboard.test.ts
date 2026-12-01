@@ -33,8 +33,10 @@ describe('resolveCupboardAction', () => {
 				githubApiUrl: 'https://github.example/api/v3',
 				githubGraphqlUrl: 'https://github.example/api/graphql'
 			},
-			{ GITHUB_OUTPUT: outputFile },
-			{ resolve, reporter }
+			{
+				environment: { GITHUB_OUTPUT: outputFile },
+				dependencies: { resolve, reporter }
+			}
 		);
 
 		expect({
@@ -75,10 +77,12 @@ describe('resolveCupboardAction', () => {
 		await resolveCupboardAction(
 			{ workflowRepository: 'owner/cupboard' },
 			{
-				GITHUB_OUTPUT: path.join(directory, 'output'),
-				GH_TOKEN: 'github-secret'
-			},
-			{ resolve, reporter }
+				environment: {
+					GITHUB_OUTPUT: path.join(directory, 'output'),
+					GH_TOKEN: 'github-secret'
+				},
+				dependencies: { resolve, reporter }
+			}
 		);
 
 		expect(resolve.mock.calls).toStrictEqual([
@@ -141,8 +145,10 @@ describe('resolveCupboardAction', () => {
 					'owner/cupboard/.github/workflows/publish.yml@0123456789abcdef',
 				workflowSha: 'b'.repeat(40)
 			},
-			{},
-			{ resolve: () => Promise.resolve(cupboard), reporter }
+			{
+				environment: {},
+				dependencies: { resolve: () => Promise.resolve(cupboard), reporter }
+			}
 		);
 
 		expect({ log: written(), summary }).toStrictEqual({

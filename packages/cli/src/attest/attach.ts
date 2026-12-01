@@ -672,13 +672,10 @@ export async function runAttestAttach(
 			continue;
 		}
 
-		reporter.warn(
-			'unservable',
-			`${path.storePath === undefined ? path.storePathHash : StorePath.basename(path.storePath)}: the committed path disappeared or the pending attachment was no longer available; attachment not recorded`,
-			{
-				humanMessage: `${path.storePath === undefined ? path.storePathHash : StorePath.basename(path.storePath)}: attestation not attached because the path or attachment request is no longer available. Retry with the same bundles.`
-			}
-		);
+		reporter.warn('unservable', {
+			value: `${path.storePath === undefined ? path.storePathHash : StorePath.basename(path.storePath)}: the committed path disappeared or the pending attachment was no longer available; attachment not recorded`,
+			humanMessage: `${path.storePath === undefined ? path.storePathHash : StorePath.basename(path.storePath)}: attestation not attached because the path or attachment request is no longer available. Retry with the same bundles.`
+		});
 	}
 
 	const summary = {

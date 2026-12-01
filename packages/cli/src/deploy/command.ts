@@ -649,16 +649,18 @@ async function applyPlanEdit(
 	const separator = choice.indexOf(':');
 	const kind = choice.slice(0, separator);
 
-	if (kind !== 'bucket' && kind !== 'database' && kind !== 'queue') {
+	if (!['bucket', 'database', 'queue'].includes(kind)) {
 		return state;
 	}
 
+	// The includes check above validates the kind; record it as such.
+	const editableKind = kind as EditableResourceKind;
 	const name = choice.slice(separator + 1);
 
 	const edit = await ui.editText({
-		message: `Rename ${kind === 'queue' ? queueRole(state.config, name) : resourceLabels[kind]} ${name} to`,
+		message: `Rename ${editableKind === 'queue' ? queueRole(state.config, name) : resourceLabels[editableKind]} ${name} to`,
 		initial: name,
-		problem: (value) => resourceNameProblem(kind, value)
+		problem: (value) => resourceNameProblem(editableKind, value)
 	});
 
 	if (edit.kind !== 'set' || edit.value === name) {
@@ -667,7 +669,7 @@ async function applyPlanEdit(
 
 	return {
 		...state,
-		config: renameResource(state.config, kind, name, edit.value)
+		config: renameResource(state.config, editableKind, name, edit.value)
 	};
 }
 
@@ -1192,13 +1194,10 @@ async function deployFlow(
 						? 'Working tree'
 						: 'Released binary'
 			},
-			...deploymentReviewRows(
-				offlinePlan,
-				assembled.secrets,
-				initialDomain,
-				[],
-				runtimeOptions.presentation
-			)
+			...deploymentReviewRows(offlinePlan, assembled.secrets, initialDomain, {
+				annotatedSecrets: [],
+				presentation: runtimeOptions.presentation
+			})
 		]);
 		warnMissing(assembled.missing.filter((name) => !r2Names.has(name)));
 		ui.outro('Dry run: nothing was changed.');
@@ -1507,14 +1506,11 @@ async function deployFlow(
 								? 'Working tree'
 								: 'Released binary'
 					},
-					...deploymentReviewRows(
-						reviewedPlan,
-						options.secrets,
-						state.domain,
-						annotated,
-						runtimeOptions.presentation,
+					...deploymentReviewRows(reviewedPlan, options.secrets, state.domain, {
+						annotatedSecrets: annotated,
+						presentation: runtimeOptions.presentation,
 						target
-					)
+					})
 				]);
 				warnMissing(missing);
 
@@ -1642,14 +1638,11 @@ async function deployFlow(
 						CupboardClient.fromUrl(url, {
 							cache: { kind: 'default' },
 							signal: runtimeOptions.signal
-						}).tokenExchange(
-							token.idToken,
-							subjectTokenTypeIdToken,
-							undefined,
-							token.binding
-						),
+						}).tokenExchange(token.idToken, subjectTokenTypeIdToken, {
+							binding: token.binding
+						}),
 					cacheSession: (response, url) =>
-						cacheLoginSession(response, url, runtimeOptions.signal),
+						cacheLoginSession(response, url, { signal: runtimeOptions.signal }),
 					defaultClientId: cliOptions.clientId
 				})
 			}),

@@ -52,7 +52,7 @@ export function registerFlakeInputCacheCommand(
 		.requiredOption('--directory <path>', 'directory of the binary cache')
 		.option('--flake-lock <path>', 'the flake.lock to read', 'flake.lock')
 		.action((options: FlakeInputCacheOptions) =>
-			flakeInputCacheAction(options, environment, signal)
+			flakeInputCacheAction(options, { environment, signal })
 		);
 }
 
@@ -64,10 +64,15 @@ cache is complete and has contents. A failure produces a warning and sets
 */
 export async function flakeInputCacheAction(
 	options: FlakeInputCacheOptions,
-	environment: Environment = env,
-	signal?: AbortSignal,
-	dependencies: FlakeInputCacheDependencies = {}
+	injected: {
+		environment?: Environment;
+		signal?: AbortSignal;
+		dependencies?: FlakeInputCacheDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const signal = injected.signal;
+	const dependencies = injected.dependencies ?? {};
 	const reporter =
 		dependencies.reporter ?? createGithubReporter({ environment });
 
@@ -81,10 +86,9 @@ export async function flakeInputCacheAction(
 		await setOutput(environment, 'save', String(isSaved));
 	} catch (error) {
 		signal?.throwIfAborted();
-		reporter.warn(
-			'Not caching flake input sources',
-			error instanceof Error ? error.message : String(error)
-		);
+		reporter.warn('Not caching flake input sources', {
+			value: error instanceof Error ? error.message : String(error)
+		});
 		await setOutput(environment, 'save', 'false');
 	}
 }
@@ -124,10 +128,9 @@ async function hasFilledFlakeInputCache(
 	// collect again. Saving without these sources would keep them out of the
 	// cache until the lock changes, so a later run retries instead.
 	if (unavailable.length > 0) {
-		reporter.warn(
-			'Not saving the flake input cache',
-			`no definite answer from the origin of ${unavailable.join(', ')}; a later run retries`
-		);
+		reporter.warn('Not saving the flake input cache', {
+			value: `no definite answer from the origin of ${unavailable.join(', ')}; a later run retries`
+		});
 
 		return false;
 	}
@@ -167,10 +170,9 @@ function reportSkippedInputs(
 	reporter: Reporter
 ): void {
 	for (const input of inputsSkippedFor(selection, 'malformed')) {
-		reporter.warn(
-			'Leaving a flake input out of the cache',
-			`the flake.lock entry for ${input} is not a valid locked input`
-		);
+		reporter.warn('Leaving a flake input out of the cache', {
+			value: `the flake.lock entry for ${input} is not a valid locked input`
+		});
 	}
 
 	for (const { input, collidesWith } of selection.skipped) {
@@ -181,10 +183,9 @@ function reportSkippedInputs(
 		const origin =
 			collidesWith.origin === undefined ? '' : ` (${collidesWith.origin})`;
 
-		reporter.warn(
-			'Leaving a flake input out of the cache',
-			`${collidesWith.input}${origin}, which is not a cache candidate, locks the same source path as ${input}`
-		);
+		reporter.warn('Leaving a flake input out of the cache', {
+			value: `${collidesWith.input}${origin}, which is not a cache candidate, locks the same source path as ${input}`
+		});
 	}
 
 	const otherOrigins = inputsSkippedFor(selection, 'origin');

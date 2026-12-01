@@ -65,10 +65,15 @@ the supplied environment when they resolve runner-derived defaults. Other
 process-owned services can be replaced through `dependencies`.
 */
 export function buildProgram(
-	environment: Environment = env,
-	signal?: AbortSignal,
-	dependencies: ActionProgramDependencies = {}
+	options: {
+		environment?: Environment;
+		signal?: AbortSignal;
+		dependencies?: ActionProgramDependencies;
+	} = {}
 ): Command {
+	const environment = options.environment ?? env;
+	const signal = options.signal;
+	const dependencies = options.dependencies ?? {};
 	const program = new Command()
 		.name('cupboard-action')
 		.description('Run the cupboard composite GitHub Action steps.')
@@ -106,10 +111,15 @@ exit code. Logging uses GitHub Actions workflow commands.
 */
 export async function runAction(
 	argument: readonly string[],
-	environment: Environment = env,
-	signalSource: ActionSignalSource = process,
-	dependencies: ActionProgramDependencies = {}
+	injected: {
+		environment?: Environment;
+		signalSource?: ActionSignalSource;
+		dependencies?: ActionProgramDependencies;
+	} = {}
 ): Promise<number> {
+	const environment = injected.environment ?? env;
+	const signalSource = injected.signalSource ?? process;
+	const dependencies = injected.dependencies ?? {};
 	return withActionLogging('cupboard.action', environment, () =>
 		executeAction(argument, environment, signalSource, dependencies)
 	);
@@ -147,11 +157,11 @@ async function executeAction(
 	}
 
 	try {
-		await buildProgram(
+		await buildProgram({
 			environment,
-			controller?.signal,
+			signal: controller?.signal,
 			dependencies
-		).parseAsync([...argument]);
+		}).parseAsync([...argument]);
 		return 0;
 	} catch (error: unknown) {
 		return reportActionFailure(githubActions, error);

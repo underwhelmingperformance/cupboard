@@ -516,8 +516,7 @@ describe('membership refresh from the cron', () => {
 		});
 
 		const step = await reconcileTenantMembership(recorded.environment, {
-			after,
-			listCursor: 'start'
+			position: { after, listCursor: 'start' }
 		});
 
 		expect({ step, operations: recorded.take() }).toStrictEqual({
@@ -654,8 +653,7 @@ describe('membership refresh from the cron', () => {
 		});
 
 		const step = await reconcileTenantMembership(recorded.environment, {
-			after,
-			listCursor: 'start'
+			position: { after, listCursor: 'start' }
 		});
 
 		expect({ step, operations: recorded.take() }).toStrictEqual({
@@ -874,11 +872,9 @@ describe('membership filter writes concurrent with a tenant creation', () => {
 			interleave: beforeFilter('get', [createTenant(limited, clock, created)])
 		});
 
-		const step = await reconcileTenantMembership(
-			recorded.environment,
-			{},
-			clock.retry
-		);
+		const step = await reconcileTenantMembership(recorded.environment, {
+			retry: clock.retry
+		});
 
 		expect({
 			step,
@@ -903,7 +899,7 @@ describe('membership filter writes concurrent with a tenant creation', () => {
 		{
 			writer: 'the first step of the cron',
 			write: (environment: Env, clock: TestClock) =>
-				reconcileTenantMembership(environment, {}, clock.retry),
+				reconcileTenantMembership(environment, { retry: clock.retry }),
 			operations: {
 				puts: [tenantMemberKey(firstBulk), filterKey, filterKey],
 				deletes: [],
@@ -925,7 +921,7 @@ describe('membership filter writes concurrent with a tenant creation', () => {
 		{
 			writer: 'the first page of the deploy rebuild',
 			write: (environment: Env, clock: TestClock) =>
-				refreshTenantMembershipPage(environment, undefined, clock.retry),
+				refreshTenantMembershipPage(environment, { retry: clock.retry }),
 			operations: {
 				puts: [
 					tenantMemberKey(firstBulk),

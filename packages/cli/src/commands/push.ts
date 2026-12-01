@@ -436,12 +436,11 @@ interface PushCommandDependencies {
 
 export function registerPushCommand(
 	program: Command,
-	programOptions: ProgramOptions = {},
-	dependencies: PushCommandDependencies = {}
+	programOptions: ProgramOptions & PushCommandDependencies = {}
 ): void {
-	const authenticate = dependencies.authenticate ?? authenticateForPush;
+	const authenticate = programOptions.authenticate ?? authenticateForPush;
 	const fetchCacheAccess =
-		dependencies.fetchCacheAccess ??
+		programOptions.fetchCacheAccess ??
 		cacheAccessFetcher({ signal: programOptions.signal });
 
 	program
@@ -805,7 +804,7 @@ export function registerPushCommand(
 					...(buildInputs !== undefined && { buildInputs })
 				}),
 				...(options.store !== undefined && {
-					nix: Nix.openForAvailability(undefined, {
+					nix: Nix.openForAvailability({
 						storeUri: options.store,
 						...(programOptions.signal !== undefined && {
 							signal: programOptions.signal
@@ -813,8 +812,8 @@ export function registerPushCommand(
 					})
 				}),
 				...(options.store === undefined &&
-					dependencies.openStore !== undefined && {
-						openStore: dependencies.openStore
+					programOptions.openStore !== undefined && {
+						openStore: programOptions.openStore
 					}),
 				...(options.closure !== undefined && { closure: options.closure }),
 				...(options.referenceSource !== undefined && {

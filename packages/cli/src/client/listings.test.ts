@@ -8,7 +8,7 @@ import {
 } from '../../../../tests/support/loopback-server.ts';
 import { stalledResponse } from '../../../../tests/support/stalled-request.ts';
 
-import { cachePages, listingLimits } from './listings.ts';
+import { cachePages, listingLimits, procedureLister } from './listings.ts';
 import { type CallOptions, tenantRpc } from './orpc.ts';
 
 const maximumBackoffMs = 5000;
@@ -18,15 +18,22 @@ describe('cachePages', () => {
 		const calls: unknown[] = [];
 		const lister = {
 			async list(
-				input?: { readonly namePrefix?: string; readonly cursor?: string },
-				options?: CallOptions
+				options?: {
+					readonly namePrefix?: string;
+					readonly cursor?: string;
+				} & CallOptions
 			) {
-				calls.push(input);
-				if (input?.cursor === undefined) {
+				calls.push({
+					...(options?.namePrefix !== undefined && {
+						namePrefix: options.namePrefix
+					}),
+					...(options?.cursor !== undefined && { cursor: options.cursor })
+				});
+				if (options?.cursor === undefined) {
 					return { caches: ['pr-1'], cursor: 'pr-1' };
 				}
 				if (calls.length === 2) {
-					await stalledResponse(options?.signal);
+					await stalledResponse(options.signal);
 				}
 				return { caches: ['pr-2'] };
 			}
@@ -68,7 +75,11 @@ describe('cachePages', () => {
 				credential: 'token'
 			});
 			const caches = await collectProgressively(
-				await cachePages(rpc.caches, 'pr-', () => 0),
+				await cachePages(
+					procedureLister((input, options) => rpc.caches.list(input, options)),
+					'pr-',
+					() => 0
+				),
 				listingLimits('The test listing')
 			);
 			const listing = {

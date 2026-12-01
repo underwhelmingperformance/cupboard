@@ -37,7 +37,9 @@ describe('control plane GET /control/check', () => {
 
 		const token = await issueControlAdminToken();
 		const response = await controlFetch('/control/check', {
-			headers: { authorization: `Bearer ${token}` }
+			init: {
+				headers: { authorization: `Bearer ${token}` }
+			}
 		});
 
 		expect({
@@ -74,7 +76,9 @@ describe('control plane GET /control/check', () => {
 			});
 
 			const response = await controlFetch('/control/check', {
-				headers: { authorization: `Bearer ${token}` }
+				init: {
+					headers: { authorization: `Bearer ${token}` }
+				}
 			});
 			const [probe] = z
 				.tuple([

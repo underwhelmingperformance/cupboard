@@ -361,16 +361,15 @@ describe('per-tenant quota', () => {
 		);
 		await putNarBytes(decision.r2Key, nar);
 		// The first commit reserves the narinfo row and defers to verification.
-		await commitUpload(token, decision.uploadId, defaultCache(), {
+		await commitUpload(token, decision.uploadId, {
+			cache: defaultCache(),
 			wait: false
 		});
 		await dropFixtureTenantUsage();
-		const retryError = await commitUploadRejection(
-			token,
-			decision.uploadId,
-			defaultCache(),
-			{ wait: false }
-		);
+		const retryError = await commitUploadRejection(token, decision.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 
 		expectCommitSocketError(retryError);
 		expect({

@@ -47,9 +47,12 @@ const startOfScan: CheckCursor = { cache: 0, storePathHash: '' };
 
 async function runCheck(
 	token: string,
-	isDeep = false,
-	cursor: CheckCursor = startOfScan
+	options: {
+		readonly isDeep?: boolean;
+		readonly cursor?: CheckCursor;
+	} = {}
 ): Promise<CheckReportInput> {
+	const { isDeep = false, cursor = startOfScan } = options;
 	const query = new URLSearchParams();
 
 	if (isDeep) {
@@ -102,9 +105,12 @@ describe('storage check', () => {
 				name: 'private-only'
 			}
 		);
-		await pushPath(token, shared, defaultCache(), sharedNar);
-		await pushPath(token, shared, privateCache, sharedNar);
-		await pushPath(token, privateOnly, privateCache, privateNar);
+		await pushPath(token, shared, { cache: defaultCache(), nar: sharedNar });
+		await pushPath(token, shared, { cache: privateCache, nar: sharedNar });
+		await pushPath(token, privateOnly, {
+			cache: privateCache,
+			nar: privateNar
+		});
 
 		const response = await authorisedFetch('/check/shared-access', token);
 		expect({
@@ -156,10 +162,10 @@ describe('storage check', () => {
 				name: 'beta'
 			});
 
-			await pushPath(token, alpha, defaultCache(), alphaNar);
-			await pushPath(token, beta, defaultCache(), betaNar);
+			await pushPath(token, alpha, { cache: defaultCache(), nar: alphaNar });
+			await pushPath(token, beta, { cache: defaultCache(), nar: betaNar });
 
-			expect(await runCheck(token, deep)).toStrictEqual({
+			expect(await runCheck(token, { isDeep: deep })).toStrictEqual({
 				narInfosChecked: 2,
 				narBlobsChecked: 2,
 				cursor: '',
@@ -178,13 +184,15 @@ describe('storage check', () => {
 				storePathHash: letter.repeat(32),
 				name: `resume-${letter}`
 			});
-			await pushPath(token, metadata, defaultCache(), nar);
+			await pushPath(token, metadata, { cache: defaultCache(), nar });
 		}
 
 		const fromStart = await runCheck(token);
-		const afterFirst = await runCheck(token, false, {
-			cache: defaultCacheId,
-			storePathHash: 'a'.repeat(32)
+		const afterFirst = await runCheck(token, {
+			cursor: {
+				cache: defaultCacheId,
+				storePathHash: 'a'.repeat(32)
+			}
 		});
 
 		expect({ fromStart, afterFirst }).toStrictEqual({
@@ -217,7 +225,7 @@ describe('storage check', () => {
 				storePathHash: letter.repeat(32),
 				name: `page-${letter}`
 			});
-			await pushPath(token, metadata, defaultCache(), nar);
+			await pushPath(token, metadata, { cache: defaultCache(), nar });
 		}
 
 		const passes = await runInDurableObject(
@@ -267,7 +275,7 @@ describe('storage check', () => {
 				storePathHash: letter.repeat(32),
 				name: `slice-${letter}`
 			});
-			await pushPath(token, metadata, defaultCache(), nar);
+			await pushPath(token, metadata, { cache: defaultCache(), nar });
 		}
 
 		// Three subrequests buy the pass's one D1 read of the page's blob facts and
@@ -390,7 +398,7 @@ describe('storage check', () => {
 
 		expect({
 			shallow: await runCheck(token),
-			deep: await runCheck(token, true)
+			deep: await runCheck(token, { isDeep: true })
 		}).toStrictEqual({
 			shallow: {
 				narInfosChecked: 1,
@@ -424,7 +432,7 @@ describe('storage check', () => {
 			name: 'stored'
 		});
 
-		await pushPath(token, metadata, defaultCache(), nar);
+		await pushPath(token, metadata, { cache: defaultCache(), nar });
 
 		// Store `nar` under the hash for `claimed`, then make the compressed-file
 		// metadata consistent with that substitution. Only decompression exposes
@@ -474,7 +482,7 @@ describe('storage check', () => {
 			narHash: claimed.narHash
 		});
 
-		const report = await runCheck(token, true);
+		const report = await runCheck(token, { isDeep: true });
 
 		expect(report.discrepancies).toStrictEqual([
 			{
@@ -493,12 +501,12 @@ describe('storage check', () => {
 			name: 'sized'
 		});
 
-		await pushPath(token, metadata, defaultCache(), nar);
+		await pushPath(token, metadata, { cache: defaultCache(), nar });
 		await corruptCommittedNarInfo(metadata.storePathHash, {
 			narSize: nar.narSize + 4096
 		});
 
-		const report = await runCheck(token, true);
+		const report = await runCheck(token, { isDeep: true });
 
 		expect(report.discrepancies).toStrictEqual([
 			{

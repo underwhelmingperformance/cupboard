@@ -71,7 +71,7 @@ export async function nativeBuildMain(
 		const view = environment['INPUT_READ-SESSION-VIEW'];
 		command = [
 			cupboard,
-			...(await cupboardDebugArguments(cupboard, environment, signal)),
+			...(await cupboardDebugArguments(cupboard, environment, { signal })),
 			'run',
 			target,
 			'--github-oidc',

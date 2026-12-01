@@ -138,7 +138,8 @@ export async function runCheck(
 	}
 
 	for (const discrepancy of discrepancies) {
-		reporter.warn(discrepancy.kind, describeDiscrepancy(discrepancy), {
+		reporter.warn(discrepancy.kind, {
+			value: describeDiscrepancy(discrepancy),
 			humanMessage: `${discrepancyLabels[discrepancy.kind]}: ${describeDiscrepancy(discrepancy)}. Ask the tenant administrator to investigate and restore the published path.`
 		});
 	}

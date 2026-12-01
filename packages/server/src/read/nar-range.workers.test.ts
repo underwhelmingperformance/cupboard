@@ -88,7 +88,7 @@ async function publishNar(
 	const metadata = uploadMetadata({ fileSize: size });
 
 	for (const cache of caches) {
-		await pushPath(token, metadata, cache);
+		await pushPath(token, metadata, { cache });
 	}
 
 	await setView([{ kind: 'all' }]);
@@ -96,7 +96,7 @@ async function publishNar(
 	await provisionFixtureReader();
 	const narinfo = await readFetch(
 		`/cache/builds/${metadata.storePathHash}.narinfo`,
-		{ headers: { authorization: fixtureReaderAuthorization } }
+		{ init: { headers: { authorization: fixtureReaderAuthorization } } }
 	);
 
 	return `/${NarInfo.parse(await narinfo.text()).url}`;
@@ -109,8 +109,10 @@ function readNar(
 	method = 'GET'
 ): Promise<Response> {
 	return readFetch(`${route.prefix}${narPath}`, {
-		method,
-		headers: { ...headers, authorization: fixtureReaderAuthorization }
+		init: {
+			method,
+			headers: { ...headers, authorization: fixtureReaderAuthorization }
+		}
 	});
 }
 

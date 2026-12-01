@@ -407,15 +407,12 @@ describe('derivation closure archives', () => {
 			const cache = path.join(directory, 'cache');
 			const archive = path.join(directory, derivationArchiveName);
 
-			const exported = await exportDerivationClosure(
-				derivations,
-				directory,
-				undefined,
-				{
+			const exported = await exportDerivationClosure(derivations, directory, {
+				dependencies: {
 					...recordingProcesses(recorded, succeeding),
 					now: clock(0, 100, 1100, 1600)
 				}
-			);
+			});
 
 			expect({
 				exported,
@@ -457,8 +454,10 @@ describe('derivation closure archives', () => {
 			let error: unknown;
 
 			try {
-				await exportDerivationClosure(derivations, directory, undefined, {
-					...recordingProcesses(recorded, { ...succeeding, verify: 2 })
+				await exportDerivationClosure(derivations, directory, {
+					dependencies: {
+						...recordingProcesses(recorded, { ...succeeding, verify: 2 })
+					}
 				});
 			} catch (error_) {
 				error = error_;
@@ -513,11 +512,12 @@ describe('derivation closure archives', () => {
 					archive,
 					roots,
 					cacheDirectory,
-					undefined,
 					{
-						...recordingProcesses(recorded, succeeding, entries),
-						verify: await realNixVerify(directory, recorded),
-						now: clock(100, 400, 450, 2450)
+						dependencies: {
+							...recordingProcesses(recorded, succeeding, entries),
+							verify: await realNixVerify(directory, recorded),
+							now: clock(100, 400, 450, 2450)
+						}
 					}
 				);
 
@@ -625,10 +625,11 @@ describe('derivation closure archives', () => {
 						archive,
 						roots ?? rootsOf(entries),
 						cacheDirectory,
-						undefined,
 						{
-							...recordingProcesses(recorded, succeeding, entries),
-							verify: await realNixVerify(directory, recorded)
+							dependencies: {
+								...recordingProcesses(recorded, succeeding, entries),
+								verify: await realNixVerify(directory, recorded)
+							}
 						}
 					);
 				} catch (error_) {
@@ -687,8 +688,7 @@ describe('derivation closure archives', () => {
 						archive,
 						rootsOf(contentAddressedArchive),
 						cacheDirectory,
-						undefined,
-						recordingProcesses(recorded, statuses)
+						{ dependencies: recordingProcesses(recorded, statuses) }
 					);
 				} catch (error_) {
 					error = error_;

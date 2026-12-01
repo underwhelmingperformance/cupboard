@@ -214,7 +214,10 @@ export function registerAttestSignCommand(
 			"Select how subjects are grouped within each statement type. run signs batches of up to 1024 subjects. individual signs a separate statement for each subject. The default depends on the destination cache's access."
 		)
 		.action((options: AttestSignOptions) =>
-			attestSignAction(options, createGithubReporter(), dependencies)
+			attestSignAction(options, {
+				reporter: createGithubReporter(),
+				dependencies
+			})
 		);
 }
 
@@ -375,9 +378,13 @@ destination cache. Otherwise nothing is signed.
 */
 export async function attestSignAction(
 	options: AttestSignOptions,
-	reporter: Reporter = createGithubReporter(),
-	dependencies: AttestSignDependencies = {}
+	injected: {
+		reporter?: Reporter;
+		dependencies?: AttestSignDependencies;
+	} = {}
 ): Promise<void> {
+	const reporter = injected.reporter ?? createGithubReporter();
+	const dependencies = injected.dependencies ?? {};
 	const inputs = resolveAttestSignInputs({
 		...options,
 		githubToken:

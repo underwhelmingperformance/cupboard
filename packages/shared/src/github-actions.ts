@@ -43,8 +43,6 @@ export interface WorkflowCommands {
 // same call prints the plain message. The data after the `::level::` separator
 // must escape the characters the command syntax reserves.
 // https://docs.github.com/actions/reference/workflow-commands-for-github-actions
-type AnnotationLevel = 'debug' | 'notice' | 'warning' | 'error';
-
 function escapeData(message: string): string {
 	return message
 		.replaceAll('%', '%25')
@@ -67,6 +65,8 @@ export function workflowCommands(
 	const isWorkflowSyntax =
 		streams.rendering === 'workflow' ||
 		(streams.rendering !== 'plain' && isGithubActions(environment));
+
+	type AnnotationLevel = 'debug' | 'notice' | 'warning' | 'error';
 
 	const annotate = (level: AnnotationLevel, message: string): void => {
 		if (isWorkflowSyntax) {

@@ -19,6 +19,6 @@ export function reportUnknownSettings(
 
 	reporter.warn(
 		'the configuration names settings no known Nix version defines',
-		unknownSettings.join(' ')
+		{ value: unknownSettings.join(' ') }
 	);
 }

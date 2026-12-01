@@ -273,7 +273,7 @@ describe('commit session reuse grants', () => {
 			'missing-session-authority',
 			{}
 		);
-		await pushPath(owner, metadata, source, nar);
+		await pushPath(owner, metadata, { cache: source, nar });
 		const sibling = uploadMetadata({
 			...metadata,
 			storePathHash: 'b'.repeat(32)

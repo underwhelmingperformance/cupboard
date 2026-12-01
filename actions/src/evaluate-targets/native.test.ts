@@ -106,9 +106,11 @@ it.each(['', '0', '1'])(
 					INPUT_TARGETS: '.#targets',
 					RUNNER_DEBUG: debug
 				},
-				new AbortController().signal,
 				{
-					capture: () => Promise.resolve(JSON.stringify(raw))
+					signal: new AbortController().signal,
+					dependencies: {
+						capture: () => Promise.resolve(JSON.stringify(raw))
+					}
 				}
 			);
 			expect({
@@ -166,11 +168,14 @@ it.each(['', '  audience  '])(
 			'INPUT_READ-SESSION-VIEW': 'prior',
 			GITHUB_OUTPUT: output
 		};
-		await nativeEvaluationMain(environment, signal, {
-			workerPath: '/opt/action/dist/worker.cjs',
-			capture: (command) => {
-				calls.push(command);
-				return Promise.resolve(JSON.stringify(raw));
+		await nativeEvaluationMain(environment, {
+			signal,
+			dependencies: {
+				workerPath: '/opt/action/dist/worker.cjs',
+				capture: (command) => {
+					calls.push(command);
+					return Promise.resolve(JSON.stringify(raw));
+				}
 			}
 		});
 		expect({ calls, output: await readFile(output, 'utf8') }).toStrictEqual({
@@ -223,11 +228,13 @@ it('passes --debug to cupboard run in a debug re-run when the CLI lists it', asy
 		GITHUB_OUTPUT: path.join(directory, 'output')
 	};
 
-	await nativeEvaluationMain(environment, undefined, {
-		workerPath: '/opt/action/dist/worker.cjs',
-		capture: (command) => {
-			calls.push(command);
-			return Promise.resolve(JSON.stringify(raw));
+	await nativeEvaluationMain(environment, {
+		dependencies: {
+			workerPath: '/opt/action/dist/worker.cjs',
+			capture: (command) => {
+				calls.push(command);
+				return Promise.resolve(JSON.stringify(raw));
+			}
 		}
 	});
 
@@ -262,10 +269,11 @@ it('does not publish worker output when the outer credential wrapper fails', asy
 				INPUT_PUBLISH: 'outputs',
 				GITHUB_OUTPUT: output
 			},
-			undefined,
 			{
-				capture: () => {
-					return Promise.reject(failure);
+				dependencies: {
+					capture: () => {
+						return Promise.reject(failure);
+					}
 				}
 			}
 		)
@@ -661,11 +669,13 @@ it('prevents output if cancellation arrives after the wrapper closes successfull
 	const result = resultOrError(
 		nativeEvaluationMain(
 			{ INPUT_TARGETS: '.#targets', GITHUB_OUTPUT: output },
-			controller.signal,
 			{
-				capture: () => {
-					controller.abort(failure);
-					return Promise.resolve(JSON.stringify(raw));
+				signal: controller.signal,
+				dependencies: {
+					capture: () => {
+						controller.abort(failure);
+						return Promise.resolve(JSON.stringify(raw));
+					}
 				}
 			}
 		)

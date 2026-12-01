@@ -23,7 +23,7 @@ import {
 } from '@cupboard/nix-store/scalars';
 import { StorePath } from '@cupboard/nix-store/store-path';
 import { invocationIdSchema } from '@cupboard/protocol/build';
-import type { Reporter } from '@cupboard/reporter';
+import type { Reporter, WarnOptions } from '@cupboard/reporter';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -120,8 +120,11 @@ interface RecordedRun {
 }
 
 function recordingReporter(record: RecordedRun): Reporter {
-	const recordWarn = (label: string, value?: string): void => {
-		record.warnings.push({ label, ...(value !== undefined && { value }) });
+	const recordWarn = (label: string, options?: WarnOptions): void => {
+		record.warnings.push({
+			label,
+			...(options?.value !== undefined && { value: options.value })
+		});
 	};
 	const facts = {
 		fact() {
@@ -312,7 +315,7 @@ describe.skipIf(!isDaemonSocketPresent || !isCompilerPresent)(
 			);
 
 			nixConfig = discoverNixStoreConfig();
-			daemon = createNixDaemonStoreClient(undefined, nixConfig);
+			daemon = createNixDaemonStoreClient({ config: nixConfig });
 			nix = Nix.forStore(daemon, {
 				storeDirectory: nixConfig.storeDirectory,
 				storeKind: 'daemon'

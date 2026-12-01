@@ -47,7 +47,8 @@ import {
 	formatDuration,
 	type Reporter,
 	type ResultPayload,
-	type ResultRow
+	type ResultRow,
+	type WarnOptions
 } from '@cupboard/reporter';
 import { genericExitCode, transientExitCode } from '@cupboard/shared/errors';
 import { ProbeTimeoutError } from '@cupboard/shared/timeout';
@@ -3487,8 +3488,8 @@ describe('runPush', () => {
 			const output: Reporter = {
 				...baseReporter,
 				presentation,
-				warn(label, value, options) {
-					baseReporter.warn(label, value, options);
+				warn(label, options) {
+					baseReporter.warn(label, options);
 					humanWarnings.push(options?.humanMessage ?? '');
 				}
 			};
@@ -4529,7 +4530,7 @@ describe('runPush', () => {
 					[appPath]: pathInfo(appPath, appDigest, [runtimePath]),
 					[runtimePath]: pathInfo(runtimePath, runtimeDigest, [])
 				},
-				nixCalls
+				{ calls: nixCalls }
 			)
 		});
 
@@ -4588,7 +4589,7 @@ describe('runPush', () => {
 
 					return nixStore(
 						{ [appPath]: pathInfo(appPath, appDigest, []) },
-						nixCalls
+						{ calls: nixCalls }
 					);
 				}
 			});
@@ -4613,7 +4614,7 @@ describe('runPush', () => {
 					[appPath]: pathInfo(appPath, appDigest, [runtimePath]),
 					[runtimePath]: pathInfo(runtimePath, runtimeDigest, [])
 				},
-				nixCalls
+				{ calls: nixCalls }
 			)
 		});
 
@@ -4805,7 +4806,7 @@ describe('runPush', () => {
 
 						return new FakeNarArchive(appDigest);
 					},
-					nix: nixStore({}, nixCalls)
+					nix: nixStore({}, { calls: nixCalls })
 				}
 			);
 
@@ -5384,14 +5385,18 @@ describe('runPush', () => {
 				setRoot: (name, body) => Promise.resolve(rootSummary({ name, ...body }))
 			} satisfies PushClient,
 			root: rootName('main'),
-			nix: nixStore({ [appPath]: pathInfo(appPath, appDigest, []) }, [], {
-				storeKind: 'ssh-ng',
-				narFromPath: (storePath) => {
-					narReads.push(storePath);
+			nix: nixStore(
+				{ [appPath]: pathInfo(appPath, appDigest, []) },
+				{
+					calls: [],
+					storeKind: 'ssh-ng',
+					narFromPath: (storePath) => {
+						narReads.push(storePath);
 
-					return narBytes();
+						return narBytes();
+					}
 				}
-			}),
+			),
 			createNarArchive: (storePath) => {
 				fsReads.push(storePath);
 
@@ -5452,14 +5457,18 @@ describe('runPush', () => {
 						Promise.resolve(rootSummary({ name, ...body }))
 				} satisfies PushClient,
 				root: rootName('main'),
-				nix: nixStore({ [appPath]: pathInfo(appPath, appDigest, []) }, [], {
-					storeKind,
-					narFromPath: (storePath) => {
-						narReads.push(storePath);
+				nix: nixStore(
+					{ [appPath]: pathInfo(appPath, appDigest, []) },
+					{
+						calls: [],
+						storeKind,
+						narFromPath: (storePath) => {
+							narReads.push(storePath);
 
-						return narBytes();
+							return narBytes();
+						}
 					}
-				}),
+				),
 				createNarArchive: (storePath) => {
 					fsReads.push(storePath);
 
@@ -5512,10 +5521,10 @@ describe('runPush', () => {
 					setRoot: unexpectedSetRootCall
 				} satisfies PushClient,
 				root: rootName('main'),
-				nix: nixStore({ [appPath]: pathInfo(appPath, appDigest, []) }, [], {
-					storeKind: 'ssh-ng',
-					narFromPath: () => narBytes()
-				}),
+				nix: nixStore(
+					{ [appPath]: pathInfo(appPath, appDigest, []) },
+					{ calls: [], storeKind: 'ssh-ng', narFromPath: () => narBytes() }
+				),
 				// The streamed bytes digest to the runtime NAR, so verification
 				// must refuse the upload.
 				compressNar: (nar) => fakeNarUpload(nar, runtimeDigest)
@@ -8199,14 +8208,15 @@ interface NixCall {
 
 function nixStore(
 	paths: Record<string, NixValidPathInfo>,
-	calls: NixCall[] = [],
 	options: {
+		readonly calls?: NixCall[];
 		readonly storeKind?: NixStoreKind;
 		readonly narFromPath?: (
 			storePath: StorePathString
 		) => AsyncIterable<Uint8Array>;
 	} = {}
 ): Nix {
+	const calls = options.calls ?? [];
 	const store = {
 		resolveClosure(storePaths: readonly StorePathString[]) {
 			calls.push({ method: 'resolveClosure', paths: storePaths });
@@ -8377,8 +8387,8 @@ function reporter(
 	warnings: { label: string; value?: string }[] = [],
 	payloads: ResultPayload[] = []
 ): Reporter {
-	const recordWarn = (label: string, value?: string): void => {
-		warnings.push({ label, value });
+	const recordWarn = (label: string, options?: WarnOptions): void => {
+		warnings.push({ label, value: options?.value });
 	};
 	const recordResult = (payload: ResultPayload): void => {
 		results.push([...payload.rows]);

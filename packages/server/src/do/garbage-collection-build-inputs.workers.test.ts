@@ -55,8 +55,11 @@ async function defaultCacheState(): Promise<unknown> {
 // A build input that refers to another path at run time, and a path that
 // nothing refers to.
 function insertInputs(context: ServerContext): void {
-	insertNarInfo(context, input, 2, defaultCache(), {
-		references: [inputReference]
+	insertNarInfo(context, input, 2, {
+		scope: defaultCache(),
+		edges: {
+			references: [inputReference]
+		}
 	});
 	insertNarInfo(context, inputReference, 3);
 	insertNarInfo(context, unrelated, 5);
@@ -78,8 +81,11 @@ describe('garbage collection build inputs', () => {
 			withoutAlarmArming(async () => {
 				await initialise();
 				await runInDurableObject(currentServer(), (instance) => {
-					insertNarInfo(instance.context, target, 1, defaultCache(), {
-						buildInputs
+					insertNarInfo(instance.context, target, 1, {
+						scope: defaultCache(),
+						edges: {
+							buildInputs
+						}
 					});
 					insertRoot(instance.context, { name: 'channel', target });
 					insertInputs(instance.context);
@@ -107,8 +113,11 @@ describe('garbage collection build inputs', () => {
 					24 * 60 * 60,
 					resolvedCache(instance.context).id
 				);
-				insertNarInfo(instance.context, target, 1, defaultCache(), {
-					buildInputs: [input]
+				insertNarInfo(instance.context, target, 1, {
+					scope: defaultCache(),
+					edges: {
+						buildInputs: [input]
+					}
 				});
 				insertRoot(instance.context, {
 					name: 'channel',

@@ -94,7 +94,7 @@ export async function committedPath(
 	await putWorkerTestCache(token, cache, fields.access ?? 'public');
 
 	const { metadata, nar } = await verifiablePath(seed, fields);
-	await pushPathToTenant(fixtureTenant, token, metadata, nar, cache);
+	await pushPathToTenant(fixtureTenant, token, metadata, { nar, cache });
 
 	return {
 		storePathHash: metadata.storePathHash,

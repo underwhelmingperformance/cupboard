@@ -70,16 +70,18 @@ async function negotiateViaWorker(
 	extraHeaders: Record<string, string> = {}
 ) {
 	const response = await handlerFetch(`/t/${fixtureTenant}/uploads`, {
-		method: 'POST',
-		headers: {
-			authorization: `Bearer ${token}`,
-			'content-type': 'application/json',
-			...extraHeaders
-		},
-		body: JSON.stringify({
-			pushId: testPushId,
-			paths: paths.map((path) => uploadPathNegotiation(path))
-		})
+		init: {
+			method: 'POST',
+			headers: {
+				authorization: `Bearer ${token}`,
+				'content-type': 'application/json',
+				...extraHeaders
+			},
+			body: JSON.stringify({
+				pushId: testPushId,
+				paths: paths.map((path) => uploadPathNegotiation(path))
+			})
+		}
 	});
 
 	expect(response.status).toBe(StatusCodes.OK);
@@ -172,12 +174,14 @@ describe('computing negotiate hints', () => {
 		);
 		const paths = Array.from({ length: 401 }, () => path);
 		const response = await handlerFetch(`/t/${fixtureTenant}/uploads/preview`, {
-			method: 'POST',
-			headers: {
-				authorization: `Bearer ${token}`,
-				'content-type': 'application/json'
-			},
-			body: JSON.stringify({ paths })
+			init: {
+				method: 'POST',
+				headers: {
+					authorization: `Bearer ${token}`,
+					'content-type': 'application/json'
+				},
+				body: JSON.stringify({ paths })
+			}
 		});
 
 		expect({
@@ -242,15 +246,17 @@ describe('computing negotiate hints', () => {
 		const response = await withSubrequestSlice(
 			() =>
 				handlerFetch(`/t/${fixtureTenant}/uploads`, {
-					method: 'POST',
-					headers: {
-						authorization: `Bearer ${token}`,
-						'content-type': 'application/json'
-					},
-					body: JSON.stringify({
-						pushId: testPushId,
-						paths: inputs
-					})
+					init: {
+						method: 'POST',
+						headers: {
+							authorization: `Bearer ${token}`,
+							'content-type': 'application/json'
+						},
+						body: JSON.stringify({
+							pushId: testPushId,
+							paths: inputs
+						})
+					}
 				}),
 			{ subrequests: 7, reserve: 0 }
 		);
@@ -297,10 +303,9 @@ describe('computing negotiate hints', () => {
 			},
 			body: JSON.stringify({ paths })
 		});
-		const first = await handlerFetch(
-			`/t/${fixtureTenant}/uploads/preview`,
-			request([path])
-		);
+		const first = await handlerFetch(`/t/${fixtureTenant}/uploads/preview`, {
+			init: request([path])
+		});
 		const limit = Number(first.headers.get(uploadRequestMaxPathsHeader));
 		expect(limit).toBeGreaterThan(0);
 		let batchCalls = 0;
@@ -328,11 +333,10 @@ describe('computing negotiate hints', () => {
 			}
 		});
 		const paths = Array.from({ length: limit }, () => path);
-		const next = await handlerFetch(
-			`/t/${fixtureTenant}/uploads/preview`,
-			request(paths),
-			{ CUPBOARD_DB: retryingDatabase }
-		);
+		const next = await handlerFetch(`/t/${fixtureTenant}/uploads/preview`, {
+			init: request(paths),
+			envOverride: { CUPBOARD_DB: retryingDatabase }
+		});
 		expect({
 			status: next.status,
 			limit: next.headers.get(uploadRequestMaxPathsHeader),
@@ -543,12 +547,14 @@ describe('negotiate hints', () => {
 
 		try {
 			const response = await handlerFetch(`/t/${fixtureTenant}/uploads`, {
-				method: 'POST',
-				headers: {
-					authorization: 'Bearer junk',
-					'content-type': 'application/json'
-				},
-				body: JSON.stringify({ pushId: testPushId, paths: [path] })
+				init: {
+					method: 'POST',
+					headers: {
+						authorization: 'Bearer junk',
+						'content-type': 'application/json'
+					},
+					body: JSON.stringify({ pushId: testPushId, paths: [path] })
+				}
 			});
 
 			expect({
@@ -843,7 +849,7 @@ describe('negotiate hints', () => {
 			storePathHash: 'c'.repeat(32),
 			name: 'private'
 		});
-		await pushPath(owner, metadata, privateCache, nar);
+		await pushPath(owner, metadata, { cache: privateCache, nar });
 
 		const sibling = uploadMetadata({
 			name: 'sibling',

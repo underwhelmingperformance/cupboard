@@ -351,8 +351,11 @@ export function registerPushCommand(
 			'JSON array of {root, paths} groups; replaces paths and root and runs one push per group'
 		)
 		.action((options: PushOptions) =>
-			pushAction(options, environment, undefined, {
-				...(signal !== undefined && { signal })
+			pushAction(options, {
+				environment,
+				dependencies: {
+					...(signal !== undefined && { signal })
+				}
 			})
 		);
 }
@@ -564,10 +567,15 @@ export interface PushInvocation {
 
 export async function pushAction(
 	options: PushOptions,
-	environment: Environment = env,
-	reporter: Reporter = createGithubReporter(),
-	dependencies: PushActionDependencies = {}
+	injected: {
+		environment?: Environment;
+		reporter?: Reporter;
+		dependencies?: PushActionDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const reporter = injected.reporter ?? createGithubReporter();
+	const dependencies = injected.dependencies ?? {};
 	dependencies.signal?.throwIfAborted();
 
 	const inputs = resolvePushInputs(options, environment);

@@ -34,13 +34,9 @@ describe('named cache reads', () => {
 		const token = await initialiseViaWorker();
 		await putWorkerTestCache(token, namedCache('builds'));
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-		await pushPathToTenant(
-			fixtureTenant,
-			token,
-			metadata,
-			undefined,
-			namedCache('builds')
-		);
+		await pushPathToTenant(fixtureTenant, token, metadata, {
+			cache: namedCache('builds')
+		});
 
 		const narinfoResponse = await readFetch(
 			`/cache/builds/${metadata.storePathHash}.narinfo`
@@ -67,13 +63,9 @@ describe('named cache reads', () => {
 		await putWorkerTestCache(token, namedCache('builds'));
 		await putWorkerTestCache(token, namedCache('guides'));
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-		await pushPathToTenant(
-			fixtureTenant,
-			token,
-			metadata,
-			undefined,
-			namedCache('builds')
-		);
+		await pushPathToTenant(fixtureTenant, token, metadata, {
+			cache: namedCache('builds')
+		});
 
 		const narinfoResponse = await readFetch(
 			`/cache/builds/${metadata.storePathHash}.narinfo`
@@ -154,7 +146,7 @@ describe('named cache reads', () => {
 		const unauthorised = await readFetch('/cache/missing/nix-cache-info');
 		const authorisedResponse = await readFetch(
 			'/cache/missing/nix-cache-info',
-			authorised()
+			{ init: authorised() }
 		);
 
 		expect({
@@ -173,19 +165,17 @@ describe('named cache reads', () => {
 		const token = await initialiseViaWorker();
 		await putWorkerTestCache(token, namedCache('builds'), 'private');
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-		await pushPathToTenant(
-			fixtureTenant,
-			token,
-			metadata,
-			undefined,
-			namedCache('builds')
-		);
+		await pushPathToTenant(fixtureTenant, token, metadata, {
+			cache: namedCache('builds')
+		});
 		await provisionFixtureTenant();
 		await provisionFixtureReader();
 		const narinfoPath = `/cache/builds/${metadata.storePathHash}.narinfo`;
 
-		const unauthorised = await readFetch(narinfoPath, {});
-		const authorisedResponse = await readFetch(narinfoPath, authorised());
+		const unauthorised = await readFetch(narinfoPath, { init: {} });
+		const authorisedResponse = await readFetch(narinfoPath, {
+			init: authorised()
+		});
 
 		expect({
 			unauthorised: unauthorised.status,

@@ -398,7 +398,9 @@ async function deletionStatements(
 	if (first === undefined) {
 		throw new Error('A deletion statement fixture needs at least one path.');
 	}
-	await withoutAlarmArming(() => pushPath(token, first, buildsCache));
+	await withoutAlarmArming(() =>
+		pushPath(token, first, { cache: buildsCache })
+	);
 	await drainAttestationInheritance();
 
 	const seeded = await runInDurableObject(currentServer(), async (instance) => {
@@ -501,7 +503,7 @@ async function teardownPassStatements(
 
 	await withoutAlarmArming(async () => {
 		for (let index = 0; index < storePaths; index += 1) {
-			await pushPath(token, indexedMetadata(index), buildsCache);
+			await pushPath(token, indexedMetadata(index), { cache: buildsCache });
 		}
 	});
 	await drainAttestationInheritance();
@@ -551,7 +553,7 @@ async function publishAttestedPaths(
 		const nar = await verifiableNar(`attested-${String(index)}`);
 		const metadata = indexedMetadata(index, nar);
 
-		await pushPath(token, metadata, buildsCache, nar);
+		await pushPath(token, metadata, { cache: buildsCache, nar });
 
 		for (let reference = 0; reference < references; reference += 1) {
 			const bundle = index * references + reference;
@@ -648,7 +650,7 @@ async function publishPrivatePath(
 	const nar = await verifiableNar(server);
 	const metadata = indexedMetadata(pathIndex, nar);
 
-	await pushPath(token, metadata, privateBuilds, nar);
+	await pushPath(token, metadata, { cache: privateBuilds, nar });
 	await provisionFixtureTenant();
 	await provisionFixtureReader();
 	await publishAttestationList({
@@ -673,11 +675,11 @@ async function readPrivateSurfaces(
 }> {
 	const narinfo = await readFetch(
 		`/cache/${privateBuildsName}/${metadata.storePathHash}.narinfo`,
-		basic()
+		{ init: basic() }
 	);
 	const narRead = await readFetch(
 		await pushedNarPath(nar, `/cache/${privateBuildsName}`),
-		basic()
+		{ init: basic() }
 	);
 	const attestationList = await fetchPath(
 		`/cache/${privateBuildsName}/attestations/${metadata.storePathHash}`
@@ -685,12 +687,14 @@ async function readPrivateSurfaces(
 	const availability = await readFetch(
 		`/cache/${privateBuildsName}/api/v1/missing-paths`,
 		{
-			method: 'POST',
-			headers: {
-				...credentialHeaders(),
-				'content-type': 'application/json'
-			},
-			body: JSON.stringify({ storePathHashes: [metadata.storePathHash] })
+			init: {
+				method: 'POST',
+				headers: {
+					...credentialHeaders(),
+					'content-type': 'application/json'
+				},
+				body: JSON.stringify({ storePathHashes: [metadata.storePathHash] })
+			}
 		}
 	);
 	const availabilityBody = cacheAvailabilityResponseSchema.parse(
@@ -713,20 +717,24 @@ async function readPrivateNarInfo(storePathHash: StorePathHash): Promise<{
 	missing: readonly string[];
 }> {
 	const path = `/cache/${privateBuildsName}/${storePathHash}.narinfo`;
-	const narinfo = await readFetch(path, basic());
+	const narinfo = await readFetch(path, { init: basic() });
 	const head = await readFetch(path, {
-		method: 'HEAD',
-		...basic()
+		init: {
+			method: 'HEAD',
+			...basic()
+		}
 	});
 	const availability = await readFetch(
 		`/cache/${privateBuildsName}/api/v1/missing-paths`,
 		{
-			method: 'POST',
-			headers: {
-				...credentialHeaders(),
-				'content-type': 'application/json'
-			},
-			body: JSON.stringify({ storePathHashes: [storePathHash] })
+			init: {
+				method: 'POST',
+				headers: {
+					...credentialHeaders(),
+					'content-type': 'application/json'
+				},
+				body: JSON.stringify({ storePathHashes: [storePathHash] })
+			}
 		}
 	);
 	const availabilityBody = cacheAvailabilityResponseSchema.parse(
@@ -806,9 +814,11 @@ describe('deleted private cache', () => {
 		const availability = await readFetch(
 			`/cache/${privateBuildsName}/api/v1/missing-paths`,
 			{
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ storePathHashes: [metadata.storePathHash] })
+				init: {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ storePathHashes: [metadata.storePathHash] })
+				}
 			}
 		);
 		const availabilityBody = cacheAvailabilityResponseSchema.parse(
@@ -838,29 +848,33 @@ describe('deleted private cache', () => {
 		// Keep the previous cache's published object in R2 while recreating the
 		// name, so these reads exercise the generation fence before cleanup.
 		await putTestCache(token, privateBuilds, 'private');
-		await pushPath(token, fresh, privateBuilds, freshNar);
+		await pushPath(token, fresh, { cache: privateBuilds, nar: freshNar });
 
 		const previousPath = `/cache/${privateBuildsName}/${metadata.storePathHash}.narinfo`;
-		const previous = await readFetch(previousPath, basic());
+		const previous = await readFetch(previousPath, { init: basic() });
 		const previousHead = await readFetch(previousPath, {
-			method: 'HEAD',
-			...basic()
+			init: {
+				method: 'HEAD',
+				...basic()
+			}
 		});
 		const freshRead = await readFetch(
 			`/cache/${privateBuildsName}/${fresh.storePathHash}.narinfo`,
-			basic()
+			{ init: basic() }
 		);
 		const availability = await readFetch(
 			`/cache/${privateBuildsName}/api/v1/missing-paths`,
 			{
-				method: 'POST',
-				headers: {
-					...credentialHeaders(),
-					'content-type': 'application/json'
-				},
-				body: JSON.stringify({
-					storePathHashes: [metadata.storePathHash, fresh.storePathHash]
-				})
+				init: {
+					method: 'POST',
+					headers: {
+						...credentialHeaders(),
+						'content-type': 'application/json'
+					},
+					body: JSON.stringify({
+						storePathHashes: [metadata.storePathHash, fresh.storePathHash]
+					})
+				}
 			}
 		);
 		const availabilityBody = cacheAvailabilityResponseSchema.parse(
@@ -914,12 +928,10 @@ describe('deleted private cache', () => {
 		const recommittedNar = await verifiableNar('recommitted-contents');
 
 		await putTestCache(token, privateBuilds, 'private');
-		await pushPath(
-			token,
-			indexedMetadata(0, recommittedNar),
-			privateBuilds,
-			recommittedNar
-		);
+		await pushPath(token, indexedMetadata(0, recommittedNar), {
+			cache: privateBuilds,
+			nar: recommittedNar
+		});
 
 		const afterRecommit = await readPrivateNarInfo(metadata.storePathHash);
 
@@ -968,7 +980,7 @@ describe('deleted private cache', () => {
 		// the new commit. The list object the previous cache published is still
 		// there, and it describes the generation that cache committed.
 		await putTestCache(token, privateBuilds, 'private');
-		await pushPath(token, metadata, privateBuilds, nar);
+		await pushPath(token, metadata, { cache: privateBuilds, nar });
 
 		const list = await fetchPath(
 			`/cache/${privateBuildsName}/attestations/${metadata.storePathHash}`
@@ -1004,19 +1016,19 @@ describe('deleted private cache', () => {
 
 		const whileDeleted = await readFetch(
 			`/cache/${privateBuildsName}/${fresh.storePathHash}.narinfo`,
-			basic()
+			{ init: basic() }
 		);
 
 		await putTestCache(token, privateBuilds, 'private');
-		await pushPath(token, fresh, privateBuilds, freshNar);
+		await pushPath(token, fresh, { cache: privateBuilds, nar: freshNar });
 
 		const freshRead = await readFetch(
 			`/cache/${privateBuildsName}/${fresh.storePathHash}.narinfo`,
-			basic()
+			{ init: basic() }
 		);
 		const freshNarRead = await readFetch(
 			await pushedNarPath(freshNar, `/cache/${privateBuildsName}`),
-			basic()
+			{ init: basic() }
 		);
 
 		expect({
@@ -1055,7 +1067,7 @@ describe('deleted private cache', () => {
 		const nar = await verifiableNar('edge-scope-path');
 		const metadata = indexedMetadata(0, nar);
 
-		await pushPath(token, metadata, buildsCache, nar);
+		await pushPath(token, metadata, { cache: buildsCache, nar });
 		await fileAttestationReference({
 			uploadId: '00000000-0000-4000-8000-000000000002',
 			bytes: new TextEncoder().encode('{"bundle":true}'),
@@ -1079,7 +1091,7 @@ describe('deleted private cache', () => {
 		const freshNar = await verifiableNar('bundle-fresh-path');
 		const fresh = indexedMetadata(1, freshNar);
 
-		await pushPath(token, metadata, buildsCache, nar);
+		await pushPath(token, metadata, { cache: buildsCache, nar });
 
 		// A reference answers a read only while the edge of the narinfo version it
 		// was filed against authorises one, so file it against the generation the
@@ -1121,7 +1133,7 @@ describe('deleted private cache', () => {
 		// records a cache generation of its own, so only the edges they belong to
 		// can keep them from answering this cache's readers.
 		await putTestCache(token, buildsCache);
-		await pushPath(token, fresh, buildsCache, freshNar);
+		await pushPath(token, fresh, { cache: buildsCache, nar: freshNar });
 
 		const afterRecreation = await readAttestations();
 		const filedReferences = await attestationReferenceRows();
@@ -1162,7 +1174,7 @@ describe('attestation list generation', () => {
 		const metadata = indexedMetadata(0, nar);
 		const listPath = `/cache/builds/attestations/${metadata.storePathHash}`;
 
-		await pushPath(token, metadata, buildsCache, nar);
+		await pushPath(token, metadata, { cache: buildsCache, nar });
 
 		const { digest, size } = await fileAttestationReference({
 			uploadId: '00000000-0000-4000-8000-000000000001',
@@ -1188,7 +1200,7 @@ describe('attestation list generation', () => {
 		// leaves the previous list object in place.
 		await deleteAndParkTeardown(buildsCache);
 		await putTestCache(token, buildsCache);
-		await pushPath(token, metadata, buildsCache, nar);
+		await pushPath(token, metadata, { cache: buildsCache, nar });
 
 		const afterRecommit = await fetchPath(listPath);
 
@@ -1220,8 +1232,11 @@ describe('attestation list generation', () => {
 		const publicPath = indexedMetadata(0, publicNar);
 		const privatePath = indexedMetadata(1, privateNar);
 
-		await pushPath(token, publicPath, buildsCache, publicNar);
-		await pushPath(token, privatePath, privateBuilds, privateNar);
+		await pushPath(token, publicPath, { cache: buildsCache, nar: publicNar });
+		await pushPath(token, privatePath, {
+			cache: privateBuilds,
+			nar: privateNar
+		});
 		await provisionFixtureTenant();
 		await provisionFixtureReader();
 
@@ -1264,7 +1279,7 @@ describe('cache generation gate', () => {
 		const paths = [0, 1, 2].map((index) => indexedMetadata(index, nar));
 
 		for (const metadata of paths) {
-			await pushPath(token, metadata, privateBuilds, nar);
+			await pushPath(token, metadata, { cache: privateBuilds, nar });
 		}
 
 		await provisionFixtureTenant();
@@ -1272,7 +1287,7 @@ describe('cache generation gate', () => {
 
 		// The cache's own reference edges authorise this read, not a namespace.
 		const narUrl = await pushedNarPath(nar, `/cache/${privateBuildsName}`);
-		const beforeDeletion = await readFetch(narUrl, basic());
+		const beforeDeletion = await readFetch(narUrl, { init: basic() });
 
 		// Count the surviving edges in the same Durable Object invocation as the
 		// deletion. Once the invocation ends, workerd can deliver the due alarm.
@@ -1286,7 +1301,7 @@ describe('cache generation gate', () => {
 				return blobReferenceRows();
 			}
 		);
-		const afterDeletion = await readFetch(narUrl, basic());
+		const afterDeletion = await readFetch(narUrl, { init: basic() });
 
 		await driveToCompletion(
 			() => currentServer().resumeCacheTeardown(1),
@@ -1320,13 +1335,13 @@ describe('cache generation gate', () => {
 		const oldPath = indexedMetadata(0, oldNar);
 		const newPath = indexedMetadata(1, newNar);
 
-		await pushPath(token, oldPath, buildsCache, oldNar);
+		await pushPath(token, oldPath, { cache: buildsCache, nar: oldNar });
 		// The deletion leaves the edge of the deleted cache for its drain, so park
 		// the drain and let that edge survive into the lifetime of the next cache
 		// of the same name.
 		await deleteAndParkTeardown(buildsCache);
 		await putTestCache(token, buildsCache);
-		await pushPath(token, newPath, buildsCache, newNar);
+		await pushPath(token, newPath, { cache: buildsCache, nar: newNar });
 
 		const oldRead = await readFetch(await pushedNarPath(oldNar));
 		const newRead = await readFetch(await pushedNarPath(newNar));
@@ -1363,12 +1378,12 @@ describe('cache generation gate', () => {
 		const newPath = indexedMetadata(1, newNar);
 
 		await clearNarInfoObject(oldPath.storePathHash, secondCacheGeneration);
-		await pushPath(token, oldPath, buildsCache, oldNar);
+		await pushPath(token, oldPath, { cache: buildsCache, nar: oldNar });
 		// Park the drain so the deleted cache's narinfo object survives into the
 		// lifetime of the next cache of the same name.
 		await deleteAndParkTeardown(buildsCache);
 		await putTestCache(token, buildsCache);
-		await pushPath(token, newPath, buildsCache, newNar);
+		await pushPath(token, newPath, { cache: buildsCache, nar: newNar });
 
 		const previous = await readFetch(
 			`/cache/builds/${oldPath.storePathHash}.narinfo`
@@ -1377,11 +1392,13 @@ describe('cache generation gate', () => {
 			`/cache/builds/${newPath.storePathHash}.narinfo`
 		);
 		const availability = await readFetch('/cache/builds/api/v1/missing-paths', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({
-				storePathHashes: [oldPath.storePathHash, newPath.storePathHash]
-			})
+			init: {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					storePathHashes: [oldPath.storePathHash, newPath.storePathHash]
+				})
+			}
 		});
 		const availabilityBody = cacheAvailabilityResponseSchema.parse(
 			await availability.json()
@@ -1418,10 +1435,10 @@ describe('cache generation gate', () => {
 
 		await clearNarInfoObject(newPath.storePathHash);
 		await clearNarInfoObject(newPath.storePathHash, secondCacheGeneration);
-		await pushPath(token, oldPath, buildsCache, oldNar);
+		await pushPath(token, oldPath, { cache: buildsCache, nar: oldNar });
 		await deleteAndParkTeardown(buildsCache);
 		await putTestCache(token, buildsCache);
-		await pushPath(token, newPath, buildsCache, newNar);
+		await pushPath(token, newPath, { cache: buildsCache, nar: newNar });
 
 		const fresh = await readFetch(
 			`/cache/builds/${newPath.storePathHash}.narinfo`
@@ -1474,7 +1491,7 @@ describe('cache generation gate', () => {
 		// A cache of the same name again. Its own paths read, while the
 		// first-generation edge of the deleted cache stays refused.
 		await putTestCache(token, buildsCache);
-		await pushPath(token, freshPath, buildsCache, freshNar);
+		await pushPath(token, freshPath, { cache: buildsCache, nar: freshNar });
 
 		const afterRecreation = await readFetch(legacyPathUrl);
 		const freshRead = await readFetch(await pushedNarPath(freshNar));
@@ -1561,7 +1578,7 @@ describe('cache generation gate', () => {
 		const stranded = indexedMetadata(1, strandedNar);
 
 		await withoutAlarmArming(() =>
-			pushPath(token, committed, buildsCache, committedNar)
+			pushPath(token, committed, { cache: buildsCache, nar: committedNar })
 		);
 		// Seed a reference edge without a narinfo row. An interrupted earlier
 		// deletion can leave this state. The transaction that queues the teardown reads
@@ -1689,8 +1706,8 @@ describe('cache generation gate', () => {
 		const kept = indexedMetadata(1, keptNar);
 		const sharedBytes = new TextEncoder().encode('{"bundle":"shared"}');
 
-		await pushPath(token, torn, buildsCache, tornNar);
-		await pushPath(token, kept, otherCache, keptNar);
+		await pushPath(token, torn, { cache: buildsCache, nar: tornNar });
+		await pushPath(token, kept, { cache: otherCache, nar: keptNar });
 
 		const shared = await fileAttestationReference({
 			uploadId: attestationUploadId(1),

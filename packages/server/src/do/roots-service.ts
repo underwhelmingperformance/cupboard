@@ -108,17 +108,6 @@ interface BatchedRootRequest {
 	readonly command: RootSetCommand;
 }
 
-type EnsureCheck =
-	| {
-			readonly kind: 'unavailable';
-			readonly unavailable: readonly StorePathString[];
-	  }
-	| {
-			readonly kind: 'checked';
-			readonly identities: ReadonlyMap<StorePathHash, TargetIdentity>;
-			readonly write: RootWrite;
-	  };
-
 function rootExpiry(
 	retention: CacheRootRetention,
 	now: Date
@@ -749,6 +738,16 @@ export class RootsService {
 		body: RootEnsureBody,
 		pushId?: PushId
 	): Promise<RootEnsureResponse> {
+		type EnsureCheck =
+			| {
+					readonly kind: 'unavailable';
+					readonly unavailable: readonly StorePathString[];
+			  }
+			| {
+					readonly kind: 'checked';
+					readonly identities: ReadonlyMap<StorePathHash, TargetIdentity>;
+					readonly write: RootWrite;
+			  };
 		const cache = await this.cacheForWrite(cacheScope, pushId);
 		const requested = this.buildRootSetCommand(rootName, body);
 		const checked = await this.context.narInfoDemotions.watching(

@@ -90,7 +90,7 @@ async function pushNar(
 		fileHash: nar.fileHash,
 		fileSize: nar.narBytes.byteLength
 	});
-	await pushPathToTenant(tenant, token, metadata, nar);
+	await pushPathToTenant(tenant, token, metadata, { nar });
 
 	return { tenant, nar };
 }

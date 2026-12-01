@@ -199,13 +199,10 @@ export function betweenCohortCollector(
 			return;
 		}
 
-		reporter.warn(
-			'collection failed',
-			`nix store gc exited ${String(childExitCode(exit))}; the next cohort builds with the store as it stands`,
-			{
-				humanMessage: `Local store cleanup exited ${String(childExitCode(exit))}; the next build uses the remaining local store paths.`
-			}
-		);
+		reporter.warn('collection failed', {
+			value: `nix store gc exited ${String(childExitCode(exit))}; the next cohort builds with the store as it stands`,
+			humanMessage: `Local store cleanup exited ${String(childExitCode(exit))}; the next build uses the remaining local store paths.`
+		});
 	};
 }
 
@@ -435,7 +432,7 @@ export function createBuildPushDaemon(
 	config: NixStoreConfig,
 	options: Pick<NixDaemonClientOptions, 'connect' | 'signal'>
 ): ReturnType<typeof createNixDaemonStoreClient> {
-	return createNixDaemonStoreClient(undefined, config, options);
+	return createNixDaemonStoreClient({ config, ...options });
 }
 
 // Every line must parse as a store path. Checking here rejects a bad line

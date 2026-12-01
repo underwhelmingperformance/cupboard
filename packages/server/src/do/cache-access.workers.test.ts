@@ -156,14 +156,14 @@ async function publishToPrivateCache(): Promise<PublishedPath> {
 	const token = await initialiseViaWorker();
 	const metadata = uploadMetadata({ fileSize: 1234 });
 	await putNamedCache(token, localName, 'private');
-	await pushPathToTenant(tenant, token, metadata, undefined, privateCache);
+	await pushPathToTenant(tenant, token, metadata, { cache: privateCache });
 	const bundleDigest = await attachBundle(token, metadata.storePathHash);
 	await provisionFixtureTenant();
 	await provisionFixtureReader();
 
 	const narinfo = await readFetch(
 		`${cachePrefix}/${metadata.storePathHash}.narinfo`,
-		basic(fixtureReaderSecret)
+		{ init: basic(fixtureReaderSecret) }
 	);
 	expect(narinfo.status).toBe(StatusCodes.OK);
 
@@ -502,7 +502,7 @@ describe("the tenant object's read deadline", () => {
 		const token = await initialiseViaWorker();
 		const metadata = uploadMetadata({ fileSize: 1234 });
 		await putNamedCache(token, localName, 'private');
-		await pushPathToTenant(tenant, token, metadata, undefined, privateCache);
+		await pushPathToTenant(tenant, token, metadata, { cache: privateCache });
 		const remaining: (number | undefined)[] = [];
 		// A frozen clock makes each remaining budget exact.
 		vi.useFakeTimers({ toFake: ['Date'] });
@@ -564,8 +564,10 @@ describe('private cache access', () => {
 		const observed = await Promise.all(
 			routes.map(async (route) => {
 				const path = `${cachePrefix}${route.suffix}`;
-				const refused = await readFetch(path, route.init ?? {});
-				const served = await readFetch(path, withCredential(route.init));
+				const refused = await readFetch(path, { init: route.init ?? {} });
+				const served = await readFetch(path, {
+					init: withCredential(route.init)
+				});
 
 				return {
 					name: route.name,
@@ -598,8 +600,10 @@ describe('private cache access', () => {
 		const published = await publishToPrivateCache();
 		const path = `${cachePrefix}/${published.storePathHash}.narinfo`;
 
-		const refused = await readFetch(path, { method: 'HEAD' });
-		const served = await readFetch(path, withCredential({ method: 'HEAD' }));
+		const refused = await readFetch(path, { init: { method: 'HEAD' } });
+		const served = await readFetch(path, {
+			init: withCredential({ method: 'HEAD' })
+		});
 
 		expect({
 			refused: refused.status,
@@ -627,13 +631,12 @@ describe('private cache access', () => {
 		);
 		expect(put.status).toBe(StatusCodes.OK);
 
-		const cacheInfo = await readFetch(
-			`${cachePrefix}/nix-cache-info`,
-			basic(fixtureReaderSecret)
-		);
+		const cacheInfo = await readFetch(`${cachePrefix}/nix-cache-info`, {
+			init: basic(fixtureReaderSecret)
+		});
 		const availability = await readFetch(
 			`${cachePrefix}/api/v1/missing-paths`,
-			withCredential(availabilityPost(published.storePathHash))
+			{ init: withCredential(availabilityPost(published.storePathHash)) }
 		);
 
 		expect({
@@ -667,12 +670,11 @@ describe('private cache access', () => {
 
 		const named = await readFetch(
 			`${cachePrefix}/${published.storePathHash}.narinfo`,
-			basic(key.secret)
+			{ init: basic(key.secret) }
 		);
-		const siblingCache = await readFetch(
-			`/cache/${sibling}/nix-cache-info`,
-			basic(key.secret)
-		);
+		const siblingCache = await readFetch(`/cache/${sibling}/nix-cache-info`, {
+			init: basic(key.secret)
+		});
 
 		expect({
 			named: named.status,
@@ -687,13 +689,15 @@ describe('private cache access', () => {
 		const token = await initialiseViaWorker();
 		const metadata = uploadMetadata({ fileSize: 1234 });
 		await putNamedCache(token, localName, 'private');
-		await pushPathToTenant(tenant, token, metadata, undefined, privateCache);
+		await pushPathToTenant(tenant, token, metadata, { cache: privateCache });
 
 		const response = await readFetch(
 			`${cachePrefix}/${metadata.storePathHash}.narinfo`,
-			basic(
-				`cupboard_ak_00000000-0000-4000-8000-0000000000ee_${'e'.repeat(64)}`
-			)
+			{
+				init: basic(
+					`cupboard_ak_00000000-0000-4000-8000-0000000000ee_${'e'.repeat(64)}`
+				)
+			}
 		);
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
@@ -702,19 +706,16 @@ describe('private cache access', () => {
 	it('keeps a private path and its NAR out of the public default cache', async () => {
 		const published = await publishToPrivateCache();
 
-		const availability = await readFetch(
-			'/api/v1/missing-paths',
-			availabilityPost(published.storePathHash)
-		);
-		const narinfo = await readFetch(
-			`/${published.storePathHash}.narinfo`,
-			basic(fixtureReaderSecret)
-		);
+		const availability = await readFetch('/api/v1/missing-paths', {
+			init: availabilityPost(published.storePathHash)
+		});
+		const narinfo = await readFetch(`/${published.storePathHash}.narinfo`, {
+			init: basic(fixtureReaderSecret)
+		});
 		const bareNar = await readFetch(`/${published.narUrl}`);
-		const privateNar = await readFetch(
-			`${cachePrefix}/${published.narUrl}`,
-			basic(fixtureReaderSecret)
-		);
+		const privateNar = await readFetch(`${cachePrefix}/${published.narUrl}`, {
+			init: basic(fixtureReaderSecret)
+		});
 
 		expect({
 			bare: cacheAvailabilityResponseSchema.parse(await availability.json()),
@@ -736,11 +737,11 @@ describe('private cache access', () => {
 
 		const throughSibling = await readFetch(
 			`${siblingPrefix}/${published.narUrl}`,
-			basic(fixtureReaderSecret)
+			{ init: basic(fixtureReaderSecret) }
 		);
 		const throughOwnCache = await readFetch(
 			`${cachePrefix}/${published.narUrl}`,
-			basic(fixtureReaderSecret)
+			{ init: basic(fixtureReaderSecret) }
 		);
 
 		expect({
@@ -758,13 +759,12 @@ describe('private cache access', () => {
 			fileSize: 1234,
 			storePathHash: 'b'.repeat(32)
 		});
-		await pushPathToTenant(tenant, published.token, shared, undefined);
+		await pushPathToTenant(tenant, published.token, shared);
 
 		const anonymousNar = await readFetch(`/${published.narUrl}`);
-		const privateNar = await readFetch(
-			`${cachePrefix}/${published.narUrl}`,
-			basic(fixtureReaderSecret)
-		);
+		const privateNar = await readFetch(`${cachePrefix}/${published.narUrl}`, {
+			init: basic(fixtureReaderSecret)
+		});
 
 		expect({
 			anonymousNar: anonymousNar.status,
@@ -785,15 +785,17 @@ describe('private cache access', () => {
 		const pushId = await testPushIdFor(tenant);
 
 		const negotiated = await handlerFetch(`/t/${tenant}/uploads`, {
-			method: 'POST',
-			headers: {
-				authorization: `Bearer ${writer}`,
-				'content-type': 'application/json'
-			},
-			body: JSON.stringify({
-				pushId,
-				paths: [uploadPathNegotiation(shared)]
-			})
+			init: {
+				method: 'POST',
+				headers: {
+					authorization: `Bearer ${writer}`,
+					'content-type': 'application/json'
+				},
+				body: JSON.stringify({
+					pushId,
+					paths: [uploadPathNegotiation(shared)]
+				})
+			}
 		});
 		const decision = expectSingleUploadDecision(
 			uploadNegotiateResponseSchema.parse(await negotiated.json()),
@@ -827,13 +829,14 @@ describe('private cache access', () => {
 		expect(defaultPut.status).toBe(StatusCodes.OK);
 		const privatePath = `${cachePrefix}/${published.storePathHash}.narinfo`;
 
-		const bareRefused = await readFetch('/nix-cache-info', {});
-		const bare = await readFetch('/nix-cache-info', basic(fixtureReaderSecret));
-		const namedRefused = await readFetch(privatePath, {});
-		const namedServed = await readFetch(
-			privatePath,
-			basic(fixtureReaderSecret)
-		);
+		const bareRefused = await readFetch('/nix-cache-info', { init: {} });
+		const bare = await readFetch('/nix-cache-info', {
+			init: basic(fixtureReaderSecret)
+		});
+		const namedRefused = await readFetch(privatePath, { init: {} });
+		const namedServed = await readFetch(privatePath, {
+			init: basic(fixtureReaderSecret)
+		});
 
 		expect({
 			bareRefused: bareRefused.status,
@@ -859,7 +862,9 @@ describe('private cache access', () => {
 			const path = `${cachePrefix}${suffix}`;
 
 			const anonymous = await readFetch(path);
-			const authenticated = await readFetch(path, basic(fixtureReaderSecret));
+			const authenticated = await readFetch(path, {
+				init: basic(fixtureReaderSecret)
+			});
 
 			expect({
 				anonymous: anonymous.status,
@@ -875,12 +880,13 @@ describe('private cache access', () => {
 		await publishToPrivateCache();
 
 		const anonymous = await readFetch(`${cachePrefix}/uploads`, {
-			method: 'POST'
+			init: {
+				method: 'POST'
+			}
 		});
-		const reader = await readFetch(
-			`${cachePrefix}/uploads`,
-			withCredential({ method: 'POST' })
-		);
+		const reader = await readFetch(`${cachePrefix}/uploads`, {
+			init: withCredential({ method: 'POST' })
+		});
 
 		expect({
 			anonymous: anonymous.status,
@@ -899,8 +905,10 @@ describe('private cache access', () => {
 		async ({ path }) => {
 			await publishToPrivateCache();
 
-			const anonymous = await readFetch(path, {});
-			const authenticated = await readFetch(path, basic(fixtureReaderSecret));
+			const anonymous = await readFetch(path, { init: {} });
+			const authenticated = await readFetch(path, {
+				init: basic(fixtureReaderSecret)
+			});
 
 			expect({
 				anonymous: anonymous.status,
@@ -983,12 +991,14 @@ describe('private cache access', () => {
 		const preview = await handlerFetch(
 			`/t/${tenant}/cache/${localName}/uploads/preview`,
 			{
-				body: JSON.stringify({ paths: [uploadPathNegotiation(metadata)] }),
-				headers: {
-					authorization: `Bearer ${token}`,
-					'content-type': 'application/json'
-				},
-				method: 'POST'
+				init: {
+					body: JSON.stringify({ paths: [uploadPathNegotiation(metadata)] }),
+					headers: {
+						authorization: `Bearer ${token}`,
+						'content-type': 'application/json'
+					},
+					method: 'POST'
+				}
 			}
 		);
 

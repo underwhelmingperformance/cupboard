@@ -464,6 +464,15 @@ function terminateProcessGroup(
 }
 
 async function main(): Promise<void> {
+	try {
+		await runMain();
+	} catch (error) {
+		console.error(error);
+		process.exitCode = 1;
+	}
+}
+
+async function runMain(): Promise<void> {
 	const controller = new AbortController();
 	const onInterrupt = (): void => {
 		controller.abort(new Error('CI end-to-end execution was interrupted'));
@@ -487,10 +496,5 @@ if (
 	process.argv[1] !== undefined &&
 	import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-	try {
-		await main();
-	} catch (error) {
-		console.error(error);
-		process.exitCode = 1;
-	}
+	await main();
 }

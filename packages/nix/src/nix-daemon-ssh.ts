@@ -219,9 +219,11 @@ the remote program locally, matching Nix's `ssh-ng` behaviour.
 */
 export function createSshNixDaemonConnector(
 	spec: NixSshStoreSpec,
-	run: DaemonCommandRunner = spawnDaemonProcess,
-	dependencies: NixSshConnectorDependencies = {}
+	options: {
+		readonly run?: DaemonCommandRunner;
+	} & NixSshConnectorDependencies = {}
 ): NixDaemonConnector {
+	const { run = spawnDaemonProcess, ...dependencies } = options;
 	const remoteProgram = spec.remoteProgram ?? defaultRemoteProgram;
 	const remoteStoreArguments =
 		spec.remoteStore === undefined ? [] : ['--store', spec.remoteStore];

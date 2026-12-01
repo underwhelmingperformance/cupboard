@@ -65,16 +65,28 @@ export interface SecretFileLockState {
 	readonly isLost: boolean;
 }
 
+export interface SecretFileLockActionOptions {
+	readonly signal?: AbortSignal;
+	readonly lock?: SecretFileLockState;
+}
+
+export type SecretFileLockAction<T> = (
+	options: SecretFileLockActionOptions
+) => Promise<T>;
+
 async function runUntilSettled<T>(
-	action: (signal?: AbortSignal, lock?: SecretFileLockState) => Promise<T>,
+	action: SecretFileLockAction<T>,
 	actionSignal: AbortSignal,
 	compromise: Promise<never>,
 	compromiseError: () => Error | undefined
 ): Promise<T> {
 	throwIfAborted(actionSignal);
-	const pending = action(actionSignal, {
-		get isLost() {
-			return compromiseError() !== undefined;
+	const pending = action({
+		signal: actionSignal,
+		lock: {
+			get isLost() {
+				return compromiseError() !== undefined;
+			}
 		}
 	});
 
@@ -100,7 +112,7 @@ released until the operation has stopped.
 */
 export async function withSecretFileLock<T>(
 	file: string,
-	action: (signal?: AbortSignal, lock?: SecretFileLockState) => Promise<T>,
+	action: SecretFileLockAction<T>,
 	signal?: AbortSignal
 ): Promise<T> {
 	await ensureSecretDirectory(path.dirname(file));

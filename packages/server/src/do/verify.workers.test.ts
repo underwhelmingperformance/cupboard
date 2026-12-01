@@ -196,7 +196,7 @@ describe('background verification', () => {
 		await putTestCache(token, buildsCache);
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
 
-		await pushPath(token, metadata, buildsCache);
+		await pushPath(token, metadata, { cache: buildsCache });
 		await env.BLOBS.delete(
 			narInfoObjectKey(fixtureTenant, metadata.storePathHash, buildsCache)
 		);
@@ -271,7 +271,7 @@ describe('background verification', () => {
 					storePathHash: hash.repeat(32),
 					name: hash
 				}),
-				buildsCache
+				{ cache: buildsCache }
 			);
 		}
 
@@ -326,7 +326,7 @@ describe('background verification', () => {
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
 
 		await pushPath(token, metadata);
-		await pushPath(token, metadata, buildsCache);
+		await pushPath(token, metadata, { cache: buildsCache });
 		await env.BLOBS.delete(await currentNarObjectKey(metadata.narHash));
 
 		const report = await runVerify(token);
@@ -388,7 +388,7 @@ describe('background verification', () => {
 				storePathHash: 'b'.repeat(32),
 				name: 'b'
 			}),
-			namedCache('aa')
+			{ cache: namedCache('aa') }
 		);
 
 		// One-row batches make the named-cache scan resume after the default `z`
@@ -422,7 +422,7 @@ describe('background verification', () => {
 				storePathHash: 'b'.repeat(32),
 				name: 'b'
 			}),
-			namedCache('aa')
+			{ cache: namedCache('aa') }
 		);
 
 		await runVerify(token, 1);

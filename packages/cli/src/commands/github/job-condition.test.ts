@@ -353,18 +353,27 @@ it.each([
 	'evaluates lifecycle condition $condition',
 	({ condition, closed, merged, reopened }) => {
 		expect({
-			closed: jobConditionOutcome(condition, 'pull_request', 'repository', {
-				action: 'closed',
-				merged: false
+			closed: jobConditionOutcome(condition, 'pull_request', {
+				source: 'repository',
+				activity: {
+					action: 'closed',
+					merged: false
+				}
 			}),
-			merged: jobConditionOutcome(condition, 'pull_request', 'repository', {
-				action: 'closed',
-				merged: true,
-				ref: 'refs/heads/main'
+			merged: jobConditionOutcome(condition, 'pull_request', {
+				source: 'repository',
+				activity: {
+					action: 'closed',
+					merged: true,
+					ref: 'refs/heads/main'
+				}
 			}),
-			reopened: jobConditionOutcome(condition, 'pull_request', 'repository', {
-				action: 'reopened',
-				merged: false
+			reopened: jobConditionOutcome(condition, 'pull_request', {
+				source: 'repository',
+				activity: {
+					action: 'reopened',
+					merged: false
+				}
 			})
 		}).toStrictEqual({ closed, merged, reopened });
 		expect(jobConditionOutcome(condition, 'pull_request')).toBeUndefined();
@@ -470,8 +479,10 @@ it.each([
 	'evaluates $condition for pull requests from the repository and from forks',
 	({ condition, repository, fork }) => {
 		expect({
-			repository: jobConditionOutcome(condition, 'pull_request', 'repository'),
-			fork: jobConditionOutcome(condition, 'pull_request', 'fork')
+			repository: jobConditionOutcome(condition, 'pull_request', {
+				source: 'repository'
+			}),
+			fork: jobConditionOutcome(condition, 'pull_request', { source: 'fork' })
 		}).toStrictEqual({ repository, fork });
 	}
 );
@@ -485,8 +496,7 @@ it.each([
 		jobConditionOutcome(
 			"github.event_name == 'push' && github.ref == 'refs/heads/main'",
 			'push',
-			'repository',
-			{ ref }
+			{ source: 'repository', activity: { ref } }
 		)
 	).toBe(expected);
 });

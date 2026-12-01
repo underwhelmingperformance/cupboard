@@ -462,8 +462,6 @@ const liveConsumerSchema = z.object({
 		})
 		.optional()
 });
-type LiveConsumer = z.infer<typeof liveConsumerSchema>;
-
 const liveSubscriptionSchema = z.object({
 	state: z.string().optional(),
 	rate_plan: z.object({ id: z.string().optional() }).loose().optional()
@@ -718,6 +716,8 @@ export function createCloudflareApi(
 			throw error;
 		}
 	};
+
+	type LiveConsumer = z.infer<typeof liveConsumerSchema>;
 
 	const findWorkerConsumer = async (
 		queueId: QueueId,

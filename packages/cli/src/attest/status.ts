@@ -108,7 +108,8 @@ export async function readAttestationInfo(
 		options.onProgress?.(completed);
 		return entry;
 	};
-	const fetchRead = cacheReadFetcher(options.url, fetcher, {
+	const fetchRead = cacheReadFetcher(options.url, {
+		fetcher,
 		netrcFile: options.netrcFile,
 		trustedOrigin: options.url.origin,
 		random: options.random

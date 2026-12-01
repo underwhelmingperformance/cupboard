@@ -402,7 +402,9 @@ describe('attestation attach and reads', () => {
 		await attachBundle(token, metadata.storePathHash, bundle);
 
 		const read = async (init?: RequestInit) => {
-			const response = await readFetch(`/attestation-bundles/${digest}`, init);
+			const response = await readFetch(`/attestation-bundles/${digest}`, {
+				init
+			});
 			await response.arrayBuffer();
 
 			return {
@@ -456,9 +458,11 @@ describe('attestation attach and reads', () => {
 		await provisionFixtureReader();
 		const probe = (headers: Record<string, string>) =>
 			readFetch(`/cache/${cache.name}/api/v1/attestation-info`, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json', ...headers },
-				body: JSON.stringify({ storePathHashes: [metadata.storePathHash] })
+				init: {
+					method: 'POST',
+					headers: { 'content-type': 'application/json', ...headers },
+					body: JSON.stringify({ storePathHashes: [metadata.storePathHash] })
+				}
 			});
 		const unauthorised = await probe({});
 		const authorised = await probe({
@@ -500,20 +504,24 @@ describe('attestation attach and reads', () => {
 		const unauthorised = await readFetch(
 			'/cache/absent/api/v1/attestation-info',
 			{
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ storePathHashes: [storePathHash] })
+				init: {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ storePathHashes: [storePathHash] })
+				}
 			}
 		);
 		const authorised = await readFetch(
 			'/cache/absent/api/v1/attestation-info',
 			{
-				method: 'POST',
-				headers: {
-					'content-type': 'application/json',
-					authorization: fixtureReaderAuthorization
-				},
-				body: JSON.stringify({ storePathHashes: [storePathHash] })
+				init: {
+					method: 'POST',
+					headers: {
+						'content-type': 'application/json',
+						authorization: fixtureReaderAuthorization
+					},
+					body: JSON.stringify({ storePathHashes: [storePathHash] })
+				}
 			}
 		);
 
@@ -2449,7 +2457,9 @@ describe('attestation attach and reads', () => {
 							? { authorization: `Bearer ${token}` }
 							: {};
 					const responses = await Promise.all(
-						sourcePaths.map((path) => readFetch(path, { method, headers }))
+						sourcePaths.map((path) =>
+							readFetch(path, { init: { method, headers } })
+						)
 					);
 					expect(responses.map((response) => response.status)).toStrictEqual([
 						404, 404, 404, 404
@@ -2478,11 +2488,11 @@ describe('attestation attach and reads', () => {
 				.where(eq(d1Schema.attestationReference.digest, digest));
 			const list = await readFetch(
 				`/cache/${destination.name}/attestations/${metadata.storePathHash}`,
-				{ headers: { authorization: `Bearer ${token}` } }
+				{ init: { headers: { authorization: `Bearer ${token}` } } }
 			);
 			const bundle = await readFetch(
 				`/cache/${destination.name}/attestation-bundles/${digest}`,
-				{ headers: { authorization: `Bearer ${token}` } }
+				{ init: { headers: { authorization: `Bearer ${token}` } } }
 			);
 			expect(new Uint8Array(await bundle.arrayBuffer())).toStrictEqual(
 				sigstoreBundleBytes(narDigestHex(metadata.narHash))
@@ -2522,11 +2532,11 @@ describe('attestation attach and reads', () => {
 				.where(eq(d1Schema.attestationReference.digest, digest));
 			const listAfter = await readFetch(
 				`/cache/${destination.name}/attestations/${metadata.storePathHash}`,
-				{ headers: { authorization: `Bearer ${token}` } }
+				{ init: { headers: { authorization: `Bearer ${token}` } } }
 			);
 			const bundleAfter = await readFetch(
 				`/cache/${destination.name}/attestation-bundles/${digest}`,
-				{ headers: { authorization: `Bearer ${token}` } }
+				{ init: { headers: { authorization: `Bearer ${token}` } } }
 			);
 			expect({
 				retired,
@@ -2647,7 +2657,7 @@ describe('attestation attach and reads', () => {
 			await drainInheritance();
 			const response = await readFetch(
 				`/cache/${destination.name}/attestation-bundles/${digest}`,
-				{ headers: { authorization: `Bearer ${token}` } }
+				{ init: { headers: { authorization: `Bearer ${token}` } } }
 			);
 			expect({
 				status: response.status,
@@ -2754,7 +2764,7 @@ describe('attestation attach and reads', () => {
 		await drainInheritance();
 		const bundle = await readFetch(
 			`/cache/${destination.name}/attestation-bundles/${digest}`,
-			{ headers: { authorization: `Bearer ${token}` } }
+			{ init: { headers: { authorization: `Bearer ${token}` } } }
 		);
 		expect(new Uint8Array(await bundle.arrayBuffer())).toStrictEqual(
 			sigstoreBundleBytes(narDigestHex(metadata.narHash))
@@ -2870,7 +2880,7 @@ describe('attestation attach and reads', () => {
 		});
 		const bundle = await readFetch(
 			`/cache/${destination.name}/attestation-bundles/${laterDigest}`,
-			{ headers: { authorization: `Bearer ${token}` } }
+			{ init: { headers: { authorization: `Bearer ${token}` } } }
 		);
 		expect(new Uint8Array(await bundle.arrayBuffer())).toStrictEqual(
 			laterBundle
@@ -3149,7 +3159,7 @@ describe('attestation attach and reads', () => {
 		await drainInheritance();
 		const inherited = await readFetch(
 			`/cache/${destination.name}/attestation-bundles/${digest}`,
-			{ headers: { authorization: `Bearer ${token}` } }
+			{ init: { headers: { authorization: `Bearer ${token}` } } }
 		);
 		expect({
 			references,
@@ -3398,10 +3408,12 @@ describe('attestation attach and reads', () => {
 			await drainInheritance();
 			const response = await readFetch(
 				`/cache/${destination.name}/attestation-bundles/${digest}`,
-				{ headers: { authorization: `Bearer ${token}` } }
+				{ init: { headers: { authorization: `Bearer ${token}` } } }
 			);
 			const source = await readFetch(`/attestation-bundles/${digest}`, {
-				headers: { authorization: `Bearer ${token}` }
+				init: {
+					headers: { authorization: `Bearer ${token}` }
+				}
 			});
 			expect({
 				recovered,
@@ -3512,7 +3524,7 @@ describe('attestation attach and reads', () => {
 		await drainInheritance();
 		const bundle = await readFetch(
 			`/cache/${destination.name}/attestation-bundles/${digest}`,
-			{ headers: { authorization: `Bearer ${token}` } }
+			{ init: { headers: { authorization: `Bearer ${token}` } } }
 		);
 		expect({
 			interruption,
@@ -4011,11 +4023,11 @@ describe('attestation attach and reads', () => {
 
 			const list = await readFetch(
 				`/cache/${destination.name}/attestations/${metadata.storePathHash}`,
-				authorised
+				{ init: authorised }
 			);
 			const bundleRead = await readFetch(
 				`/cache/${destination.name}/attestation-bundles/${digest}`,
-				authorised
+				{ init: authorised }
 			);
 
 			expect({
@@ -4166,11 +4178,11 @@ describe('attestation attach and reads', () => {
 			.where(eq(d1Schema.attestationReference.digest, digest));
 		const list = await readFetch(
 			`/cache/${cache.name}/attestations/${metadata.storePathHash}`,
-			{ headers: { authorization: `Bearer ${token}` } }
+			{ init: { headers: { authorization: `Bearer ${token}` } } }
 		);
 		const served = await readFetch(
 			`/cache/${cache.name}/attestation-bundles/${digest}`,
-			{ headers: { authorization: `Bearer ${token}` } }
+			{ init: { headers: { authorization: `Bearer ${token}` } } }
 		);
 		// The flush counts deleted narinfo objects. Generation 1 owns the object,
 		// so retiring generation 0 deletes none.
@@ -4324,7 +4336,9 @@ describe('attestation attach and reads', () => {
 
 		const list = await readFetch(`/attestations/${metadata.storePathHash}`);
 		const head = await readFetch(`/attestations/${metadata.storePathHash}`, {
-			method: 'HEAD'
+			init: {
+				method: 'HEAD'
+			}
 		});
 
 		expect({
@@ -4356,15 +4370,13 @@ describe('attestation attach and reads', () => {
 		const listDenied = await readFetch(
 			`/attestations/${metadata.storePathHash}`
 		);
-		const list = await readFetch(
-			`/attestations/${metadata.storePathHash}`,
-			authorised
-		);
+		const list = await readFetch(`/attestations/${metadata.storePathHash}`, {
+			init: authorised
+		});
 		const bundleDenied = await readFetch(`/attestation-bundles/${digest}`);
-		const bundleRead = await readFetch(
-			`/attestation-bundles/${digest}`,
-			authorised
-		);
+		const bundleRead = await readFetch(`/attestation-bundles/${digest}`, {
+			init: authorised
+		});
 
 		expect({
 			listDenied: listDenied.status,
@@ -5327,5 +5339,5 @@ function tenantFetch(
 	const headers = new Headers(init.headers);
 	headers.set('authorization', `Bearer ${token}`);
 
-	return handlerFetch(`/t/${tenant}${path}`, { ...init, headers });
+	return handlerFetch(`/t/${tenant}${path}`, { init: { ...init, headers } });
 }

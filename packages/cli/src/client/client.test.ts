@@ -210,10 +210,11 @@ describe('CupboardClient.tokenExchange', () => {
 		await client.tokenExchange(
 			'subject.jwt',
 			'urn:ietf:params:oauth:token-type:id_token',
-			undefined,
 			{
-				seed: 'seed-1',
-				targets: [canonicalTarget(new URL('https://cupboard.test/t/acme'))]
+				binding: {
+					seed: 'seed-1',
+					targets: [canonicalTarget(new URL('https://cupboard.test/t/acme'))]
+				}
 			}
 		);
 
@@ -325,10 +326,11 @@ const boundExchange = (client: CupboardClient) =>
 	client.tokenExchange(
 		'subject.jwt',
 		'urn:ietf:params:oauth:token-type:id_token',
-		undefined,
 		{
-			seed: 'seed-1',
-			targets: [canonicalTarget(new URL('https://cupboard.test'))]
+			binding: {
+				seed: 'seed-1',
+				targets: [canonicalTarget(new URL('https://cupboard.test'))]
+			}
 		}
 	);
 
@@ -387,7 +389,7 @@ const requestShapes = [
 			client.tokenExchange(
 				'subject.jwt',
 				'urn:ietf:params:oauth:token-type:id_token',
-				[{ type: 'cupboard_wildcard' }]
+				{ authorizationDetails: [{ type: 'cupboard_wildcard' }] }
 			),
 		response: tokenResponse,
 		isRetried: true

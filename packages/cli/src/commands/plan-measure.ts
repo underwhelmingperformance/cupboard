@@ -78,7 +78,7 @@ export function registerPlanMeasureCommand(
 					signal: programOptions.signal
 				})
 			};
-			const nix = Nix.openForAvailability(undefined, storeSelection);
+			const nix = Nix.openForAvailability({ ...storeSelection });
 
 			reportUnknownSettings(reporter, nix.unknownSettings);
 
@@ -127,13 +127,10 @@ export async function runPlanMeasure(
 							}
 						];
 					} catch (error) {
-						phase.warn(
-							`Leaving ${target.attr} unmeasured`,
-							error instanceof Error ? error.message : String(error),
-							{
-								humanMessage: `Could not estimate download size for ${target.attr}. ${formatHumanError(error, { debug: reporter.presentation === 'debug', action: 'estimate the download size' })}`
-							}
-						);
+						phase.warn(`Leaving ${target.attr} unmeasured`, {
+							value: error instanceof Error ? error.message : String(error),
+							humanMessage: `Could not estimate download size for ${target.attr}. ${formatHumanError(error, { debug: reporter.presentation === 'debug', action: 'estimate the download size' })}`
+						});
 
 						return undefined;
 					}

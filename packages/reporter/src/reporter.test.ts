@@ -155,7 +155,7 @@ describe('createReporter', () => {
 		const { events, reporter } = jsonReporter();
 
 		const value = await reporter.phase('Uploading', (phase) => {
-			phase.warn('upload failed', 'abc: timeout');
+			phase.warn('upload failed', { value: 'abc: timeout' });
 			phase.fact('paths', 1);
 			return 'done';
 		});
@@ -410,7 +410,7 @@ describe('createReporter', () => {
 				{ label: 'bytes', value: '1,024' }
 			]
 		});
-		reporter.warn('skipped', 'already present');
+		reporter.warn('skipped', { value: 'already present' });
 		reporter.warn('detached');
 		reporter.info('all done');
 
@@ -694,7 +694,7 @@ describe('createGithubReporter', () => {
 		{
 			name: 'writes a warning annotation with a value',
 			run: (reporter: Reporter) => {
-				reporter.warn('skipped', 'already present');
+				reporter.warn('skipped', { value: 'already present' });
 			},
 			expected: ['::warning::skipped: already present\n']
 		},

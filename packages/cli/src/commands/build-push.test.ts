@@ -867,8 +867,8 @@ describe('betweenCohortCollector', () => {
 		const warnings: { label: string; value?: string }[] = [];
 		const collect = betweenCohortCollector(
 			{
-				warn(label, value) {
-					warnings.push({ label, value });
+				warn(label, options) {
+					warnings.push({ label, value: options?.value });
 				}
 			},
 			{

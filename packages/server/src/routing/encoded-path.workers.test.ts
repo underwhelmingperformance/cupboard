@@ -106,20 +106,12 @@ async function publish(): Promise<Published> {
 	await putWorkerTestCache(token, namedCache(publicName), 'public');
 	await putWorkerTestCache(token, namedCache(privateName), 'private');
 	await pushPathToTenant(tenant, token, metadata);
-	await pushPathToTenant(
-		tenant,
-		token,
-		metadata,
-		undefined,
-		namedCache(publicName)
-	);
-	await pushPathToTenant(
-		tenant,
-		token,
-		metadata,
-		undefined,
-		namedCache(privateName)
-	);
+	await pushPathToTenant(tenant, token, metadata, {
+		cache: namedCache(publicName)
+	});
+	await pushPathToTenant(tenant, token, metadata, {
+		cache: namedCache(privateName)
+	});
 	const bundleDigest = await attachBundle(token, metadata.storePathHash);
 	await setView([{ kind: 'all' }], viewName);
 	await setView([{ kind: 'all' }], privateViewName, 'private');
@@ -145,7 +137,7 @@ interface CredentialStatuses {
 // that can read every cache.
 async function statusesFor(path: string): Promise<CredentialStatuses> {
 	const anonymous = await readFetch(path);
-	const withKey = await readFetch(path, withReader);
+	const withKey = await readFetch(path, { init: withReader });
 
 	return { anonymous: anonymous.status, withKey: withKey.status };
 }
@@ -234,13 +226,12 @@ describe('percent-encoded tenant route segments', () => {
 			body
 		};
 
-		const encoded = await handlerFetch(
-			`/t/${tenant}/cache/%67uides/uploads`,
+		const encoded = await handlerFetch(`/t/${tenant}/cache/%67uides/uploads`, {
 			init
-		);
+		});
 		const literal = await handlerFetch(
 			`/t/${tenant}/cache/${publicName}/uploads`,
-			init
+			{ init }
 		);
 
 		expect({
@@ -363,8 +354,8 @@ describe('percent-encoded tenant route segments', () => {
 		async ({ encoded, literal, init }) => {
 			const published = await publish();
 
-			const refused = await readFetch(encoded(published), init);
-			const served = await readFetch(literal(published), init);
+			const refused = await readFetch(encoded(published), { init });
+			const served = await readFetch(literal(published), { init });
 
 			expect({
 				encoded: refused.status,

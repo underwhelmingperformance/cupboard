@@ -234,8 +234,9 @@ export class BuildInputsService {
 
 				// No write creates build inputs without a version, or a version
 				// without build inputs, so such a row is damaged.
+				const hasBuildInputsVersion = stored.buildInputsVersion !== undefined;
 				if (
-					stored.hasBuildInputs !== (stored.buildInputsVersion !== undefined) ||
+					stored.hasBuildInputs !== hasBuildInputsVersion ||
 					(stored.hasBuildInputs && stored.buildInputsCount === undefined) ||
 					(stored.buildInputsCount ?? 0) > buildInputsMaxLength
 				) {

@@ -366,13 +366,15 @@ describe('build inputs at commit', () => {
 			const paths = largePaths(length);
 
 			const response = await handlerFetch(`/t/${fixtureTenant}/uploads`, {
-				method: 'POST',
-				headers: {
-					authorization: `Bearer ${token}`,
-					'content-type': 'application/json',
-					[acceptCapabilitiesHeader]: buildInputsCapability
-				},
-				body: JSON.stringify({ pushId: testPushId, paths })
+				init: {
+					method: 'POST',
+					headers: {
+						authorization: `Bearer ${token}`,
+						'content-type': 'application/json',
+						[acceptCapabilitiesHeader]: buildInputsCapability
+					},
+					body: JSON.stringify({ pushId: testPushId, paths })
+				}
 			});
 			const json = negotiationAnswerSchema.parse(await response.json());
 
@@ -430,15 +432,17 @@ describe('build inputs at commit', () => {
 			const response = await handlerFetch(
 				`/t/${fixtureTenant}/uploads/preview`,
 				{
-					method: 'POST',
-					headers: {
-						authorization: `Bearer ${token}`,
-						'content-type': 'application/json',
-						...(isBuildInputsClient && {
-							[acceptCapabilitiesHeader]: buildInputsCapability
-						})
-					},
-					body: JSON.stringify({ paths: [] })
+					init: {
+						method: 'POST',
+						headers: {
+							authorization: `Bearer ${token}`,
+							'content-type': 'application/json',
+							...(isBuildInputsClient && {
+								[acceptCapabilitiesHeader]: buildInputsCapability
+							})
+						},
+						body: JSON.stringify({ paths: [] })
+					}
 				}
 			);
 			await response.body?.cancel();
@@ -498,14 +502,16 @@ describe('build inputs at commit', () => {
 			const paths = largePaths(1);
 
 			const response = await handlerFetch(`/t/${fixtureTenant}/${path}`, {
-				method: 'POST',
-				headers: {
-					authorization: `Bearer ${token}`,
-					'content-type': 'application/json'
-				},
-				body: JSON.stringify(
-					withPushId ? { pushId: testPushId, paths } : { paths }
-				)
+				init: {
+					method: 'POST',
+					headers: {
+						authorization: `Bearer ${token}`,
+						'content-type': 'application/json'
+					},
+					body: JSON.stringify(
+						withPushId ? { pushId: testPushId, paths } : { paths }
+					)
+				}
 			});
 			const json = negotiationAnswerSchema.parse(await response.json());
 
@@ -542,15 +548,17 @@ describe('build inputs at commit', () => {
 			);
 
 			const response = await handlerFetch(`/t/${fixtureTenant}/${path}`, {
-				method: 'POST',
-				headers: {
-					authorization: `Bearer ${token}`,
-					'content-type': 'application/json',
-					[acceptCapabilitiesHeader]: buildInputsCapability
-				},
-				body: JSON.stringify(
-					withPushId ? { pushId: testPushId, paths } : { paths }
-				)
+				init: {
+					method: 'POST',
+					headers: {
+						authorization: `Bearer ${token}`,
+						'content-type': 'application/json',
+						[acceptCapabilitiesHeader]: buildInputsCapability
+					},
+					body: JSON.stringify(
+						withPushId ? { pushId: testPushId, paths } : { paths }
+					)
+				}
 			});
 			const json = negotiationAnswerSchema.parse(await response.json());
 

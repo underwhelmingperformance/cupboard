@@ -114,11 +114,9 @@ describe('public narinfo read cost', () => {
 		await pushPathToTenant(fixtureTenant, token, metadata);
 
 		const counting = roundTripCountingD1(env.CUPBOARD_DB);
-		const response = await readFetch(
-			`/${metadata.storePathHash}.narinfo`,
-			undefined,
-			{ CUPBOARD_DB: counting.binding }
-		);
+		const response = await readFetch(`/${metadata.storePathHash}.narinfo`, {
+			envOverride: { CUPBOARD_DB: counting.binding }
+		});
 
 		expect({
 			status: response.status,
@@ -206,17 +204,16 @@ describe('public metadata page cost', () => {
 				gets.mockClear();
 				const expected = entries.slice(0, size);
 				const started = performance.now();
-				const response = await readFetch(
-					'/api/v1/path-info',
-					{
+				const response = await readFetch('/api/v1/path-info', {
+					init: {
 						method: 'POST',
 						headers: { 'content-type': 'application/json' },
 						body: JSON.stringify({
 							storePaths: expected.map((entry) => entry.storePath)
 						})
 					},
-					{ CUPBOARD_DB: counting.binding }
-				);
+					envOverride: { CUPBOARD_DB: counting.binding }
+				});
 				const body = cacheMetadataResponseSchema.parse(await response.json());
 				const elapsedMs = performance.now() - started;
 				const observed = {
@@ -279,17 +276,16 @@ describe('public metadata page cost', () => {
 				const counting = roundTripCountingD1(env.CUPBOARD_DB);
 				gets.mockClear();
 				const started = performance.now();
-				const response = await readFetch(
-					'/api/v1/path-info',
-					{
+				const response = await readFetch('/api/v1/path-info', {
+					init: {
 						method: 'POST',
 						headers: { 'content-type': 'application/json' },
 						body: JSON.stringify({
 							storePaths: expected.map((entry) => entry.storePath)
 						})
 					},
-					{ CUPBOARD_DB: counting.binding }
-				);
+					envOverride: { CUPBOARD_DB: counting.binding }
+				});
 				const body = cacheMetadataResponseSchema.parse(await response.json());
 				const sample = {
 					foundCount,
@@ -353,9 +349,11 @@ describe('public metadata page cost', () => {
 		});
 
 		const response = await readFetch('/api/v1/path-info', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ storePaths: [path.storePath] })
+			init: {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ storePaths: [path.storePath] })
+			}
 		});
 
 		expect({
@@ -407,17 +405,16 @@ describe('public metadata page cost', () => {
 		for (const start of [0, 4]) {
 			const counting = roundTripCountingD1(env.CUPBOARD_DB);
 			const started = performance.now();
-			const response = await readFetch(
-				'/api/v1/path-info',
-				{
+			const response = await readFetch('/api/v1/path-info', {
+				init: {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify({
 						storePaths: entries.slice(start).map((entry) => entry.storePath)
 					})
 				},
-				{ CUPBOARD_DB: counting.binding }
-			);
+				envOverride: { CUPBOARD_DB: counting.binding }
+			});
 			const body = cacheMetadataResponseSchema.parse(await response.json());
 			outcomes.push({
 				status: response.status,

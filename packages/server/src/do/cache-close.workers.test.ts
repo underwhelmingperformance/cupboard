@@ -268,7 +268,7 @@ describe('cache close', () => {
 		if (decision.action === 'upload') {
 			await putNarBytes(decision.r2Key);
 		}
-		await commitUpload(token, decision.uploadId, cache);
+		await commitUpload(token, decision.uploadId, { cache });
 		const generation = await runInDurableObject(
 			currentServer(),
 			(instance) => instance.context.cacheRepository.require(cache).generation
@@ -357,7 +357,7 @@ describe('cache close', () => {
 		await lifecycle(token, 'reopen');
 		vi.setSystemTime(new Date(testBase.getTime() + 30_000));
 		await renew(token);
-		await commitUpload(token, decision.uploadId, cache);
+		await commitUpload(token, decision.uploadId, { cache });
 		expect(await roots(token)).toMatchObject({
 			roots: [{ expiresAt: '2026-01-01T01:00:30.000Z', targetCount: 0 }]
 		});
@@ -403,7 +403,7 @@ describe('cache close', () => {
 			if (decision.action === 'upload') {
 				await putNarBytes(decision.r2Key);
 			}
-			await commitUpload(token, decision.uploadId, cache);
+			await commitUpload(token, decision.uploadId, { cache });
 			if (!reopenedAdmission) {
 				await lifecycle(token, 'close');
 				await lifecycle(token, 'reopen');
@@ -470,7 +470,7 @@ describe('cache close', () => {
 				if (decision.action === 'upload') {
 					await putNarBytes(decision.r2Key);
 				}
-				await commitUpload(token, decision.uploadId, cache);
+				await commitUpload(token, decision.uploadId, { cache });
 				const deleted = await authorisedFetch(
 					`/cache/pr-1/paths/${metadata.storePathHash}`,
 					token,
@@ -546,7 +546,7 @@ describe('cache close', () => {
 				if (decision.action === 'upload') {
 					await putNarBytes(decision.r2Key);
 				}
-				await commitUpload(token, decision.uploadId, cache);
+				await commitUpload(token, decision.uploadId, { cache });
 				const deleted = await authorisedFetch(
 					`/cache/pr-1/paths/${metadata.storePathHash}`,
 					token,
@@ -599,7 +599,7 @@ describe('cache close', () => {
 				if (next.action === 'upload') {
 					await putNarBytes(next.r2Key);
 				}
-				await commitUpload(token, next.uploadId, cache);
+				await commitUpload(token, next.uploadId, { cache });
 				if (!releaseBeforePublication) {
 					await release();
 				}
@@ -655,7 +655,7 @@ describe('cache close', () => {
 					throw new Error('Expected the source cache to upload new bytes');
 				}
 				await putNarBytes(source.r2Key);
-				await commitUpload(token, source.uploadId, defaultCache());
+				await commitUpload(token, source.uploadId, { cache: defaultCache() });
 				await lifecycle(token, 'close');
 				await lifecycle(token, 'reopen');
 				const destination = await negotiate(token, metadata);
@@ -675,7 +675,7 @@ describe('cache close', () => {
 							.run();
 					});
 				}
-				await commitUpload(token, destination.uploadId, cache);
+				await commitUpload(token, destination.uploadId, { cache });
 				await lifecycle(token, 'close');
 				await lifecycle(token, 'reopen');
 				const replay = await negotiate(token, metadata);
@@ -712,7 +712,7 @@ describe('cache close', () => {
 		if (decision.action === 'upload') {
 			await putNarBytes(decision.r2Key);
 		}
-		await commitUpload(token, decision.uploadId, cache);
+		await commitUpload(token, decision.uploadId, { cache });
 		await runInDurableObject(currentServer(), (_instance, state) => {
 			state.storage.sql.exec(
 				"UPDATE retention_grace SET retain_until = '2026-01-01T00:05:00.000Z'"
@@ -741,7 +741,7 @@ describe('cache close', () => {
 		if (decision.action === 'upload') {
 			await putNarBytes(decision.r2Key);
 		}
-		await commitUpload(token, decision.uploadId, cache);
+		await commitUpload(token, decision.uploadId, { cache });
 		await runInDurableObject(currentServer(), (instance, state) => {
 			const cacheId = instance.context.cacheRepository.require(cache).id;
 			state.storage.sql.exec(

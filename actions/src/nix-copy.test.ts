@@ -77,8 +77,7 @@ describe('copyNixPaths', () => {
 			);
 			const copy = copyNixPaths(
 				{ paths, to: destination, ...(from && { from }) },
-				undefined,
-				{ start }
+				{ dependencies: { start } }
 			);
 			await finished;
 			child.emitClose(0);
@@ -129,9 +128,14 @@ describe('copyNixPaths', () => {
 		const finished = new Promise<void>((resolve) =>
 			child.stdin.once('finish', resolve)
 		);
-		const copy = copyNixPaths({ paths, to: destination }, undefined, {
-			start: () => child
-		});
+		const copy = copyNixPaths(
+			{ paths, to: destination },
+			{
+				dependencies: {
+					start: () => child
+				}
+			}
+		);
 		await first.promise;
 		expect(input).toStrictEqual([`${String(paths[0])}\n`]);
 		const releaseFirst = callbacks[0];
@@ -167,9 +171,14 @@ describe('copyNixPaths', () => {
 		);
 		const error = new Error('stdin rejected the path list');
 		const settled = vi.fn();
-		const copy = copyNixPaths({ paths, to: destination }, undefined, {
-			start: () => child
-		});
+		const copy = copyNixPaths(
+			{ paths, to: destination },
+			{
+				dependencies: {
+					start: () => child
+				}
+			}
+		);
 		void copy.then(settled).catch(settled);
 		try {
 			await writing.promise;
@@ -200,9 +209,14 @@ describe('copyNixPaths', () => {
 		const child = new ControlledCopyProcess(acceptingInput([]));
 		const spawnError = new Error('Nix could not start');
 		const pipeError = new Error('stdin closed after the spawn failure');
-		const copy = copyNixPaths({ paths, to: destination }, undefined, {
-			start: () => child
-		});
+		const copy = copyNixPaths(
+			{ paths, to: destination },
+			{
+				dependencies: {
+					start: () => child
+				}
+			}
+		);
 		child.emitError(spawnError);
 		child.stdin.destroy(pipeError);
 		child.emitClose(-2);
@@ -212,9 +226,14 @@ describe('copyNixPaths', () => {
 
 	it('reports a nonzero exit ahead of a secondary pipe error', async () => {
 		const child = new ControlledCopyProcess(acceptingInput([]));
-		const copy = copyNixPaths({ paths, to: destination }, undefined, {
-			start: () => child
-		});
+		const copy = copyNixPaths(
+			{ paths, to: destination },
+			{
+				dependencies: {
+					start: () => child
+				}
+			}
+		);
 		child.emitClose(17);
 		child.stdin.destroy(new Error('stdin closed after the early exit'));
 		await expect(copy).rejects.toStrictEqual(
@@ -229,7 +248,10 @@ describe('copyNixPaths', () => {
 		controller.abort(reason);
 		const start = vi.fn(() => new ControlledCopyProcess(acceptingInput([])));
 		await expect(
-			copyNixPaths({ paths, to: destination }, controller.signal, { start })
+			copyNixPaths(
+				{ paths, to: destination },
+				{ signal: controller.signal, dependencies: { start } }
+			)
 		).rejects.toBe(reason);
 		expect(start.mock.calls).toStrictEqual([]);
 	});

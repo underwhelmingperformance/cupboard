@@ -95,7 +95,7 @@ async function pipeBody(
 						preventAbort: true,
 						signal: currentDeadlineSignal()
 					}),
-				context.operation
+				{ subrequest: context.operation }
 			)
 		);
 	} catch (error) {

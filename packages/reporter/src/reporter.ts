@@ -54,6 +54,10 @@ export interface MessagePresentation {
 	readonly level?: 'details' | 'debug';
 }
 
+export interface WarnOptions extends MessagePresentation {
+	readonly value?: string;
+}
+
 export interface FactPresentation extends LabelPresentation {
 	readonly humanValue?: string | number;
 	readonly level?: 'details' | 'debug';
@@ -97,7 +101,7 @@ export interface PhaseContext {
 	Terminal spinners and progress bars defer it until the animation ends; a
 	task log shows it live and repeats it after the task closes.
 	*/
-	warn(label: string, value?: string, presentation?: MessagePresentation): void;
+	warn(label: string, options?: WarnOptions): void;
 	/**
 	Reports a result of this phase. Each mode outputs it when the phase ends,
 	whether the phase succeeds or fails. GitHub mode writes it inside the
@@ -123,7 +127,7 @@ export interface ProgressHandle {
 	/**
 	Records a warning for this unit; see {@link PhaseContext.warn}.
 	*/
-	warn(label: string, value?: string, presentation?: MessagePresentation): void;
+	warn(label: string, options?: WarnOptions): void;
 }
 
 export interface ProgressOptions extends LabelPresentation {
@@ -142,7 +146,7 @@ export interface StepLog {
 	/**
 	Records a warning for this task; see {@link PhaseContext.warn}.
 	*/
-	warn(label: string, value?: string, presentation?: MessagePresentation): void;
+	warn(label: string, options?: WarnOptions): void;
 }
 
 export interface ResultRow {
@@ -322,7 +326,7 @@ export interface Reporter {
 	separate from its progress rendering, so a caller can capture the payload.
 	*/
 	data(text: string): void;
-	warn(label: string, value?: string, presentation?: MessagePresentation): void;
+	warn(label: string, options?: WarnOptions): void;
 	info(message: string, presentation?: MessagePresentation): void;
 	/**
 	Reports completed work as a terminal success marker, a JSON `success` event,
@@ -535,11 +539,11 @@ function createJsonReporter(
 		stream.write(`${JSON.stringify(event)}\n`);
 	}
 
-	function emitWarn(label: string, value?: string): void {
+	function emitWarn(label: string, options?: WarnOptions): void {
 		emit(
-			value === undefined
+			options?.value === undefined
 				? { event: 'warn', label }
-				: { event: 'warn', label, value }
+				: { event: 'warn', label, value: options.value }
 		);
 	}
 
@@ -801,15 +805,11 @@ function buildGithubReporter(options: ReporterOptions): Reporter {
 		counted.write(`${text}\n`);
 	};
 
-	const emitWarn = (
-		label: string,
-		value?: string,
-		display?: MessagePresentation
-	): void => {
-		if (!shouldDisplay(presentation, display?.level)) {
+	const emitWarn = (label: string, options?: WarnOptions): void => {
+		if (!shouldDisplay(presentation, options?.level)) {
 			return;
 		}
-		commands.warning(display?.humanMessage ?? warnText(label, value));
+		commands.warning(options?.humanMessage ?? warnText(label, options?.value));
 	};
 	const humanLine = (message: string, display?: MessagePresentation): void => {
 		if (!shouldDisplay(presentation, display?.level)) {

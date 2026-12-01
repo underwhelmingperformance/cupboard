@@ -34,7 +34,11 @@ import { parseCacheAccess } from '../cache-access.ts';
 import { commandUi, type ProgramOptions } from '../cli.ts';
 import { type TokenProvider } from '../client/client.ts';
 import { bearerAttempt } from '../client/credentials.ts';
-import { cachePages, listingLimits } from '../client/listings.ts';
+import {
+	cachePages,
+	listingLimits,
+	procedureLister
+} from '../client/listings.ts';
 import { type CallOptions, tenantRpc } from '../client/orpc.ts';
 import {
 	type BuildInputsReadProbe,
@@ -191,11 +195,10 @@ export interface GithubSetupClient {
 			): Promise<{ readonly access: CacheAccessMode }>;
 		};
 		list(
-			input?: {
+			options?: {
 				readonly namePrefix?: string;
 				readonly cursor?: string;
-			},
-			options?: CallOptions
+			} & CallOptions
 		): Promise<{
 			readonly caches: readonly {
 				readonly scope: CacheScope;
@@ -1220,9 +1223,16 @@ const defaultCheckDependencies: GithubCheckCommandDependencies = {
 
 export function registerGithubCommands(
 	program: Command,
-	programOptions: ProgramOptions = {},
-	checkDependencies = defaultCheckDependencies
+	programOptions: ProgramOptions & Partial<GithubCheckCommandDependencies> = {}
 ): void {
+	const checkDependencies = {
+		inspectDiscoveredGithubCheck:
+			programOptions.inspectDiscoveredGithubCheck ??
+			defaultCheckDependencies.inspectDiscoveredGithubCheck,
+		runDiscoveredGithubRepair:
+			programOptions.runDiscoveredGithubRepair ??
+			defaultCheckDependencies.runDiscoveredGithubRepair
+	};
 	const github = program
 		.command('github')
 		.description(
@@ -1286,7 +1296,14 @@ export function registerGithubCommands(
 				options,
 				ui,
 				{
-					caches: rpc.caches,
+					caches: {
+						get: {
+							inDefaultCache: (input) => rpc.caches.get.inDefaultCache(input)
+						},
+						list: procedureLister((input, options) =>
+							rpc.caches.list(input, options)
+						).list
+					},
 					reuseViews: rpc.reuseViews,
 					buildInputs: rpc.buildInputs,
 					oidcTrust: rpc.oidcTrust
@@ -1410,7 +1427,15 @@ export function registerGithubCommands(
 			});
 
 			const client = {
-				caches: rpc.caches,
+				caches: {
+					get: {
+						inDefaultCache: (input: object) =>
+							rpc.caches.get.inDefaultCache(input)
+					},
+					list: procedureLister((input, options) =>
+						rpc.caches.list(input, options)
+					).list
+				},
 				reuseViews: rpc.reuseViews,
 				buildInputs: rpc.buildInputs,
 				oidcTrust: rpc.oidcTrust

@@ -99,7 +99,8 @@ async function waitForTenants(
 			}
 
 			warned.add(tenant.tenant);
-			log.warn('Stalled', stalledTenantText(tenant), {
+			log.warn('Stalled', {
+				value: stalledTenantText(tenant),
 				humanMessage: `${tenant.tenant}: tenant updates need attention. Inspect deployment status with --debug for the diagnostic.`
 			});
 		}

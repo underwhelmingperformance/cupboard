@@ -294,7 +294,7 @@ async function createTemporaryReadCredentialFile(
 			await writeSecretFile(
 				file,
 				`${renderNetrc(url, credential.user, credential.password)}${existingNetrc}`,
-				signal
+				{ signal }
 			);
 
 			if (credential.resources !== undefined) {
@@ -304,7 +304,7 @@ async function createTemporaryReadCredentialFile(
 						read_resources: credential.resources,
 						authorization_details: credential.authorizationDetails ?? []
 					}),
-					signal
+					{ signal }
 				);
 			}
 		},

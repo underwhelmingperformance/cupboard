@@ -996,7 +996,7 @@ describe('removed cache fence', () => {
 		async ({ act, expected, state }) => {
 			const token = await initialise();
 			await putTestCache(token, builds);
-			await pushPath(token, committedPath, builds);
+			await pushPath(token, committedPath, { cache: builds });
 
 			const observed = await runInDurableObject(
 				currentServer(),

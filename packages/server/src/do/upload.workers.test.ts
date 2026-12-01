@@ -128,6 +128,13 @@ import {
 } from '../test-support.ts';
 
 import { NarInfoObjectsService } from './narinfo-objects-service.ts';
+
+// `expectTextResponse` and `expectConditionalNotModified` take a fetcher in
+// the plain `(pathname, init?)` shape; `readFetch` takes an options object.
+const readFetchWithInit = (
+	pathname: string,
+	init?: RequestInit
+): Promise<Response> => readFetch(pathname, { init });
 import { UploadStateService } from './upload-state-service.ts';
 import { type VerificationService } from './verification-service.ts';
 import { WorkSequenceService } from './work-sequence-service.ts';
@@ -301,7 +308,7 @@ describe('upload flow', () => {
 				contentType: 'text/x-nix-cache-info; charset=utf-8',
 				method: 'GET'
 			},
-			readFetch
+			readFetchWithInit
 		);
 		await expectTextResponse(
 			'/nix-cache-info',
@@ -311,7 +318,7 @@ describe('upload flow', () => {
 				contentType: 'text/x-nix-cache-info; charset=utf-8',
 				method: 'HEAD'
 			},
-			readFetch
+			readFetchWithInit
 		);
 		await expectTextResponse(
 			'/_health',
@@ -321,7 +328,7 @@ describe('upload flow', () => {
 				contentType: 'text/plain; charset=utf-8',
 				method: 'GET'
 			},
-			readFetch
+			readFetchWithInit
 		);
 		await expectTextResponse(
 			'/_version',
@@ -331,7 +338,7 @@ describe('upload flow', () => {
 				contentType: 'text/plain; charset=utf-8',
 				method: 'GET'
 			},
-			readFetch
+			readFetchWithInit
 		);
 	});
 
@@ -356,7 +363,7 @@ describe('upload flow', () => {
 				contentType: 'text/plain; charset=utf-8',
 				method: 'GET'
 			},
-			readFetch
+			readFetchWithInit
 		);
 	});
 
@@ -670,11 +677,11 @@ describe('upload flow', () => {
 				contentType: 'text/x-nix-narinfo; charset=utf-8',
 				method: 'HEAD'
 			},
-			readFetch
+			readFetchWithInit
 		);
 		await expectConditionalNotModified(
 			`/${metadata.storePathHash}.narinfo`,
-			readFetch
+			readFetchWithInit
 		);
 
 		const skip = await negotiateUploads(init.token, [metadata]);
@@ -694,7 +701,7 @@ describe('upload flow', () => {
 			'GET'
 		);
 		const narPath = `/${await currentNarObjectKey(metadata.narHash)}`;
-		await expectConditionalNotModified(narPath, readFetch);
+		await expectConditionalNotModified(narPath, readFetchWithInit);
 	});
 
 	// The per-pull-request workflow pushes to `pr-<number>` without creating
@@ -712,7 +719,7 @@ describe('upload flow', () => {
 			const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
 			const cache = namedCache('pr-7');
 
-			await pushPath(init.token, metadata, cache);
+			await pushPath(init.token, metadata, { cache });
 
 			const listed = await authorisedFetch('/caches', init.token);
 			const caches = cacheListResponseSchema.parse(await listed.json());
@@ -1261,14 +1268,10 @@ describe('upload flow', () => {
 
 		// The durable marker must precede reservation and verification so an
 		// interruption leaves work that a later pass can resume.
-		const deferred = await commitUpload(
-			token,
-			upload.uploadId,
-			defaultCache(),
-			{
-				wait: false
-			}
-		);
+		const deferred = await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 
 		expect({
 			status: deferred.status,
@@ -1290,7 +1293,10 @@ describe('upload flow', () => {
 			metadata
 		);
 		await putNarBytes(upload.r2Key);
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 
 		// The queue consumer claims the deferred upload (a read on the DO), decodes
 		// the bytes off the DO thread, then reports the verdict back.
@@ -1338,7 +1344,10 @@ describe('upload flow', () => {
 			metadata
 		);
 		await putNarBytes(upload.r2Key);
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 
 		await recordClaimedVerification(upload.uploadId, {
 			ok: false,
@@ -1373,7 +1382,10 @@ describe('upload flow', () => {
 			metadata
 		);
 		await putNarBytes(upload.r2Key, verified);
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 
 		// The client replaces the staging object after verification read it, so
 		// R2 refuses the promotion's checksummed copy.
@@ -1410,7 +1422,10 @@ describe('upload flow', () => {
 			metadata
 		);
 		await putNarBytes(upload.r2Key);
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 
 		await recordClaimedMissingObject(upload.uploadId);
 
@@ -1593,9 +1608,11 @@ describe('upload flow', () => {
 	it('advertises both capabilities through the worker hop', async () => {
 		const token = await initialiseViaWorker();
 		const response = await handlerFetch(`/t/${fixtureTenant}/commit`, {
-			headers: {
-				authorization: `Bearer ${token}`,
-				upgrade: 'websocket'
+			init: {
+				headers: {
+					authorization: `Bearer ${token}`,
+					upgrade: 'websocket'
+				}
 			}
 		});
 		response.webSocket?.accept();
@@ -2361,7 +2378,8 @@ describe('upload flow', () => {
 
 		// Retry must preserve the staged bytes and defer; the reservation alone is
 		// not proof that the path is already present.
-		const retry = await commitUpload(token, upload.uploadId, defaultCache(), {
+		const retry = await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
 			wait: false
 		});
 
@@ -2412,7 +2430,8 @@ describe('upload flow', () => {
 			return Promise.resolve();
 		});
 
-		const commit = await commitUpload(token, upload.uploadId, defaultCache(), {
+		const commit = await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
 			wait: false
 		});
 
@@ -2449,8 +2468,14 @@ describe('upload flow', () => {
 		});
 
 		// Deferrals before a pass starts share one outstanding verification request.
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 		expect(sent).toStrictEqual([
 			{ kind: 'tenant-verify', tenant: fixtureTenant }
 		]);
@@ -2460,7 +2485,10 @@ describe('upload flow', () => {
 
 		// Once a pass has claimed its snapshot, a later deferral needs another
 		// request.
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 		expect(sent).toStrictEqual([
 			{ kind: 'tenant-verify', tenant: fixtureTenant },
 			{ kind: 'tenant-verify', tenant: fixtureTenant }
@@ -2497,14 +2525,10 @@ describe('upload flow', () => {
 				.run();
 		});
 
-		const committed = await commitUpload(
-			token,
-			loser.uploadId,
-			defaultCache(),
-			{
-				wait: false
-			}
-		);
+		const committed = await commitUpload(token, loser.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 
 		expect({
 			status: committed.status,
@@ -2780,7 +2804,9 @@ describe('upload flow', () => {
 					message.kind === 'tenant-verify'
 			);
 
-		await verifyTenant(rootLogger(), env, new NarReadBufferPool(), tenant, 2);
+		await verifyTenant(rootLogger(), env, new NarReadBufferPool(), tenant, {
+			batchSize: 2
+		});
 		expect({
 			sent: continuationMessages(),
 			servable: await servableCount()
@@ -2789,7 +2815,9 @@ describe('upload flow', () => {
 			servable: 2
 		});
 
-		await verifyTenant(rootLogger(), env, new NarReadBufferPool(), tenant, 2);
+		await verifyTenant(rootLogger(), env, new NarReadBufferPool(), tenant, {
+			batchSize: 2
+		});
 		expect({
 			sent: continuationMessages(),
 			servable: await servableCount()
@@ -3037,7 +3065,8 @@ describe('upload flow', () => {
 			return Promise.resolve();
 		});
 
-		const commit = await commitUpload(token, upload.uploadId, defaultCache(), {
+		const commit = await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
 			wait: false
 		});
 
@@ -3663,8 +3692,8 @@ describe('upload flow', () => {
 		const sharedCache = namedCache('other');
 		const { token } = await bootstrap({ caches: [{ scope: sharedCache }] });
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-		await pushPath(token, metadata, defaultCache());
-		await pushPath(token, metadata, sharedCache);
+		await pushPath(token, metadata, { cache: defaultCache() });
+		await pushPath(token, metadata, { cache: sharedCache });
 		const lostKey = await currentNarObjectKey(metadata.narHash);
 		await env.BLOBS.delete(lostKey);
 
@@ -3730,8 +3759,8 @@ describe('upload flow', () => {
 		const sharedCache = namedCache('other');
 		const { token } = await bootstrap({ caches: [{ scope: sharedCache }] });
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-		await pushPath(token, metadata, defaultCache());
-		await pushPath(token, metadata, sharedCache);
+		await pushPath(token, metadata, { cache: defaultCache() });
+		await pushPath(token, metadata, { cache: sharedCache });
 		await env.BLOBS.delete(await currentNarObjectKey(metadata.narHash));
 		const another = uploadMetadata({
 			fileSize: narBytes.byteLength,
@@ -5009,8 +5038,8 @@ describe('upload flow', () => {
 				uploadMetadata({ fileSize: narBytes.byteLength, name: 'a' })
 			);
 			const writeToken = await issueServerSignedToken(
-				cacheWriteGrants(['main']),
-				'ci'
+				cacheWriteGrants({ roots: ['main'] }),
+				{ subject: 'ci' }
 			);
 
 			const rootResponse = await authorisedFetch('/roots/main', writeToken, {

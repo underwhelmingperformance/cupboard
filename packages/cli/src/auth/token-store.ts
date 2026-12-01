@@ -13,7 +13,10 @@ import {
 	removeSecretFile,
 	writeSecretFile
 } from './secret-file.ts';
-import { type SecretFileLockState, withSecretFileLock } from './secret-lock.ts';
+import {
+	type SecretFileLockAction,
+	withSecretFileLock
+} from './secret-lock.ts';
 
 /**
 Where cached sessions live, within the CLI's configuration directory.
@@ -59,7 +62,7 @@ operation runs, so a slow token endpoint does not make a live lock stale.
 */
 export async function withCachedSessionLock<T>(
 	target: URL,
-	action: (signal?: AbortSignal, lock?: SecretFileLockState) => Promise<T>,
+	action: SecretFileLockAction<T>,
 	signal?: AbortSignal
 ): Promise<T> {
 	const file = tokenFilePath(canonicalHref(target));
@@ -105,7 +108,7 @@ export async function writeCachedSession(
 	await writeSecretFile(
 		tokenFilePath(canonicalHref(target)),
 		`${JSON.stringify(session)}\n`,
-		signal
+		{ signal }
 	);
 }
 

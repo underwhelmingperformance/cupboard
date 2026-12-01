@@ -398,7 +398,7 @@ describe('tenant contract round trip', () => {
 		await pushPath(
 			init.token,
 			uploadMetadata({ fileSize: narBytes.byteLength }),
-			namedCache('builds')
+			{ cache: namedCache('builds') }
 		);
 
 		const [error, data, isDefined] = await safe(
@@ -833,7 +833,7 @@ describe('tenant contract round trip', () => {
 			fileHash: nar.fileHash,
 			fileSize: nar.narBytes.byteLength
 		});
-		await pushPath(init.token, metadata, defaultCache(), nar);
+		await pushPath(init.token, metadata, { cache: defaultCache(), nar });
 
 		const bundle = sigstoreBundleBytes(narDigestHex(nar.narHash));
 		const digest = await sha256HexBytes(bundle);
@@ -873,7 +873,7 @@ describe('tenant contract round trip', () => {
 			fileHash: nar.fileHash,
 			fileSize: nar.narBytes.byteLength
 		});
-		await pushPath(init.token, metadata, defaultCache(), nar);
+		await pushPath(init.token, metadata, { cache: defaultCache(), nar });
 		const bundle = bundleForSubjects([
 			{
 				name: StorePath.basename(metadata.storePath),
@@ -950,7 +950,7 @@ describe('tenant contract round trip', () => {
 			fileHash: nar.fileHash,
 			fileSize: nar.narBytes.byteLength
 		});
-		await pushPath(init.token, metadata, defaultCache(), nar);
+		await pushPath(init.token, metadata, { cache: defaultCache(), nar });
 		const bundle = bundleForSubjects([
 			{
 				name: StorePath.basename(metadata.storePath),
@@ -2204,7 +2204,7 @@ async function bundleFixture(
 		})
 	);
 	for (const path of metadata) {
-		await pushPath(init.token, path, cache, nar);
+		await pushPath(init.token, path, { cache, nar });
 	}
 	const hashes = metadata.map((path) => path.storePathHash);
 	const subjects = metadata.map((path) => ({
