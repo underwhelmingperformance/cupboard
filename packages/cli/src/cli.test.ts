@@ -76,7 +76,11 @@ describe('cliExitCode', () => {
 		}
 	);
 
-	it.each([
+	it.each<{
+		name: string;
+		error: Error;
+		expected: number;
+	}>([
 		{ name: 'an abort', error: new CliAbortError(), expected: abortExitCode },
 		{
 			name: 'an ordinary Nix build child exit',

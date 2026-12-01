@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import * as d1Schema from '../db/d1-schema.ts';
 import { SharedFactsUnavailableError } from '../errors.ts';
 import {
+	fakeD1Database,
 	loggedAtWarning,
 	recordTransition,
 	testBase
@@ -38,7 +39,7 @@ function gateOver(d1: D1Database = env.CUPBOARD_DB, now?: () => number) {
 function failingD1(attempts: { count: number }): D1Database {
 	const inner = env.CUPBOARD_DB;
 
-	return {
+	return fakeD1Database({
 		prepare: () => {
 			attempts.count += 1;
 
@@ -48,7 +49,7 @@ function failingD1(attempts: { count: number }): D1Database {
 		exec: inner.exec.bind(inner),
 		withSession: inner.withSession.bind(inner),
 		dump: () => Promise.reject(new Error('dump is not supported here'))
-	};
+	});
 }
 
 describe('transition gate', () => {

@@ -24,6 +24,7 @@ import {
 	deleteBlobState,
 	deletePath,
 	expectSingleCommitDecision,
+	fakeD1Database,
 	fetchNarInfo,
 	flakyD1,
 	initialise,
@@ -67,7 +68,7 @@ async function deletionMarkerCount(
 function failD1Batch(database: D1Database, failureNumber: number): D1Database {
 	let calls = 0;
 
-	return {
+	return fakeD1Database({
 		prepare: database.prepare.bind(database),
 		batch(statements) {
 			calls += 1;
@@ -79,7 +80,7 @@ function failD1Batch(database: D1Database, failureNumber: number): D1Database {
 		exec: database.exec.bind(database),
 		withSession: database.withSession.bind(database),
 		dump: () => Promise.reject(new Error('dump is not supported here'))
-	};
+	});
 }
 
 // The Workers runtime sets a `statement` property with the SQL text on each
@@ -103,7 +104,7 @@ function referenceBeforeArm(
 			.data?.statement.startsWith(armStatement) ?? false;
 
 	return {
-		database: {
+		database: fakeD1Database({
 			prepare: database.prepare.bind(database),
 			async batch(statements) {
 				if (
@@ -119,7 +120,7 @@ function referenceBeforeArm(
 			exec: database.exec.bind(database),
 			withSession: database.withSession.bind(database),
 			dump: () => Promise.reject(new Error('dump is not supported here'))
-		},
+		}),
 		hasReferenced: () => hasReferenced
 	};
 }

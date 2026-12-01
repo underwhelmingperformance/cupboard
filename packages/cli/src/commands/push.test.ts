@@ -667,7 +667,11 @@ describe('push command', () => {
 		}
 	});
 
-	it.each([
+	it.each<{
+		flags: string[];
+		result: Error;
+		tokenProviderRequests: readonly CacheScope[];
+	}>([
 		{
 			flags: ['--root', 'main'],
 			result: new CliAbortError(),

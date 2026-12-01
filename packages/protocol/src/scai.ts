@@ -20,7 +20,7 @@ const resourceUriSchema = z.url().refine(
 		const prefix = /^[^:]+:(?:\/\/[^/?#]*)?/.exec(value)?.[0];
 		return prefix === prefix?.toLowerCase();
 	},
-	{ message: 'A resource URI requires a lowercase scheme and authority' }
+	{ error: 'A resource URI requires a lowercase scheme and authority' }
 );
 const digestSetSchema = z
 	.object({
@@ -46,7 +46,7 @@ const digestSetSchema = z
 	})
 	.catchall(z.string().min(1))
 	.refine((digests) => Object.keys(digests).length > 0, {
-		message: 'A digest set must contain at least one immutable reference'
+		error: 'A digest set must contain at least one immutable reference'
 	});
 
 const resourceDescriptorSchema = z
@@ -64,7 +64,7 @@ const resourceDescriptorSchema = z
 			descriptor.uri !== undefined ||
 			descriptor.digest !== undefined ||
 			descriptor.content !== undefined,
-		{ message: 'A resource descriptor requires uri, digest or content' }
+		{ error: 'A resource descriptor requires uri, digest or content' }
 	);
 
 const scaiAttributeAssertionSchema = z.looseObject({

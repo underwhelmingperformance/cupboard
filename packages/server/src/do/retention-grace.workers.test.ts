@@ -87,6 +87,7 @@ import {
 	drivenDirectly,
 	expectSingleCommitDecision,
 	expectSingleUploadDecision,
+	fakeD1Database,
 	flakyD1,
 	issueServerSignedToken,
 	listRoots,
@@ -3093,7 +3094,7 @@ function prepareTappingD1(
 	isMatch: (query: string) => boolean,
 	onMatch: () => void
 ): D1Database {
-	return {
+	return fakeD1Database({
 		prepare(query) {
 			if (isMatch(query)) {
 				onMatch();
@@ -3105,7 +3106,7 @@ function prepareTappingD1(
 		exec: inner.exec.bind(inner),
 		withSession: inner.withSession.bind(inner),
 		dump: () => Promise.reject(new Error('dump is not supported here'))
-	};
+	});
 }
 
 function verificationFor(context: ServerContext): VerificationService {

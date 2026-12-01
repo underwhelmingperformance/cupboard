@@ -15,6 +15,7 @@ import { narInfoObjectKey } from '../http/http.ts';
 import { fixtureTenant } from '../routing/tenant-routing.test-support.ts';
 import {
 	defaultCache,
+	fakeD1Database,
 	initialiseViaWorker,
 	narBytes,
 	pushPathToTenant,
@@ -78,7 +79,7 @@ function roundTripCountingD1(inner: D1Database): {
 	return {
 		roundTrips: () => roundTrips,
 		authorityReads: () => authorityReads,
-		binding: {
+		binding: fakeD1Database({
 			prepare: (query) =>
 				counted(
 					inner.prepare(query),
@@ -101,7 +102,7 @@ function roundTripCountingD1(inner: D1Database): {
 			},
 			withSession: (constraint) => inner.withSession(constraint),
 			dump: () => Promise.reject(new Error('dump is not supported here'))
-		}
+		})
 	};
 }
 

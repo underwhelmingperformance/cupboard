@@ -24,6 +24,7 @@ import {
 	CacheNotEmptyError,
 	CacheRetentionRuleLimitExceededError,
 	CommitSessionLimitError,
+	ServerHttpError,
 	SigningKeyBackfillIncompleteError,
 	SigningKeyRotationAbortNotAllowedError,
 	SigningKeyRotationInProgressError,
@@ -330,7 +331,12 @@ describe('bridgedError', () => {
 		});
 	});
 
-	it.each([
+	it.each<{
+		name: string;
+		error: ServerHttpError;
+		code: string;
+		message: string;
+	}>([
 		{
 			name: 'an active rotation',
 			error: new SigningKeyRotationInProgressError(incomingKeyId),

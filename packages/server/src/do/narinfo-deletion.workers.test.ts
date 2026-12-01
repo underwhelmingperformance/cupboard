@@ -56,6 +56,7 @@ import {
 	commitUpload,
 	currentServer,
 	defaultCache,
+	fakeD1Database,
 	fileAttestationReference,
 	flakyD1,
 	initialise,
@@ -1792,7 +1793,7 @@ describe('narinfo deletion queue', () => {
 		}).toStrictEqual({ rows: [{ admitted: 0 }], read: 0, written: 0 });
 
 		const costs: { read: number; written: number }[] = [];
-		const binding: D1Database = {
+		const binding = fakeD1Database({
 			prepare: (query) => env.CUPBOARD_DB.prepare(query),
 			async batch<T>(statements: D1PreparedStatement[]) {
 				const results = await env.CUPBOARD_DB.batch<T>(statements);
@@ -1808,7 +1809,7 @@ describe('narinfo deletion queue', () => {
 			withSession: (constraint) => env.CUPBOARD_DB.withSession(constraint),
 			dump: () =>
 				Promise.reject(new Error('The scale fixture does not dump D1.'))
-		};
+		});
 		await runInDurableObject(currentServer(), async (instance, state) => {
 			const context = new ServerContext(state, {
 				...instance.context.env,

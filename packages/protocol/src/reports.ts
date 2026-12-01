@@ -69,7 +69,7 @@ export const verifyReportSchema = z
 	.refine(
 		(report) =>
 			(report.cursor === undefined) === (report.cursorCache === undefined),
-		{ message: 'Set cursor and cursorCache together' }
+		{ error: 'Set cursor and cursorCache together' }
 	);
 export type VerifyReport = z.output<typeof verifyReportSchema>;
 

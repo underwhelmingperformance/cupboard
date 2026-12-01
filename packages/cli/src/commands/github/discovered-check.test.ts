@@ -54,6 +54,7 @@ import {
 import { WorkflowDiscoveryError, type WorkflowSource } from './discovery.ts';
 import { dotfilesWorkflows } from './dotfiles-workflows.test-support.ts';
 import {
+	type CheckFinding,
 	PassedCheckFinding,
 	PullRequestCacheAccessMismatchFinding,
 	ReadAuthenticationConfiguredFinding,
@@ -71,6 +72,7 @@ import {
 	PresetPushFilterFinding,
 	PresetTagPushFinding,
 	PublicationUnmodelledFinding,
+	type PublishingJobFinding,
 	PushCoverageFinding,
 	ReferenceFilterExcludesFinding,
 	TagPatternCoverageFinding
@@ -1844,7 +1846,7 @@ jobs:
 						trigger: 'push',
 						finding: new ReuseViewMissingFinding('reuse view', 'shared')
 					}
-				]
+				] satisfies PublishingJobFinding[]
 			}
 		],
 		isRepairOffered: false
@@ -1920,7 +1922,7 @@ jobs:
 						cachePrioritySchema.parse(80)
 					)
 				}
-			]
+			] satisfies PublishingJobFinding[]
 		}
 	]);
 });
@@ -2207,7 +2209,13 @@ jobs:
 	]);
 });
 
-it.each([
+it.each<{
+	name: string;
+	filter: string;
+	ref: string;
+	coverage: CheckFinding;
+	checksModelledRef: boolean;
+}>([
 	{
 		name: 'an unfiltered push',
 		filter: '',
@@ -2296,7 +2304,11 @@ jobs:
 	}
 );
 
-it.each([
+it.each<{
+	name: string;
+	filter: string;
+	finding: CheckFinding;
+}>([
 	{
 		name: 'an unfiltered preset push',
 		filter: '',
@@ -2679,7 +2691,7 @@ jobs:
 						trigger: 'pull_request',
 						finding: new SharedPullRequestCacheFinding()
 					}
-				]
+				] satisfies PublishingJobFinding[]
 			}
 		],
 		repairableJobs: []

@@ -289,7 +289,7 @@ const maxTimerDelayMs = 2 ** 31 - 1;
 // backoff and re-send may succeed where an immediate retry would not. An error
 // frame is written by the tenant's own object, which reports every transient
 // condition of its own as one of these two.
-const retryableErrorStatuses = new Set([
+const retryableErrorStatuses = new Set<number>([
 	StatusCodes.TOO_MANY_REQUESTS,
 	StatusCodes.SERVICE_UNAVAILABLE
 ]);

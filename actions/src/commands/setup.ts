@@ -1634,9 +1634,10 @@ async function fetchCacheAccessState(
 			})
 		},
 		async (response) => {
-			const status: StatusCodes = response.status;
+			const status = response.status;
+			const okStatus: number = StatusCodes.OK;
 
-			if (status === StatusCodes.OK) {
+			if (status === okStatus) {
 				try {
 					CacheInfo.parse(
 						await readResponseText(response, {
@@ -1657,10 +1658,12 @@ async function fetchCacheAccessState(
 			}
 
 			await discardResponseBody(response);
-			if (status === StatusCodes.UNAUTHORIZED) {
+			const unauthorizedStatus: number = StatusCodes.UNAUTHORIZED;
+			if (status === unauthorizedStatus) {
 				return 'challenge';
 			}
-			if (status === StatusCodes.NOT_FOUND) {
+			const notFoundStatus: number = StatusCodes.NOT_FOUND;
+			if (status === notFoundStatus) {
 				return 'absent';
 			}
 
@@ -1768,11 +1771,12 @@ async function fetchCacheInfoPriority(
 			...(signal !== undefined && { signal })
 		},
 		async (response) => {
-			const status: StatusCodes = response.status;
+			const status = response.status;
+			const notFoundStatus: number = StatusCodes.NOT_FOUND;
 
 			if (
 				side === 'destination' &&
-				status === StatusCodes.NOT_FOUND &&
+				status === notFoundStatus &&
 				parsedNamedCacheTenant(substituter) !== undefined
 			) {
 				await discardResponseBody(response);

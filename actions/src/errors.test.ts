@@ -1,4 +1,5 @@
 import {
+	CodedError,
 	genericExitCode,
 	transientExitCode,
 	usageExitCode
@@ -63,7 +64,7 @@ import {
 } from './errors.ts';
 
 describe('action errors', () => {
-	it.each([
+	it.each<[string, CodedError, number]>([
 		['MissingInputError', new MissingInputError('cache-url'), usageExitCode],
 		['CacheNameInvalidError', new CacheNameInvalidError('bad'), usageExitCode],
 		[

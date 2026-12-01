@@ -10,6 +10,7 @@ import { z } from 'zod';
 
 import {
 	ControlSubjectTokenUntrustedError,
+	OAuthError,
 	RefreshTokenRequiredError,
 	RootTargetsUnavailableError,
 	StaleRefreshTokenError,
@@ -27,7 +28,12 @@ import {
 } from './errors.ts';
 
 describe('OAuth errors', () => {
-	it.each([
+	it.each<{
+		error: OAuthError;
+		name: string;
+		code: string;
+		problem: string;
+	}>([
 		{
 			error: new SubjectTokenRequiredError(),
 			name: 'SubjectTokenRequiredError',

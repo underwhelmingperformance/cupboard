@@ -177,7 +177,10 @@ describe('requestWithDeadline', () => {
 		}
 	);
 
-	it.each([
+	it.each<{
+		name: string;
+		error: Error;
+	}>([
 		{ name: 'an ordinary error', error: new TestFailure() },
 		{ name: 'a network error', error: new TypeError('fetch failed') },
 		{

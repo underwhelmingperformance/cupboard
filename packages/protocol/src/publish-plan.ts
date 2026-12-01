@@ -71,7 +71,7 @@ export function isNixPositionalArgument(value: string): boolean {
 
 const derivationPathSchema = storePathSchema.refine(
 	(value) => value.endsWith('.drv'),
-	{ message: 'rootDrvPath must name a derivation in /nix/store' }
+	{ error: 'rootDrvPath must name a derivation in /nix/store' }
 );
 
 // Bound cohort labels because they become part of matrix job keys.
@@ -80,8 +80,7 @@ export const cohortLabelMaxLength = 100;
 const publishOutputsSchema = z
 	.array(
 		z.string().min(1).refine(isNixPositionalArgument, {
-			message:
-				'output must not start with a hyphen or contain control characters'
+			error: 'output must not start with a hyphen or contain control characters'
 		})
 	)
 	.min(1)
@@ -95,7 +94,7 @@ aggregate target with its components before it plans the cohorts.
 */
 export const publishComponentSchema = z.strictObject({
 	attr: z.string().min(1).refine(isNixPositionalArgument, {
-		message: 'attr must not start with a hyphen or contain control characters'
+		error: 'attr must not start with a hyphen or contain control characters'
 	}),
 	rootDrvPath: derivationPathSchema.optional(),
 	outputs: publishOutputsSchema
@@ -104,12 +103,12 @@ export type PublishComponent = z.output<typeof publishComponentSchema>;
 
 export const publishTargetSchema = z.strictObject({
 	attr: z.string().min(1).refine(isNixPositionalArgument, {
-		message: 'attr must not start with a hyphen or contain control characters'
+		error: 'attr must not start with a hyphen or contain control characters'
 	}),
 	rootDrvPath: derivationPathSchema.optional(),
 	system: z.string().min(1),
 	os: z.string().min(1).refine(isValidRunnerLabel, {
-		message: 'os must be a printable ASCII runner label without spaces'
+		error: 'os must be a printable ASCII runner label without spaces'
 	}),
 	remote: z.boolean().default(false),
 	bestEffort: z.boolean().default(false),
@@ -117,7 +116,7 @@ export const publishTargetSchema = z.strictObject({
 		.string()
 		.min(1)
 		.refine((value) => canonicalRootSuffix(value) !== '', {
-			message: 'root suffix must contain more than slashes'
+			error: 'root suffix must contain more than slashes'
 		}),
 	outputs: publishOutputsSchema,
 	// Targets with the same cohort label form one cohort. A target without a
@@ -127,7 +126,7 @@ export const publishTargetSchema = z.strictObject({
 		.min(1)
 		.max(cohortLabelMaxLength)
 		.refine(isValidRunnerLabel, {
-			message: `cohort must be a printable ASCII label of at most ${String(cohortLabelMaxLength)} characters without spaces`
+			error: `cohort must be a printable ASCII label of at most ${String(cohortLabelMaxLength)} characters without spaces`
 		})
 		.optional(),
 	// When components are present, do not evaluate or build this target's own

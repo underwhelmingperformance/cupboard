@@ -262,14 +262,14 @@ const cacheAuthorizationDetailSchema = z
 		(value) =>
 			value.root === undefined || !value.actions.includes('cache:content-read'),
 		{
-			message: 'Content-read grants cannot select a root'
+			error: 'Content-read grants cannot select a root'
 		}
 	)
 	.refine(
 		(value) =>
 			value.root === undefined || !hasAccessKeyOperation(value.actions),
 		{
-			message: 'Access-key grants cannot select a root'
+			error: 'Access-key grants cannot select a root'
 		}
 	);
 
@@ -556,14 +556,14 @@ export const substitutionSchema = z
 		slug: z.literal(true).optional()
 	})
 	.refine((value) => value.capture === undefined || value.slug === undefined, {
-		message: 'Set at most one of capture and slug'
+		error: 'Set at most one of capture and slug'
 	});
 export type Substitution = z.infer<typeof substitutionSchema>;
 
 const substitutionMapSchema = z
 	.record(z.string().regex(templateVariablePattern), substitutionSchema)
 	.refine((map) => Object.keys(map).length <= maxSubstitutionsPerBinding, {
-		message: `A binding may define at most ${String(maxSubstitutionsPerBinding)} substitutions`
+		error: `A binding may define at most ${String(maxSubstitutionsPerBinding)} substitutions`
 	});
 
 const bindingShape = {
@@ -684,7 +684,7 @@ const cachePermittedGrantSchema = z
 			value.resources.root === undefined ||
 			!value.actions.includes('cache:content-read'),
 		{
-			message: 'Content-read rules cannot select a root'
+			error: 'Content-read rules cannot select a root'
 		}
 	)
 	.refine(
@@ -692,7 +692,7 @@ const cachePermittedGrantSchema = z
 			value.resources.root === undefined ||
 			!hasAccessKeyOperation(value.actions),
 		{
-			message: 'Access-key rules cannot select a root'
+			error: 'Access-key rules cannot select a root'
 		}
 	);
 

@@ -22,6 +22,23 @@ const resultSchema = z.object({
 
 class ControlTestDatabaseError extends Error {}
 
+/**
+Assert a control test fake to the D1 binding type it implements. The D1
+classes are abstract runtime bindings that cannot be constructed in the
+workers test pool, so the fakes implement the interface instead of extending
+the class. The class-instance rule therefore rejects the fake at the use
+site, while a direct assertion is rejected as unnecessary because the fake
+already satisfies the interface; routing the value through `unknown` is the
+only assertion both rules accept.
+*/
+function asD1PreparedStatement(statement: unknown): D1PreparedStatement {
+	return statement as D1PreparedStatement;
+}
+
+function asD1Database(database: unknown): D1Database {
+	return database as D1Database;
+}
+
 class ControlTestDatabase implements D1Database {
 	private bookmark = env.CUPBOARD_DB.withSession('first-primary').getBookmark();
 
@@ -68,7 +85,9 @@ class ControlTestDatabase implements D1Database {
 	}
 
 	prepare(sql: string): D1PreparedStatement {
-		return new ControlTestStatement(this, { sql, values: [] });
+		return asD1PreparedStatement(
+			new ControlTestStatement(this, { sql, values: [] })
+		);
 	}
 
 	async batch<T = unknown>(
@@ -97,11 +116,14 @@ class ControlTestDatabase implements D1Database {
 		constraint: D1SessionBookmark = 'first-unconstrained'
 	): D1DatabaseSession {
 		const session = new ControlTestDatabase(this.service, constraint);
-		return {
-			prepare: (sql) => session.prepare(sql),
-			batch: (statements) => session.batch(statements),
+		// The session binding is an abstract runtime class that cannot be
+		// constructed in the workers test pool, so the session is assembled
+		// on a plain prototype and asserted to the binding type.
+		return Object.assign(Object.create(Object.prototype), {
+			prepare: (sql: string) => session.prepare(sql),
+			batch: (statements: D1PreparedStatement[]) => session.batch(statements),
 			getBookmark: () => session.bookmark
-		};
+		}) as D1DatabaseSession;
 	}
 
 	dump(): Promise<ArrayBuffer> {
@@ -120,10 +142,12 @@ class ControlTestStatement implements D1PreparedStatement {
 	) {}
 
 	bind(...values: unknown[]): D1PreparedStatement {
-		return new ControlTestStatement(this.database, {
-			sql: this.query.sql,
-			values
-		});
+		return asD1PreparedStatement(
+			new ControlTestStatement(this.database, {
+				sql: this.query.sql,
+				values
+			})
+		);
 	}
 
 	async first<T = Record<string, unknown>>(column?: string): Promise<T | null> {
@@ -166,7 +190,7 @@ The separate control database used by the workers tests. Its native binding
 belongs to an auxiliary Worker, so tenant objects cannot access the binding.
 */
 export function testControlDatabase(): D1Database {
-	return database;
+	return asD1Database(database);
 }
 
 export async function applyControlD1TestMigrations(): Promise<void> {
