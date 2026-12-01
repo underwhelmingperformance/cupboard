@@ -541,12 +541,14 @@ describe('private cache access', () => {
 	it('requires a credential for every content route and marks every response no-store', async () => {
 		const published = await publishToPrivateCache();
 		// A response whose body is bounded also forbids transformation, so the
-		// edge keeps its declared length.
+		// edge keeps its declared length. Nix reads the Basic challenge; the read
+		// probes are contract procedures and challenge for a Bearer token.
 		const routes: readonly {
 			name: string;
 			suffix: string;
 			init?: RequestInit;
 			isBounded?: boolean;
+			challenge?: string;
 		}[] = [
 			{ name: 'nix-cache-info', suffix: '/nix-cache-info' },
 			{
@@ -568,7 +570,8 @@ describe('private cache access', () => {
 			{
 				name: 'a cache-availability report',
 				suffix: '/api/v1/missing-paths',
-				init: availabilityPost(published.storePathHash)
+				init: availabilityPost(published.storePathHash),
+				challenge: 'Bearer realm="cupboard"'
 			}
 		];
 
@@ -595,7 +598,7 @@ describe('private cache access', () => {
 			routes.map((route) => ({
 				name: route.name,
 				refusedStatus: StatusCodes.UNAUTHORIZED,
-				challenge: 'Basic realm="cupboard"',
+				challenge: route.challenge ?? 'Basic realm="cupboard"',
 				refusedControl: 'no-store',
 				status: StatusCodes.OK,
 				control:

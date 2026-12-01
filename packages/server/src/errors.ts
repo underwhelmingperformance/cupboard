@@ -175,6 +175,22 @@ export class AttestationInfoHttpError extends ServerHttpError {
 	}
 }
 
+/**
+A refusal that a read probe received from the tenant object or the tenant
+Worker and passes on to its client, with the same status and `Retry-After`.
+The refusal's body is the message.
+*/
+export class RelayedReadRefusal extends ServerHttpError {
+	constructor(
+		readonly status: number,
+		message: string,
+		override readonly retryAfterSeconds?: number
+	) {
+		super(message);
+		this.name = 'RelayedReadRefusal';
+	}
+}
+
 export abstract class MetadataHttpError extends ServerHttpError {
 	abstract readonly code: CacheMetadataError['code'];
 	readonly storePath?: StorePathString;

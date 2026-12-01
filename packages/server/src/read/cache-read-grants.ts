@@ -6,16 +6,6 @@ import { type ReuseViewName } from '@cupboard/protocol/reuse-views';
 import { type ReadScope } from './read.ts';
 
 /**
-The authority for a Nix read of the cache in the request path. Metadata
-authority can read a cache only while the cache is absent.
-*/
-export const cacheContentReadAuthority: AuthzMeta = {
-	requires: 'cache:content-read',
-	whileCacheAbsent: 'cache:read',
-	resource: { cache: { fromPath: true } }
-};
-
-/**
 The authority for a read of the reuse view in the request path.
 */
 export const viewContentReadAuthority: AuthzMeta = {

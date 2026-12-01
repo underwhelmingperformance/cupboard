@@ -13,6 +13,7 @@ import {
 } from '../errors.ts';
 
 import {
+	cacheMetadataPage,
 	cacheMetadataPageResponse,
 	parseCacheMetadataRequest
 } from './metadata-page.ts';
@@ -29,14 +30,13 @@ describe('bounded metadata pages', () => {
 			narinfo: '"'.repeat(cacheMetadataMaxNarInfoBytes)
 		}));
 		const onPage = vi.fn();
-		const response = await cacheMetadataPageResponse(
+		const result = await cacheMetadataPage(
 			'cache:1:1:public:false',
 			paths,
 			entries,
 			onPage
 		);
-		const bytes = new Uint8Array(await response.arrayBuffer());
-		const result: unknown = JSON.parse(new TextDecoder().decode(bytes));
+		const bytes = new TextEncoder().encode(JSON.stringify(result));
 		expect(result).toStrictEqual({
 			scopeVersion: 'cache:1:1:public:false',
 			entries: [entries[0]],

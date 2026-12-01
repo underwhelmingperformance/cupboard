@@ -4,6 +4,13 @@ import {
 	accessKeyRefusedErrorCode
 } from '@cupboard/protocol/access-keys';
 import { buildInputsPageLimitErrorCode } from '@cupboard/protocol/build-inputs';
+import {
+	attestationListInvalidErrorCode,
+	attestationListTooLargeErrorCode,
+	narInfoInvalidErrorCode,
+	narInfoTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { dependencySourcesRequiredErrorCode } from '@cupboard/protocol/dependency-status';
 import { SelectorTemplateUnrepresentableError } from '@cupboard/protocol/grants';
 import { rootBatchLimitErrorCode } from '@cupboard/protocol/retention';
@@ -23,6 +30,7 @@ import {
 import {
 	AccessKeyLimitError,
 	AccessKeyRefusedError,
+	AttestationInfoHttpError,
 	BuildInputsCapabilityRequiredError,
 	BuildInputsPageLimitExceededError,
 	CacheAccessMigrationPendingError,
@@ -36,6 +44,9 @@ import {
 	CacheRetirementTtlRequiredError,
 	ControlDatabaseMigrationPendingError,
 	DependencySourcesRequiredError,
+	MetadataNarInfoInvalidError,
+	MetadataNarInfoTooLargeError,
+	MetadataScopeChangedError,
 	OidcTrustRepositoryPinRequiredError,
 	OidcTrustRuleChangedError,
 	RootBatchLimitExceededError,
@@ -314,6 +325,12 @@ export function bridgedError(
 		});
 	}
 
+	const readProbeError = readProbeOrpcError(error);
+
+	if (readProbeError !== undefined) {
+		return readProbeError;
+	}
+
 	if (error instanceof ServerHttpError) {
 		return new ORPCError(
 			codeByStatus[error.status] ?? 'INTERNAL_SERVER_ERROR',
@@ -328,4 +345,72 @@ export function bridgedError(
 	logger.error('unhandled server error', { error });
 
 	return error;
+}
+
+// Converts the refusals of the read probes to the read contract's typed
+// errors, or returns undefined for any other error.
+function readProbeOrpcError(
+	error: unknown
+): ORPCError<string, unknown> | undefined {
+	if (!(error instanceof ServerHttpError)) {
+		return undefined;
+	}
+
+	const typed = readProbeErrorOf(error);
+
+	return typed === undefined
+		? undefined
+		: new ORPCError(typed.code, {
+				defined: true,
+				status: error.status,
+				message: error.message,
+				...(typed.data !== undefined && { data: typed.data })
+			});
+}
+
+function readProbeErrorOf(
+	error: ServerHttpError
+): { readonly code: string; readonly data?: object } | undefined {
+	if (error instanceof MetadataScopeChangedError) {
+		return { code: readScopeChangedErrorCode };
+	}
+
+	if (error instanceof MetadataNarInfoTooLargeError) {
+		return {
+			code: narInfoTooLargeErrorCode,
+			data: { storePath: error.storePath }
+		};
+	}
+
+	if (error instanceof MetadataNarInfoInvalidError) {
+		return {
+			code: narInfoInvalidErrorCode,
+			data: error.storePath === undefined ? {} : { storePath: error.storePath }
+		};
+	}
+
+	if (!(error instanceof AttestationInfoHttpError)) {
+		return undefined;
+	}
+
+	switch (error.code) {
+		case 'scope-changed': {
+			return { code: readScopeChangedErrorCode };
+		}
+		case 'list-too-large': {
+			return {
+				code: attestationListTooLargeErrorCode,
+				data: { storePathHash: error.storePathHash }
+			};
+		}
+		case 'list-invalid': {
+			return {
+				code: attestationListInvalidErrorCode,
+				data: { storePathHash: error.storePathHash }
+			};
+		}
+		case 'request-too-large': {
+			return undefined;
+		}
+	}
 }

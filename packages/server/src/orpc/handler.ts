@@ -11,6 +11,7 @@ import { recordRoute } from '../do/operation-cost.ts';
 
 import { type TenantOrpcContext } from './context.ts';
 import { type ControlOrpcContext, controlRouter } from './control-router.ts';
+import { type ReadOrpcContext, readRouter } from './read-router.ts';
 import { tenantRouter } from './tenant-router.ts';
 
 /**
@@ -64,5 +65,14 @@ export const tenantOrpcHandler = new OpenAPIHandler<TenantOrpcContext>(
 
 export const controlOrpcHandler = new OpenAPIHandler<ControlOrpcContext>(
 	controlRouter,
+	contractHandlerOptions()
+);
+
+/**
+The handler for the read probes of a cache. Its routes are relative to the
+cache URL, which a request passes as the handler's prefix.
+*/
+export const readOrpcHandler = new OpenAPIHandler<ReadOrpcContext>(
+	readRouter,
 	contractHandlerOptions()
 );

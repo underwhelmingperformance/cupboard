@@ -4,6 +4,7 @@ import {
 	firstCacheGeneration
 } from '@cupboard/nix-store/scalars';
 import { accessKeyIdSchema } from '@cupboard/protocol/access-keys';
+import { cacheContentReadAuthority } from '@cupboard/protocol/contract';
 import { type AuthorizationDetails } from '@cupboard/protocol/grants';
 import { oidcSubjectSchema } from '@cupboard/protocol/oidc';
 import {
@@ -20,10 +21,7 @@ import {
 } from '../auth/principal.ts';
 import { InvalidAccessTokenError } from '../errors.ts';
 
-import {
-	cacheContentReadAuthority,
-	publicReadGrants
-} from './cache-read-grants.ts';
+import { publicReadGrants } from './cache-read-grants.ts';
 import { guardRead, type ReadScope } from './read.ts';
 
 const keySecret = `cupboard_ak_00000000-0000-4000-8000-000000000001_${'a'.repeat(64)}`;

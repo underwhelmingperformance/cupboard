@@ -16,7 +16,7 @@ describe('mergeAvailabilityChunks', () => {
 	it('sends each chunk once and merges the answers in request order', async () => {
 		const sent: (readonly string[])[] = [];
 
-		const response = await mergeAvailabilityChunks(
+		const answer = await mergeAvailabilityChunks(
 			(chunk) => {
 				sent.push(chunk);
 
@@ -30,44 +30,34 @@ describe('mergeAvailabilityChunks', () => {
 			2
 		);
 
-		expect({
-			status: response.status,
-			cacheControl: response.headers.get('cache-control'),
-			body: await response.json(),
-			sent
-		}).toStrictEqual({
-			status: StatusCodes.OK,
-			cacheControl: 'no-store',
-			body: { missingStorePathHashes: [first, third, fourth, fifth] },
+		expect({ answer, sent }).toStrictEqual({
+			answer: {
+				kind: 'answered',
+				answer: { missingStorePathHashes: [first, third, fourth, fifth] }
+			},
 			sent: [[first, second], [third, fourth], [fifth]]
 		});
 	});
 
-	// The object's refusal carries the status and retry advice the client
-	// needs, so it is passed through rather than folded into a partial answer.
-	it('returns a refused chunk as it is', async () => {
-		const response = await mergeAvailabilityChunks(
+	// The object's refusal includes the status and retry advice that the
+	// client needs, so it fails the whole page.
+	it('fails the page with the refused chunk', async () => {
+		const refusal = new Response('later', {
+			status: StatusCodes.SERVICE_UNAVAILABLE,
+			headers: { 'retry-after': '5' }
+		});
+
+		const result = await mergeAvailabilityChunks(
 			(chunk) =>
 				Promise.resolve(
 					chunk.includes(third)
-						? new Response('later', {
-								status: StatusCodes.SERVICE_UNAVAILABLE,
-								headers: { 'retry-after': '5' }
-							})
+						? refusal
 						: Response.json({ missingStorePathHashes: [] })
 				),
 			[first, second, third, fourth, fifth],
 			2
 		);
 
-		expect({
-			status: response.status,
-			retryAfter: response.headers.get('retry-after'),
-			body: await response.text()
-		}).toStrictEqual({
-			status: StatusCodes.SERVICE_UNAVAILABLE,
-			retryAfter: '5',
-			body: 'later'
-		});
+		expect(result).toStrictEqual({ kind: 'refused', response: refusal });
 	});
 });

@@ -2,12 +2,13 @@ import { type StorePathString } from '@cupboard/nix-store/scalars';
 import { byCodeUnit, StorePath } from '@cupboard/nix-store/store-path';
 import {
 	type CacheMetadataEntry,
-	cacheMetadataMaxNarInfoBytes
+	cacheMetadataMaxNarInfoBytes,
+	type CacheMetadataRequest,
+	type CacheMetadataResponse
 } from '@cupboard/protocol/cache-metadata';
 import { discardResponseBody } from '@cupboard/shared/cleanup';
 import {
 	readResponseBytes,
-	readResponseText,
 	RemoteBodyTooLargeError
 } from '@cupboard/shared/response-body';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
@@ -21,6 +22,7 @@ import {
 	MetadataNarInfoInvalidError,
 	MetadataNarInfoTooLargeError,
 	MetadataScopeChangedError,
+	RelayedReadRefusal,
 	SharedFactsUnavailableError
 } from '../errors.ts';
 import { keepAliveIn } from '../http/bounded-body.ts';
@@ -28,10 +30,7 @@ import { internalCorrelationHeaders } from '../observability/request-context.ts'
 import { withSpan } from '../observability/span.ts';
 import { upstreamTraceAttributes } from '../observability/trace-context.ts';
 import { readFoundInGroups } from '../read/found-reads.ts';
-import {
-	cacheMetadataPageResponse,
-	parseCacheMetadataRequest
-} from '../read/metadata-page.ts';
+import { cacheMetadataPage } from '../read/metadata-page.ts';
 import {
 	readCacheMetadata,
 	renderCacheMetadataEntry
@@ -47,19 +46,11 @@ import {
 	revalidateCacheReadAuthority,
 	revalidateCacheReadScope
 } from './read-scope.ts';
-import { cachedTenantRead, withoutStoring } from './tenant-forward.ts';
+import { relayedReadRefusal } from './relayed-refusal.ts';
+import { cachedTenantRead } from './tenant-forward.ts';
 
 const notFoundStatus: number = StatusCodes.NOT_FOUND;
 const firstErrorStatus: number = StatusCodes.BAD_REQUEST;
-
-class ForwardedMetadataRefusal extends Error {
-	constructor(readonly response: Response) {
-		super(
-			`The cache returned HTTP ${String(response.status)} while reading metadata.`
-		);
-		this.name = 'ForwardedMetadataRefusal';
-	}
-}
 
 async function publicEntry(
 	context: Context<WorkerHonoEnv>,
@@ -97,15 +88,7 @@ async function publicEntry(
 				)
 			);
 		}
-		const body = await readResponseText(response, {
-			description: 'Metadata read refusal',
-			maximumBytes: 8192
-		});
-		const headers = new Headers(response.headers);
-		headers.delete('content-length');
-		throw new ForwardedMetadataRefusal(
-			new Response(body, { status: response.status, headers })
-		);
+		throw await relayedReadRefusal(response);
 	}
 	let bytes: Uint8Array;
 	try {
@@ -168,10 +151,10 @@ async function* publicEntries(
 	});
 }
 
-export async function answerCacheMetadata(
-	context: Context<WorkerHonoEnv>
-): Promise<Response> {
-	const request = await parseCacheMetadataRequest(context.req.raw);
+export function answerCacheMetadata(
+	context: Context<WorkerHonoEnv>,
+	request: CacheMetadataRequest
+): Promise<CacheMetadataResponse> {
 	return withSpan(
 		'cache-metadata-probe',
 		{
@@ -217,7 +200,7 @@ export async function answerCacheMetadata(
 								paths,
 								keepAliveIn(context.executionCtx)
 							);
-				const response = await cacheMetadataPageResponse(
+				const page = await cacheMetadataPage(
 					version,
 					paths,
 					entries,
@@ -240,13 +223,13 @@ export async function answerCacheMetadata(
 				);
 				await revalidateCacheReadScope(context, version);
 				await revalidateCacheReadAuthority(context);
-				span.setAttribute('http.response.status_code', response.status);
-				return response;
+				span.setAttribute('http.response.status_code', StatusCodes.OK);
+				return page;
 			} catch (error) {
-				if (error instanceof ForwardedMetadataRefusal) {
+				if (error instanceof RelayedReadRefusal) {
 					span.setAttribute('cupboard.probe.outcome', 'refused');
-					span.setAttribute('http.response.status_code', error.response.status);
-					return withoutStoring(error.response);
+					span.setAttribute('http.response.status_code', error.status);
+					throw error;
 				}
 				span.setAttribute('cupboard.probe.outcome', 'error');
 				throw error;

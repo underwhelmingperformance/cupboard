@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { operationSchema, publicOperations } from '../grants.ts';
 
 import { controlContract } from './control.ts';
+import { readContract } from './read.ts';
 import { tenantContract } from './tenant.ts';
 
 type Declaration = 'requires' | 'derives' | 'both' | 'neither';
@@ -80,7 +81,8 @@ function publiclyAuthorised(
 describe('procedure authority', () => {
 	it.each([
 		{ name: 'tenant', contract: tenantContract },
-		{ name: 'control', contract: controlContract }
+		{ name: 'control', contract: controlContract },
+		{ name: 'read', contract: readContract }
 	])(
 		'declares either requires or derives on every $name procedure',
 		({ contract }) => {
@@ -106,4 +108,15 @@ describe('procedure authority', () => {
 			expect(publiclyAuthorised(contract)).toStrictEqual(expected);
 		}
 	);
+
+	// The control Worker authorises a read probe from its path before it knows
+	// which probe the request is for.
+	it('declares one authority for every read probe', () => {
+		const { missingPaths, pathInfo, attestationInfo } = readContract;
+
+		expect([
+			pathInfo['~orpc'].meta,
+			attestationInfo['~orpc'].meta
+		]).toStrictEqual([missingPaths['~orpc'].meta, missingPaths['~orpc'].meta]);
+	});
 });

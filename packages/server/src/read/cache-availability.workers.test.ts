@@ -10,6 +10,7 @@ import {
 	cacheAvailabilityResponseSchema,
 	reuseViewAvailabilityMaxRequestBytes
 } from '@cupboard/protocol/cache-availability';
+import { readRequestTooLargeErrorCode } from '@cupboard/protocol/contract';
 import { type UploadPathMetadata } from '@cupboard/protocol/upload';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -86,6 +87,8 @@ async function objectRequestsAt<T>(
 		).length
 	};
 }
+
+const stringMatcher: unknown = expect.any(String);
 
 describe('cache availability query', () => {
 	beforeEach(resetTestServer);
@@ -456,6 +459,7 @@ describe('cache availability query', () => {
 		readonly maximumBytes: number;
 		readonly send: (path: string, init: RequestInit) => Promise<Response>;
 		readonly objectRequests: number;
+		readonly isContract?: boolean;
 	}>([
 		{
 			name: 'the Worker for a cache',
@@ -463,7 +467,8 @@ describe('cache availability query', () => {
 			maximumBytes: cacheAvailabilityMaxRequestBytes,
 			send: (path, init) =>
 				handlerFetch(`/t/${fixtureTenant}${path}`, { init }),
-			objectRequests: 0
+			objectRequests: 0,
+			isContract: true
 		},
 		{
 			name: 'the Worker for a reuse view',
@@ -491,7 +496,7 @@ describe('cache availability query', () => {
 		}
 	])(
 		'refuses a request body over the limit at $name',
-		async ({ path, maximumBytes, send, objectRequests }) => {
+		async ({ path, maximumBytes, send, objectRequests, isContract }) => {
 			await bootstrap();
 			const body = JSON.stringify({ storePathHashes: [] }).padEnd(
 				maximumBytes + 1,
@@ -507,13 +512,25 @@ describe('cache availability query', () => {
 						method: 'POST'
 					});
 
-					return { status: response.status, body: await response.text() };
+					const responseBody: unknown =
+						isContract === true ? await response.json() : await response.text();
+
+					return { status: response.status, body: responseBody };
 				}
 			);
 
 			expect({ ...result, objectRequests: observed }).toStrictEqual({
 				status: StatusCodes.REQUEST_TOO_LONG,
-				body: `${new RequestBodyTooLargeError(maximumBytes).message}\n`,
+				body:
+					isContract === true
+						? {
+								defined: true,
+								code: readRequestTooLargeErrorCode,
+								status: StatusCodes.REQUEST_TOO_LONG,
+								message: stringMatcher,
+								data: { maxBytes: maximumBytes }
+							}
+						: `${new RequestBodyTooLargeError(maximumBytes).message}\n`,
 				objectRequests
 			});
 		}

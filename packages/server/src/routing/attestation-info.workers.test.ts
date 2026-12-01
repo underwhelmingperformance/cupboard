@@ -3,10 +3,16 @@ import {
 	storePathHashSchema
 } from '@cupboard/nix-store/scalars';
 import {
-	attestationInfoErrorSchema,
 	attestationInfoMaxListBytes,
+	attestationInfoMaxRequestBytes,
 	attestationInfoResponseSchema
 } from '@cupboard/protocol/attestations';
+import {
+	attestationListInvalidErrorCode,
+	attestationListTooLargeErrorCode,
+	readRequestTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
@@ -212,20 +218,30 @@ describe('attestation discovery', () => {
 	);
 
 	it.each([
-		['invalid JSON', '{', 'list-invalid', 502],
+		[
+			'invalid JSON',
+			'{',
+			attestationListInvalidErrorCode,
+			StatusCodes.BAD_GATEWAY
+		],
 		[
 			'invalid descriptor',
 			JSON.stringify({ attestations: [{ digest: 'invalid' }] }),
-			'list-invalid',
-			502
+			attestationListInvalidErrorCode,
+			StatusCodes.BAD_GATEWAY
 		],
 		[
 			'oversized list',
 			' '.repeat(attestationInfoMaxListBytes + 1),
-			'list-too-large',
-			413
+			attestationListTooLargeErrorCode,
+			StatusCodes.REQUEST_TOO_LONG
 		],
-		['invalid UTF-8', invalidUtf8, 'list-invalid', 502]
+		[
+			'invalid UTF-8',
+			invalidUtf8,
+			attestationListInvalidErrorCode,
+			StatusCodes.BAD_GATEWAY
+		]
 	] as const)('refuses an %s', async (_description, body, code, status) => {
 		const path = await committedPath('discovery-invalid', defaultCache());
 		await env.BLOBS.put(
@@ -245,12 +261,11 @@ describe('attestation discovery', () => {
 		}).toStrictEqual({
 			status,
 			body: {
+				defined: true,
 				code,
-				message:
-					code === 'list-too-large'
-						? 'The attestation list exceeds 1 MiB.'
-						: 'The cache returned an invalid attestation list.',
-				storePathHash: path.storePathHash
+				status,
+				message: stringMatcher,
+				data: { storePathHash: path.storePathHash }
 			}
 		});
 	});
@@ -298,13 +313,18 @@ describe('attestation discovery', () => {
 			init: probe([path.storePathHash]),
 			envOverride: { BLOBS: bucket }
 		});
-		const { code, storePathHash } = attestationInfoErrorSchema.parse(
-			await response.json()
-		);
-		expect({ status: response.status, code, storePathHash }).toStrictEqual({
+		expect({
+			status: response.status,
+			body: await response.json()
+		}).toStrictEqual({
 			status: StatusCodes.REQUEST_TOO_LONG,
-			code: 'list-too-large',
-			storePathHash: path.storePathHash
+			body: {
+				defined: true,
+				code: attestationListTooLargeErrorCode,
+				status: StatusCodes.REQUEST_TOO_LONG,
+				message: stringMatcher,
+				data: { storePathHash: path.storePathHash }
+			}
 		});
 	});
 
@@ -404,9 +424,10 @@ describe('attestation discovery', () => {
 		const response = await readFetch('/api/v1/attestation-info', {
 			init: {
 				method: 'POST',
+				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					storePathHashes: [path.storePathHash],
-					predicateTypes: ['x'.repeat(64 * 1024)]
+					predicateTypes: ['x'.repeat(attestationInfoMaxRequestBytes)]
 				})
 			}
 		});
@@ -414,11 +435,13 @@ describe('attestation discovery', () => {
 			status: response.status,
 			body: await response.json()
 		}).toStrictEqual({
-			status: 413,
+			status: StatusCodes.REQUEST_TOO_LONG,
 			body: {
-				code: 'request-too-large',
-				message:
-					'The attestation discovery request exceeds 64 KiB. Split the paths into smaller pages.'
+				defined: true,
+				code: readRequestTooLargeErrorCode,
+				status: StatusCodes.REQUEST_TOO_LONG,
+				message: stringMatcher,
+				data: { maxBytes: attestationInfoMaxRequestBytes }
 			}
 		});
 	});
@@ -564,11 +587,12 @@ describe('attestation discovery', () => {
 			body: await response.json()
 		}).toStrictEqual({
 			forwarded: 0,
-			status: 409,
+			status: StatusCodes.CONFLICT,
 			body: {
-				code: 'scope-changed',
-				message:
-					'The cache changed during attestation discovery. Refresh the discovery page before retrying.'
+				defined: true,
+				code: readScopeChangedErrorCode,
+				status: StatusCodes.CONFLICT,
+				message: stringMatcher
 			}
 		});
 	});
@@ -633,12 +657,13 @@ describe('attestation discovery', () => {
 			stale: stale.status,
 			body: await stale.json()
 		}).toStrictEqual({
-			denied: 401,
-			stale: 409,
+			denied: StatusCodes.UNAUTHORIZED,
+			stale: StatusCodes.CONFLICT,
 			body: {
-				code: 'scope-changed',
-				message:
-					'The cache changed during attestation discovery. Refresh the discovery page before retrying.'
+				defined: true,
+				code: readScopeChangedErrorCode,
+				status: StatusCodes.CONFLICT,
+				message: stringMatcher
 			}
 		});
 	});

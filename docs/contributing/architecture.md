@@ -114,7 +114,14 @@ checks that the tenant exists (this is called admission), authenticates reads
 from private caches, and makes the final decision on whether a write is allowed.
 It then passes the request on to the tenant's Durable Object when needed.
 
-The raw cache read probes accept the same credentials as the Nix routes.
+A cache's read probes are the procedures of `readContract`, at paths relative to
+the cache URL. The control Worker serves them through an oRPC handler in
+`routing/read-app.ts`, mounted at each cache prefix. They accept the same
+credentials as the Nix routes, but refuse a request with a 401 and a Bearer
+challenge. The handler reports the errors that it decides as the contract's
+typed errors. Tenant admission refuses a request before the handler runs, and
+its refusals keep the server's general error responses. A request is authorised
+from its path within the admission deadline, before the handler reads its body.
 Availability and attestation probes report cache state; the metadata probe
 returns complete narinfos for a bounded page of store paths. For public caches,
 the metadata probe admits the page once and reads each canonical narinfo through
@@ -139,7 +146,7 @@ at most six simultaneous object reads. Requests are limited to 64 KiB, lists to
 1 MiB and responses to 4 MiB. A partial page reports `nextIndex` after the
 processed prefix. The next request submits the remaining hashes and the previous
 page's `scopeVersion` as `expectedScopeVersion`. Lifecycle or access changes
-produce a `scope-changed` refusal. Private pages revalidate the request's
+produce a `READ_SCOPE_CHANGED` refusal. Private pages revalidate the request's
 credential before returning. Malformed and oversized lists produce typed errors;
 provider failures remain temporary failures. Generation checks retain the
 existing acceptance of public lists without valid generation metadata.
@@ -2745,9 +2752,10 @@ All routing uses Hono:
 - `control/control-app.ts` for the control surface;
 - `do/server.ts` for the tenant's Durable Object.
 
-A few endpoints handle raw requests outside the contract: the OAuth endpoints,
-the Nix binary-cache protocol, the commit WebSocket, and endpoints that stream
-objects.
+A cache's read probes are a third contract, `readContract`, which the control
+Worker serves. A few endpoints handle raw requests outside the contracts: the
+OAuth endpoints, the Nix binary-cache protocol, a reuse view's read probes, the
+commit WebSocket, and endpoints that stream objects.
 
 ## Deployments and upgrades
 
