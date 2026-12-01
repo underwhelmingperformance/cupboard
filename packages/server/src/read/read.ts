@@ -7,7 +7,7 @@ import {
 	type StorePathHash,
 	type TenantId
 } from '@cupboard/nix-store/scalars';
-import { type AuthorizationDetails } from '@cupboard/protocol/grants';
+import { type AuthzMeta } from '@cupboard/protocol/contract';
 import { type ReuseViewSelector } from '@cupboard/protocol/reuse-views';
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
 import { and, eq, type SQL, sql } from 'drizzle-orm';
@@ -19,6 +19,10 @@ import {
 	type PresentedCredential,
 	presentedCredential
 } from '../auth/credential.ts';
+import {
+	type AnyAuthenticatedPrincipal,
+	type PublicPrincipal
+} from '../auth/principal.ts';
 import {
 	isNarInfoObjectOfCommit,
 	type NarInfoReferenceVersion,
@@ -37,9 +41,9 @@ import {
 import * as d1Schema from '../db/d1-schema.ts';
 import { readWithOneRetry, sharedFactsRefusal } from '../db/transient.ts';
 import { batchNonEmpty, maxOutgoingConnections } from '../do/bulk.ts';
-import { boundedSubrequest, unboundedCapMs } from '../do/deadline.ts';
 import { type JsonValueList, jsonValueLists } from '../do/json-list.ts';
 import { requireSubrequestsFor } from '../do/subrequest-slice.ts';
+import { InsufficientScopeError, UnauthenticatedError } from '../errors.ts';
 import {
 	boundedBody,
 	boundedBodyHeaders,
@@ -63,8 +67,11 @@ import {
 	uncachedNotFoundResponse
 } from '../http/http.ts';
 import { remainingReadBudgetMs } from '../http/read-deadline.ts';
+import {
+	authoriseCredential,
+	type PathAuthorisationTarget
+} from '../orpc/authorise.ts';
 
-import { isCacheReadCovered } from './cache-read-grants.ts';
 import { unauthorisedResponse } from './read-auth.ts';
 
 export interface CacheNarInfoVersion extends NarInfoReferenceVersion {
@@ -88,103 +95,51 @@ export interface ReadScope {
 	readonly generation: CacheGeneration;
 }
 
-export interface CacheReadAuthentication {
-	readonly isTokenAuthorised: (
-		token: string,
-		cache: CacheScope
-	) => Promise<boolean>;
-	readonly isKeyAuthorised: (
-		secret: string,
-		cache: CacheScope
-	) => Promise<boolean>;
-}
-
-export interface ViewReadAuthentication {
-	readonly isTokenAuthorised: (token: string) => Promise<boolean>;
-	readonly isKeyAuthorised: (secret: string) => Promise<boolean>;
-}
+/**
+The outcome of a Nix read's authorisation: the principal that authorised it,
+or the response that refuses it.
+*/
+export type ReadDecision<Authenticated extends AnyAuthenticatedPrincipal> =
+	| {
+			readonly kind: 'authorised';
+			readonly principal: Authenticated | PublicPrincipal;
+	  }
+	| { readonly kind: 'refused'; readonly response: Response };
 
 /**
-The grants that every read of a cache has, whatever credential it presents:
-content reads of a public cache, and none for a private cache. A credential
-that fails verification adds no grants. A public cache therefore serves its
-request as it serves an anonymous one, and a private cache refuses it.
+Authorises a Nix read with {@link authoriseCredential}. Every refusal is a 401
+with a Basic challenge, whether the request presented no credential, a
+credential that failed verification, or one whose grants do not cover the
+read.
 */
-export function publicReadGrants(scope: ReadScope): AuthorizationDetails {
-	if (scope.access !== 'public') {
-		return [];
-	}
+export async function guardRead<
+	Authenticated extends AnyAuthenticatedPrincipal
+>(
+	request: Request,
+	verify: (credential: PresentedCredential) => Promise<Authenticated>,
+	meta: AuthzMeta,
+	target: PathAuthorisationTarget
+): Promise<ReadDecision<Authenticated>> {
+	try {
+		const principal = await authoriseCredential(
+			presentedCredential(request),
+			verify,
+			meta,
+			{},
+			target
+		);
 
-	return [
-		{
-			type: 'cupboard_cache',
-			actions: ['cache:content-read'],
-			cache: scope.scope
+		return { kind: 'authorised', principal };
+	} catch (error) {
+		if (
+			error instanceof UnauthenticatedError ||
+			error instanceof InsufficientScopeError
+		) {
+			return { kind: 'refused', response: unauthorisedResponse() };
 		}
-	];
-}
 
-/**
-Authenticates a read, or returns the refusal to send instead.
-
-A read of a private cache must present an access token or an access key whose
-grants cover it. The control Worker streams private content. It asks the
-tenant object to verify a token on every request, and a key whenever the
-isolate's key cache does not have it.
-*/
-export async function guardScopedRead(
-	request: Request,
-	scope: ReadScope,
-	authentication: CacheReadAuthentication
-): Promise<Response | undefined> {
-	// A verified credential's grants add to the public grants. When the
-	// public grants cover the read, the credential cannot change the outcome,
-	// so it is not verified.
-	if (isCacheReadCovered(publicReadGrants(scope), scope.scope, false)) {
-		return undefined;
+		throw error;
 	}
-
-	return authenticateRead(request, (credential) =>
-		boundedSubrequest(
-			() =>
-				credential.kind === 'access-token'
-					? authentication.isTokenAuthorised(credential.token, scope.scope)
-					: authentication.isKeyAuthorised(credential.secret, scope.scope),
-			'tenant.authoriseCacheContentRead',
-			unboundedCapMs
-		)
-	);
-}
-
-/**
-Authenticates a read of a private reuse view, or returns the refusal to send
-instead.
-
-A view can select several caches. Only an access token or an access key with
-`view:content-read` for that view can authorise it.
-*/
-export function guardPrivateViewRead(
-	request: Request,
-	authentication: ViewReadAuthentication
-): Promise<Response | undefined> {
-	return authenticateRead(request, (credential) =>
-		credential.kind === 'access-token'
-			? authentication.isTokenAuthorised(credential.token)
-			: authentication.isKeyAuthorised(credential.secret)
-	);
-}
-
-async function authenticateRead(
-	request: Request,
-	isCredentialAuthorised: (credential: PresentedCredential) => Promise<boolean>
-): Promise<Response | undefined> {
-	const credential = presentedCredential(request);
-
-	if (credential === undefined || !(await isCredentialAuthorised(credential))) {
-		return unauthorisedResponse();
-	}
-
-	return undefined;
 }
 
 /**

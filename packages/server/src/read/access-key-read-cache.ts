@@ -5,6 +5,7 @@ import {
 } from '@cupboard/protocol/access-keys';
 import { type AuthorizationDetails } from '@cupboard/protocol/grants';
 
+import { type AccessKeyAuthority } from '../auth/principal.ts';
 import { isConstantTimeEqual, sha256Hex } from '../crypto/crypto.ts';
 
 /**
@@ -85,22 +86,23 @@ export class AccessKeyReadCache {
 	}
 
 	/**
-	Returns the grants of the key that `secret` presents, or undefined when
-	the secret is not a valid key. `verify` asks the tenant object on a
+	Returns the authority of the key that `secret` presents, or undefined
+	when the secret is not a valid key. `verify` asks the tenant object on a
 	miss.
 	*/
-	async grantsFor(
+	async authorityFor(
 		tenant: TenantId,
 		secret: string,
 		verify: (secret: string) => Promise<ReadableAccessKey | undefined>
-	): Promise<AuthorizationDetails | undefined> {
+	): Promise<AccessKeyAuthority | undefined> {
 		const parsed = accessKeySecretSchema.safeParse(secret);
 
 		if (!parsed.success) {
 			return undefined;
 		}
 
-		const entryKey = `${tenant}/${accessKeyIdOf(parsed.data)}`;
+		const id = accessKeyIdOf(parsed.data);
+		const entryKey = `${tenant}/${id}`;
 		const now = this.nowMs();
 		const cached = this.#entries.get(entryKey);
 
@@ -112,7 +114,7 @@ export class AccessKeyReadCache {
 				presentedHash,
 				secretHashByteLength
 			))
-				? cached.key.grants
+				? authorityOf(id, cached.key)
 				: undefined;
 		}
 
@@ -121,7 +123,7 @@ export class AccessKeyReadCache {
 		if (pending !== undefined && isSameSecret(pending.secret, parsed.data)) {
 			const shared = await pending.result;
 
-			return shared?.grants;
+			return shared === undefined ? undefined : authorityOf(id, shared);
 		}
 
 		this.#entries.delete(entryKey);
@@ -146,8 +148,21 @@ export class AccessKeyReadCache {
 
 		this.store(entryKey, { key: verified, cachedAtMs: now });
 
-		return verified.grants;
+		return authorityOf(id, verified);
 	}
+}
+
+function authorityOf(
+	id: AccessKeyAuthority['id'],
+	key: ReadableAccessKey
+): AccessKeyAuthority {
+	return {
+		id,
+		grants: key.grants,
+		...(key.expiresAtMs !== undefined && {
+			expiresAt: new Date(key.expiresAtMs)
+		})
+	};
 }
 
 // Compares two secrets in time that depends only on their length. Access key

@@ -1161,11 +1161,12 @@ steps:
    from a tenant that isn't active. A read from a deleted cache gets a 404 after
    authentication.
 3. If the cache is private, the control Worker authenticates the request. For an
-   access token, it calls the tenant's Durable Object to verify the JWT and its
-   `cache:content-read` grant for the addressed cache. For an access key, it
-   uses the key's grants from its isolate's key cache, or asks the object to
-   verify the key on a miss, and checks the same grant. The control Worker then
-   serves the read itself, with `Cache-Control: no-store`.
+   access token, it calls the tenant's Durable Object to verify the JWT, and the
+   object returns the token's grants. For an access key, it uses the key's
+   grants from its isolate's key cache, or asks the object to verify the key on
+   a miss. The control Worker then checks that the grants include
+   `cache:content-read` for the addressed cache, using the same authoriser as
+   the admin API, and serves the read itself, with `Cache-Control: no-store`.
 4. If the cache is public, the control Worker does not verify a credential. The
    cache's public grants allow every read, and a credential's grants only add to
    them, so a credential cannot change the response. A credential that fails

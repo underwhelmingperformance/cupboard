@@ -44,6 +44,7 @@ export interface ResourceSpec {
 	readonly cache?: ResourceLocation;
 	readonly root?: RootLocation;
 	readonly tenant?: ResourceLocation;
+	readonly view?: { readonly fromPath: true };
 	readonly accessKey?: AccessKeyLocation;
 }
 
@@ -78,6 +79,12 @@ type AuthorityDeclaration =
 interface AuthzMetaFields {
 	readonly acceptsControlDatabaseValidationSecret?: true;
 	readonly resource?: ResourceSpec;
+	/**
+	An operation that also authorises the procedure while the cache in the
+	request path is absent or deleted. Such a cache has no content, so a
+	metadata grant can read it.
+	*/
+	readonly whileCacheAbsent?: Operation;
 	readonly maintenance?: Maintenance;
 	readonly replaySafety?: ReplaySafety;
 	readonly workBound?: WorkBound;

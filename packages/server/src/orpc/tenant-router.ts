@@ -17,7 +17,7 @@ import {
 import { implement } from '@orpc/server';
 
 import {
-	type Principal,
+	type AuthenticatedPrincipal,
 	principalAuthorityHorizon,
 	principalGrants
 } from '../auth/principal.ts';
@@ -58,9 +58,11 @@ const os = implement(tenantContract)
 			principal,
 			procedure['~orpc'].meta,
 			input,
-			context.cache,
-			context.services.pendingCache,
-			context.services.accessKeyGrants
+			{
+				pathCache: { scope: context.cache, isAbsent: false },
+				pendingCache: context.services.pendingCache,
+				accessKeyGrants: context.services.accessKeyGrants
+			}
 		);
 
 		return next({ context: { principal, maintenanceCache } });
@@ -678,7 +680,7 @@ function refuseUnacceptedBuildInputs(
 }
 
 function planUpload(
-	context: TenantOrpcContext & { readonly principal: Principal },
+	context: TenantOrpcContext & { readonly principal: AuthenticatedPrincipal },
 	input: UploadNegotiateRequest
 ) {
 	refuseUnacceptedBuildInputs(context.request, input.paths);
@@ -697,7 +699,7 @@ function planUpload(
 }
 
 function negotiateUpload(
-	context: TenantOrpcContext & { readonly principal: Principal },
+	context: TenantOrpcContext & { readonly principal: AuthenticatedPrincipal },
 	input: UploadNegotiateRequest
 ) {
 	refuseUnacceptedBuildInputs(context.request, input.paths);
@@ -727,7 +729,7 @@ function negotiateUpload(
 
 function confirmPresent(
 	context: TenantOrpcContext & {
-		readonly principal: Principal;
+		readonly principal: AuthenticatedPrincipal;
 		readonly maintenanceChange: MaintenanceChange;
 	},
 	input: UploadConfirmPresentRequest
@@ -751,7 +753,7 @@ function confirmPresent(
 }
 
 function previewUpload(
-	context: TenantOrpcContext & { readonly principal: Principal },
+	context: TenantOrpcContext & { readonly principal: AuthenticatedPrincipal },
 	paths: UploadPreviewRequest['paths']
 ) {
 	refuseUnacceptedBuildInputs(context.request, paths);

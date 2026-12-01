@@ -241,7 +241,7 @@ function stalledCall(reached: () => void): Promise<never> {
 A tenant object namespace whose stubs stall every call of `method`.
 */
 function stallingTenantObjects(
-	method: 'authoriseCacheContentRead' | 'migrateCacheCatalogue',
+	method: 'verifyAccessToken' | 'migrateCacheCatalogue',
 	reached: () => void
 ): DurableObjectNamespace {
 	return new Proxy(env.CUPBOARD_DO, {
@@ -356,7 +356,7 @@ const tokenCheckStall: AdmissionStall = {
 	stall: (reached) =>
 		Promise.resolve({
 			bindings: {
-				CUPBOARD_DO: stallingTenantObjects('authoriseCacheContentRead', reached)
+				CUPBOARD_DO: stallingTenantObjects('verifyAccessToken', reached)
 			},
 			restore: nothingToRestore
 		})
@@ -626,7 +626,7 @@ async function slowAdmissionResponse(read: BoundedRequest): Promise<unknown> {
 						markerReached.resolve(undefined);
 					}
 				),
-				CUPBOARD_DO: stallingTenantObjects('authoriseCacheContentRead', () => {
+				CUPBOARD_DO: stallingTenantObjects('verifyAccessToken', () => {
 					tokenCheckReached.resolve(undefined);
 				})
 			}

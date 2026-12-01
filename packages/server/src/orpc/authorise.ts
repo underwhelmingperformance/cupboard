@@ -21,15 +21,26 @@ import {
 	type Operation,
 	type ResourceRequest
 } from '@cupboard/protocol/grants';
+import { type ReuseViewName } from '@cupboard/protocol/reuse-views';
 import { z } from 'zod';
 
-import { type AccessTokenClaims } from '../auth/auth.ts';
+import { type PresentedCredential } from '../auth/credential.ts';
 import {
-	type Principal,
+	anonymousPrincipal,
+	type AnyAuthenticatedPrincipal,
+	type AnyPrincipal,
 	principalExpiresAt,
-	principalGrants
+	principalGrants,
+	type PublicPrincipal,
+	publicPrincipalRefusal,
+	requireAuthenticated,
+	resolvePrincipal
 } from '../auth/principal.ts';
-import { AccessKeyRefusedError, InsufficientScopeError } from '../errors.ts';
+import {
+	AccessKeyRefusedError,
+	InsufficientScopeError,
+	UnauthenticatedError
+} from '../errors.ts';
 
 /**
 Returns the cache recorded by a pending upload or attestation, or `undefined`
@@ -59,6 +70,60 @@ export class MissingPathCacheError extends Error {
 		this.name = 'MissingPathCacheError';
 	}
 }
+
+/**
+Thrown when a procedure declares `resource: { view: { fromPath: true } }` on
+a router that supplies no path view.
+*/
+export class MissingPathViewError extends Error {
+	constructor() {
+		super(
+			'The procedure reads its reuse view from the path and the router supplied none'
+		);
+		this.name = 'MissingPathViewError';
+	}
+}
+
+/**
+The cache that the request path selects, and whether that cache is absent
+or deleted.
+*/
+export interface PathCache {
+	readonly scope: CacheScope;
+	readonly isAbsent: boolean;
+}
+
+/**
+Returns the grants that every request has for `resource`, whatever
+credential it presents: content reads of a public cache or a public reuse
+view, and none for anything else.
+*/
+export type PublicGrantsResolver = (
+	resource: ResourceRequest
+) => AuthorizationDetails;
+
+/**
+What a router supplies to the authoriser besides the principal and the
+procedure's input. A router without public resources supplies no
+`publicGrants`, so only the principal's grants decide.
+*/
+export interface AuthorisationTarget {
+	readonly pathCache?: PathCache;
+	readonly pathView?: ReuseViewName;
+	readonly publicGrants?: PublicGrantsResolver;
+	readonly pendingCache?: PendingCacheResolver;
+	readonly accessKeyGrants?: AccessKeyGrantsResolver;
+}
+
+/**
+A target without the resolvers for pending rows and stored access keys,
+whose lookups read the tenant object. A procedure authorised with it takes
+its resources from the request path only.
+*/
+export type PathAuthorisationTarget = Omit<
+	AuthorisationTarget,
+	'pendingCache' | 'accessKeyGrants'
+>;
 
 function inputField(input: unknown, name: string): string | undefined {
 	const direct = z.looseObject({ [name]: z.string() }).safeParse(input);
@@ -107,8 +172,7 @@ interface ResolvedResource {
 async function resolveResource(
 	spec: ResourceSpec | undefined,
 	input: unknown,
-	pathCache: CacheScope | undefined,
-	pendingCache: PendingCacheResolver
+	target: AuthorisationTarget
 ): Promise<ResolvedResource> {
 	if (spec === undefined) {
 		return { resources: [{}], unresolved: false, pendingMissing: false };
@@ -116,6 +180,7 @@ async function resolveResource(
 
 	const resource: {
 		cache?: CacheScope;
+		view?: ReuseViewName;
 		root?: RootName;
 		tenant?: TenantId;
 	} = {};
@@ -125,14 +190,17 @@ async function resolveResource(
 
 	if (spec.cache !== undefined) {
 		if ('fromPath' in spec.cache) {
-			if (pathCache === undefined) {
+			if (target.pathCache === undefined) {
 				throw new MissingPathCacheError();
 			}
 
-			resource.cache = pathCache;
+			resource.cache = target.pathCache.scope;
 		} else if ('pending' in spec.cache) {
 			const id = inputField(input, 'id');
-			const cache = id === undefined ? undefined : await pendingCache(id);
+			const cache =
+				id === undefined
+					? undefined
+					: await (target.pendingCache ?? noPendingCache)(id);
 
 			if (cache === undefined) {
 				pendingMissing = { missingDenies: spec.cache.missingDenies !== false };
@@ -153,6 +221,14 @@ async function resolveResource(
 					parsed === undefined ? undefined : { kind: 'named', name: parsed };
 			}
 		}
+	}
+
+	if (spec.view !== undefined) {
+		if (target.pathView === undefined) {
+			throw new MissingPathViewError();
+		}
+
+		resource.view = target.pathView;
 	}
 
 	if (spec.root !== undefined && 'eachIn' in spec.root) {
@@ -205,7 +281,7 @@ async function resolveResource(
 // When a benign read outlives its pending row, allow polling only if the token
 // authorises that operation for some resource.
 function hasOperation(
-	grants: AccessTokenClaims['grants'],
+	grants: AuthorizationDetails,
 	operation: Operation
 ): boolean {
 	return grants.some(
@@ -216,7 +292,7 @@ function hasOperation(
 }
 
 // Only a wildcard grant can cover a request whose resource failed validation.
-function hasWildcard(grants: AccessTokenClaims['grants']): boolean {
+function hasWildcard(grants: AuthorizationDetails): boolean {
 	return grants.some((grant) => grant.type === 'cupboard_wildcard');
 }
 
@@ -252,7 +328,7 @@ covers every requested grant. A field that fails validation can be covered only 
 wildcard grant; route validation still refuses the input.
 */
 function authoriseDerivation(
-	principal: Principal<AccessTokenClaims>,
+	principal: AnyAuthenticatedPrincipal,
 	spec: DerivationSpec,
 	input: unknown
 ): void {
@@ -300,7 +376,7 @@ function authoriseDerivation(
 }
 
 async function authoriseAccessKey(
-	principal: Principal<AccessTokenClaims>,
+	principal: AnyPrincipal,
 	operation: Operation,
 	location: AccessKeyLocation,
 	input: unknown,
@@ -346,22 +422,84 @@ async function authoriseAccessKey(
 }
 
 /**
-Requires the token to authorise the procedure's operation for its resolved
-resource, or the credential that the procedure derives. A procedure that
-declares neither `requires` nor `derives` is denied.
+Requires the principal's grants, together with the public grants of the
+resolved resource, to authorise the procedure's operation. A procedure that
+derives a credential needs an authenticated principal, and only its own
+grants count. A procedure that declares neither `requires` nor `derives` is
+denied.
+
+An authenticated principal that is not authorised gets
+{@link InsufficientScopeError}. The public principal gets
+{@link UnauthenticatedError}, or {@link InvalidAccessTokenError} when the
+request presented a credential that failed verification.
 */
 export async function authoriseRequest(
-	principal: Principal<AccessTokenClaims>,
+	principal: AnyPrincipal,
 	meta: AuthzMeta,
 	input: unknown,
-	pathCache: CacheScope | undefined,
-	pendingCache: PendingCacheResolver,
-	accessKeyGrants?: AccessKeyGrantsResolver
+	target: AuthorisationTarget = {}
+): Promise<CacheScope | undefined> {
+	try {
+		return await authoriseOperation(principal, meta, input, target);
+	} catch (error) {
+		if (
+			principal.kind === 'public' &&
+			(error instanceof InsufficientScopeError ||
+				error instanceof AccessKeyRefusedError)
+		) {
+			throw publicPrincipalRefusal(principal);
+		}
+
+		throw error;
+	}
+}
+
+/**
+Authorises a request from the credential that it presents, verifying the
+credential only when the resource's public grants do not already authorise
+the request. A public cache can therefore serve a read without asking the
+tenant object about a credential, and a credential that fails verification
+leaves the request with the public grants. Returns the principal that the
+decision used.
+
+The resource is resolved once for each principal that the function tries,
+so the function takes a {@link PathAuthorisationTarget}.
+*/
+export async function authoriseCredential<
+	Authenticated extends AnyAuthenticatedPrincipal
+>(
+	credential: PresentedCredential | undefined,
+	verify: (credential: PresentedCredential) => Promise<Authenticated>,
+	meta: AuthzMeta,
+	input: unknown,
+	target: PathAuthorisationTarget
+): Promise<Authenticated | PublicPrincipal> {
+	try {
+		await authoriseRequest(anonymousPrincipal, meta, input, target);
+
+		return anonymousPrincipal;
+	} catch (error) {
+		if (credential === undefined || !(error instanceof UnauthenticatedError)) {
+			throw error;
+		}
+	}
+
+	const principal = await resolvePrincipal(credential, verify);
+	await authoriseRequest(principal, meta, input, target);
+
+	return principal;
+}
+
+async function authoriseOperation(
+	principal: AnyPrincipal,
+	meta: AuthzMeta,
+	input: unknown,
+	target: AuthorisationTarget
 ): Promise<CacheScope | undefined> {
 	const grants = principalGrants(principal);
 
 	if (meta.derives !== undefined) {
-		authoriseDerivation(principal, meta.derives, input);
+		authoriseDerivation(requireAuthenticated(principal), meta.derives, input);
 
 		return undefined;
 	}
@@ -376,7 +514,7 @@ export async function authoriseRequest(
 			meta.requires,
 			meta.resource.accessKey,
 			input,
-			accessKeyGrants
+			target.accessKeyGrants
 		);
 
 		return undefined;
@@ -385,8 +523,7 @@ export async function authoriseRequest(
 	const { resources, unresolved, pendingMissing } = await resolveResource(
 		meta.resource,
 		input,
-		pathCache,
-		pendingCache
+		target
 	);
 
 	if (pendingMissing !== false) {
@@ -405,11 +542,19 @@ export async function authoriseRequest(
 		return undefined;
 	}
 
-	const operation = meta.requires;
+	const operations =
+		target.pathCache?.isAbsent === true && meta.whileCacheAbsent !== undefined
+			? [meta.requires, meta.whileCacheAbsent]
+			: [meta.requires];
+	const isCovered = (resource: ResourceRequest): boolean => {
+		const effective = [...grants, ...(target.publicGrants?.(resource) ?? [])];
 
-	if (
-		resources.some((resource) => !isCoveredByToken(grants, operation, resource))
-	) {
+		return operations.some((operation) =>
+			isCoveredByToken(effective, operation, resource)
+		);
+	};
+
+	if (resources.some((resource) => !isCovered(resource))) {
 		throw new InsufficientScopeError();
 	}
 
@@ -422,7 +567,7 @@ negotiation. The commit session inherits this binding, so later frames do
 not repeat the root name.
 */
 export function authoriseAttachRoot(
-	principal: Principal<AccessTokenClaims>,
+	principal: AnyPrincipal,
 	cache: CacheScope,
 	root: RootName
 ): void {
@@ -439,7 +584,7 @@ publication over the commit session does. Confirming a planned skip retains
 the path for the push, so it needs the same authority as publishing it.
 */
 export function authorisePublication(
-	principal: Principal<AccessTokenClaims>,
+	principal: AnyPrincipal,
 	cache: CacheScope
 ): void {
 	const grants = principalGrants(principal);

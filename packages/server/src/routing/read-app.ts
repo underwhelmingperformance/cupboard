@@ -20,14 +20,8 @@ import { readDeadline } from '../http/read-deadline.ts';
 import { withSpan } from '../observability/span.ts';
 import { upstreamTraceAttributes } from '../observability/trace-context.ts';
 import { subrequestsPerInvocation } from '../policy/subrequests.ts';
-import {
-	guardScopedRead,
-	narAuthorityForScope,
-	serveNar,
-	serveNarInfo
-} from '../read/read.ts';
+import { narAuthorityForScope, serveNar, serveNarInfo } from '../read/read.ts';
 
-import { isAccessKeyReadAuthorised } from './access-key-reads.ts';
 import { answerAttestationInfo } from './attestation-info.ts';
 import { answerCacheMetadata } from './cache-metadata.ts';
 import {
@@ -37,6 +31,7 @@ import {
 import { tenantServer } from './durable-object.ts';
 import { type WorkerHonoEnv } from './hono-env.ts';
 import { forwardRead } from './read-forward.ts';
+import { guardCacheRead } from './read-verifier.ts';
 import {
 	cachedTenantRead,
 	tenantUncachedRead,
@@ -278,32 +273,30 @@ function buildReadApp(): Hono<WorkerHonoEnv> {
 
 // Authentication runs within what admission left of its budget, so admission
 // and the check of a read token together end before the client's attempt does.
-function guardRead(
+async function guardRead(
 	context: Context<WorkerHonoEnv>
 ): Promise<Response | undefined> {
-	return context.get('admissionDeadline').run(
-		() =>
-			guardScopedRead(context.req.raw, context.get('readScope'), {
-				isTokenAuthorised: (token, cache) =>
-					tenantServer(
-						context.env,
-						context.get('tenant')
-					).authoriseCacheContentRead(
-						token,
-						cache,
-						context.get('isCacheDeleted')
-					),
-				isKeyAuthorised: (secret, cache) =>
-					isAccessKeyReadAuthorised(
-						context.env,
-						context.get('tenant'),
-						secret,
-						cache,
-						context.get('isCacheDeleted')
-					)
-			}),
-		'read.authentication'
-	);
+	const decision = await context
+		.get('admissionDeadline')
+		.run(
+			() =>
+				guardCacheRead(
+					context.env,
+					context.get('tenant'),
+					context.req.raw,
+					context.get('readScope'),
+					context.get('isCacheDeleted')
+				),
+			'read.authentication'
+		);
+
+	if (decision.kind === 'refused') {
+		return decision.response;
+	}
+
+	context.set('readPrincipal', decision.principal);
+
+	return undefined;
 }
 
 /**

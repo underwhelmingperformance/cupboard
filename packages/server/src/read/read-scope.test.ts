@@ -3,6 +3,9 @@ import {
 	type CacheScope,
 	firstCacheGeneration
 } from '@cupboard/nix-store/scalars';
+import { accessKeyIdSchema } from '@cupboard/protocol/access-keys';
+import { type AuthorizationDetails } from '@cupboard/protocol/grants';
+import { oidcSubjectSchema } from '@cupboard/protocol/oidc';
 import {
 	readTokenBasicUser,
 	readTokenPasswordPrefix
@@ -10,7 +13,18 @@ import {
 import { StatusCodes } from 'http-status-codes';
 import { describe, expect, it } from 'vitest';
 
-import { guardScopedRead, type ReadScope } from './read.ts';
+import { type PresentedCredential } from '../auth/credential.ts';
+import {
+	type AnyAuthenticatedPrincipal,
+	tokenPrincipal
+} from '../auth/principal.ts';
+import { InvalidAccessTokenError } from '../errors.ts';
+
+import {
+	cacheContentReadAuthority,
+	publicReadGrants
+} from './cache-read-grants.ts';
+import { guardRead, type ReadScope } from './read.ts';
 
 const keySecret = `cupboard_ak_00000000-0000-4000-8000-000000000001_${'a'.repeat(64)}`;
 
@@ -29,6 +43,9 @@ const privateScope: ReadScope = {
 	access: 'private',
 	generation: firstCacheGeneration
 };
+const readsNamedCache: AuthorizationDetails = [
+	{ type: 'cupboard_cache', cache: namedCache, actions: ['cache:content-read'] }
+];
 
 function request(credential?: readonly [string, string]): Request {
 	if (credential === undefined) {
@@ -42,14 +59,67 @@ function request(credential?: readonly [string, string]): Request {
 	});
 }
 
+// Accepts the token `signed-token` and `keySecret`, both with a content read
+// of the named cache, and the token `ungranted` without grants.
+function verifier(verified: PresentedCredential[] = []) {
+	return (
+		credential: PresentedCredential
+	): Promise<AnyAuthenticatedPrincipal> => {
+		verified.push(credential);
+
+		if (credential.kind === 'access-key') {
+			return credential.secret === keySecret
+				? Promise.resolve({
+						kind: 'access-key',
+						key: {
+							id: accessKeyIdSchema.parse(
+								'00000000-0000-4000-8000-000000000001'
+							),
+							grants: readsNamedCache
+						}
+					})
+				: Promise.reject(new InvalidAccessTokenError());
+		}
+
+		const grants =
+			credential.token === 'signed-token'
+				? readsNamedCache
+				: credential.token === 'ungranted'
+					? []
+					: undefined;
+
+		return grants === undefined
+			? Promise.reject(new InvalidAccessTokenError())
+			: Promise.resolve(
+					tokenPrincipal({
+						subject: oidcSubjectSchema.parse('reader'),
+						grants,
+						expiresAt: new Date('2030-01-01T00:00:00.000Z')
+					})
+				);
+	};
+}
+
+function guard(
+	incoming: Request,
+	scope: ReadScope,
+	verified: PresentedCredential[] = []
+) {
+	return guardRead(incoming, verifier(verified), cacheContentReadAuthority, {
+		pathCache: { scope: scope.scope, isAbsent: false },
+		publicGrants: () => publicReadGrants(scope)
+	});
+}
+
 // Which credential the reader presents. `password` is a Basic password that is
 // neither an access token nor an access key.
-type Offered = 'none' | 'password' | 'token' | 'key';
+type Offered = 'none' | 'password' | 'token' | 'ungranted' | 'key';
 
 const credentials: Record<Offered, undefined | readonly [string, string]> = {
 	none: undefined,
 	password: ['cupboard', 'a-static-password'],
 	token: [readTokenBasicUser, `${readTokenPasswordPrefix}signed-token`],
+	ungranted: [readTokenBasicUser, `${readTokenPasswordPrefix}ungranted`],
 	key: ['cupboard', keySecret]
 };
 
@@ -58,19 +128,6 @@ interface Row {
 	readonly scope: ReadScope;
 	readonly offered: Offered;
 	readonly expected: 'served' | 'refused';
-}
-
-async function guard(row: Row): Promise<'served' | 'refused'> {
-	const denied = await guardScopedRead(
-		request(credentials[row.offered]),
-		row.scope,
-		{
-			isTokenAuthorised: (token) => Promise.resolve(token === 'signed-token'),
-			isKeyAuthorised: (secret) => Promise.resolve(secret === keySecret)
-		}
-	);
-
-	return denied === undefined ? 'served' : 'refused';
 }
 
 const rows: readonly Row[] = [
@@ -99,6 +156,12 @@ const rows: readonly Row[] = [
 		expected: 'refused'
 	},
 	{
+		name: 'refuses a private cache to a token without its grant',
+		scope: privateScope,
+		offered: 'ungranted',
+		expected: 'refused'
+	},
+	{
 		name: 'serves a private cache to an authorised access token',
 		scope: privateScope,
 		offered: 'token',
@@ -112,24 +175,25 @@ const rows: readonly Row[] = [
 	}
 ];
 
-describe('guardScopedRead', () => {
+describe('guardRead', () => {
 	it.each(rows)('$name', async (row) => {
-		expect({ name: row.name, outcome: await guard(row) }).toStrictEqual({
+		const decision = await guard(request(credentials[row.offered]), row.scope);
+
+		expect({
 			name: row.name,
-			outcome: row.expected
-		});
+			outcome: decision.kind === 'authorised' ? 'served' : 'refused'
+		}).toStrictEqual({ name: row.name, outcome: row.expected });
 	});
 
 	it('refuses with a Basic challenge marked as private', async () => {
-		const denied = await guardScopedRead(request(), privateScope, {
-			isTokenAuthorised: () => Promise.resolve(false),
-			isKeyAuthorised: () => Promise.resolve(false)
-		});
+		const decision = await guard(request(), privateScope);
+		const response =
+			decision.kind === 'refused' ? decision.response : undefined;
 
 		expect({
-			status: denied?.status,
-			challenge: denied?.headers.get('www-authenticate'),
-			cacheControl: denied?.headers.get('cache-control')
+			status: response?.status,
+			challenge: response?.headers.get('www-authenticate'),
+			cacheControl: response?.headers.get('cache-control')
 		}).toStrictEqual({
 			status: StatusCodes.UNAUTHORIZED,
 			challenge: 'Basic realm="cupboard"',
@@ -137,86 +201,50 @@ describe('guardScopedRead', () => {
 		});
 	});
 
-	it('routes a token from Basic or Bearer to the scoped verifier', async () => {
-		const calls: { token: string; cache: CacheScope }[] = [];
-		const authentication = {
-			isTokenAuthorised: (token: string, cache: CacheScope) => {
-				calls.push({ token, cache });
-				return Promise.resolve(token === 'signed-token');
-			},
-			isKeyAuthorised: () => Promise.resolve(false)
-		};
+	it('reads a token from Basic with any username or from Bearer, and a key from Basic', async () => {
+		const verified: PresentedCredential[] = [];
 
-		const tokenRead = await guardScopedRead(
-			request([readTokenBasicUser, `${readTokenPasswordPrefix}signed-token`]),
-			privateScope,
-			authentication
-		);
-		const bearerRead = await guardScopedRead(
-			new Request('https://cupboard.test/nix-cache-info', {
-				headers: { authorization: 'Bearer signed-token' }
-			}),
-			privateScope,
-			authentication
-		);
-		const refused = await guardScopedRead(
-			request([readTokenBasicUser, `${readTokenPasswordPrefix}wrong`]),
-			privateScope,
-			authentication
-		);
+		const decisions = [
+			await guard(
+				request(['anyone', `${readTokenPasswordPrefix}signed-token`]),
+				privateScope,
+				verified
+			),
+			await guard(
+				new Request('https://cupboard.test/nix-cache-info', {
+					headers: { authorization: 'Bearer signed-token' }
+				}),
+				privateScope,
+				verified
+			),
+			await guard(request(['machine-7', keySecret]), privateScope, verified)
+		];
 
 		expect({
-			tokenRead: tokenRead?.status ?? 'served',
-			bearerRead: bearerRead?.status ?? 'served',
-			refused: refused?.status,
-			calls
+			outcomes: decisions.map((decision) => decision.kind),
+			verified
 		}).toStrictEqual({
-			tokenRead: 'served',
-			bearerRead: 'served',
-			refused: StatusCodes.UNAUTHORIZED,
-			calls: [
-				{ token: 'signed-token', cache: namedCache },
-				{ token: 'signed-token', cache: namedCache },
-				{ token: 'wrong', cache: namedCache }
+			outcomes: ['authorised', 'authorised', 'authorised'],
+			verified: [
+				{ kind: 'access-token', token: 'signed-token' },
+				{ kind: 'access-token', token: 'signed-token' },
+				{ kind: 'access-key', secret: keySecret }
 			]
 		});
 	});
 
-	it('reads a token or an access key from a Basic password with any username', async () => {
-		const calls: { kind: string; credential: string; cache: CacheScope }[] = [];
-		const authentication = {
-			isTokenAuthorised: (token: string, cache: CacheScope) => {
-				calls.push({ kind: 'token', credential: token, cache });
-				return Promise.resolve(true);
-			},
-			isKeyAuthorised: (secret: string, cache: CacheScope) => {
-				calls.push({ kind: 'key', credential: secret, cache });
-				return Promise.resolve(true);
-			}
-		};
+	it('does not verify a credential that a public cache does not need', async () => {
+		const verified: PresentedCredential[] = [];
 
-		const tokenRead = await guardScopedRead(
-			request(['anyone', `${readTokenPasswordPrefix}signed-token`]),
-			privateScope,
-			authentication
-		);
-		const keyRead = await guardScopedRead(
-			request(['machine-7', keySecret]),
-			privateScope,
-			authentication
+		const decision = await guard(
+			request(credentials.token),
+			publicScope,
+			verified
 		);
 
-		expect({
-			tokenRead: tokenRead?.status ?? 'served',
-			keyRead: keyRead?.status ?? 'served',
-			calls
-		}).toStrictEqual({
-			tokenRead: 'served',
-			keyRead: 'served',
-			calls: [
-				{ kind: 'token', credential: 'signed-token', cache: namedCache },
-				{ kind: 'key', credential: keySecret, cache: namedCache }
-			]
+		expect({ outcome: decision.kind, verified }).toStrictEqual({
+			outcome: 'authorised',
+			verified: []
 		});
 	});
 });

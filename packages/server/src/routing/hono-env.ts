@@ -6,6 +6,8 @@ import { type CacheLifecycleVersion } from '../db/cache-generation.ts';
 import { type DeadlineClock, type SharedDeadline } from '../do/deadline.ts';
 import { type ReadScope } from '../read/read.ts';
 
+import { type ReadPrincipal } from './read-verifier.ts';
+
 /**
 The Hono environment for the worker app: the admission middleware resolves
 a tenant request's slug, tenant entry and tenant-relative path before any
@@ -36,5 +38,7 @@ export interface WorkerHonoEnv {
 		// The lifecycle version of the addressed cache, loaded by admission and
 		// included in the Workers Cache key of every forwarded read.
 		cacheVersion: CacheLifecycleVersion;
+		// The principal that authorised a cache read.
+		readPrincipal: ReadPrincipal;
 	};
 }

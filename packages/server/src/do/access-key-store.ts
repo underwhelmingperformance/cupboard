@@ -44,7 +44,10 @@ import {
 	oidcPolicyIdentity,
 	recordedOidcIdentity
 } from '../auth/oidc-identity.ts';
-import { type Principal, type VerifiedAccessKey } from '../auth/principal.ts';
+import {
+	type AuthenticatedPrincipal,
+	type VerifiedAccessKey
+} from '../auth/principal.ts';
 import { sha256Hex } from '../crypto/crypto.ts';
 import {
 	accessKeyAncestors,
@@ -123,7 +126,7 @@ is opened, and a token whose identity does not open, such as one sealed
 before `PUSH_ID_SIGNING_KEY` changed, is refused.
 */
 export async function openAccessKeyCreator(
-	principal: Principal,
+	principal: AuthenticatedPrincipal,
 	keys: AccessIdentityKeyContext
 ): Promise<AccessKeyCreator> {
 	if (principal.kind === 'access-key') {

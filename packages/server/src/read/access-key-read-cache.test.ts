@@ -24,6 +24,7 @@ const grants: AuthorizationDetails = authorizationDetailsSchema.parse([
 		actions: ['cache:content-read']
 	}
 ]);
+const authority = { id, grants };
 
 // A tenant object stand-in that verifies `secret` alone and records each
 // call.
@@ -55,12 +56,12 @@ describe('AccessKeyReadCache', () => {
 		const object = await tenantObject();
 
 		const results = [
-			await cache.grantsFor(tenant, secret, object.verify),
-			await cache.grantsFor(tenant, secret, object.verify)
+			await cache.authorityFor(tenant, secret, object.verify),
+			await cache.authorityFor(tenant, secret, object.verify)
 		];
 
 		expect({ results, calls: object.calls }).toStrictEqual({
-			results: [grants, grants],
+			results: [authority, authority],
 			calls: [secret]
 		});
 	});
@@ -70,11 +71,11 @@ describe('AccessKeyReadCache', () => {
 		const cache = new AccessKeyReadCache(() => now);
 		const object = await tenantObject();
 
-		await cache.grantsFor(tenant, secret, object.verify);
+		await cache.authorityFor(tenant, secret, object.verify);
 		now = accessKeyReadCacheLifetimeMs - 1;
-		await cache.grantsFor(tenant, secret, object.verify);
+		await cache.authorityFor(tenant, secret, object.verify);
 		now = accessKeyReadCacheLifetimeMs;
-		await cache.grantsFor(tenant, secret, object.verify);
+		await cache.authorityFor(tenant, secret, object.verify);
 
 		expect(object.calls).toStrictEqual([secret, secret]);
 	});
@@ -83,13 +84,13 @@ describe('AccessKeyReadCache', () => {
 		const cache = new AccessKeyReadCache(() => 0);
 		const object = await tenantObject();
 
-		await cache.grantsFor(tenant, secret, object.verify);
-		const wrong = await cache.grantsFor(tenant, wrongSecret, object.verify);
-		const right = await cache.grantsFor(tenant, secret, object.verify);
+		await cache.authorityFor(tenant, secret, object.verify);
+		const wrong = await cache.authorityFor(tenant, wrongSecret, object.verify);
+		const right = await cache.authorityFor(tenant, secret, object.verify);
 
 		expect({ wrong, right, calls: object.calls }).toStrictEqual({
 			wrong: undefined,
-			right: grants,
+			right: authority,
 			calls: [secret]
 		});
 	});
@@ -98,12 +99,12 @@ describe('AccessKeyReadCache', () => {
 		const cache = new AccessKeyReadCache(() => 0);
 		const object = await tenantObject();
 
-		const wrong = await cache.grantsFor(tenant, wrongSecret, object.verify);
-		const right = await cache.grantsFor(tenant, secret, object.verify);
+		const wrong = await cache.authorityFor(tenant, wrongSecret, object.verify);
+		const right = await cache.authorityFor(tenant, secret, object.verify);
 
 		expect({ wrong, right, calls: object.calls }).toStrictEqual({
 			wrong: undefined,
-			right: grants,
+			right: authority,
 			calls: [wrongSecret, secret]
 		});
 	});
@@ -123,12 +124,12 @@ describe('AccessKeyReadCache', () => {
 			);
 		};
 
-		const before = await cache.grantsFor(tenant, secret, verify);
+		const before = await cache.authorityFor(tenant, secret, verify);
 		now = 1000;
-		const after = await cache.grantsFor(tenant, secret, verify);
+		const after = await cache.authorityFor(tenant, secret, verify);
 
 		expect({ before, after, calls }).toStrictEqual({
-			before: grants,
+			before: { ...authority, expiresAt: new Date(1000) },
 			after: undefined,
 			calls: [secret, secret]
 		});
@@ -145,16 +146,16 @@ describe('AccessKeyReadCache', () => {
 			return presented === secret ? held.promise : Promise.resolve(undefined);
 		};
 
-		const first = cache.grantsFor(tenant, secret, verify);
-		const second = cache.grantsFor(tenant, secret, verify);
-		const wrong = cache.grantsFor(tenant, wrongSecret, verify);
+		const first = cache.authorityFor(tenant, secret, verify);
+		const second = cache.authorityFor(tenant, secret, verify);
+		const wrong = cache.authorityFor(tenant, wrongSecret, verify);
 		held.resolve({ secretHash, grants });
 
 		expect({
 			results: await Promise.all([first, second, wrong]),
 			calls
 		}).toStrictEqual({
-			results: [grants, grants, undefined],
+			results: [authority, authority, undefined],
 			calls: [secret, wrongSecret]
 		});
 	});

@@ -9,11 +9,9 @@ import { firstCacheReadRevision } from '../db/cache-generation.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import { readWithOneRetry, sharedFactsRefusal } from '../db/transient.ts';
 import { MetadataScopeChangedError, UnauthenticatedError } from '../errors.ts';
-import { guardScopedRead } from '../read/read.ts';
 
-import { isAccessKeyReadAuthorised } from './access-key-reads.ts';
-import { tenantServer } from './durable-object.ts';
 import { type WorkerHonoEnv } from './hono-env.ts';
+import { guardCacheRead } from './read-verifier.ts';
 
 export function cacheReadScopeVersion(context: Context<WorkerHonoEnv>): string {
 	const version = context.get('cacheVersion');
@@ -69,10 +67,12 @@ export async function revalidateCacheReadScope(
 export async function revalidateCacheReadAuthority(
 	context: Context<WorkerHonoEnv>
 ): Promise<void> {
-	const scope = context.get('readScope');
-	if (scope.access === 'public') {
+	// Only a public cache's grants authorise a public principal, and the scope
+	// check before this one refuses a page whose cache changed its access.
+	if (context.get('readPrincipal').kind === 'public') {
 		return;
 	}
+	const scope = context.get('readScope');
 	const tenant = context.get('tenant');
 	const admission = await readTenantEntry(
 		context.env,
@@ -83,23 +83,16 @@ export async function revalidateCacheReadAuthority(
 	if (admission?.entry.status !== 'active') {
 		throw new UnauthenticatedError();
 	}
-	const denied = await guardScopedRead(context.req.raw, scope, {
-		isTokenAuthorised: (token, cache) =>
-			tenantServer(context.env, tenant).authoriseCacheContentRead(
-				token,
-				cache,
-				admission.cache?.isDeleted ?? true
-			),
-		isKeyAuthorised: (secret, cache) =>
-			isAccessKeyReadAuthorised(
-				context.env,
-				tenant,
-				secret,
-				cache,
-				admission.cache?.isDeleted ?? true
-			)
-	});
-	if (denied !== undefined) {
+	// Verify the credential again. While the page was read, the token can have
+	// expired or its signing key can have been retired.
+	const decision = await guardCacheRead(
+		context.env,
+		tenant,
+		context.req.raw,
+		{ ...scope, access: admission.cache?.access ?? 'private' },
+		admission.cache?.isDeleted ?? true
+	);
+	if (decision.kind === 'refused') {
 		throw new UnauthenticatedError();
 	}
 }

@@ -1743,15 +1743,18 @@ describe('server-resolved read acquisition', () => {
 				}
 			);
 			const claims = decodeJwt(token);
-			const isAuthorised = await currentServer().authoriseCacheContentRead(
-				token,
-				cache
-			);
+			const verified = await currentServer().verifyAccessToken(token);
 			expect({
-				authorised: isAuthorised,
+				grants: verified?.grants,
 				rule: claims.cb_rule,
 				rules: claims.cb_rules
-			}).toStrictEqual({ authorised: true, rule: auditRule, rules: undefined });
+			}).toStrictEqual({
+				grants: [
+					{ type: 'cupboard_cache', cache, actions: ['cache:content-read'] }
+				],
+				rule: auditRule,
+				rules: undefined
+			});
 		}
 	);
 
