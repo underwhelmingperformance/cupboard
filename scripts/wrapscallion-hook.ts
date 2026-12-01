@@ -5,6 +5,7 @@ import {
 	chmod,
 	mkdir,
 	readFile,
+	realpath,
 	rename,
 	rm,
 	writeFile
@@ -50,14 +51,20 @@ const releaseTargets: readonly ReleaseTarget[] = [
 		architecture: 'arm64',
 		target: 'aarch64-unknown-linux-gnu',
 		sha256: 'c0441cc4f503a1fb6b46b752d039fa3d5b1ca4ceef9a9e5f2b5f16e0a8a70e2b',
-		interpreter: '/lib/ld-linux-aarch64.so.1'
+		linux: {
+			interpreter: '/lib/ld-linux-aarch64.so.1',
+			nixSystem: 'aarch64-linux'
+		}
 	},
 	{
 		platform: 'linux',
 		architecture: 'x64',
 		target: 'x86_64-unknown-linux-gnu',
 		sha256: '49da8c0f6985718bb7493c7bba9ac8d57a5722c46274a741ab309d7453488580',
-		interpreter: '/lib64/ld-linux-x86-64.so.2'
+		linux: {
+			interpreter: '/lib64/ld-linux-x86-64.so.2',
+			nixSystem: 'x86_64-linux'
+		}
 	},
 	{
 		platform: 'win32',
@@ -76,28 +83,40 @@ interface ReleaseTarget {
 	readonly architecture: string;
 	readonly target: string;
 	readonly sha256: string;
-	readonly interpreter?: string;
+	readonly linux?: LinuxRuntime;
+}
+
+/**
+The properties of a dynamically linked Linux release binary that decide
+whether this machine can start it. `interpreter` is the path of glibc's ELF
+interpreter. `nixSystem` is the binary's Nix system, such as `x86_64-linux`,
+and decides which nix-ld variable applies.
+*/
+export interface LinuxRuntime {
+	readonly interpreter: string;
+	readonly nixSystem: string;
 }
 
 /**
 The file name of a wrapscallion release binary and its SHA-256 digest in
-hexadecimal. For a Linux binary, which is dynamically linked, `interpreter` is
-the path of the ELF interpreter that it needs.
+hexadecimal. A Linux binary also has `linux`.
 */
 export interface ReleaseAsset {
 	readonly name: string;
 	readonly sha256: string;
-	readonly interpreter?: string;
+	readonly linux?: LinuxRuntime;
 }
 
 /**
 The machine-dependent operations of the hook. `cacheDirectory` is the user's
-cache directory, such as `~/.cache`.
+cache directory, such as `~/.cache`. `realPath` resolves every symbolic link
+in a path and returns `undefined` when the file does not exist.
 */
 export interface WrapscallionHost {
 	readonly cacheDirectory: string;
 	readonly environment: Readonly<Record<string, string | undefined>>;
 	hasFile(file: string): Promise<boolean>;
+	realPath(file: string): Promise<string | undefined>;
 	download(url: string): Promise<Uint8Array>;
 	run(executable: string, commandArguments: readonly string[]): Promise<number>;
 }
@@ -116,8 +135,10 @@ export class UnsupportedPlatformError extends CodedError {
 }
 
 /**
-Why the machine cannot run a Linux release binary: it has no glibc ELF
-interpreter, or it runs NixOS without nix-ld.
+Why the machine cannot run a Linux release binary. With `missing`, the machine
+has no glibc ELF interpreter. With `nixos-without-nix-ld`, the machine runs
+NixOS and the interpreter path is missing or links to the stub from
+`environment.stub-ld`.
 */
 export type MissingInterpreterReason = 'missing' | 'nixos-without-nix-ld';
 
@@ -132,10 +153,39 @@ export class MissingInterpreterError extends CodedError {
 						`glibc's ELF interpreter ${interpreter}, which this machine ` +
 						'does not have.'
 				: `the wrapscallion ${wrapscallionVersion} release binary needs ` +
-						`glibc's ELF interpreter ${interpreter}, which NixOS ` +
-						'provides only through nix-ld. Enable programs.nix-ld.'
+						`glibc's ELF interpreter ${interpreter}. On this NixOS system ` +
+						'that path is missing or links to the stub from ' +
+						'environment.stub-ld, which cannot start the binary. Enable ' +
+						'programs.nix-ld.'
 		);
 		this.name = 'MissingInterpreterError';
+	}
+}
+
+/**
+nix-ld would start a Linux release binary with a loader that does not exist.
+`variable` is the environment variable that nix-ld reads. `isDefaultLoader` is
+true when that variable is unset or empty, so nix-ld would use its default
+loader.
+*/
+export class NixLdLoaderMissingError extends CodedError {
+	constructor(
+		public readonly loader: string,
+		public readonly variable: string,
+		public readonly isDefaultLoader: boolean
+	) {
+		super(
+			isDefaultLoader
+				? `nix-ld would start the wrapscallion ${wrapscallionVersion} ` +
+						`release binary with nix-ld's default loader ${loader} ` +
+						`because ${variable} is unset or empty, but ${loader} does ` +
+						`not exist. Set ${variable} to the path of glibc's ld.so.`
+				: `nix-ld would start the wrapscallion ${wrapscallionVersion} ` +
+						`release binary with the loader ${loader} from ${variable}, ` +
+						`which does not exist. Set ${variable} to the path of glibc's ` +
+						'ld.so.'
+		);
+		this.name = 'NixLdLoaderMissingError';
 	}
 }
 
@@ -200,9 +250,7 @@ export function selectReleaseAsset(
 	return {
 		name: `wrapscallion-${wrapscallionVersion}-${release.target}`,
 		sha256: release.sha256,
-		...(release.interpreter !== undefined && {
-			interpreter: release.interpreter
-		})
+		...(release.linux !== undefined && { linux: release.linux })
 	};
 }
 
@@ -237,8 +285,9 @@ export function userCacheDirectory(
 /**
 Runs wrapscallion on a commit message file and returns its exit status. The
 binary is downloaded on first use and kept in the user's cache directory. Its
-digest is checked against `asset` on every run. When the machine lacks the
-binary's ELF interpreter, the hook throws `MissingInterpreterError` before it
+digest is checked against `asset` on every run. When the machine cannot start
+the binary because its ELF interpreter or nix-ld's loader is missing, the hook
+throws `MissingInterpreterError` or `NixLdLoaderMissingError` before it
 downloads anything.
 */
 export async function runWrapscallion(
@@ -246,12 +295,8 @@ export async function runWrapscallion(
 	host: WrapscallionHost,
 	messagePath: string
 ): Promise<number> {
-	if (asset.interpreter !== undefined) {
-		const reason = await missingInterpreterReason(asset.interpreter, host);
-
-		if (reason !== undefined) {
-			throw new MissingInterpreterError(asset.interpreter, reason);
-		}
+	if (asset.linux !== undefined) {
+		await checkInterpreter(asset.linux, host);
 	}
 
 	const executable = await installReleaseAsset(asset, host);
@@ -259,20 +304,87 @@ export async function runWrapscallion(
 	return host.run(executable, [...wrapscallionArguments, messagePath]);
 }
 
-// NixOS installs a stub at the interpreter path by default, so the file
-// exists although the binary cannot start. nix-ld replaces the stub and sets
-// NIX_LD in every session.
-async function missingInterpreterReason(
-	interpreter: string,
+async function checkInterpreter(
+	linux: LinuxRuntime,
 	host: WrapscallionHost
-): Promise<MissingInterpreterReason | undefined> {
+): Promise<void> {
 	if (await host.hasFile('/etc/NIXOS')) {
-		return host.environment.NIX_LD === undefined
-			? 'nixos-without-nix-ld'
-			: undefined;
+		return checkNixOSInterpreter(linux, host);
 	}
 
-	return (await host.hasFile(interpreter)) ? undefined : 'missing';
+	if (!(await host.hasFile(linux.interpreter))) {
+		throw new MissingInterpreterError(linux.interpreter, 'missing');
+	}
+}
+
+// By default NixOS links the interpreter path to the stub from
+// environment.stub-ld, so the file exists although the binary cannot start.
+// The stub is built with pkgsStatic, which cross-compiles for a static musl
+// platform. nixpkgs appends the host platform's config triple to the name of a
+// cross-compiled derivation, so the stub's store path is named like
+// `<hash>-stub-ld-x86_64-unknown-linux-musl`. programs.nix-ld links the
+// interpreter path to nix-ld's libexec/nix-ld instead, which links to its
+// bin/nix-ld. Any other target, such as glibc's loader, is a working
+// interpreter.
+const stubLoaderName = /^[\da-z]{32}-stub-ld-[\w-]+$/;
+
+async function checkNixOSInterpreter(
+	linux: LinuxRuntime,
+	host: WrapscallionHost
+): Promise<void> {
+	const target = await host.realPath(linux.interpreter);
+	const targetName =
+		target === undefined ? undefined : path.posix.basename(target);
+
+	if (targetName === undefined || stubLoaderName.test(targetName)) {
+		throw new MissingInterpreterError(
+			linux.interpreter,
+			'nixos-without-nix-ld'
+		);
+	}
+
+	if (targetName !== 'nix-ld') {
+		return;
+	}
+
+	const loader = nixLdLoader(linux.nixSystem, host.environment);
+
+	if (!(await host.hasFile(loader.path))) {
+		throw new NixLdLoaderMissingError(
+			loader.path,
+			loader.variable,
+			loader.isDefaultLoader
+		);
+	}
+}
+
+interface NixLdLoader {
+	readonly path: string;
+	readonly variable: string;
+	readonly isDefaultLoader: boolean;
+}
+
+// nix-ld's compiled-in default. Its build can replace the default, but nixpkgs
+// does not.
+const defaultNixLdLoader = '/run/current-system/sw/share/nix-ld/lib/ld.so';
+
+// nix-ld prefers NIX_LD_<system> to NIX_LD whenever the first is set, even to
+// an empty string. It uses its default loader when the variable that it
+// prefers is unset or empty.
+function nixLdLoader(
+	nixSystem: string,
+	environment: Readonly<Record<string, string | undefined>>
+): NixLdLoader {
+	const systemVariable = `NIX_LD_${nixSystem.replaceAll('-', '_')}`;
+	const variable =
+		environment[systemVariable] === undefined ? 'NIX_LD' : systemVariable;
+	const value = environment[variable];
+
+	if (value === undefined || value === '') {
+		return { path: defaultNixLdLoader, variable, isDefaultLoader: true };
+	}
+
+	return { path: value, variable, isDefaultLoader: false };
 }
 
 async function installReleaseAsset(
@@ -317,7 +429,7 @@ async function readExistingFile(file: string): Promise<Uint8Array | undefined> {
 	try {
 		return await readFile(file);
 	} catch (error) {
-		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+		if (isMissingFileError(error)) {
 			return undefined;
 		}
 
@@ -331,12 +443,28 @@ async function hasFile(file: string): Promise<boolean> {
 
 		return true;
 	} catch (error) {
-		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+		if (isMissingFileError(error)) {
 			return false;
 		}
 
 		throw error;
 	}
+}
+
+async function realPath(file: string): Promise<string | undefined> {
+	try {
+		return await realpath(file);
+	} catch (error) {
+		if (isMissingFileError(error)) {
+			return undefined;
+		}
+
+		throw error;
+	}
+}
+
+function isMissingFileError(error: unknown): boolean {
+	return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
 function sha256(bytes: Uint8Array): string {
@@ -389,6 +517,7 @@ async function runMain(commandArguments: readonly string[]): Promise<number> {
 		),
 		environment: process.env,
 		hasFile,
+		realPath,
 		download,
 		run
 	};

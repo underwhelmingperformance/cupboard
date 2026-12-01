@@ -374,10 +374,22 @@ refuses to run a download with a different digest.
 
 The Linux binaries are dynamically linked against glibc and need its ELF
 interpreter at `/lib64/ld-linux-x86-64.so.2` or `/lib/ld-linux-aarch64.so.1`. By
-default NixOS installs a stub at that path, which cannot start the binary, and
-only `programs.nix-ld` replaces it with a working interpreter. On NixOS without
-nix-ld, and on any other system without the interpreter, the hook stops before
-it downloads anything and tells you what is missing.
+default NixOS links that path to the stub from `environment.stub-ld`, which
+cannot start the binary. `programs.nix-ld` links it to nix-ld instead, and
+`environment.ldso` can link it to any other loader, such as glibc's own. The
+hook treats any loader other than the stub and nix-ld as a working interpreter.
+
+nix-ld starts the binary with the loader in `NIX_LD_x86_64_linux` or
+`NIX_LD_aarch64_linux`, or in `NIX_LD` when the system-specific variable is
+unset. When the variable that nix-ld reads is unset or empty, nix-ld uses
+`/run/current-system/sw/share/nix-ld/lib/ld.so`, which `programs.nix-ld`
+installs. The hook therefore works without `NIX_LD`, for example when a Git GUI
+starts it without your session variables.
+
+The hook stops before it downloads anything, and tells you what is missing, in
+three cases: on NixOS when the interpreter path is missing or links to the stub,
+on NixOS when the interpreter is nix-ld and the loader that nix-ld would use
+does not exist, and on any other system without the interpreter.
 
 [wrapscallion-hook]: ../../scripts/wrapscallion-hook.ts
 
