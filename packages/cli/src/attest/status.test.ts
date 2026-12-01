@@ -8,6 +8,11 @@ import {
 } from '@cupboard/nix-store/scalars';
 import { attestationInfoCapability } from '@cupboard/protocol/attestations';
 import { cacheMetadataCapabilityHeader } from '@cupboard/protocol/cache-metadata';
+import {
+	attestationListInvalidErrorCode,
+	attestationListTooLargeErrorCode,
+	readRequestTooLargeErrorCode
+} from '@cupboard/protocol/contract';
 import { probeDeadlineMs } from '@cupboard/shared/timeout';
 import { getResponse, http, type HttpHandler, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -238,6 +243,47 @@ describe('attestation discovery client', () => {
 		}
 	);
 
+	// The ray identifies the server's log entry for the refused page.
+	it('reports the Cloudflare ray of a refused discovery page', async () => {
+		capability(attestationInfoCapability);
+		use(
+			http.post(`${url.href}/api/v1/attestation-info`, () =>
+				HttpResponse.json(
+					{
+						defined: true,
+						code: 'FORBIDDEN',
+						status: 403,
+						message: 'The credential does not grant this read.'
+					},
+					{ status: 403, headers: { 'cf-ray': '8f3a2b1c4d5e6f70-LHR' } }
+				)
+			)
+		);
+		let failure: unknown;
+		try {
+			await readAttestationInfo(options, mockedFetch);
+		} catch (error) {
+			failure = error;
+		}
+		expect(
+			failure instanceof CupboardHttpError
+				? {
+						method: failure.method,
+						path: failure.path,
+						status: failure.status,
+						body: failure.body,
+						ray: failure.ray
+					}
+				: failure
+		).toStrictEqual({
+			method: 'POST',
+			path: 'api/v1/attestation-info',
+			status: 403,
+			body: 'The credential does not grant this read.',
+			ray: '8f3a2b1c4d5e6f70-LHR'
+		});
+	});
+
 	it.each([
 		{ status: 401, expected: 77 },
 		{ status: 403, expected: 77 },
@@ -264,17 +310,38 @@ describe('attestation discovery client', () => {
 	);
 
 	it.each([
-		{ status: 413, code: 'list-too-large', expected: 75 },
-		{ status: 502, code: 'list-invalid', expected: 75 },
-		{ status: 413, code: 'request-too-large', expected: 2 }
+		{
+			status: 413,
+			code: attestationListTooLargeErrorCode,
+			data: { storePathHash: hash },
+			expected: 75
+		},
+		{
+			status: 502,
+			code: attestationListInvalidErrorCode,
+			data: { storePathHash: hash },
+			expected: 75
+		},
+		{
+			status: 413,
+			code: readRequestTooLargeErrorCode,
+			data: { maxBytes: 65_536 },
+			expected: 2
+		}
 	])(
 		'classifies discovery $code as exit $expected',
-		async ({ status, code, expected }) => {
+		async ({ status, code, data, expected }) => {
 			capability(attestationInfoCapability);
 			use(
 				http.post(`${url.href}/api/v1/attestation-info`, () =>
 					HttpResponse.json(
-						{ code, message: 'Discovery limit exceeded.', storePathHash: hash },
+						{
+							defined: true,
+							code,
+							status,
+							message: 'Discovery limit exceeded.',
+							data
+						},
 						{ status }
 					)
 				)

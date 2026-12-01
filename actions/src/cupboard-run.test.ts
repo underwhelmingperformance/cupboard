@@ -24,18 +24,20 @@ import {
 } from './access-key.test-support.ts';
 import {
 	accessKeyInvocation,
-	assertAccessKeySupport,
+	assertCliVersion,
+	cliVersionCheck,
 	commandOptionsFromHelp,
 	cupboardDebugArguments,
 	detectCacheSelectionSyntax,
 	inspectDocumentVersions,
 	resolveAccessKey,
+	runAfterVersionCheck,
 	runCupboard,
 	withoutAccessKey
 } from './cupboard-run.ts';
 import {
 	AccessKeyInvalidError,
-	AccessKeyVersionError,
+	CliVersionError,
 	CommandFailedError,
 	CupboardReportedError,
 	IntelMacOsUnsupportedError,
@@ -640,7 +642,7 @@ describe('resolveAccessKey', () => {
 	});
 });
 
-describe('assertAccessKeySupport', () => {
+describe('assertCliVersion', () => {
 	it.each([
 		'v0.0.56',
 		'v0.1.0',
@@ -651,7 +653,7 @@ describe('assertAccessKeySupport', () => {
 		'dev'
 	])('accepts a CLI that reports %s', (version) => {
 		expect(() => {
-			assertAccessKeySupport(version);
+			assertCliVersion(version);
 		}).not.toThrow();
 	});
 
@@ -661,15 +663,15 @@ describe('assertAccessKeySupport', () => {
 			let error: unknown;
 
 			try {
-				assertAccessKeySupport(version);
+				assertCliVersion(version);
 			} catch (error_) {
 				error = error_;
 			}
 
 			expect({
-				isTyped: error instanceof AccessKeyVersionError,
+				isTyped: error instanceof CliVersionError,
 				fields:
-					error instanceof AccessKeyVersionError
+					error instanceof CliVersionError
 						? {
 								minimumVersion: error.minimumVersion,
 								version: error.version
@@ -681,6 +683,67 @@ describe('assertAccessKeySupport', () => {
 			});
 		}
 	);
+});
+
+describe('runAfterVersionCheck', () => {
+	it.each([
+		{ runs: 0, version: 'v0.0.55', expected: { inspected: [], runs: [] } },
+		{
+			runs: 2,
+			version: 'v0.0.56',
+			expected: {
+				inspected: [['/opt/cupboard/cupboard', undefined]],
+				runs: [['first'], ['second']]
+			}
+		}
+	])(
+		'reads the version once for $runs runs',
+		async ({ runs, version, expected }) => {
+			const inspectVersion = vi.fn(() => Promise.resolve(version));
+			const run = vi.fn((argument: string) => Promise.resolve(argument));
+			const checked = runAfterVersionCheck(
+				run,
+				cliVersionCheck('/opt/cupboard/cupboard', inspectVersion)
+			);
+
+			for (const argument of ['first', 'second'].slice(0, runs)) {
+				await checked(argument);
+			}
+
+			expect({
+				inspected: inspectVersion.mock.calls,
+				runs: run.mock.calls
+			}).toStrictEqual(expected);
+		}
+	);
+
+	it('refuses an earlier CLI before the first run', async () => {
+		const run = vi.fn(() => Promise.resolve());
+		const checked = runAfterVersionCheck(
+			run,
+			cliVersionCheck('/opt/cupboard/cupboard', () =>
+				Promise.resolve('v0.0.55')
+			)
+		);
+		let error: unknown;
+
+		try {
+			await checked();
+		} catch (error_) {
+			error = error_;
+		}
+
+		expect({
+			error:
+				error instanceof CliVersionError
+					? { minimumVersion: error.minimumVersion, version: error.version }
+					: error,
+			runs: run.mock.calls
+		}).toStrictEqual({
+			error: { minimumVersion: 'v0.0.56', version: 'v0.0.55' },
+			runs: []
+		});
+	});
 });
 
 describe('runCupboard access-key variables', () => {

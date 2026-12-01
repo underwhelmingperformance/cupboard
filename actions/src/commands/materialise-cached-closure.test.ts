@@ -12,10 +12,16 @@ import {
 } from '@cupboard/nix-store/scalars';
 import { byCodeUnit, StorePath } from '@cupboard/nix-store/store-path';
 import {
-	cacheMetadataErrorCodes,
 	type CacheMetadataRequest,
 	cacheMetadataRequestSchema
 } from '@cupboard/protocol/cache-metadata';
+import {
+	candidateBudgetExceededErrorCode,
+	narInfoInvalidErrorCode,
+	narInfoTooLargeErrorCode,
+	readRequestTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { readUserInputSchema } from '@cupboard/shared/http';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -168,6 +174,20 @@ function metadataFixture(
 	return { fetcher, requests, gets, entriesFor };
 }
 
+// A typed refusal in the form that the read contracts use.
+function typedRefusal(code: string, status: number, data?: unknown): Response {
+	return Response.json(
+		{
+			defined: true,
+			code,
+			status,
+			message: 'untrusted detail containing a reader password',
+			...(data !== undefined && { data })
+		},
+		{ status }
+	);
+}
+
 function malformedUtf8Json(value: unknown): Uint8Array<ArrayBuffer> {
 	const bytes = new TextEncoder().encode(JSON.stringify(value));
 	const marker = bytes.indexOf(35);
@@ -210,8 +230,8 @@ describe('materialiseCachedClosure', () => {
 						malformedUtf8Json({
 							code:
 								mode === 'server error'
-									? cacheMetadataErrorCodes.narInfoInvalid
-									: cacheMetadataErrorCodes.candidateBudget,
+									? narInfoInvalidErrorCode
+									: candidateBudgetExceededErrorCode,
 							message: 'budget #'
 						}),
 						{ status: mode === 'server error' ? 500 : 413 }
@@ -341,13 +361,16 @@ describe('materialiseCachedClosure', () => {
 		}
 	);
 
-	it.each([
-		cacheMetadataErrorCodes.requestTooLarge,
-		cacheMetadataErrorCodes.narInfoTooLarge
-	])(
+	it.each([readRequestTooLargeErrorCode, narInfoTooLargeErrorCode])(
 		'reports the typed %s reason without splitting or materialising paths',
 		async (code) => {
 			const dependencies = dependencyPaths(2);
+			// A request over the limit concerns the whole page; an oversized
+			// narinfo concerns one path.
+			const refused =
+				code === readRequestTooLargeErrorCode
+					? dependencies
+					: dependencies.slice(0, 1);
 			const fixture = metadataFixture(
 				destination,
 				new Map([[target, narInfo(target, dependencies)]]),
@@ -363,12 +386,12 @@ describe('materialiseCachedClosure', () => {
 									}
 								]
 							})
-						: Response.json(
-								{
-									code,
-									message: 'untrusted detail containing a reader password'
-								},
-								{ status: 413 }
+						: typedRefusal(
+								code,
+								413,
+								code === readRequestTooLargeErrorCode
+									? { maxBytes: 65_536 }
+									: { storePath: refused[0] }
 							)
 			);
 			const nix = idleStore();
@@ -396,7 +419,7 @@ describe('materialiseCachedClosure', () => {
 					.parse(error_);
 			}
 			const reason =
-				code === cacheMetadataErrorCodes.requestTooLarge
+				code === readRequestTooLargeErrorCode
 					? 'The request exceeds 65536 bytes. Reduce the number of store paths per metadata page before retrying.'
 					: 'A narinfo exceeds 1048576 bytes. Smaller pages cannot resolve an oversized metadata entry. Ask the cache operator to inspect these paths.';
 			expect({
@@ -412,8 +435,8 @@ describe('materialiseCachedClosure', () => {
 				error: {
 					name: 'CachedClosureMetadataTooLargeError',
 					code,
-					storePaths: dependencies,
-					message: `The cache at ${destination.href} rejected metadata for ${dependencies.join(', ')}. ${reason}`
+					storePaths: refused,
+					message: `The cache at ${destination.href} rejected metadata for ${refused.join(', ')}. ${reason}`
 				},
 				gets: [narInfoUrl(destination, target)],
 				requests: [
@@ -471,20 +494,19 @@ describe('materialiseCachedClosure', () => {
 							'malformed error path'
 						].includes(mode)
 					) {
-						return Response.json(
-							{
-								code: cacheMetadataErrorCodes.narInfoInvalid,
-								message: 'untrusted detail containing a reader password',
-								...(mode !== 'invalid narinfo' && {
-									storePath:
-										mode === 'specific invalid narinfo'
-											? dependencies[1]
-											: mode === 'unrequested error path'
-												? target
-												: 'not a store path'
-								})
-							},
-							{ status: 500 }
+						return typedRefusal(
+							narInfoInvalidErrorCode,
+							500,
+							mode === 'invalid narinfo'
+								? {}
+								: {
+										storePath:
+											mode === 'specific invalid narinfo'
+												? dependencies[1]
+												: mode === 'unrequested error path'
+													? target
+													: 'not a store path'
+									}
 						);
 					}
 					if (mode === 'untyped JSON') {
@@ -886,13 +908,7 @@ describe('materialiseCachedClosure', () => {
 		);
 		const fixture = metadataFixture(view, metadata, (request) => {
 			if (request.storePaths.length > 1) {
-				return Response.json(
-					{
-						code: cacheMetadataErrorCodes.candidateBudget,
-						message: 'budget exceeded'
-					},
-					{ status: 413 }
-				);
+				return typedRefusal(candidateBudgetExceededErrorCode, 413);
 			}
 			return Response.json({
 				scopeVersion: 'scope-1',
@@ -959,14 +975,7 @@ describe('materialiseCachedClosure', () => {
 		},
 		{
 			label: 'typed scope changed',
-			response: () =>
-				Response.json(
-					{
-						code: cacheMetadataErrorCodes.scopeChanged,
-						message: 'untrusted server detail'
-					},
-					{ status: 500 }
-				),
+			response: () => typedRefusal(readScopeChangedErrorCode, 500),
 			error: CachedClosureSourceChangedError
 		},
 		{
@@ -975,16 +984,9 @@ describe('materialiseCachedClosure', () => {
 			error: CachedClosureSourceInvalidError
 		},
 		{
-			label: 'typed error has an unexpected field',
+			label: 'typed error data has an unexpected field',
 			response: () =>
-				Response.json(
-					{
-						code: cacheMetadataErrorCodes.narInfoInvalid,
-						message: 'untrusted server detail',
-						extra: true
-					},
-					{ status: 500 }
-				),
+				typedRefusal(narInfoInvalidErrorCode, 500, { extra: true }),
 			error: CachedClosureSourceInvalidError
 		},
 		{
@@ -1109,26 +1111,13 @@ describe('materialiseCachedClosure', () => {
 		},
 		{
 			label: 'single-path execution budget',
-			response: () =>
-				Response.json(
-					{
-						code: cacheMetadataErrorCodes.candidateBudget,
-						message: 'budget exceeded'
-					},
-					{ status: 413 }
-				),
+			response: () => typedRefusal(candidateBudgetExceededErrorCode, 413),
 			error: CachedClosureMetadataBudgetError
 		},
 		{
 			label: 'single narinfo too large',
 			response: () =>
-				Response.json(
-					{
-						code: cacheMetadataErrorCodes.narInfoTooLarge,
-						message: 'too large'
-					},
-					{ status: 413 }
-				),
+				typedRefusal(narInfoTooLargeErrorCode, 413, { storePath: reference }),
 			error: CachedClosureMetadataTooLargeError
 		},
 		{
@@ -1138,7 +1127,7 @@ describe('materialiseCachedClosure', () => {
 					{ message: 'candidate-budget-exceeded' },
 					{ status: 413 }
 				),
-			error: CachedClosureSourceInvalidError
+			error: CachedClosureMetadataUnavailableError
 		}
 	])(
 		'fails before materialisation when metadata has $label',

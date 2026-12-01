@@ -130,8 +130,8 @@ on:
         description:
           An exact cupboard release tag to install, or latest. If empty, the
           workflow installs the release that was published from its own commit.
-          If there is no such release, it builds cupboard from that commit. An
-          access key needs v0.0.56 or later.
+          If there is no such release, it builds cupboard from that commit. The
+          workflow needs v0.0.56 or later.
         required: false
         type: string
       maximise-space:

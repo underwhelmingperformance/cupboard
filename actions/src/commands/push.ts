@@ -26,7 +26,7 @@ import type { Command } from 'commander';
 import { z } from 'zod';
 
 import {
-	assertAccessKeySupport,
+	assertCliVersion,
 	type CacheSelectionSyntax,
 	cacheSelectionSyntax,
 	type CommandOptions,
@@ -176,6 +176,8 @@ interface RunPushCupboardOptions {
 
 export interface PushActionDependencies {
 	readonly inspectCommandOptions?: typeof inspectCommandOptions;
+	readonly inspectVersion?: typeof inspectCupboardVersion;
+	readonly runCupboard?: typeof runCupboardWithProtocol;
 	readonly signal?: AbortSignal;
 }
 
@@ -224,19 +226,6 @@ interface PushArgumentsOptions {
 	readonly runRoot: string;
 	readonly runRootTtl: string;
 	readonly runRootPermanent: boolean;
-}
-
-/**
-Refuses a CLI at `version` that cannot read the destination key or the
-reference source key from its environment, when the push passes either.
-*/
-export function requirePushAccessKeySupport(
-	inputs: Pick<PushInputs, 'accessKey' | 'viewAccessKey'>,
-	version: string
-): void {
-	if (inputs.accessKey !== '' || inputs.viewAccessKey !== '') {
-		assertAccessKeySupport(version);
-	}
 }
 
 export function registerPushCommand(
@@ -583,12 +572,17 @@ export async function pushAction(
 		inputs,
 		environment,
 		reporter,
-		defaultAcquirePushCupboardDependencies,
+		{
+			...defaultAcquirePushCupboardDependencies,
+			...(dependencies.inspectVersion !== undefined && {
+				inspectVersion: dependencies.inspectVersion
+			})
+		},
 		dependencies.signal
 	);
 	dependencies.signal?.throwIfAborted();
 
-	requirePushAccessKeySupport(inputs, installedCupboard.version);
+	assertCliVersion(installedCupboard.version);
 
 	const nix = Nix.open();
 	const pushes: readonly PushInvocation[] =
@@ -651,14 +645,22 @@ export async function pushAction(
 	}
 
 	for (const arguments_ of argumentsPerPush) {
-		const run = await runPushCupboard({
-			binaryPath: installedCupboard.binaryPath,
-			arguments: arguments_,
-			environment,
-			requireGrace: inputs.requireGrace,
-			version: installedCupboard.version,
-			signal: dependencies.signal
-		});
+		const run = await runPushCupboard(
+			{
+				binaryPath: installedCupboard.binaryPath,
+				arguments: arguments_,
+				environment,
+				requireGrace: inputs.requireGrace,
+				version: installedCupboard.version,
+				signal: dependencies.signal
+			},
+			{
+				...defaultRunPushCupboardDependencies,
+				...(dependencies.runCupboard !== undefined && {
+					run: dependencies.runCupboard
+				})
+			}
+		);
 
 		summaries.push(requirePushSummary(run.results, run.protocol));
 	}

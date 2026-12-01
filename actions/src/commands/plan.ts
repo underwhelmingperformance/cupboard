@@ -68,14 +68,15 @@ import {
 } from '../build-location.ts';
 import {
 	accessKeyInvocation,
+	cliVersionCheck,
 	cupboardDebugArguments,
 	type CupboardInvocation,
 	inspectCommandOptions,
 	inspectCupboardVersion,
 	inspectDocumentVersions,
 	isReleaseVersion,
-	requireAccessKeySupport,
-	resolveAccessKey
+	resolveAccessKey,
+	runAfterVersionCheck
 } from '../cupboard-run.ts';
 import {
 	BuildRebuildRemoteDispatchError,
@@ -115,7 +116,6 @@ import { packCohorts } from '../packing.ts';
 import { exportEncryptedDerivations } from '../plan-archive.ts';
 import {
 	checkReferenceForCohorts,
-	isPublishingByReference,
 	publishReferenceTargets
 } from '../plan-reference.ts';
 import {
@@ -739,21 +739,20 @@ export async function planAction(
 	if (inputs.publish === 'built' && inputs.store !== '') {
 		throw new BuiltPublicationObservationUnsupportedError();
 	}
-	if (
-		inputs.accessKey !== '' ||
-		(inputs.optimise &&
-			isPublishingByReference(inputs) &&
-			inputs.viewAccessKey !== '')
-	) {
-		await requireAccessKeySupport(
-			inputs.cupboardPath,
-			dependencies.inspectVersion ?? inspectCupboardVersion,
-			dependencies.signal
-		);
-	}
+	const checkedDependencies: PlanDependencies = {
+		...dependencies,
+		runner: runAfterVersionCheck(
+			dependencies.runner ?? defaultEnsureRunner,
+			cliVersionCheck(
+				inputs.cupboardPath,
+				dependencies.inspectVersion ?? inspectCupboardVersion,
+				dependencies.signal
+			)
+		)
+	};
 
 	if (!inputs.exportDerivations) {
-		await planResolved(inputs, environment, reporter, dependencies);
+		await planResolved(inputs, environment, reporter, checkedDependencies);
 		return;
 	}
 
@@ -770,7 +769,7 @@ export async function planAction(
 
 	await (dependencies.withLocalDerivationRoots ?? runWithLocalDerivationRoots)(
 		rootDerivations,
-		() => planResolved(inputs, environment, reporter, dependencies),
+		() => planResolved(inputs, environment, reporter, checkedDependencies),
 		dependencies.signal
 	);
 }

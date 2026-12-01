@@ -47,7 +47,7 @@ Whether the plan job publishes targets by reference from the reference
 source. The publication runs `cupboard push` with the reference source's
 access key.
 */
-export function isPublishingByReference(
+function isPublishingByReference(
 	inputs: Pick<ReferencePlanInputs, 'referenceSource' | 'build' | 'publish'>
 ): boolean {
 	return (

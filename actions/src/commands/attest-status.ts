@@ -23,9 +23,10 @@ import { z } from 'zod';
 
 import {
 	accessKeyInvocation,
+	cliVersionCheck,
 	inspectCupboardVersion,
-	requireAccessKeySupport,
 	resolveAccessKey,
+	runAfterVersionCheck,
 	runCupboard
 } from '../cupboard-run.ts';
 import { MissingInputError, SubjectNarHashMovedError } from '../errors.ts';
@@ -124,10 +125,6 @@ async function attestStatusAction(
 		'cache'
 	);
 
-	if (accessKey !== '') {
-		await requireAccessKeySupport(cupboardPath, inspectCupboardVersion, signal);
-	}
-
 	const receipt = buildReceiptSchema.parse(
 		JSON.parse(await readFile(receiptFile, 'utf8'))
 	);
@@ -175,7 +172,10 @@ async function attestStatusAction(
 	const credential = accessKeyInvocation(accessKey);
 	try {
 		await writeFile(pathsFile, `${paths.join('\n')}\n`);
-		const results = await runCupboard(
+		const results = await runAfterVersionCheck(
+			runCupboard,
+			cliVersionCheck(cupboardPath, inspectCupboardVersion, signal)
+		)(
 			cupboardPath,
 			[
 				'--no-colour',

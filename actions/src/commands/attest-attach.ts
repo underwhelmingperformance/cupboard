@@ -19,12 +19,13 @@ import {
 	accessKeyInvocation,
 	type CacheSelectionSyntax,
 	cacheSelectionSyntax,
+	cliVersionCheck,
 	type CupboardInvocation,
 	detectCacheSelectionSyntax,
 	inspectCommandOptions,
 	inspectCupboardVersion,
-	requireAccessKeySupport,
 	resolveAccessKey,
+	runAfterVersionCheck,
 	runCupboard as defaultRunCupboard
 } from '../cupboard-run.ts';
 import {
@@ -272,15 +273,6 @@ export async function attestAttachAction(
 	dependencies.signal?.throwIfAborted();
 
 	const inputs = resolveAttestAttachInputs(options, environment);
-
-	if (inputs.accessKey !== '') {
-		await requireAccessKeySupport(
-			inputs.cupboardPath,
-			dependencies.inspectVersion ?? inspectCupboardVersion,
-			dependencies.signal
-		);
-	}
-
 	const receipt = buildReceiptSchema.parse(
 		JSON.parse(await readFile(inputs.receiptFile, 'utf8'))
 	);
@@ -332,7 +324,14 @@ export async function attestAttachAction(
 		return;
 	}
 
-	const runCupboard = dependencies.runCupboard ?? defaultRunCupboard;
+	const runCupboard = runAfterVersionCheck(
+		dependencies.runCupboard ?? defaultRunCupboard,
+		cliVersionCheck(
+			inputs.cupboardPath,
+			dependencies.inspectVersion ?? inspectCupboardVersion,
+			dependencies.signal
+		)
+	);
 	const bundles = [
 		...inputs.bundles,
 		...(inputs.bundlesFile === ''

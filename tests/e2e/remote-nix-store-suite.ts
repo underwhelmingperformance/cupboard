@@ -944,6 +944,7 @@ async function runCancelledBuildCohort(
 							dependencies: {
 								reporter: silentReporter(),
 								runCupboard: publicationCupboard(plan),
+								inspectVersion: inProcessCupboardVersion,
 								withLocalDerivationRoots: withFixtureLocalDerivationRoots,
 								runNixDerivationShow: runFixtureNixDerivationShow,
 								materialiseDerivationGraph: fixtureMaterialiseDerivationGraph,
@@ -1106,6 +1107,7 @@ async function runAlreadyValidPublication(
 							dependencies: {
 								reporter: silentReporter(),
 								runCupboard: publicationCupboard(plan),
+								inspectVersion: inProcessCupboardVersion,
 								withLocalDerivationRoots: withFixtureLocalDerivationRoots,
 								runNixDerivationShow: runFixtureNixDerivationShow,
 								materialiseDerivationGraph: fixtureMaterialiseDerivationGraph,
@@ -1208,6 +1210,7 @@ async function runAlreadyValidPublication(
 							dependencies: {
 								reporter: silentReporter(),
 								runCupboard: publicationCupboard(provenancePlan),
+								inspectVersion: inProcessCupboardVersion,
 								withLocalDerivationRoots: withFixtureLocalDerivationRoots,
 								runNixDerivationShow: runFixtureNixDerivationShow,
 								materialiseDerivationGraph: fixtureMaterialiseDerivationGraph,
@@ -1378,7 +1381,8 @@ async function runAlreadyValidPublication(
 						environment: {},
 						reporter: silentReporter(),
 						dependencies: {
-							runCupboard: () => Promise.reject(attachmentFailure)
+							runCupboard: () => Promise.reject(attachmentFailure),
+							inspectVersion: inProcessCupboardVersion
 						}
 					})
 				).rejects.toBe(attachmentFailure);
@@ -1417,6 +1421,7 @@ async function runAlreadyValidPublication(
 							dependencies: {
 								reporter: silentReporter(),
 								runCupboard: publicationCupboard(provenancePlan),
+								inspectVersion: inProcessCupboardVersion,
 								withLocalDerivationRoots: withFixtureLocalDerivationRoots,
 								runNixDerivationShow: runFixtureNixDerivationShow,
 								materialiseDerivationGraph: fixtureMaterialiseDerivationGraph,
@@ -1465,14 +1470,16 @@ async function runAlreadyValidPublication(
 					environment: {},
 					reporter: silentReporter(),
 					dependencies: {
-						runCupboard: recordingCupboard
+						runCupboard: recordingCupboard,
+						inspectVersion: inProcessCupboardVersion
 					}
 				});
 				await attestAttachAction(retryAttachOptions, {
 					environment: {},
 					reporter: silentReporter(),
 					dependencies: {
-						runCupboard: recordingCupboard
+						runCupboard: recordingCupboard,
+						inspectVersion: inProcessCupboardVersion
 					}
 				});
 
@@ -1631,6 +1638,7 @@ async function runAllSuccessPublicationAndSubjectResolution(): Promise<void> {
 							dependencies: {
 								reporter: silentReporter(),
 								runCupboard: publicationCupboard(plan),
+								inspectVersion: inProcessCupboardVersion,
 								withLocalDerivationRoots: withFixtureLocalDerivationRoots,
 								runNixDerivationShow: runFixtureNixDerivationShow,
 								materialiseDerivationGraph: fixtureMaterialiseDerivationGraph,
@@ -2004,6 +2012,7 @@ async function runRemotePublication(store: NixSshStoreFixture): Promise<void> {
 								dependencies: {
 									reporter: silentReporter(),
 									runCupboard: publicationCupboard(plan, planning),
+									inspectVersion: inProcessCupboardVersion,
 									withLocalDerivationRoots: withFixtureLocalDerivationRoots,
 									runNixDerivationShow: runFixtureNixDerivationShow,
 									materialiseDerivationGraph: fixtureMaterialiseDerivationGraph,
@@ -2234,6 +2243,7 @@ async function runSixTargetRemotePublication(
 							dependencies: {
 								reporter: silentReporter(),
 								runCupboard: publicationCupboard(plan, planning),
+								inspectVersion: inProcessCupboardVersion,
 								withLocalDerivationRoots: withFixtureLocalDerivationRoots,
 								runNixDerivationShow: runFixtureNixDerivationShow,
 								materialiseDerivationGraph: fixtureMaterialiseDerivationGraph,
@@ -2423,6 +2433,11 @@ async function prepareRemotePreparedMember(
 		root,
 		target: `${derivation}^*` as NixDerivedPathString
 	};
+}
+
+// The in-process CLI is a development build, which reports version 0.0.0.
+function inProcessCupboardVersion(): Promise<string> {
+	return Promise.resolve('0.0.0');
 }
 
 // Miniflare cannot serve Cloudflare's temporary S3 endpoint. The test client

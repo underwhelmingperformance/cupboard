@@ -17,10 +17,13 @@ import { buildProgram } from '../../../packages/cli/src/cli.ts';
 import { modelPublishingJob } from '../../../packages/cli/src/commands/github/publication.ts';
 import { pushCommandAuthorizationDetails } from '../../../packages/cli/src/commands/push.ts';
 import { destinationAccessKey } from '../access-key.test-support.ts';
-import { inspectCupboardVersion } from '../cupboard-run.ts';
 import {
-	AccessKeyVersionError,
+	inspectCupboardVersion,
+	type runCupboardWithProtocol
+} from '../cupboard-run.ts';
+import {
 	BooleanInputInvalidError,
+	CliVersionError,
 	CupboardReleaseSelectionConflictError,
 	CupboardVersionOutputMissingError,
 	GraceWaitConflictError,
@@ -55,13 +58,13 @@ import {
 	pathsMissingGraceDeadline,
 	permanenceForCommand,
 	publishPushAcquisitionOutputs,
+	pushAction,
 	pushArgumentsForInvocations,
 	type PushInputs,
 	type PushInvocation,
 	type PushOptions,
 	requireGraceResultProtocol,
 	requirePathsFileSupport,
-	requirePushAccessKeySupport,
 	requirePushSummary,
 	resolvePushInputs,
 	runPushCupboard
@@ -160,56 +163,6 @@ describe('buildPushArguments', () => {
 			]
 		]);
 	});
-
-	it.each([
-		{ name: 'no key', variables: {}, referenceSource: false, refused: false },
-		{
-			name: 'a destination key',
-			variables: { CUPBOARD_ACCESS_KEY: destinationAccessKey },
-			referenceSource: false,
-			refused: true
-		},
-		{
-			name: 'a reference source key',
-			variables: { CUPBOARD_VIEW_ACCESS_KEY: destinationAccessKey },
-			referenceSource: true,
-			refused: true
-		},
-		{
-			name: 'a view key without a reference source',
-			variables: { CUPBOARD_VIEW_ACCESS_KEY: destinationAccessKey },
-			referenceSource: false,
-			refused: false
-		}
-	])(
-		'checks the CLI version for $name',
-		({ variables, referenceSource, refused }) => {
-			const inputs = resolvePushInputs(
-				{
-					url: 'https://cache.example.test/t/acme',
-					paths: [],
-					attestations: [],
-					pathsFile: '/tmp/targets.txt',
-					root: 'github:owner/repo/main',
-					cupboardPath: '/bin/cupboard',
-					...(referenceSource && {
-						referencePathsFile: '/tmp/reference.txt',
-						referenceSource: 'https://cache.example.test/t/acme/cache/source'
-					})
-				},
-				{ RUNNER_TEMP: '/tmp', ...variables }
-			);
-			let error: unknown;
-
-			try {
-				requirePushAccessKeySupport(inputs, 'v0.0.55');
-			} catch (error_) {
-				error = error_;
-			}
-
-			expect(error instanceof AccessKeyVersionError).toBe(refused);
-		}
-	);
 
 	it('selects a named cache through the legacy CLI flag', () => {
 		expect(
@@ -828,6 +781,52 @@ describe('resolvePushInputs', () => {
 		]
 	])('rejects when %s', (_name, options, error) => {
 		expect(() => resolvePushInputs(options, environment)).toThrow(error);
+	});
+});
+
+describe('pushAction', () => {
+	it.each([
+		{ name: 'without an access key', variables: {} },
+		{
+			name: 'with an access key',
+			variables: { CUPBOARD_ACCESS_KEY: destinationAccessKey }
+		}
+	])('refuses an earlier CLI $name', async ({ variables }) => {
+		const inspectVersion = vi.fn(() => Promise.resolve('v0.0.55'));
+		const runCupboard = vi.fn<typeof runCupboardWithProtocol>();
+		let error: unknown;
+
+		try {
+			await pushAction(
+				{
+					url: 'https://cache.example.test/t/acme',
+					paths: [],
+					attestations: [],
+					pathsFile: '/tmp/targets.txt',
+					root: 'github:owner/repo/main',
+					cupboardPath: '/bin/cupboard'
+				},
+				{
+					environment: { RUNNER_TEMP: '/tmp', ...variables },
+					dependencies: { inspectVersion, runCupboard }
+				}
+			);
+		} catch (error_) {
+			error = error_;
+		}
+
+		expect({
+			error:
+				error instanceof CliVersionError
+					? { minimumVersion: error.minimumVersion, version: error.version }
+					: error,
+			inspected: inspectVersion.mock.calls,
+			cupboardCalls: runCupboard.mock.calls
+		}).toStrictEqual({
+			error: { minimumVersion: 'v0.0.56', version: 'v0.0.55' },
+			inspected: [['/bin/cupboard', undefined]],
+			cupboardCalls: []
+		});
 	});
 });
 

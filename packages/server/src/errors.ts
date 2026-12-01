@@ -14,11 +14,14 @@ import {
 	type AccessKeyLimit,
 	type AccessKeyRefusalProblem
 } from '@cupboard/protocol/access-keys';
-import { type AttestationInfoError } from '@cupboard/protocol/attestations';
 import {
-	type CacheMetadataError,
-	cacheMetadataErrorCodes
-} from '@cupboard/protocol/cache-metadata';
+	attestationListInvalidErrorCode,
+	attestationListTooLargeErrorCode,
+	candidateBudgetExceededErrorCode,
+	narInfoInvalidErrorCode,
+	narInfoTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { type AuthorizationDetail } from '@cupboard/protocol/grants';
 import {
 	type BackfillEntryDefect,
@@ -156,10 +159,15 @@ export class PublicationResendRequiredError extends ExpectedRefusalError {
 	}
 }
 
+type AttestationInfoErrorCode =
+	| typeof readScopeChangedErrorCode
+	| typeof attestationListTooLargeErrorCode
+	| typeof attestationListInvalidErrorCode;
+
 export class AttestationInfoHttpError extends ServerHttpError {
 	readonly status: number;
 	constructor(
-		readonly code: AttestationInfoError['code'],
+		readonly code: AttestationInfoErrorCode,
 		message: string,
 		readonly storePathHash?: StorePathHash,
 		override readonly cause?: unknown
@@ -167,9 +175,9 @@ export class AttestationInfoHttpError extends ServerHttpError {
 		super(message);
 		this.name = 'AttestationInfoHttpError';
 		this.status =
-			code === 'scope-changed'
+			code === readScopeChangedErrorCode
 				? StatusCodes.CONFLICT
-				: code === 'list-invalid'
+				: code === attestationListInvalidErrorCode
 					? StatusCodes.BAD_GATEWAY
 					: StatusCodes.REQUEST_TOO_LONG;
 	}
@@ -192,12 +200,16 @@ export class RelayedReadRefusal extends ServerHttpError {
 }
 
 export abstract class MetadataHttpError extends ServerHttpError {
-	abstract readonly code: CacheMetadataError['code'];
+	abstract readonly code:
+		| typeof narInfoTooLargeErrorCode
+		| typeof narInfoInvalidErrorCode
+		| typeof candidateBudgetExceededErrorCode
+		| typeof readScopeChangedErrorCode;
 	readonly storePath?: StorePathString;
 }
 
 export class MetadataNarInfoTooLargeError extends MetadataHttpError {
-	readonly code = cacheMetadataErrorCodes.narInfoTooLarge;
+	readonly code = narInfoTooLargeErrorCode;
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
 	constructor(
 		public override readonly storePath: StorePathString,
@@ -211,7 +223,7 @@ export class MetadataNarInfoTooLargeError extends MetadataHttpError {
 }
 
 export class MetadataNarInfoInvalidError extends MetadataHttpError {
-	readonly code = cacheMetadataErrorCodes.narInfoInvalid;
+	readonly code = narInfoInvalidErrorCode;
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
 	constructor(
 		public override readonly storePath: StorePathString | undefined,
@@ -227,7 +239,7 @@ export class MetadataNarInfoInvalidError extends MetadataHttpError {
 }
 
 export class MetadataCandidateBudgetExceededError extends MetadataHttpError {
-	readonly code = cacheMetadataErrorCodes.candidateBudget;
+	readonly code = candidateBudgetExceededErrorCode;
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
 	constructor(candidates: number, bytes: number) {
 		super(
@@ -238,7 +250,7 @@ export class MetadataCandidateBudgetExceededError extends MetadataHttpError {
 }
 
 export class MetadataScopeChangedError extends MetadataHttpError {
-	readonly code = cacheMetadataErrorCodes.scopeChanged;
+	readonly code = readScopeChangedErrorCode;
 	readonly status = StatusCodes.CONFLICT;
 	constructor() {
 		super(

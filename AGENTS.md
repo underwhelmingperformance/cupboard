@@ -116,11 +116,15 @@ This is a pnpm workspace.
   control Worker serves it from `routing/read-app.ts`. `reuseViewReadContract`
   declares the same `missing-paths` and `path-info` probes relative to a reuse
   view's URL; the tenant object serves it. The server implements the contracts
-  with oRPC (`packages/server/src/orpc/`) and the CLI derives its clients from
-  them (`tenantRpc`/`controlRpc` in `packages/cli/src/client/orpc.ts`), with
-  responses validated at runtime on both sides. Every contract route accepts a
-  credential as Bearer or as the password of HTTP Basic, and refuses cross-site
-  requests and bodies that are not JSON. A new JSON endpoint starts as a
-  contract procedure; never add a hand-written route and client pair for JSON.
-  Only the raw Request/Response endpoints listed above stay outside the
-  contracts, on the slim hand-written `CupboardClient`.
+  with oRPC (`packages/server/src/orpc/`) and the clients are derived from them:
+  the CLI's admin clients are `tenantRpc`/`controlRpc` in
+  `packages/cli/src/client/orpc.ts`, and the CLI and the actions call the read
+  probes through `readRpc`/`reuseViewReadRpc` in `@cupboard/nix/read-rpc`. The
+  responses and errors that the handlers produce are validated at runtime on
+  both sides. A refusal decided before a handler runs, such as one from tenant
+  admission, is not a contract error. Every contract route accepts a credential
+  as Bearer or as the password of HTTP Basic, and refuses cross-site requests
+  and bodies that are not JSON. A new JSON endpoint starts as a contract
+  procedure; never add a hand-written route and client pair for JSON. Only the
+  raw Request/Response endpoints listed above stay outside the contracts, on the
+  slim hand-written `CupboardClient`.
