@@ -90,6 +90,28 @@ export function dependencyCopies(
 }
 
 /**
+Returns the paths, in graph order, that the destination does not have and
+that the pass cannot copy, because no source can supply them. A path that the
+run publishes itself is left out, because the run's own push publishes it.
+*/
+export function dependencyGaps(
+	nodes: readonly DependencyNode[],
+	statuses: ReadonlyMap<StorePathHash, DependencyStatusEntry>
+): readonly StorePathString[] {
+	return nodes
+		.filter(({ storePath, kind }) => {
+			const status = statusOf(statuses, storePath);
+
+			return (
+				kind !== 'published' &&
+				status.state === 'absent' &&
+				status.source === undefined
+			);
+		})
+		.map(({ storePath }) => storePath);
+}
+
+/**
 Plans the build inputs to record for the paths that the destination has and
 the paths that the pass copied. A copy can lose its build inputs: the client
 leaves out a list that a row cannot store, an earlier server does not accept

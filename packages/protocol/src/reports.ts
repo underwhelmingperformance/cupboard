@@ -299,21 +299,28 @@ export const dependencyPassResultKind = 'dependency-pass';
 // the pass changed nothing and the caller keeps build dependencies alive by
 // other means. Otherwise `record` says whether the pass recorded build inputs:
 // `not-requested` when the run did not ask for the grant, `refused` when the
-// token service refused it, and `failed` when recording failed. The counts are
-// of the paths in the graph (`paths`), the paths copied from another cache
-// (`copied`), the record results (`recorded`, `unchanged`), the paths that
-// could not be recorded because a path below them was in flight or not copied
-// (`blocked`), the paths attached to the run root because nothing else keeps
-// them (`attached`), the paths to attach that the cache did not return or
-// could not confirm, which the run root therefore does not keep
-// (`unattached`), and how many attach rounds the pass needed after rechecking
-// the rows that it relied on (`attachRounds`).
+// token service refused it, and `failed` when recording failed. The counts are:
+//
+// - `paths`: the paths in the graph.
+// - `absentWithoutSource`: the absent paths with no reported source, other
+//   than the paths that the run publishes itself.
+// - `copied`: the paths copied from another cache.
+// - `recorded` and `unchanged`: the record results.
+// - `blocked`: the paths not recorded because a path below them was in
+//   flight or not copied.
+// - `attached`: the paths attached to the run root because nothing else
+//   keeps them.
+// - `unattached`: the paths to attach that the cache did not return or could
+//   not confirm. The run root does not keep them.
+// - `attachRounds`: the attach rounds after rechecking the rows that the pass
+//   relied on.
 export const dependencyPassSummarySchema = z.discriminatedUnion('status', [
 	z.strictObject({ status: z.literal('unsupported') }),
 	z.strictObject({
 		status: z.literal('completed'),
 		record: z.enum(['recorded', 'not-requested', 'refused', 'failed']),
 		paths: countSchema,
+		absentWithoutSource: countSchema,
 		copied: countSchema,
 		recorded: countSchema,
 		unchanged: countSchema,

@@ -169,17 +169,26 @@ Each cohort job goes through these steps:
    it also publishes intermediates built during the run with their build inputs,
    and keeps the required dependency outputs of its targets in the cache. It
    copies the dependency outputs that the destination cache doesn't have from
-   the reference source, the reuse view or the tenant read caches. Outside pull
-   requests, it also records the build inputs of the paths that the destination
-   already has, including targets and intermediates from earlier runs, so that a
-   garbage collection keeps the dependency outputs through the targets. This
-   needs the `build-inputs:record` grant in the trust rule. The run root keeps
-   every dependency output that the recorded build inputs don't keep. With a
-   cupboard release or a server from before build inputs, the job republishes
-   into the run root the required dependency outputs that configured tenant
-   caches or reuse views have. Dependencies absent from those sources cause no
-   additional build or download. With `publish: closure`, it also publishes
-   their runtime references. With `publish: none`, it publishes nothing.
+   the reference source, the reuse view or the tenant read caches. When the
+   server lists `dependency-sources-v1`, the job copies from no other cache of
+   the tenant, and doesn't copy a path whose copies in these caches describe
+   different versions of it. An earlier server may choose any cache of the
+   tenant that the job's token may reuse NARs from, and the job warns that it
+   cannot restrict the sources. The job warns about the dependency outputs that
+   the destination doesn't have and that the job cannot copy from those caches,
+   including outputs whose copies disagree, and the step log shows their number
+   as "Absent without a usable source". The cache can't serve those outputs.
+   Outside pull requests, the job also records the build inputs of the paths
+   that the destination already has, including targets and intermediates from
+   earlier runs, so that a garbage collection keeps the dependency outputs
+   through the targets. This needs the `build-inputs:record` grant in the trust
+   rule. The run root keeps every dependency output that the recorded build
+   inputs don't keep. With a cupboard release or a server from before build
+   inputs, the job republishes into the run root the required dependency outputs
+   that configured tenant caches or reuse views have. Dependencies absent from
+   those sources cause no additional build or download. With `publish: closure`,
+   it also publishes their runtime references. With `publish: none`, it
+   publishes nothing.
 7. After publication succeeds, it sets each published target's retention root.
    The root groups' pushes of the same kind that read from the same source and
    record the same kind of receipt run as one `cupboard push`. That push sets

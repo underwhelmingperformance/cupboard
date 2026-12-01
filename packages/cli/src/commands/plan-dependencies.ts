@@ -18,7 +18,12 @@ import type {
 	BuildInputsRecordEntry,
 	BuildInputsRecordResult
 } from '@cupboard/protocol/build-inputs';
-import type { DependencyStatusEntry } from '@cupboard/protocol/dependency-status';
+import {
+	type DependencySource,
+	dependencySourcesCapability,
+	type DependencyStatusEntry,
+	dependencyStatusMaxSources
+} from '@cupboard/protocol/dependency-status';
 import type { AuthorizationDetails } from '@cupboard/protocol/grants';
 import {
 	type BuildInputsDocument,
@@ -60,7 +65,10 @@ import {
 import { CupboardClient } from '../client/client.ts';
 import { type AccessCredential } from '../client/credentials.ts';
 import { tenantRpc } from '../client/orpc.ts';
-import { isRpcProcedureMissingError } from '../client/rpc-errors.ts';
+import {
+	isDependencySourcesRequiredError,
+	isRpcProcedureMissingError
+} from '../client/rpc-errors.ts';
 import { parseWorkerUrl } from '../client/transport.ts';
 import { parseTtl } from '../duration.ts';
 import {
@@ -71,6 +79,7 @@ import {
 import {
 	type BuildInputsRecordOutcome,
 	dependencyCopies,
+	dependencyGaps,
 	type DependencyNode,
 	dependencyRecordPlan,
 	dependencyWalk
@@ -80,11 +89,16 @@ import { PublicationCollection } from '../push/publication.ts';
 import { type PushClient, runPush } from '../push/push.ts';
 import { pushClientFor } from '../push/push-client.ts';
 import { parseReferenceManifest } from '../push/reference-manifest.ts';
-import { referenceSourceReadIntents } from '../push/reference-source-read.ts';
+import {
+	dependencySourceKey,
+	dependencySourceOf,
+	dependencySources,
+	referenceSourceReadIntents
+} from '../push/reference-source-read.ts';
 import { parseRootName } from '../root-name.ts';
 import { tenantUrlArgument } from '../url-argument.ts';
 
-import { cacheAccessFetcher } from './github.ts';
+import { cacheAccessFetcher, cacheReadCapabilitiesFetcher } from './github.ts';
 import { rootRetentionChoice } from './retention-choice.ts';
 
 /**
@@ -94,6 +108,11 @@ status names as able to supply it.
 export interface DependencyCopy {
 	readonly storePath: StorePathString;
 	readonly source: CacheScope;
+	/**
+	The declared source that includes `source`. Earlier servers do not report
+	it.
+	*/
+	readonly via?: DependencySource;
 }
 
 /**
@@ -107,6 +126,12 @@ export interface DependencyAttachResult {
 }
 
 export interface DependencyPassService {
+	/**
+	Whether the status requests declare the run's reference source and read
+	caches as the only sources. A server without
+	`dependencySourcesCapability` chooses the sources itself.
+	*/
+	readonly hasDeclaredSources: boolean;
 	/**
 	The state of each path in the destination, in request order. A server
 	without the `dependency-status` procedure rejects the call with an error
@@ -227,6 +252,14 @@ export async function runPlanDependencies(
 	const statuses = new Map(
 		entries.map((entry) => [entry.storePathHash, entry])
 	);
+	const absentWithoutSource = dependencyGaps(nodes, statuses).length;
+
+	if (absentWithoutSource > 0) {
+		reporter.warn('cannot keep every dependency output', {
+			value: gapWarning(absentWithoutSource, service.hasDeclaredSources)
+		});
+	}
+
 	const copies = dependencyCopies(nodes, statuses).flatMap((storePath) => {
 		const status = statuses.get(StorePath.hash(storePath));
 
@@ -234,7 +267,11 @@ export async function runPlanDependencies(
 			return [];
 		}
 
-		return { storePath, source: status.source };
+		return {
+			storePath,
+			source: status.source,
+			...(status.via !== undefined && { via: status.via })
+		};
 	});
 	const copied =
 		copies.length === 0
@@ -268,6 +305,7 @@ export async function runPlanDependencies(
 		status: 'completed',
 		record: outcome.kind,
 		paths: nodes.length,
+		absentWithoutSource,
 		copied: copied.size,
 		recorded: results.filter(({ status }) => status === 'recorded').length,
 		unchanged: results.filter(({ status }) => status === 'unchanged').length,
@@ -276,6 +314,16 @@ export async function runPlanDependencies(
 		unattached: attach.missing.size,
 		attachRounds: attach.rounds
 	});
+}
+
+function gapWarning(count: number, hasDeclaredSources: boolean): string {
+	const gaps = `The cache does not have ${String(count)} dependency output(s), and the job cannot copy them from the caches that it may copy from. The cache cannot serve the build-time closure of the targets that need them.`;
+
+	if (hasDeclaredSources) {
+		return gaps;
+	}
+
+	return `${gaps} This server chose those caches itself, because it cannot restrict the sources to the reference source and the read caches.`;
 }
 
 interface DependencyWalkState {
@@ -498,6 +546,10 @@ function reportSummary(
 					]
 				: [
 						{ label: 'Paths', value: formatCount(summary.paths) },
+						{
+							label: 'Absent without a usable source',
+							value: formatCount(summary.absentWithoutSource)
+						},
 						{ label: 'Copied', value: formatCount(summary.copied) },
 						{ label: 'Build inputs', value: summary.record },
 						{ label: 'Recorded', value: formatCount(summary.recorded) },
@@ -575,6 +627,11 @@ export interface DependencyPassServiceDependencies {
 	readonly readReferences: typeof tenantDependencyReferences;
 	readonly runPush: typeof runPush;
 	readonly fetchAccess: (url: URL) => Promise<CacheAccessMode>;
+	/**
+	The capabilities that a cache's `nix-cache-info` advertises in
+	`x-cupboard-read-capabilities`.
+	*/
+	readonly fetchReadCapabilities: (url: URL) => Promise<ReadonlySet<string>>;
 }
 
 function buildInputsDocumentOf(
@@ -597,16 +654,65 @@ interface ReferenceLookup {
 	readonly source: CachedClosureSource;
 }
 
+function declaredSources(
+	configured: readonly URL[],
+	destination: { readonly tenantUrl: URL; readonly cache: CacheScope },
+	reporter: Reporter
+): readonly DependencySource[] {
+	const sources = dependencySources(configured, destination);
+
+	if (sources.length <= dependencyStatusMaxSources) {
+		return sources;
+	}
+
+	reporter.warn('cannot declare every dependency source', {
+		value: `The run has ${String(sources.length)} tenant caches and reuse views to copy from. The pass copies only from the first ${String(dependencyStatusMaxSources)}.`
+	});
+
+	return sources.slice(0, dependencyStatusMaxSources);
+}
+
+/**
+Returns the first configured source for each cache or reuse view of the
+destination's tenant, keyed by `dependencySourceKey`.
+*/
+function configuredSourcesByDeclaration(
+	configured: readonly CachedClosureSource[],
+	destination: { readonly tenantUrl: URL; readonly cache: CacheScope }
+): Map<string, CachedClosureSource> {
+	const byDeclaration = new Map<string, CachedClosureSource>();
+
+	for (const source of configured) {
+		const declaredSource = dependencySourceOf(source.url, destination);
+
+		if (declaredSource === undefined) {
+			continue;
+		}
+
+		const key = dependencySourceKey(declaredSource);
+
+		if (byDeclaration.has(key)) {
+			continue;
+		}
+
+		byDeclaration.set(key, source);
+	}
+
+	return byDeclaration;
+}
+
 /**
 Builds the cache operations of a dependency pass. Token A, exchanged here,
 has the push operations on the destination, `root:attach` for the run root,
 and read access to the private reference source and read caches. The
 server reports a source for an absent path only when token A may reuse from
 it: a public cache, a cache that the token may read, or a member of a reuse
-view that the token may read. A copy therefore reads each path from the
-configured source for its cache, from the cache itself when it is public,
-and otherwise through the reference source, which is the view that grants
-the access.
+view that the token may read. A copy reads each path through the
+configured source that refers to the same cache or reuse view as the
+answer's `via`. An earlier server's answer has no `via`. For such an
+answer, a copy reads each path from the configured source for its cache,
+from the cache itself when it is public, and otherwise through the
+reference source, which is the view that grants the access.
 */
 export async function dependencyPassService(
 	options: DependencyPassServiceOptions,
@@ -640,6 +746,70 @@ export async function dependencyPassService(
 		})
 	);
 	const clients = dependencies.tenantClients(credential);
+	const capabilities = await dependencies.fetchReadCapabilities(
+		cacheUrl(tenantUrl, cache)
+	);
+	let sources: readonly DependencySource[] | undefined;
+	const declared = (): readonly DependencySource[] => {
+		sources ??= declaredSources(
+			configured.map(({ url }) => url),
+			{ tenantUrl, cache },
+			reporter
+		);
+
+		return sources;
+	};
+	let hasDeclaredSources = capabilities.has(dependencySourcesCapability);
+	let hasWarnedUndeclared = false;
+	// An intermediary, such as a sign-in page, can answer the capability probe
+	// without the header. A server that refuses a request without `sources`
+	// accepts them, so the pass asks again with them.
+	const statuses = async (
+		storePathHashes: readonly StorePathHash[]
+	): Promise<readonly DependencyStatusEntry[]> => {
+		if (hasDeclaredSources) {
+			return dependencyStatuses(
+				clients.uploads,
+				cache,
+				storePathHashes,
+				declared(),
+				{ signal }
+			);
+		}
+
+		try {
+			const entries = await dependencyStatuses(
+				clients.uploads,
+				cache,
+				storePathHashes,
+				undefined,
+				{ signal }
+			);
+
+			if (!hasWarnedUndeclared) {
+				hasWarnedUndeclared = true;
+				reporter.warn('cannot restrict dependency sources', {
+					value:
+						'This server does not accept declared sources, so it may choose as the source of a dependency output any cache of the tenant that the token may reuse NARs from, not only the reference source and the read caches.'
+				});
+			}
+
+			return entries;
+		} catch (error) {
+			if (!isDependencySourcesRequiredError(error)) {
+				throw error;
+			}
+
+			hasDeclaredSources = true;
+
+			return statuses(storePathHashes);
+		}
+	};
+
+	const configuredByDeclaration = configuredSourcesByDeclaration(configured, {
+		tenantUrl,
+		cache
+	});
 	const resolved = new Map<string, Promise<CachedClosureSource | undefined>>();
 	const resolveSource = async (
 		url: URL
@@ -672,8 +842,18 @@ export async function dependencyPassService(
 		return access === 'public' ? { url, paths: [] } : configured[0];
 	};
 	const sourceFor = (
-		scope: CacheScope
+		scope: CacheScope,
+		via: DependencySource | undefined
 	): Promise<CachedClosureSource | undefined> => {
+		const configuredSupplier =
+			via === undefined
+				? undefined
+				: configuredByDeclaration.get(dependencySourceKey(via));
+
+		if (configuredSupplier !== undefined) {
+			return Promise.resolve(configuredSupplier);
+		}
+
 		const url = cacheUrl(tenantUrl, scope);
 		const key = canonicalHref(url);
 		const cached = resolved.get(key);
@@ -736,13 +916,15 @@ export async function dependencyPassService(
 	};
 
 	return {
-		statuses: (storePathHashes) =>
-			dependencyStatuses(clients.uploads, cache, storePathHashes, { signal }),
+		get hasDeclaredSources() {
+			return hasDeclaredSources;
+		},
+		statuses,
 		copy: async (copies) => {
 			const lookups = new Map<string, ReferenceLookup>();
 
-			for (const { storePath, source: scope } of copies) {
-				const source = await sourceFor(scope);
+			for (const { storePath, source: scope, via } of copies) {
+				const source = await sourceFor(scope, via);
 
 				if (source === undefined) {
 					continue;
@@ -1002,7 +1184,8 @@ export function registerPlanDependenciesCommand(
 							}),
 						readReferences: tenantDependencyReferences,
 						runPush,
-						fetchAccess: cacheAccessFetcher({ signal })
+						fetchAccess: cacheAccessFetcher({ signal }),
+						fetchReadCapabilities: cacheReadCapabilitiesFetcher({ signal })
 					}
 				);
 

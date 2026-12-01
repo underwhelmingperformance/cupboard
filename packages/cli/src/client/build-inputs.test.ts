@@ -9,7 +9,11 @@ import {
 	buildInputsRecordResponseSchema,
 	type BuildInputsRecordResult
 } from '@cupboard/protocol/build-inputs';
-import { dependencyStatusResponseSchema } from '@cupboard/protocol/dependency-status';
+import {
+	type DependencySource,
+	dependencyStatusResponseSchema
+} from '@cupboard/protocol/dependency-status';
+import { reuseViewNameSchema } from '@cupboard/protocol/reuse-views';
 import { PageResultCountError } from '@cupboard/shared/paging';
 import { describe, expect, it } from 'vitest';
 
@@ -58,14 +62,19 @@ async function rejection(pending: Promise<unknown>): Promise<unknown> {
 }
 
 describe('dependencyStatuses', () => {
+	const sources: readonly DependencySource[] = [
+		{ kind: 'view', view: reuseViewNameSchema.parse('prs') },
+		{ kind: 'cache', cache: { kind: 'default' } }
+	];
+
 	it.each(caches)(
-		'asks about 1,024 hashes a request in the $kind cache',
+		'asks about 1,024 hashes a request in the $kind cache with the declared sources',
 		async (cache) => {
 			const hashes = Array.from({ length: 2049 }, (_, index) =>
 				storePathHashSchema.parse(hash(index))
 			);
 			const dependencyStatus = recordingCacheScopedClient(
-				(input: { storePathHashes: string[] }) =>
+				(input: { storePathHashes: string[]; sources?: DependencySource[] }) =>
 					Promise.resolve(
 						dependencyStatusResponseSchema.parse({
 							paths: input.storePathHashes.map((storePathHash) => ({
@@ -79,17 +88,23 @@ describe('dependencyStatuses', () => {
 			const statuses = await dependencyStatuses(
 				{ dependencyStatus },
 				cache,
-				hashes
+				hashes,
+				sources
 			);
 
 			expect({
 				requests: dependencyStatus.calls.map((call) => ({
 					cache: call.cache,
-					hashes: call.input.storePathHashes.length
+					hashes: call.input.storePathHashes.length,
+					sources: call.input.sources
 				})),
 				statuses
 			}).toStrictEqual({
-				requests: [1024, 1024, 1].map((count) => ({ cache, hashes: count })),
+				requests: [1024, 1024, 1].map((count) => ({
+					cache,
+					hashes: count,
+					sources
+				})),
 				statuses: hashes.map((storePathHash) => ({
 					storePathHash,
 					state: 'absent'
@@ -97,6 +112,32 @@ describe('dependencyStatuses', () => {
 			});
 		}
 	);
+
+	it('omits the sources field for a server that does not accept declared sources', async () => {
+		const requested = [storePathHashSchema.parse(hash(1))];
+		const dependencyStatus = recordingCacheScopedClient(() =>
+			Promise.resolve(
+				dependencyStatusResponseSchema.parse({
+					paths: [{ storePathHash: hash(1), state: 'absent' }]
+				})
+			)
+		);
+
+		const statuses = await dependencyStatuses(
+			{ dependencyStatus },
+			{ kind: 'default' },
+			requested,
+			undefined
+		);
+
+		expect({
+			inputs: dependencyStatus.calls.map((call) => call.input),
+			statuses
+		}).toStrictEqual({
+			inputs: [{ storePathHashes: [hash(1)] }],
+			statuses: [{ storePathHash: hash(1), state: 'absent' }]
+		});
+	});
 
 	it('refuses an answer for other hashes than it asked about', async () => {
 		const dependencyStatus = recordingCacheScopedClient(() =>
@@ -110,7 +151,12 @@ describe('dependencyStatuses', () => {
 		const requested = [storePathHashSchema.parse(hash(1))];
 
 		const failure = await rejection(
-			dependencyStatuses({ dependencyStatus }, { kind: 'default' }, requested)
+			dependencyStatuses(
+				{ dependencyStatus },
+				{ kind: 'default' },
+				requested,
+				sources
+			)
 		);
 
 		expect({
