@@ -27,7 +27,9 @@ export const viewContentReadAuthority: AuthzMeta = {
 The grants that every read of a cache has, whatever credential it presents:
 content reads of a public cache, and none for a private cache.
 */
-export function publicReadGrants(scope: ReadScope): AuthorizationDetails {
+export function publicReadGrants(
+	scope: Pick<ReadScope, 'scope' | 'access'>
+): AuthorizationDetails {
 	if (scope.access !== 'public') {
 		return [];
 	}

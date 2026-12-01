@@ -544,6 +544,52 @@ describe('authoriseRequest with public grants', () => {
 		}
 	);
 
+	it.each<{ readonly name: string; readonly meta: AuthzMeta }>([
+		{
+			name: 'a pending cache',
+			meta: {
+				requires: 'upload:status',
+				resource: { cache: { pending: true } }
+			}
+		},
+		{
+			name: 'a stored access key',
+			meta: {
+				requires: 'access-key:delete',
+				resource: { accessKey: { field: 'id' } }
+			}
+		}
+	])(
+		'refuses the public principal on a procedure with $name without looking it up',
+		async ({ meta }) => {
+			const lookups: string[] = [];
+
+			const authorised = authoriseRequest(
+				anonymousPrincipal,
+				meta,
+				{ id: 'known' },
+				{
+					publicGrants: () => publicBuilds,
+					pendingCache: (id) => {
+						lookups.push(`pending ${id}`);
+
+						return Promise.resolve(builds);
+					},
+					accessKeyGrants: (id) => {
+						lookups.push(`access key ${id}`);
+
+						return Promise.resolve(publicBuilds);
+					}
+				}
+			);
+
+			expect({ outcome: await decision(authorised), lookups }).toStrictEqual({
+				outcome: 'unauthenticated',
+				lookups: []
+			});
+		}
+	);
+
 	it('refuses the public principal a derivation whatever the public grants are', async () => {
 		const authorised = authoriseRequest(
 			anonymousPrincipal,

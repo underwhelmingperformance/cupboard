@@ -2,17 +2,14 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 
 import { testControlDatabase } from '../control-database.test-support.ts';
-import {
-	ControlDatabaseMigrationPendingError,
-	InvalidAccessTokenError
-} from '../errors.ts';
+import { ControlDatabaseMigrationPendingError } from '../errors.ts';
 import {
 	currentOrigin,
 	issueControlAdminToken,
 	testControlEnv
 } from '../test-support.ts';
 
-import { controlAuthenticate } from './control-plane.ts';
+import { controlPrincipal } from './control-plane.ts';
 import {
 	controlDatabase,
 	requestControlEnv,
@@ -68,9 +65,10 @@ describe('control database selection', () => {
 			headers: { authorization: `Bearer ${token}` }
 		});
 
-		await expect(controlAuthenticate(request, controlEnv())).rejects.toThrow(
-			InvalidAccessTokenError
-		);
+		expect(await controlPrincipal(request, controlEnv())).toStrictEqual({
+			kind: 'public',
+			credential: 'refused'
+		});
 	});
 
 	it('refuses legacy mutations while preserving cutover authentication reads', async () => {

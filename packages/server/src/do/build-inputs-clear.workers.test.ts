@@ -22,10 +22,12 @@ import {
 	authorisedFetch,
 	currentServer,
 	defaultCache,
+	fetchPath,
 	initialise,
 	issueServerSignedToken,
 	namedCache,
 	putTestCache,
+	recordTransition,
 	resetTestServer,
 	resolvedCache,
 	syntheticStorePathHash,
@@ -437,7 +439,8 @@ describe('reading build inputs', () => {
 			status: StatusCodes.FORBIDDEN
 		}
 	])('answers $status to $holder', async ({ actions, status }) => {
-		await initialise();
+		await recordTransition('cache-identity', 'complete');
+		await putTestCache(await initialise(), defaultCache(), 'private');
 		await insertRows(defaultCache(), [target], [target]);
 		const token = await issueServerSignedToken(
 			authorizationDetailsSchema.parse([
@@ -450,4 +453,41 @@ describe('reading build inputs', () => {
 
 		expect(response.status).toBe(status);
 	});
+
+	it.each([
+		{
+			access: 'public',
+			expected: {
+				status: StatusCodes.OK,
+				challenge: undefined,
+				body: { storePathHash: target, status: 'absent' }
+			}
+		},
+		{
+			access: 'private',
+			expected: {
+				status: StatusCodes.UNAUTHORIZED,
+				challenge: 'Bearer realm="cupboard"',
+				body: undefined
+			}
+		}
+	] as const)(
+		'answers an anonymous read of a $access cache with $expected.status',
+		async ({ access, expected }) => {
+			await recordTransition('cache-identity', 'complete');
+			const token = await initialise();
+			await putTestCache(token, defaultCache(), access);
+
+			const response = await fetchPath(`/build-inputs/${target}`);
+			const isOk = response.ok;
+
+			expect({
+				status: response.status,
+				challenge: response.headers.get('www-authenticate') ?? undefined,
+				body: isOk
+					? buildInputsReadResponseSchema.parse(await response.json())
+					: await response.body?.cancel()
+			}).toStrictEqual(expected);
+		}
+	);
 });

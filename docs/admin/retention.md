@@ -457,13 +457,15 @@ release, a manual dispatch or a schedule. The pull-request rules don't. See
 A tenant administrator, or another caller with a grant for the
 `cache:content-read` action, can read the build inputs of one store path:
 `GET /build-inputs/<hash>` for the default cache, or
-`GET /cache/<name>/build-inputs/<hash>` for a named cache. The response reports
-`recorded` with the build inputs and their version, `none` when the store path
-lists none, `absent` when the cache doesn't have it, or `invalid-stored` when
-its stored build inputs can't be read, list more than 8,192 or lack their
-version, or it has a version without build inputs. `cupboard build-inputs show`
-reads them with your `cupboard login` session, or in a GitHub Actions job with
-`--github-oidc`, which requests only `cache:content-read`:
+`GET /cache/<name>/build-inputs/<hash>` for a named cache. A public cache grants
+that action to every request, so anyone can read the build inputs of its store
+paths without a credential. The response reports `recorded` with the build
+inputs and their version, `none` when the store path lists none, `absent` when
+the cache doesn't have it, or `invalid-stored` when its stored build inputs
+can't be read, list more than 8,192 or lack their version, or it has a version
+without build inputs. `cupboard build-inputs show` reads them with your
+`cupboard login` session, or in a GitHub Actions job with `--github-oidc`, which
+requests only `cache:content-read`:
 
 ```sh
 cupboard build-inputs show https://cupboard.example.workers.dev/t/acme \

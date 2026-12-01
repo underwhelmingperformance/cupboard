@@ -19,6 +19,7 @@ import {
 	isAuthorizationDetailCovered,
 	isCoveredByToken,
 	type Operation,
+	publicOperations,
 	type ResourceRequest
 } from '@cupboard/protocol/grants';
 import { type ReuseViewName } from '@cupboard/protocol/reuse-views';
@@ -439,6 +440,15 @@ export async function authoriseRequest(
 	input: unknown,
 	target: AuthorisationTarget = {}
 ): Promise<CacheScope | undefined> {
+	// Refuse a public principal before resolving any resource, so a request
+	// without a credential reads no row unless a public grant could allow it.
+	if (
+		principal.kind === 'public' &&
+		!isPubliclyGrantable(requiredOperations(meta, target))
+	) {
+		throw publicPrincipalRefusal(principal);
+	}
+
 	try {
 		return await authoriseOperation(principal, meta, input, target);
 	} catch (error) {
@@ -488,6 +498,27 @@ export async function authoriseCredential<
 	await authoriseRequest(principal, meta, input, target);
 
 	return principal;
+}
+
+// The operations that each authorise the procedure. A procedure that derives
+// a credential, or declares no operation, has none.
+function requiredOperations(
+	meta: AuthzMeta,
+	target: AuthorisationTarget
+): readonly Operation[] {
+	if (meta.requires === undefined) {
+		return [];
+	}
+
+	return target.pathCache?.isAbsent === true &&
+		meta.whileCacheAbsent !== undefined
+		? [meta.requires, meta.whileCacheAbsent]
+		: [meta.requires];
+}
+
+// Public grants include only the public operations.
+function isPubliclyGrantable(operations: readonly Operation[]): boolean {
+	return operations.some((operation) => publicOperations.includes(operation));
 }
 
 async function authoriseOperation(
@@ -542,12 +573,14 @@ async function authoriseOperation(
 		return undefined;
 	}
 
-	const operations =
-		target.pathCache?.isAbsent === true && meta.whileCacheAbsent !== undefined
-			? [meta.requires, meta.whileCacheAbsent]
-			: [meta.requires];
+	const operations = requiredOperations(meta, target);
+	// Resolving a resource's public grants reads its row, so skip it for an
+	// operation that no public grant includes.
+	const hasPublicOperation = isPubliclyGrantable(operations);
 	const isCovered = (resource: ResourceRequest): boolean => {
-		const effective = [...grants, ...(target.publicGrants?.(resource) ?? [])];
+		const effective = hasPublicOperation
+			? [...grants, ...(target.publicGrants?.(resource) ?? [])]
+			: grants;
 
 		return operations.some((operation) =>
 			isCoveredByToken(effective, operation, resource)

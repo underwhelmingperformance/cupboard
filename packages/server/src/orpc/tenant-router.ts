@@ -17,9 +17,10 @@ import {
 import { implement } from '@orpc/server';
 
 import {
-	type AuthenticatedPrincipal,
+	type Principal,
 	principalAuthorityHorizon,
-	principalGrants
+	principalGrants,
+	requireAuthenticated
 } from '../auth/principal.ts';
 import { openAccessKeyCreator } from '../do/access-key-store.ts';
 import { BuildInputsCapabilityRequiredError } from '../errors.ts';
@@ -60,6 +61,7 @@ const os = implement(tenantContract)
 			input,
 			{
 				pathCache: { scope: context.cache, isAbsent: false },
+				publicGrants: context.services.publicGrants,
 				pendingCache: context.services.pendingCache,
 				accessKeyGrants: context.services.accessKeyGrants
 			}
@@ -230,7 +232,7 @@ export const tenantRouter = os.router({
 		create: os.accessKeys.create.handler(async ({ input, context }) =>
 			context.services.accessKeys.create(
 				await openAccessKeyCreator(
-					context.principal,
+					requireAuthenticated(context.principal),
 					context.services.accessIdentityKeys()
 				),
 				input
@@ -482,7 +484,10 @@ export const tenantRouter = os.router({
 			inDefaultCache: os.uploads.credential.inDefaultCache.handler(
 				({ input, context }) =>
 					context.services.uploads.issuePushCredential(
-						principalAuthorityHorizon(context.principal, new Date()),
+						principalAuthorityHorizon(
+							requireAuthenticated(context.principal),
+							new Date()
+						),
 						input.pushId,
 						hasAcceptedCapability(context.request, publicationCapability)
 					)
@@ -490,7 +495,10 @@ export const tenantRouter = os.router({
 			inNamedCache: os.uploads.credential.inNamedCache.handler(
 				({ input, context }) =>
 					context.services.uploads.issuePushCredential(
-						principalAuthorityHorizon(context.principal, new Date()),
+						principalAuthorityHorizon(
+							requireAuthenticated(context.principal),
+							new Date()
+						),
 						input.pushId,
 						hasAcceptedCapability(context.request, publicationCapability)
 					)
@@ -680,7 +688,7 @@ function refuseUnacceptedBuildInputs(
 }
 
 function planUpload(
-	context: TenantOrpcContext & { readonly principal: AuthenticatedPrincipal },
+	context: TenantOrpcContext & { readonly principal: Principal },
 	input: UploadNegotiateRequest
 ) {
 	refuseUnacceptedBuildInputs(context.request, input.paths);
@@ -699,7 +707,7 @@ function planUpload(
 }
 
 function negotiateUpload(
-	context: TenantOrpcContext & { readonly principal: AuthenticatedPrincipal },
+	context: TenantOrpcContext & { readonly principal: Principal },
 	input: UploadNegotiateRequest
 ) {
 	refuseUnacceptedBuildInputs(context.request, input.paths);
@@ -729,7 +737,7 @@ function negotiateUpload(
 
 function confirmPresent(
 	context: TenantOrpcContext & {
-		readonly principal: AuthenticatedPrincipal;
+		readonly principal: Principal;
 		readonly maintenanceChange: MaintenanceChange;
 	},
 	input: UploadConfirmPresentRequest
@@ -753,7 +761,7 @@ function confirmPresent(
 }
 
 function previewUpload(
-	context: TenantOrpcContext & { readonly principal: AuthenticatedPrincipal },
+	context: TenantOrpcContext & { readonly principal: Principal },
 	paths: UploadPreviewRequest['paths']
 ) {
 	refuseUnacceptedBuildInputs(context.request, paths);

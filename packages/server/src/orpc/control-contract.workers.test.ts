@@ -26,7 +26,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { insertBulkTenants } from '../control/bulk-tenants.test-support.ts';
-import { controlAuthenticate } from '../control/control-plane.ts';
+import { controlPrincipal } from '../control/control-plane.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import { passThrough } from '../do/pass-through.ts';
 import {
@@ -403,7 +403,7 @@ describe('control contract round trip', () => {
 			context: {
 				request,
 				authenticate: () =>
-					controlAuthenticate(request, Object.assign({}, env, testControlEnv)),
+					controlPrincipal(request, Object.assign({}, env, testControlEnv)),
 				env: Object.assign({}, env, testControlEnv),
 				logger: rootLogger()
 			}
@@ -845,7 +845,7 @@ describe('control contract round trip', () => {
 					prefix: '/control',
 					context: {
 						request,
-						authenticate: () => controlAuthenticate(request, failingEnv),
+						authenticate: () => controlPrincipal(request, failingEnv),
 						env: failingEnv,
 						logger: rootLogger(),
 						filterWriteRetry: {

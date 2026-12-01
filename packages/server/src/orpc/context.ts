@@ -3,7 +3,7 @@ import type { CacheScope } from '@cupboard/nix-store/scalars';
 import type { VerifyReportInput } from '@cupboard/protocol/reports';
 
 import type { AccessIdentityKeyContext } from '../auth/access-identity.ts';
-import type { AuthenticatedPrincipal } from '../auth/principal.ts';
+import type { Principal } from '../auth/principal.ts';
 import type { AccessKeyStore } from '../do/access-key-store.ts';
 import type { AttestationsService } from '../do/attestations-service.ts';
 import type { AuthKeysService } from '../do/auth-keys-service.ts';
@@ -29,7 +29,8 @@ import type { RequestOrigin } from '../http/http.ts';
 
 import type {
 	AccessKeyGrantsResolver,
-	PendingCacheResolver
+	PendingCacheResolver,
+	PublicGrantsResolver
 } from './authorise.ts';
 
 /**
@@ -39,6 +40,8 @@ The object supplies an instance per request through the handler context.
 */
 export interface TenantRpcServices {
 	pendingCache: PendingCacheResolver;
+	// The public grants of the tenant's public caches and reuse views.
+	readonly publicGrants: PublicGrantsResolver;
 	// Reconcile maintenance eligibility before a mutation returns. Concurrent
 	// calls share one reconciliation, and an unchanged wake time avoids a D1 write.
 	// With `hasChanged`, reconcile only when it returns true after the body.
@@ -93,8 +96,9 @@ export interface TenantRpcServices {
 
 export interface TenantOrpcContext {
 	readonly request: Request;
-	// Verifies the request's bearer token. Every call returns the same result.
-	readonly authenticate: () => Promise<AuthenticatedPrincipal>;
+	// Returns the request's principal, which is the public principal when the
+	// request has no valid credential. Every call returns the same result.
+	readonly authenticate: () => Promise<Principal>;
 	readonly services: TenantRpcServices;
 	// The cache the request path selected: the default cache for a bare path,
 	// and the named one for a path under `/cache/<name>`.

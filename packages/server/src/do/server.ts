@@ -21,7 +21,11 @@ import {
 import { tenantContract } from '@cupboard/protocol/contract';
 import { dependencyStatusMaxRequestBytes } from '@cupboard/protocol/dependency-status';
 import { type LocalStep } from '@cupboard/protocol/deployment';
-import { isCoveredByToken } from '@cupboard/protocol/grants';
+import {
+	type AuthorizationDetails,
+	isCoveredByToken,
+	type ResourceRequest
+} from '@cupboard/protocol/grants';
 import { publicationIdentity } from '@cupboard/protocol/publication';
 import type {
 	R2CredentialCheck,
@@ -78,7 +82,8 @@ import { type AccessClaims, type AccessTokenClaims } from '../auth/auth.ts';
 import {
 	type AuthenticatedPrincipal,
 	principalAuthorityHorizon,
-	principalGrants
+	principalGrants,
+	requireAuthenticated
 } from '../auth/principal.ts';
 import { type NarVerification } from '../blob/nar-verify.ts';
 import { pushIdSigningKey } from '../blob/push-credential.ts';
@@ -163,6 +168,7 @@ import {
 	buildInputsRequestMaxBytes,
 	ContractRequest,
 	contractRequestMaxBytes,
+	refusePublicBody,
 	uploadRequestMaxBytes
 } from '../orpc/contract-request.ts';
 import { tenantOrpcHandler } from '../orpc/handler.ts';
@@ -174,6 +180,7 @@ import {
 import { directUploadPageSize } from '../policy/upload-pages.ts';
 import { type ReadableAccessKey } from '../read/access-key-read-cache.ts';
 import {
+	publicReadGrants,
 	publicViewGrants,
 	viewContentReadAuthority
 } from '../read/cache-read-grants.ts';
@@ -842,8 +849,14 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			const isBuildInputsUpload =
 				isUploadGraceEndpoint &&
 				hasAcceptedCapability(context.req.raw, buildInputsCapability);
-			const authenticate = authenticateOnce(() =>
-				this.authenticator.authenticate(context.get('logger'), context.req.raw)
+			const authenticate = authenticateOnce(async () =>
+				refusePublicBody(
+					context.req.raw,
+					await this.authenticator.resolve(
+						context.get('logger'),
+						context.req.raw
+					)
+				)
 			);
 			const contract = new ContractRequest(
 				context.req.raw,
@@ -2666,9 +2679,28 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		}
 	}
 
+	private publicGrants(resource: ResourceRequest): AuthorizationDetails {
+		if (resource.cache !== undefined) {
+			const cache = this.context.cacheRepository.resolve(resource.cache);
+
+			return cache === undefined
+				? []
+				: publicReadGrants({ scope: resource.cache, access: cache.access });
+		}
+
+		if (resource.view !== undefined) {
+			const view = this.reuseViews.resolve(resource.view);
+
+			return view === undefined ? [] : publicViewGrants(view.name, view.access);
+		}
+
+		return [];
+	}
+
 	private rpcServices(): TenantRpcServices {
 		return {
 			pendingCache: (id) => this.pendingCache(id),
+			publicGrants: (resource) => this.publicGrants(resource),
 			afterMutation: (scope, body, hasChanged) =>
 				this.afterMutation(scope, body, hasChanged),
 			takeNegotiateHints: (request) => {
@@ -2720,7 +2752,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	// row is checked against the same cache before it can commit.
 	private commitSessionGuard() {
 		return createMiddleware<TenantHonoEnv>(async (context, next) => {
-			const principal = await this.authenticator.authenticate(
+			const principal = await this.authenticator.resolve(
 				context.get('logger'),
 				context.req.raw
 			);
@@ -2730,9 +2762,12 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				principal,
 				{ requires: 'upload:commit', resource: { cache: { fromPath: true } } },
 				{},
-				{ pathCache: { scope: cache, isAbsent: false } }
+				{
+					pathCache: { scope: cache, isAbsent: false },
+					publicGrants: (resource) => this.publicGrants(resource)
+				}
 			);
-			context.set('principal', principal);
+			context.set('principal', requireAuthenticated(principal));
 
 			await next();
 		});
@@ -4776,16 +4811,16 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		});
 
 		try {
-			const principal = await this.authenticator.authenticate(
-				rootLogger(),
-				request
-			);
+			const principal = await this.authenticator.resolve(rootLogger(), request);
 
 			await authoriseRequest(
 				principal,
 				tenantContract.uploads.negotiate.inDefaultCache['~orpc'].meta,
 				{},
-				{ pathCache: { scope: cache, isAbsent: false } }
+				{
+					pathCache: { scope: cache, isAbsent: false },
+					publicGrants: (resource) => this.publicGrants(resource)
+				}
 			);
 
 			return true;
