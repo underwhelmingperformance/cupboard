@@ -9,7 +9,7 @@ import {
 	type PresentedCredential
 } from '../auth/credential.ts';
 import {
-	type Principal,
+	type AuthenticatedPrincipal,
 	tokenPrincipal,
 	type VerifiedAccessKey
 } from '../auth/principal.ts';
@@ -41,7 +41,10 @@ export class PrincipalAuthenticator {
 	Authenticates the Bearer credential of an admin, upload or commit
 	request.
 	*/
-	authenticate(logger: Logger, request: Request): Promise<Principal> {
+	authenticate(
+		logger: Logger,
+		request: Request
+	): Promise<AuthenticatedPrincipal> {
 		const credential = bearerCredential(request);
 
 		if (credential === undefined) {
@@ -54,7 +57,7 @@ export class PrincipalAuthenticator {
 	async authenticateCredential(
 		logger: Logger,
 		credential: PresentedCredential
-	): Promise<Principal> {
+	): Promise<AuthenticatedPrincipal> {
 		if (credential.kind === 'access-token') {
 			return tokenPrincipal(
 				await this.authKeys.authenticateToken(credential.token)

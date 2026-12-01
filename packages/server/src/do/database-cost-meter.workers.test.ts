@@ -16,7 +16,6 @@ import * as schema from '../db/schema.ts';
 import { r2ObjectKeySchema } from '../http/http.ts';
 import {
 	currentServer,
-	defaultCache,
 	initialise,
 	negotiateUploads,
 	negotiateViaInstance,
@@ -299,8 +298,8 @@ describe('dispatch cost', () => {
 	it('logs the cost of an RPC that no narrower scope covers', async () => {
 		const token = await initialise();
 
-		const lines = await methodLines('authoriseCacheContentRead', () =>
-			currentServer().authoriseCacheContentRead(token, defaultCache())
+		const lines = await methodLines('verifyAccessToken', () =>
+			currentServer().verifyAccessToken(token)
 		);
 
 		expect(lines).toStrictEqual([
@@ -309,7 +308,7 @@ describe('dispatch cost', () => {
 				category: ['cupboard'],
 				message: 'method finished',
 				properties: {
-					method: 'authoriseCacheContentRead',
+					method: 'verifyAccessToken',
 					...noCost,
 					rowsRead: 2
 				}

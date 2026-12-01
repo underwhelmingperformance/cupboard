@@ -27,10 +27,7 @@ import type {
 	R2CredentialCheck,
 	VerifyReportInput
 } from '@cupboard/protocol/reports';
-import {
-	type ReuseViewName,
-	reuseViewNameSchema
-} from '@cupboard/protocol/reuse-views';
+import { reuseViewNameSchema } from '@cupboard/protocol/reuse-views';
 import { isoTimestamp } from '@cupboard/protocol/scalars';
 import {
 	cacheRemovedVerdictCapability,
@@ -77,10 +74,9 @@ import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
 import migrations from '../../drizzle/migrations.js';
-import { type AccessClaims } from '../auth/auth.ts';
-import { type PresentedCredential } from '../auth/credential.ts';
+import { type AccessClaims, type AccessTokenClaims } from '../auth/auth.ts';
 import {
-	type Principal,
+	type AuthenticatedPrincipal,
 	principalAuthorityHorizon,
 	principalGrants
 } from '../auth/principal.ts';
@@ -117,7 +113,6 @@ import {
 	ServerHttpError,
 	SubrequestTimeoutError,
 	TenantNotConfiguredError,
-	UnauthenticatedError,
 	UploadNotFoundError,
 	UploadRequestTooLargeError,
 	ZstdUnavailableError
@@ -161,7 +156,7 @@ import {
 	recordHandledError,
 	withSpan
 } from '../observability/span.ts';
-import { authoriseRequest, noPendingCache } from '../orpc/authorise.ts';
+import { authoriseRequest } from '../orpc/authorise.ts';
 import { type TenantRpcServices } from '../orpc/context.ts';
 import {
 	authenticateOnce,
@@ -178,13 +173,16 @@ import {
 } from '../policy/commit-sockets.ts';
 import { directUploadPageSize } from '../policy/upload-pages.ts';
 import { type ReadableAccessKey } from '../read/access-key-read-cache.ts';
-import { cacheReadOperations } from '../read/cache-read-grants.ts';
+import {
+	publicViewGrants,
+	viewContentReadAuthority
+} from '../read/cache-read-grants.ts';
 import {
 	cacheMetadataPageResponse,
 	parseCacheMetadataRequest
 } from '../read/metadata-page.ts';
 import {
-	guardPrivateViewRead,
+	guardRead,
 	missingStorePathHashes,
 	narAuthorityForView,
 	serveNar
@@ -1275,60 +1273,22 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		});
 	}
 
-	private guardReuseViewRead(
+	private async guardReuseViewRead(
 		request: Request,
 		view: ResolvedReuseView
 	): Promise<Response | undefined> {
-		if (view.access === 'public') {
-			return Promise.resolve(undefined);
-		}
-
-		return guardPrivateViewRead(request, {
-			isTokenAuthorised: (token) =>
-				this.isCredentialAuthorised(
-					{ kind: 'access-token', token },
-					'view:content-read',
-					{ view: view.name }
-				),
-			isKeyAuthorised: (secret) =>
-				this.isCredentialAuthorised(
-					{ kind: 'access-key', secret },
-					'view:content-read',
-					{ view: view.name }
-				)
-		});
-	}
-
-	private async isCredentialAuthorised(
-		credential: PresentedCredential,
-		operation:
-			| 'cache:read'
-			| 'cache:content-read'
-			| 'view:content-read'
-			| readonly ('cache:read' | 'cache:content-read')[],
-		resource: { readonly cache: CacheScope } | { readonly view: ReuseViewName }
-	): Promise<boolean> {
-		try {
-			const principal = await this.authenticator.authenticateCredential(
-				rootLogger(),
-				credential
-			);
-			const operations =
-				typeof operation === 'string' ? [operation] : operation;
-
-			return operations.some((required) =>
-				isCoveredByToken(principalGrants(principal), required, resource)
-			);
-		} catch (error) {
-			if (
-				error instanceof InvalidAccessTokenError ||
-				error instanceof UnauthenticatedError
-			) {
-				return false;
+		const decision = await guardRead(
+			request,
+			(credential) =>
+				this.authenticator.authenticateCredential(rootLogger(), credential),
+			viewContentReadAuthority,
+			{
+				pathView: view.name,
+				publicGrants: () => publicViewGrants(view.name, view.access)
 			}
+		);
 
-			throw error;
-		}
+		return decision.kind === 'refused' ? decision.response : undefined;
 	}
 
 	// Authenticate the HTTP upgrade before creating a socket. Store the session
@@ -1337,7 +1297,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	private async commitSession(
 		request: Request,
 		cache: CacheScope,
-		principal: Principal
+		principal: AuthenticatedPrincipal
 	): Promise<Response> {
 		if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
 			throw new CommitUpgradeRequiredError();
@@ -2770,8 +2730,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				principal,
 				{ requires: 'upload:commit', resource: { cache: { fromPath: true } } },
 				{},
-				cache,
-				noPendingCache
+				{ pathCache: { scope: cache, isAbsent: false } }
 			);
 			context.set('principal', principal);
 
@@ -4826,8 +4785,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				principal,
 				tenantContract.uploads.negotiate.inDefaultCache['~orpc'].meta,
 				{},
-				cache,
-				noPendingCache
+				{ pathCache: { scope: cache, isAbsent: false } }
 			);
 
 			return true;
@@ -4836,17 +4794,28 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		}
 	}
 
-	async authoriseCacheContentRead(
-		token: string,
-		cache: CacheScope,
-		isAbsent = false
-	): Promise<boolean> {
+	/**
+	Verifies an access token for the Worker's read routes and returns its
+	claims, or undefined when the token is not valid. The Worker authorises
+	the read with them.
+	*/
+	async verifyAccessToken(
+		token: string
+	): Promise<AccessTokenClaims | undefined> {
 		await this.initialise();
-		return this.isCredentialAuthorised(
-			{ kind: 'access-token', token },
-			cacheReadOperations(isAbsent),
-			{ cache }
-		);
+
+		try {
+			const { subject, grants, expiresAt } =
+				await this.authKeys.authenticateToken(token);
+
+			return { subject, grants, expiresAt };
+		} catch (error) {
+			if (error instanceof InvalidAccessTokenError) {
+				return undefined;
+			}
+
+			throw error;
+		}
 	}
 
 	/**

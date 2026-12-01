@@ -5,6 +5,7 @@ import {
 	firstCacheGeneration,
 	tenantIdSchema
 } from '@cupboard/nix-store/scalars';
+import { oidcSubjectSchema } from '@cupboard/protocol/oidc';
 import { isoTimestampSchema } from '@cupboard/protocol/scalars';
 import {
 	type TenantCreateBody,
@@ -22,6 +23,7 @@ import { Hono } from 'hono';
 import { StatusCodes } from 'http-status-codes';
 import { describe, expect, it } from 'vitest';
 
+import { tokenPrincipal } from '../auth/principal.ts';
 import { controlTenantCreate } from '../control/control-plane.ts';
 import { tenantMemberKey } from '../control/tenant-member-key.ts';
 import {
@@ -905,6 +907,14 @@ describe('layered admission gate', () => {
 					access: 'private',
 					generation: firstCacheGeneration
 				});
+				context.set(
+					'readPrincipal',
+					tokenPrincipal({
+						subject: oidcSubjectSchema.parse('reader'),
+						grants: [],
+						expiresAt: new Date('2030-01-01T00:00:00.000Z')
+					})
+				);
 				await expect(
 					revalidateCacheReadAuthority(context)
 				).rejects.toBeInstanceOf(TenantAdmissionUnavailableError);

@@ -1,7 +1,7 @@
 import type { Logger } from '@cupboard/logger';
 import type { CacheScope } from '@cupboard/nix-store/scalars';
 
-import type { Principal } from '../auth/principal.ts';
+import type { AuthenticatedPrincipal } from '../auth/principal.ts';
 
 import type { RuntimeEnv } from './context.ts';
 
@@ -16,7 +16,7 @@ export interface TenantHonoEnv {
 	Bindings: RuntimeEnv;
 	Variables: {
 		logger: Logger;
-		principal: Principal;
+		principal: AuthenticatedPrincipal;
 		cache: CacheScope;
 	};
 }

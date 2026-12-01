@@ -41,7 +41,7 @@ import {
 	rebuildMembershipFilter
 } from '../control/tenant-membership.ts';
 
-import { authoriseRequest, noPendingCache } from './authorise.ts';
+import { authoriseRequest } from './authorise.ts';
 import { bridgedError } from './error-bridge.ts';
 
 export interface ControlOrpcContext {
@@ -86,9 +86,7 @@ const os = implement(controlContract)
 		await authoriseRequest(
 			tokenPrincipal(claims),
 			procedure['~orpc'].meta,
-			input,
-			undefined,
-			noPendingCache
+			input
 		);
 
 		return next();

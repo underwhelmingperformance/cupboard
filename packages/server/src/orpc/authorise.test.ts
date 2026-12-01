@@ -1,4 +1,8 @@
-import { rootNameSchema } from '@cupboard/nix-store/scalars';
+import {
+	cacheNameSchema,
+	type CacheScope,
+	rootNameSchema
+} from '@cupboard/nix-store/scalars';
 import { accessKeyIdSchema } from '@cupboard/protocol/access-keys';
 import { type AuthzMeta } from '@cupboard/protocol/contract';
 import {
@@ -8,18 +12,31 @@ import {
 } from '@cupboard/protocol/grants';
 import { oidcSubjectSchema } from '@cupboard/protocol/oidc';
 import { type VerifiedOidcClaims } from '@cupboard/protocol/oidc-trust-match';
+import { reuseViewNameSchema } from '@cupboard/protocol/reuse-views';
 import { describe, expect, it } from 'vitest';
 
 import { type AccessTokenClaims } from '../auth/auth.ts';
+import { type PresentedCredential } from '../auth/credential.ts';
 import { recordedOidcIdentity } from '../auth/oidc-identity.ts';
-import { type Principal, tokenPrincipal } from '../auth/principal.ts';
-import { AccessKeyRefusedError, InsufficientScopeError } from '../errors.ts';
+import {
+	anonymousPrincipal,
+	type AnyAuthenticatedPrincipal,
+	type AnyPrincipal,
+	type Principal,
+	tokenPrincipal
+} from '../auth/principal.ts';
+import {
+	AccessKeyRefusedError,
+	InsufficientScopeError,
+	InvalidAccessTokenError,
+	UnauthenticatedError
+} from '../errors.ts';
 
 import {
 	type AccessKeyGrantsResolver,
+	authoriseCredential,
 	authoriseRequest,
-	MissingPathCacheError,
-	noPendingCache
+	MissingPathCacheError
 } from './authorise.ts';
 
 describe('authoriseRequest', () => {
@@ -34,9 +51,7 @@ describe('authoriseRequest', () => {
 			authoriseRequest(
 				tokenPrincipal(wildcardClaims),
 				{ requires: 'stats:read', resource: { cache: { fromPath: true } } },
-				{},
-				undefined,
-				noPendingCache
+				{}
 			)
 		).rejects.toThrow(MissingPathCacheError);
 	});
@@ -112,8 +127,7 @@ describe('authoriseRequest', () => {
 					claims,
 					everyRootMeta,
 					{ roots: roots.map((name) => ({ name, targets: [] })) },
-					{ kind: 'default' },
-					noPendingCache
+					{ pathCache: { scope: { kind: 'default' }, isAbsent: false } }
 				);
 			} catch (error) {
 				result = error instanceof InsufficientScopeError ? 'refused' : error;
@@ -142,16 +156,29 @@ async function decision(authorising: Promise<unknown>): Promise<string> {
 
 		return 'authorised';
 	} catch (error) {
-		if (error instanceof AccessKeyRefusedError) {
-			return error.problem;
-		}
-
-		if (error instanceof InsufficientScopeError) {
-			return 'insufficient-scope';
-		}
-
-		throw error;
+		return refusal(error);
 	}
+}
+
+// Returns a name for the authoriser's refusal.
+function refusal(error: unknown): string {
+	if (error instanceof AccessKeyRefusedError) {
+		return error.problem;
+	}
+
+	if (error instanceof InsufficientScopeError) {
+		return 'insufficient-scope';
+	}
+
+	if (error instanceof InvalidAccessTokenError) {
+		return 'invalid-credential';
+	}
+
+	if (error instanceof UnauthenticatedError) {
+		return 'unauthenticated';
+	}
+
+	throw error;
 }
 
 function ciIdentity(): VerifiedOidcClaims {
@@ -247,13 +274,7 @@ describe('authoriseRequest for access keys', () => {
 	])(
 		'decides a key derived by a key with $name',
 		async ({ principal, input, outcome }) => {
-			const authorised = authoriseRequest(
-				principal,
-				derivation,
-				input,
-				undefined,
-				noPendingCache
-			);
+			const authorised = authoriseRequest(principal, derivation, input);
 
 			expect(await decision(authorised)).toBe(outcome);
 		}
@@ -323,13 +344,7 @@ describe('authoriseRequest for access keys', () => {
 			outcome: 'insufficient-scope'
 		}
 	])('decides a key with $name', async ({ grants, input, outcome }) => {
-		const authorised = authoriseRequest(
-			claimsWith(grants),
-			derivation,
-			input,
-			undefined,
-			noPendingCache
-		);
+		const authorised = authoriseRequest(claimsWith(grants), derivation, input);
 
 		expect(await decision(authorised)).toBe(outcome);
 	});
@@ -379,9 +394,7 @@ describe('authoriseRequest for access keys', () => {
 				resource: { accessKey: { field: 'id' } }
 			},
 			{ id },
-			undefined,
-			noPendingCache,
-			resolver
+			{ accessKeyGrants: resolver }
 		);
 
 		expect(await decision(authorised)).toBe(outcome);
@@ -404,9 +417,7 @@ describe('authoriseRequest for access keys', () => {
 					resource: { accessKey: { field: 'id', self: true } }
 				},
 				{ id },
-				undefined,
-				noPendingCache,
-				resolver
+				{ accessKeyGrants: resolver }
 			);
 
 			expect(await decision(authorised)).toBe(outcome);
@@ -431,11 +442,221 @@ describe('authoriseRequest for access keys', () => {
 				requires: 'access-key:list',
 				resource: { accessKey: { listed: true } }
 			},
-			{},
-			undefined,
-			noPendingCache
+			{}
 		);
 
 		expect(await decision(authorised)).toBe(outcome);
 	});
 });
+
+const builds: CacheScope = {
+	kind: 'named',
+	name: cacheNameSchema.parse('builds')
+};
+
+describe('authoriseRequest with public grants', () => {
+	const contentRead: AuthzMeta = {
+		requires: 'cache:content-read',
+		whileCacheAbsent: 'cache:read',
+		resource: { cache: { fromPath: true } }
+	};
+	const publicBuilds = [cacheGrant('builds', ['cache:content-read'])];
+	const refused: AnyPrincipal = { kind: 'public', credential: 'refused' };
+
+	function tokenWith(grants: AuthorizationDetail[]): AnyPrincipal {
+		return tokenPrincipal({
+			subject: oidcSubjectSchema.parse('ci'),
+			grants,
+			expiresAt: new Date('2030-01-01T00:00:00.000Z')
+		});
+	}
+
+	it.each<{
+		readonly name: string;
+		readonly principal: AnyPrincipal;
+		readonly publicGrants: AuthorizationDetail[];
+		readonly isAbsent: boolean;
+		readonly outcome: string;
+	}>([
+		{
+			name: 'an anonymous read of a public cache',
+			principal: anonymousPrincipal,
+			publicGrants: publicBuilds,
+			isAbsent: false,
+			outcome: 'authorised'
+		},
+		{
+			name: 'an anonymous read of a private cache',
+			principal: anonymousPrincipal,
+			publicGrants: [],
+			isAbsent: false,
+			outcome: 'unauthenticated'
+		},
+		{
+			name: 'a refused credential on a public cache',
+			principal: refused,
+			publicGrants: publicBuilds,
+			isAbsent: false,
+			outcome: 'authorised'
+		},
+		{
+			name: 'a refused credential on a private cache',
+			principal: refused,
+			publicGrants: [],
+			isAbsent: false,
+			outcome: 'invalid-credential'
+		},
+		{
+			name: 'a token for another cache on a public cache',
+			principal: tokenWith([cacheGrant('release', ['cache:content-read'])]),
+			publicGrants: publicBuilds,
+			isAbsent: false,
+			outcome: 'authorised'
+		},
+		{
+			name: 'a metadata token on a present private cache',
+			principal: tokenWith([cacheGrant('builds', ['cache:read'])]),
+			publicGrants: [],
+			isAbsent: false,
+			outcome: 'insufficient-scope'
+		},
+		{
+			name: 'a metadata token on an absent private cache',
+			principal: tokenWith([cacheGrant('builds', ['cache:read'])]),
+			publicGrants: [],
+			isAbsent: true,
+			outcome: 'authorised'
+		}
+	])(
+		'decides $name',
+		async ({ principal, publicGrants, isAbsent, outcome }) => {
+			const authorised = authoriseRequest(
+				principal,
+				contentRead,
+				{},
+				{
+					pathCache: { scope: builds, isAbsent },
+					publicGrants: () => publicGrants
+				}
+			);
+
+			expect(await decision(authorised)).toBe(outcome);
+		}
+	);
+
+	it('refuses the public principal a derivation whatever the public grants are', async () => {
+		const authorised = authoriseRequest(
+			anonymousPrincipal,
+			{ derives: { grantsIn: 'grants', expiresAtIn: 'expiresAt' } },
+			{ grants: [] },
+			{ publicGrants: () => publicBuilds }
+		);
+
+		expect(await decision(authorised)).toBe('unauthenticated');
+	});
+
+	it('authorises an anonymous read of a public reuse view', async () => {
+		const view = reuseViewNameSchema.parse('shared');
+		const authorised = authoriseRequest(
+			anonymousPrincipal,
+			{ requires: 'view:content-read', resource: { view: { fromPath: true } } },
+			{},
+			{
+				pathView: view,
+				publicGrants: () => [
+					{ type: 'cupboard_view', actions: ['view:content-read'], view }
+				]
+			}
+		);
+
+		expect(await decision(authorised)).toBe('authorised');
+	});
+});
+
+describe('authoriseCredential', () => {
+	const contentRead: AuthzMeta = {
+		requires: 'cache:content-read',
+		resource: { cache: { fromPath: true } }
+	};
+	const token: PresentedCredential = { kind: 'access-token', token: 'signed' };
+	const reader = tokenPrincipal({
+		subject: oidcSubjectSchema.parse('ci'),
+		grants: [cacheGrant('builds', ['cache:content-read'])],
+		expiresAt: new Date('2030-01-01T00:00:00.000Z')
+	});
+
+	it.each<{
+		readonly name: string;
+		readonly credential: PresentedCredential | undefined;
+		readonly isPublic: boolean;
+		readonly isValid: boolean;
+		readonly expected: { readonly outcome: string; readonly verified: number };
+	}>([
+		{
+			name: 'serves a public cache without verifying the credential',
+			credential: token,
+			isPublic: true,
+			isValid: true,
+			expected: { outcome: 'public', verified: 0 }
+		},
+		{
+			name: 'verifies a credential for a private cache',
+			credential: token,
+			isPublic: false,
+			isValid: true,
+			expected: { outcome: 'access-token', verified: 1 }
+		},
+		{
+			name: 'refuses a private cache to a credential that fails verification',
+			credential: token,
+			isPublic: false,
+			isValid: false,
+			expected: { outcome: 'invalid-credential', verified: 1 }
+		},
+		{
+			name: 'refuses a private cache to a request without a credential',
+			credential: undefined,
+			isPublic: false,
+			isValid: true,
+			expected: { outcome: 'unauthenticated', verified: 0 }
+		}
+	])('$name', async ({ credential, isPublic, isValid, expected }) => {
+		let verified = 0;
+		const verify = (): Promise<AnyAuthenticatedPrincipal> => {
+			verified += 1;
+
+			return isValid
+				? Promise.resolve(reader)
+				: Promise.reject(new InvalidAccessTokenError());
+		};
+		const outcome = await principalKind(
+			authoriseCredential(
+				credential,
+				verify,
+				contentRead,
+				{},
+				{
+					pathCache: { scope: builds, isAbsent: false },
+					publicGrants: () =>
+						isPublic ? [cacheGrant('builds', ['cache:content-read'])] : []
+				}
+			)
+		);
+
+		expect({ outcome, verified }).toStrictEqual(expected);
+	});
+});
+
+// Returns the kind of the principal that authorised a request, or a name for
+// the refusal.
+async function principalKind(
+	authorising: Promise<{ readonly kind: string }>
+): Promise<string> {
+	try {
+		const principal = await authorising;
+
+		return principal.kind;
+	} catch (error) {
+		return refusal(error);
+	}
+}
