@@ -164,10 +164,12 @@ import {
 import { authoriseRequest } from '../orpc/authorise.ts';
 import { type TenantRpcServices } from '../orpc/context.ts';
 import {
+	admitContractRequest,
 	authenticateOnce,
 	buildInputsRequestMaxBytes,
 	ContractRequest,
 	contractRequestMaxBytes,
+	refuseCrossSiteRequest,
 	refusePublicBody,
 	uploadRequestMaxBytes
 } from '../orpc/contract-request.ts';
@@ -849,15 +851,17 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			const isBuildInputsUpload =
 				isUploadGraceEndpoint &&
 				hasAcceptedCapability(context.req.raw, buildInputsCapability);
-			const authenticate = authenticateOnce(async () =>
-				refusePublicBody(
+			const authenticate = authenticateOnce(async () => {
+				admitContractRequest(context.req.raw);
+
+				return refusePublicBody(
 					context.req.raw,
 					await this.authenticator.resolve(
 						context.get('logger'),
 						context.req.raw
 					)
-				)
-			);
+				);
+			});
 			const contract = new ContractRequest(
 				context.req.raw,
 				authenticate,
@@ -2752,6 +2756,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	// row is checked against the same cache before it can commit.
 	private commitSessionGuard() {
 		return createMiddleware<TenantHonoEnv>(async (context, next) => {
+			refuseCrossSiteRequest(context.req.raw);
 			const principal = await this.authenticator.resolve(
 				context.get('logger'),
 				context.req.raw

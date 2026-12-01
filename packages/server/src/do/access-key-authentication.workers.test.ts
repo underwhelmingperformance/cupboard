@@ -251,6 +251,33 @@ describe('access-key authentication in the tenant object', () => {
 		}
 	);
 
+	it.each<{
+		readonly name: string;
+		readonly headers: Readonly<Record<string, string>>;
+	}>([
+		{ name: 'Sec-Fetch-Site', headers: { 'sec-fetch-site': 'cross-site' } },
+		{ name: 'Origin', headers: { origin: 'https://attacker.example' } }
+	])(
+		'refuses a commit upgrade that $name marks as cross-site',
+		async ({ headers }) => {
+			const key = await aliceKey(cacheWriteGrants());
+
+			const response = await fetchPath('/commit', {
+				headers: {
+					authorization: `Basic ${btoa(`cupboard:${key.secret}`)}`,
+					upgrade: 'websocket',
+					...headers
+				}
+			});
+			await response.body?.cancel();
+
+			expect({
+				status: response.status,
+				hasSocket: response.webSocket !== null
+			}).toStrictEqual({ status: StatusCodes.FORBIDDEN, hasSocket: false });
+		}
+	);
+
 	it('refuses a publication to a key with only read grants', async () => {
 		const key = await aliceKey(readDefault);
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });

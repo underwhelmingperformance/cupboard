@@ -65,6 +65,7 @@ import {
 } from '../observability/logging.ts';
 import { withPublicRequest } from '../observability/request-context.ts';
 import { canUseLoopbackHttp } from '../oidc/issuer-policy.ts';
+import { admitContractRequest } from '../orpc/contract-request.ts';
 import { readRequestBudgetMs } from '../policy/streaming.ts';
 import { subrequestsPerInvocation } from '../policy/subrequests.ts';
 import { uploadRequestSubrequestsFor } from '../policy/upload-pages.ts';
@@ -447,6 +448,9 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 				isBuildInputsRequest(context.req.raw)
 			);
 			let pageTemplate: Request | undefined;
+			// Each page goes to the object as JSON, so the object cannot check
+			// the original's media type.
+			admitContractRequest(context.req.raw);
 			const chunked = await answerUploadsInChunks(
 				context.req.raw,
 				'negotiate',
@@ -524,6 +528,9 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 				isBuildInputsRequest(context.req.raw)
 			);
 			let pageTemplate: Request | undefined;
+			// Each page goes to the object as JSON, so the object cannot check
+			// the original's media type.
+			admitContractRequest(context.req.raw);
 			const chunked = await answerUploadsInChunks(
 				context.req.raw,
 				'preview',

@@ -16,7 +16,11 @@ import {
 	type AnyPrincipal,
 	publicPrincipalRefusal
 } from '../auth/principal.ts';
-import { RequestBodyTooLargeError } from '../errors.ts';
+import {
+	CrossSiteRequestError,
+	RequestBodyTooLargeError,
+	UnsupportedRequestMediaTypeError
+} from '../errors.ts';
 import { uploadPageSize } from '../policy/upload-pages.ts';
 
 // Apart from upload negotiation and preview, the largest admin input with a
@@ -54,6 +58,61 @@ export function authenticateOnce<Authenticated>(
 	let authenticated: Promise<Authenticated> | undefined;
 
 	return () => (authenticated ??= authenticate());
+}
+
+const sameSiteFetches: ReadonlySet<string> = new Set(['same-origin', 'none']);
+
+/**
+Refuses a request that a browser sent from another site. A browser sends
+`Sec-Fetch-Site`, and accepts only `same-origin` and `none`, which a user
+starts by typing the URL. Without that header, a browser's `Origin` must be
+the request's own origin. A client that is not a browser, such as the CLI,
+sends neither header.
+*/
+export function refuseCrossSiteRequest(request: Request): void {
+	const site = request.headers.get('sec-fetch-site');
+
+	if (site !== null) {
+		if (!sameSiteFetches.has(site)) {
+			throw new CrossSiteRequestError();
+		}
+
+		return;
+	}
+
+	const origin = request.headers.get('origin');
+
+	if (origin !== null && origin !== new URL(request.url).origin) {
+		throw new CrossSiteRequestError();
+	}
+}
+
+/**
+Admits an admin API request before the contract handler reads its body or
+authenticates it. The request must not come from another site, and a body
+must be JSON. The oRPC handler would otherwise parse a form body, which a
+cross-site HTML form can send without a CORS preflight.
+
+A request that declares a length of zero has no body to parse. Node's fetch
+sends a POST without a body with `content-length: 0`, so the CLI calls a
+procedure without body input this way, and the Worker sees an empty body.
+*/
+export function admitContractRequest(request: Request): void {
+	refuseCrossSiteRequest(request);
+
+	if (request.body === null || request.headers.get('content-length') === '0') {
+		return;
+	}
+
+	const mediaType = request.headers
+		.get('content-type')
+		?.split(';', 1)[0]
+		?.trim()
+		.toLowerCase();
+
+	if (mediaType !== 'application/json') {
+		throw new UnsupportedRequestMediaTypeError();
+	}
 }
 
 /**

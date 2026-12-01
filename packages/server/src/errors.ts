@@ -1193,6 +1193,33 @@ export class InsufficientScopeError extends ServerHttpError {
 }
 
 /**
+A browser sent an admin API request or a commit upgrade from another site.
+A browser can add credentials that it has cached for the deployment to such
+a request, so the server refuses it.
+*/
+export class CrossSiteRequestError extends ServerHttpError {
+	readonly status = StatusCodes.FORBIDDEN;
+
+	constructor() {
+		super('cupboard refuses admin API requests from another site.');
+		this.name = 'CrossSiteRequestError';
+	}
+}
+
+/**
+The body of an admin API request has a media type other than
+`application/json`.
+*/
+export class UnsupportedRequestMediaTypeError extends ServerHttpError {
+	readonly status = StatusCodes.UNSUPPORTED_MEDIA_TYPE;
+
+	constructor() {
+		super('Send the request body as application/json.');
+		this.name = 'UnsupportedRequestMediaTypeError';
+	}
+}
+
+/**
 The request has more than one `Authorization` header. The Fetch API joins
 them with a comma, which neither a Bearer nor a Basic credential contains.
 */

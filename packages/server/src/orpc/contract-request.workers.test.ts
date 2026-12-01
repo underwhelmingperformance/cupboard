@@ -2,18 +2,31 @@ import { readTokenPasswordPrefix } from '@cupboard/protocol/read-access';
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { RequestBodyTooLargeError, UnauthenticatedError } from '../errors.ts';
+import {
+	CrossSiteRequestError,
+	RequestBodyTooLargeError,
+	UnauthenticatedError,
+	UnsupportedRequestMediaTypeError
+} from '../errors.ts';
+import { directUploadPageSize } from '../routing/chunked-uploads.ts';
+import { fixtureTenant } from '../routing/tenant-routing.test-support.ts';
 import {
 	adminGrants,
 	controlWorkerFetch,
 	currentOrigin,
 	currentServer,
+	handlerFetch,
+	initialiseViaWorker,
 	issueControlAdminToken,
 	issueServerSignedToken,
-	resetTestServer
+	resetTestServer,
+	testPushId,
+	uploadMetadata,
+	uploadPathNegotiation
 } from '../test-support.ts';
 
 import {
+	admitContractRequest,
 	ContractRequest,
 	contractRequestMaxBytes
 } from './contract-request.ts';
@@ -205,8 +218,153 @@ describe('ContractRequest', () => {
 	);
 });
 
+describe('admitContractRequest', () => {
+	const url = 'https://cupboard.example.workers.dev/t/acme/oidc-trust';
+
+	it.each<{
+		readonly name: string;
+		readonly init: RequestInit;
+		readonly expected: string;
+	}>([
+		{
+			name: 'a request without browser headers',
+			init: {},
+			expected: 'admitted'
+		},
+		{
+			name: 'a same-origin request',
+			init: { headers: { 'sec-fetch-site': 'same-origin' } },
+			expected: 'admitted'
+		},
+		{
+			name: 'a request that the user started',
+			init: { headers: { 'sec-fetch-site': 'none' } },
+			expected: 'admitted'
+		},
+		{
+			name: 'a same-site request',
+			init: { headers: { 'sec-fetch-site': 'same-site' } },
+			expected: 'CrossSiteRequestError'
+		},
+		{
+			name: 'a cross-site request',
+			init: { headers: { 'sec-fetch-site': 'cross-site' } },
+			expected: 'CrossSiteRequestError'
+		},
+		{
+			name: 'a request from the same origin without Sec-Fetch-Site',
+			init: { headers: { origin: 'https://cupboard.example.workers.dev' } },
+			expected: 'admitted'
+		},
+		{
+			name: 'a request from another origin without Sec-Fetch-Site',
+			init: { headers: { origin: 'https://attacker.example' } },
+			expected: 'CrossSiteRequestError'
+		},
+		{
+			name: 'a request from an opaque origin',
+			init: { headers: { origin: 'null' } },
+			expected: 'CrossSiteRequestError'
+		},
+		{
+			name: 'a POST without a body',
+			init: { method: 'POST' },
+			expected: 'admitted'
+		},
+		// Node's fetch sends a POST without a body this way, so the CLI calls
+		// every procedure without body input like this.
+		{
+			name: 'a POST with an empty body and a zero length',
+			init: { method: 'POST', headers: { 'content-length': '0' }, body: '' },
+			expected: 'admitted'
+		},
+		{
+			name: 'a JSON body',
+			init: {
+				method: 'POST',
+				headers: { 'content-type': 'application/json; charset=utf-8' },
+				body: '{}'
+			},
+			expected: 'admitted'
+		},
+		{
+			name: 'a body without a content type',
+			init: { method: 'POST', body: new Blob(['{}']) },
+			expected: 'UnsupportedRequestMediaTypeError'
+		},
+		{
+			name: 'a form body',
+			init: {
+				method: 'POST',
+				headers: { 'content-type': 'application/x-www-form-urlencoded' },
+				body: 'a=b'
+			},
+			expected: 'UnsupportedRequestMediaTypeError'
+		},
+		{
+			name: 'a plain-text body',
+			init: {
+				method: 'POST',
+				headers: { 'content-type': 'text/plain' },
+				body: '{}'
+			},
+			expected: 'UnsupportedRequestMediaTypeError'
+		}
+	])('decides $name', ({ init, expected }) => {
+		let outcome = 'admitted';
+
+		try {
+			admitContractRequest(new Request(url, init));
+		} catch (error) {
+			if (error instanceof CrossSiteRequestError) {
+				outcome = 'CrossSiteRequestError';
+			} else if (error instanceof UnsupportedRequestMediaTypeError) {
+				outcome = 'UnsupportedRequestMediaTypeError';
+			} else {
+				throw error;
+			}
+		}
+
+		expect(outcome).toBe(expected);
+	});
+});
+
 describe('admin API request bodies', () => {
 	beforeEach(resetTestServer);
+
+	it.each(
+		surfaces.flatMap((surface) => [
+			{
+				...surface,
+				request: 'a cross-site request',
+				init: (token: string): RequestInit => ({
+					headers: {
+						authorization: `Bearer ${token}`,
+						'sec-fetch-site': 'cross-site'
+					}
+				}),
+				expected: StatusCodes.FORBIDDEN
+			},
+			{
+				...surface,
+				request: 'a form body',
+				init: (token: string): RequestInit => ({
+					method: 'POST',
+					headers: {
+						authorization: `Bearer ${token}`,
+						'content-type': 'application/x-www-form-urlencoded'
+					},
+					body: 'issuer=https%3A%2F%2Fidp.test'
+				}),
+				expected: StatusCodes.UNSUPPORTED_MEDIA_TYPE
+			}
+		])
+	)('refuses $request to $name', async ({ send, token, init, expected }) => {
+		const response = await send(init(await token()));
+		await response.body?.cancel();
+
+		expect(response.status).toBe(expected);
+	});
 
 	it.each(
 		surfaces.flatMap((surface) => [
@@ -235,6 +393,34 @@ describe('admin API request bodies', () => {
 			});
 		}
 	);
+
+	// The control Worker splits a page larger than one upload page and sends
+	// each part as JSON, so the Worker checks the media type of the original.
+	it('refuses a text/plain negotiate request larger than one upload page', async () => {
+		const token = await initialiseViaWorker();
+		const paths = Array.from({ length: directUploadPageSize + 1 }, (_, index) =>
+			uploadPathNegotiation(
+				uploadMetadata({
+					storePathHash: String(index).padStart(32, '0'),
+					fileSize: 10
+				})
+			)
+		);
+
+		const response = await handlerFetch(`/t/${fixtureTenant}/uploads`, {
+			init: {
+				method: 'POST',
+				headers: {
+					authorization: `Bearer ${token}`,
+					'content-type': 'text/plain'
+				},
+				body: JSON.stringify({ pushId: testPushId, paths })
+			}
+		});
+		await response.body?.cancel();
+
+		expect(response.status).toBe(StatusCodes.UNSUPPORTED_MEDIA_TYPE);
+	});
 
 	it.each(['/uploads', '/uploads/preview'])(
 		'reads a body over the default limit at %s',
