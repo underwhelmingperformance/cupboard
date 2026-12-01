@@ -3,8 +3,15 @@ import { type Capture, startCapture } from '@cupboard/logger/testing';
 import {
 	cacheNameSchema,
 	signingKeyIdSchema,
+	storePathSchema,
 	tenantIdSchema
 } from '@cupboard/nix-store/scalars';
+import {
+	candidateBudgetExceededErrorCode,
+	narInfoInvalidErrorCode,
+	narInfoTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { uploadIdSchema } from '@cupboard/protocol/upload';
 import { ORPCError } from '@orpc/server';
 import { StatusCodes } from 'http-status-codes';
@@ -24,6 +31,10 @@ import {
 	CacheNotEmptyError,
 	CacheRetentionRuleLimitExceededError,
 	CommitSessionLimitError,
+	MetadataCandidateBudgetExceededError,
+	MetadataNarInfoInvalidError,
+	MetadataNarInfoTooLargeError,
+	MetadataScopeChangedError,
 	ServerHttpError,
 	SigningKeyBackfillIncompleteError,
 	SigningKeyRotationAbortNotAllowedError,
@@ -35,7 +46,7 @@ import {
 	UploadRequestLimitExceededError
 } from '../errors.ts';
 
-import { bridgedError } from './error-bridge.ts';
+import { bridgedError, readProbeErrorResponse } from './error-bridge.ts';
 
 describe('bridgedError', () => {
 	it('maps a closed cache to its declared conflict', () => {
@@ -391,4 +402,69 @@ describe('bridgedError', () => {
 			properties: { ray: 'a113b23c78faf6c2', error: fault }
 		});
 	});
+});
+
+describe('readProbeErrorResponse', () => {
+	const storePath = storePathSchema.parse(
+		`/nix/store/${'3'.repeat(32)}-metadata`
+	);
+
+	it.each([
+		{
+			name: 'an oversized narinfo',
+			error: new MetadataNarInfoTooLargeError(storePath, 1024),
+			status: StatusCodes.REQUEST_TOO_LONG,
+			code: narInfoTooLargeErrorCode,
+			data: { storePath }
+		},
+		{
+			name: 'an invalid narinfo',
+			error: new MetadataNarInfoInvalidError(storePath, new Error('invalid')),
+			status: StatusCodes.INTERNAL_SERVER_ERROR,
+			code: narInfoInvalidErrorCode,
+			data: { storePath }
+		},
+		{
+			name: 'an invalid narinfo of an unknown path',
+			error: new MetadataNarInfoInvalidError(undefined, new Error('invalid')),
+			status: StatusCodes.INTERNAL_SERVER_ERROR,
+			code: narInfoInvalidErrorCode,
+			data: {}
+		},
+		{
+			name: 'a candidate budget refusal',
+			error: new MetadataCandidateBudgetExceededError(2, 1024),
+			status: StatusCodes.REQUEST_TOO_LONG,
+			code: candidateBudgetExceededErrorCode,
+			data: undefined
+		},
+		{
+			name: 'a changed scope',
+			error: new MetadataScopeChangedError(),
+			status: StatusCodes.CONFLICT,
+			code: readScopeChangedErrorCode,
+			data: undefined
+		}
+	])(
+		'renders $name as a typed error',
+		async ({ error, status, code, data }) => {
+			const response = readProbeErrorResponse(error);
+
+			expect({
+				status: response.status,
+				cacheControl: response.headers.get('cache-control'),
+				body: await response.json()
+			}).toStrictEqual({
+				status,
+				cacheControl: 'no-store',
+				body: {
+					defined: true,
+					code,
+					status,
+					message: error.message,
+					...(data !== undefined && { data })
+				}
+			});
+		}
+	);
 });

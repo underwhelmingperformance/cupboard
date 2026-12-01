@@ -90,8 +90,8 @@ concurrency and merged in request order. A chunk that the object refuses
 fails the page. The result then contains the refusal, so the caller can pass
 its status and retry advice on to the client.
 
-Each chunk includes the request's credential: the object authenticates a
-read of a private reuse view itself.
+Each chunk includes the headers of the original request, because the object
+admits and authorises each chunk of a reuse view's page itself.
 */
 export async function answerAvailabilityInChunks(
 	context: Context<WorkerHonoEnv>,
@@ -101,11 +101,7 @@ export async function answerAvailabilityInChunks(
 	const target = new URL(context.req.url);
 	target.pathname = context.get('tenantRest');
 	const object = tenantServer(context.env, context.get('tenant'));
-	const authorization = context.req.header('authorization');
-	const headers = {
-		'content-type': 'application/json',
-		...(authorization !== undefined && { authorization })
-	};
+	const headers = forwardedHeaders(context.req.raw);
 
 	// Each chunk makes one or two R2 heads for every hash in it.
 	return forwardRead(context, 'none', () =>
@@ -120,6 +116,17 @@ export async function answerAvailabilityInChunks(
 			chunkSize
 		)
 	);
+}
+
+/**
+The headers of `request` for a request to the tenant object with a
+different body. The body's length is left for the runtime to set.
+*/
+export function forwardedHeaders(request: Request): Headers {
+	const headers = new Headers(request.headers);
+	headers.delete('content-length');
+
+	return headers;
 }
 
 /**

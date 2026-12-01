@@ -8,15 +8,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
 	MetadataNarInfoInvalidError,
-	MetadataNarInfoTooLargeError,
-	MetadataRequestTooLargeError
+	MetadataNarInfoTooLargeError
 } from '../errors.ts';
 
-import {
-	cacheMetadataPage,
-	cacheMetadataPageResponse,
-	parseCacheMetadataRequest
-} from './metadata-page.ts';
+import { cacheMetadataPage } from './metadata-page.ts';
 
 const paths = ['1', '2', '3'].map((hash) =>
 	storePathSchema.parse(`/nix/store/${hash.repeat(32)}-path`)
@@ -52,7 +47,7 @@ describe('bounded metadata pages', () => {
 			throw new Error('Missing fixture path');
 		}
 		await expect(
-			cacheMetadataPageResponse(
+			cacheMetadataPage(
 				'cache:1:1:public:false',
 				[first],
 				[
@@ -82,7 +77,7 @@ describe('bounded metadata pages', () => {
 							? entries.toReversed()
 							: [...entries, ...entries];
 			await expect(
-				cacheMetadataPageResponse('cache:1:1:public:false', paths, source)
+				cacheMetadataPage('cache:1:1:public:false', paths, source)
 			).rejects.toBeInstanceOf(MetadataNarInfoInvalidError);
 		}
 	);
@@ -95,7 +90,7 @@ describe('bounded metadata pages', () => {
 			}))
 			.toReversed();
 		await expect(
-			cacheMetadataPageResponse('cache:1:1:public:false', paths, entries)
+			cacheMetadataPage('cache:1:1:public:false', paths, entries)
 		).rejects.toMatchObject({ storePath: paths[0] });
 	});
 
@@ -105,7 +100,7 @@ describe('bounded metadata pages', () => {
 			status: 'missing'
 		}));
 		await expect(
-			cacheMetadataPageResponse('cache:1:1:public:false', paths, [
+			cacheMetadataPage('cache:1:1:public:false', paths, [
 				...entries,
 				...entries
 			])
@@ -113,29 +108,5 @@ describe('bounded metadata pages', () => {
 			storePath: undefined,
 			message: 'The cache returned invalid narinfo metadata.'
 		});
-	});
-
-	it('cancels an oversized streaming request before JSON parsing', async () => {
-		let isCancelled = false;
-		const init = {
-			method: 'POST',
-			duplex: 'half',
-			body: new ReadableStream({
-				start(controller) {
-					controller.enqueue(new Uint8Array(65_537));
-				},
-				cancel() {
-					isCancelled = true;
-				}
-			})
-		};
-		const request = new Request(
-			'https://cupboard.example.workers.dev/api/v1/path-info',
-			init
-		);
-		await expect(parseCacheMetadataRequest(request)).rejects.toBeInstanceOf(
-			MetadataRequestTooLargeError
-		);
-		expect(isCancelled).toBe(true);
 	});
 });

@@ -15,10 +15,15 @@ import {
 	cacheAvailabilityMaxRequestBytes,
 	cacheAvailabilityRequestSchema,
 	type CacheAvailabilityResponse,
-	reuseViewAvailabilityMaxRequestBytes,
-	reuseViewAvailabilityRequestSchema
+	reuseViewAvailabilityMaxRequestBytes
 } from '@cupboard/protocol/cache-availability';
-import { tenantContract } from '@cupboard/protocol/contract';
+import { cacheMetadataMaxRequestBytes } from '@cupboard/protocol/cache-metadata';
+import {
+	type AuthzMeta,
+	reuseViewReadContract,
+	tenantContract,
+	viewContentReadAuthority
+} from '@cupboard/protocol/contract';
 import { dependencyStatusMaxRequestBytes } from '@cupboard/protocol/dependency-status';
 import { type LocalStep } from '@cupboard/protocol/deployment';
 import {
@@ -31,7 +36,10 @@ import type {
 	R2CredentialCheck,
 	VerifyReportInput
 } from '@cupboard/protocol/reports';
-import { reuseViewNameSchema } from '@cupboard/protocol/reuse-views';
+import {
+	type ReuseViewName,
+	reuseViewNameSchema
+} from '@cupboard/protocol/reuse-views';
 import { isoTimestamp } from '@cupboard/protocol/scalars';
 import {
 	cacheRemovedVerdictCapability,
@@ -79,6 +87,7 @@ import { z } from 'zod';
 
 import migrations from '../../drizzle/migrations.js';
 import { type AccessClaims, type AccessTokenClaims } from '../auth/auth.ts';
+import { presentedCredential } from '../auth/credential.ts';
 import {
 	type AuthenticatedPrincipal,
 	principalAuthorityHorizon,
@@ -105,7 +114,6 @@ import {
 	InsufficientScopeError,
 	InvalidAccessTokenError,
 	LocalSchemaMigrationPendingError,
-	MetadataScopeChangedError,
 	PublicationConflictError,
 	PublicationExpiryPendingError,
 	PublicationPathChangedError,
@@ -161,7 +169,7 @@ import {
 	recordHandledError,
 	withSpan
 } from '../observability/span.ts';
-import { authoriseRequest } from '../orpc/authorise.ts';
+import { authoriseCredential, authoriseRequest } from '../orpc/authorise.ts';
 import { type TenantRpcServices } from '../orpc/context.ts';
 import {
 	admitContractRequest,
@@ -173,7 +181,12 @@ import {
 	refusePublicBody,
 	uploadRequestMaxBytes
 } from '../orpc/contract-request.ts';
-import { tenantOrpcHandler } from '../orpc/handler.ts';
+import { readRequestTooLargeResponse } from '../orpc/error-bridge.ts';
+import {
+	reuseViewReadOrpcHandler,
+	tenantOrpcHandler
+} from '../orpc/handler.ts';
+import { type ReuseViewReadAuthorisation } from '../orpc/reuse-view-read-router.ts';
 import { commitEntryCreditBudget } from '../policy/commit-credit.ts';
 import {
 	commitSocketCeiling,
@@ -183,13 +196,8 @@ import { directUploadPageSize } from '../policy/upload-pages.ts';
 import { type ReadableAccessKey } from '../read/access-key-read-cache.ts';
 import {
 	publicReadGrants,
-	publicViewGrants,
-	viewContentReadAuthority
+	publicViewGrants
 } from '../read/cache-read-grants.ts';
-import {
-	cacheMetadataPageResponse,
-	parseCacheMetadataRequest
-} from '../read/metadata-page.ts';
 import {
 	guardRead,
 	missingStorePathHashes,
@@ -1195,99 +1203,88 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			return response;
 		});
 
-		this.app.post('/reuse/:view/api/v1/missing-paths', async (context) => {
-			const request = await parseRequestBody(
-				reuseViewAvailabilityRequestSchema,
-				context.req.raw,
+		this.app.post(
+			'/reuse/:view/api/v1/missing-paths',
+			this.serveReuseViewProbe(
+				reuseViewReadContract.missingPaths['~orpc'].meta,
 				reuseViewAvailabilityMaxRequestBytes
-			);
-			const view = requestedView(context);
+			)
+		);
+		this.app.post(
+			'/reuse/:view/api/v1/path-info',
+			this.serveReuseViewProbe(
+				reuseViewReadContract.pathInfo['~orpc'].meta,
+				cacheMetadataMaxRequestBytes
+			)
+		);
+	}
 
-			if (view !== undefined) {
-				const denied = await this.guardReuseViewRead(context.req.raw, view);
+	// Serves a read probe of a reuse view through the view's read contract. The
+	// request is admitted and authorised against `authority`, the probe's
+	// authority in the contract, before the handler reads a body of at most
+	// `maximumBytes`.
+	private serveReuseViewProbe(authority: AuthzMeta, maximumBytes: number) {
+		return async (context: Context<TenantHonoEnv>): Promise<Response> => {
+			const view = reuseViewNameSchema.safeParse(context.req.param('view'));
 
-				if (denied !== undefined) {
-					return denied;
-				}
+			if (!view.success) {
+				return reuseNotFound();
 			}
 
-			const response: CacheAvailabilityResponse = {
-				missingStorePathHashes:
-					view === undefined
-						? request.storePathHashes
-						: await this.reuseLookup.missingStorePathHashes(
-								context.get('logger'),
-								view.name,
-								view.access,
-								request.storePathHashes
-							)
-			};
+			const request = context.req.raw;
+			const authorise = authenticateOnce(async () => {
+				admitContractRequest(request);
 
-			return context.json(response, StatusCodes.OK, {
-				'cache-control': 'no-store'
+				return this.authoriseReuseViewRead(request, view.data, authority);
 			});
-		});
+			const contract = new ContractRequest(request, authorise, maximumBytes);
+			const { matched: isMatched, response } =
+				await reuseViewReadOrpcHandler.handle(contract.request, {
+					prefix: `/reuse/${view.data}`,
+					context: {
+						view: view.data,
+						authorise,
+						reauthorise: () =>
+							this.authoriseReuseViewRead(request, view.data, authority),
+						reuseViews: this.reuseViews,
+						lookup: this.reuseLookup,
+						logger: context.get('logger')
+					}
+				});
 
-		this.app.post('/reuse/:view/api/v1/path-info', async (context) => {
-			const request = await parseCacheMetadataRequest(context.req.raw);
-			const view = requestedView(context);
-			if (view !== undefined) {
-				const denied = await this.guardReuseViewRead(context.req.raw, view);
-				if (denied !== undefined) {
-					return denied;
-				}
+			if (!isMatched) {
+				return reuseNotFound();
 			}
-			const version =
-				view === undefined
-					? 'view:missing'
-					: `view:${String(view.revision)}:${view.access}`;
-			if (
-				request.expectedScopeVersion !== undefined &&
-				request.expectedScopeVersion !== version
-			) {
-				throw new MetadataScopeChangedError();
+
+			return contract.isOversize
+				? readRequestTooLargeResponse(maximumBytes)
+				: response;
+		};
+	}
+
+	// An unknown view has no public grants, so only a credential that covers
+	// the view's name can read it. The handlers answer from the returned view,
+	// so they use the access that the request was authorised against.
+	private async authoriseReuseViewRead(
+		request: Request,
+		name: ReuseViewName,
+		authority: AuthzMeta
+	): Promise<ReuseViewReadAuthorisation> {
+		const view = this.reuseViews.resolve(name);
+		const principal = await authoriseCredential(
+			() => presentedCredential(request),
+			(credential) =>
+				this.authenticator.authenticateCredential(rootLogger(), credential),
+			authority,
+			{},
+			{
+				pathView: name,
+				publicGrants: () =>
+					view === undefined ? [] : publicViewGrants(name, view.access)
 			}
-			if (view === undefined) {
-				return cacheMetadataPageResponse(
-					version,
-					request.storePaths,
-					request.storePaths.map((storePath) => ({
-						storePath,
-						status: 'missing'
-					}))
-				);
-			}
-			const batch = await this.reuseLookup.metadata(
-				context.get('logger'),
-				view.name,
-				view.access,
-				request.storePaths
-			);
-			if (
-				batch.kind === 'changed' ||
-				batch.kind === 'unavailable' ||
-				batch.revision !== view.revision
-			) {
-				throw new MetadataScopeChangedError();
-			}
-			const response = await cacheMetadataPageResponse(
-				version,
-				request.storePaths,
-				batch.entries
-			);
-			const current = requestedView(context);
-			if (
-				current?.revision !== view.revision ||
-				current.access !== view.access
-			) {
-				throw new MetadataScopeChangedError();
-			}
-			const denied = await this.guardReuseViewRead(context.req.raw, current);
-			if (denied !== undefined) {
-				return denied;
-			}
-			return response;
-		});
+		);
+
+		return { principal, view };
 	}
 
 	private async guardReuseViewRead(

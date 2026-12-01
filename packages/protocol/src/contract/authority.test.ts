@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { operationSchema, publicOperations } from '../grants.ts';
 
 import { controlContract } from './control.ts';
-import { readContract } from './read.ts';
+import { readContract, reuseViewReadContract } from './read.ts';
 import { tenantContract } from './tenant.ts';
 
 type Declaration = 'requires' | 'derives' | 'both' | 'neither';
@@ -82,7 +82,8 @@ describe('procedure authority', () => {
 	it.each([
 		{ name: 'tenant', contract: tenantContract },
 		{ name: 'control', contract: controlContract },
-		{ name: 'read', contract: readContract }
+		{ name: 'read', contract: readContract },
+		{ name: 'reuse-view read', contract: reuseViewReadContract }
 	])(
 		'declares either requires or derives on every $name procedure',
 		({ contract }) => {
@@ -109,14 +110,20 @@ describe('procedure authority', () => {
 		}
 	);
 
-	// The control Worker authorises a read probe from its path before it knows
-	// which probe the request is for.
+	// A read probe is authorised from its path before the handler knows which
+	// probe the request is for.
 	it('declares one authority for every read probe', () => {
 		const { missingPaths, pathInfo, attestationInfo } = readContract;
+		const view = reuseViewReadContract;
 
 		expect([
 			pathInfo['~orpc'].meta,
-			attestationInfo['~orpc'].meta
-		]).toStrictEqual([missingPaths['~orpc'].meta, missingPaths['~orpc'].meta]);
+			attestationInfo['~orpc'].meta,
+			view.pathInfo['~orpc'].meta
+		]).toStrictEqual([
+			missingPaths['~orpc'].meta,
+			missingPaths['~orpc'].meta,
+			view.missingPaths['~orpc'].meta
+		]);
 	});
 });

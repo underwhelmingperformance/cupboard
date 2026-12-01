@@ -1209,7 +1209,7 @@ describe('dependency status', () => {
 
 			expect(await refusal(readingGrants, [path], sources)).toStrictEqual({
 				status: StatusCodes.REQUEST_TOO_LONG,
-				code: 'PAYLOAD_TOO_LARGE',
+				code: 'CANDIDATE_BUDGET_EXCEEDED',
 				data: undefined
 			});
 		}

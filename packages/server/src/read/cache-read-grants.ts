@@ -1,17 +1,8 @@
 import { type CacheAccessMode } from '@cupboard/nix-store/scalars';
-import { type AuthzMeta } from '@cupboard/protocol/contract';
 import { type AuthorizationDetails } from '@cupboard/protocol/grants';
 import { type ReuseViewName } from '@cupboard/protocol/reuse-views';
 
 import { type ReadScope } from './read.ts';
-
-/**
-The authority for a read of the reuse view in the request path.
-*/
-export const viewContentReadAuthority: AuthzMeta = {
-	requires: 'view:content-read',
-	resource: { view: { fromPath: true } }
-};
 
 /**
 The grants that every read of a cache has, whatever credential it presents:

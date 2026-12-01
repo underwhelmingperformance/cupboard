@@ -217,11 +217,14 @@ describe('private reuse-view access', () => {
 			{ init: basic(reader) }
 		);
 		const narUrl = NarInfo.parse(await narInfoResponse.text()).url;
+		// Nix reads the Basic challenge; the read probes are contract procedures
+		// and challenge for a Bearer token.
 		const routes: readonly {
 			name: string;
 			path: string;
 			init?: RequestInit;
 			served: number;
+			challenge?: string;
 		}[] = [
 			{
 				name: 'nix-cache-info',
@@ -237,7 +240,8 @@ describe('private reuse-view access', () => {
 				name: 'a cache-availability report',
 				path: `${privateViewPath}/api/v1/missing-paths`,
 				init: availabilityPost(storePathHash),
-				served: StatusCodes.OK
+				served: StatusCodes.OK,
+				challenge: 'Bearer realm="cupboard"'
 			},
 			{
 				name: 'the view NAR route',
@@ -268,7 +272,7 @@ describe('private reuse-view access', () => {
 			routes.map((route) => ({
 				name: route.name,
 				refusedStatus: StatusCodes.UNAUTHORIZED,
-				challenge: 'Basic realm="cupboard"',
+				challenge: route.challenge ?? 'Basic realm="cupboard"',
 				refusedControl: 'no-store',
 				status: route.served,
 				control: 'no-store'

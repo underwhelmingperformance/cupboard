@@ -103,9 +103,8 @@ This is a pnpm workspace.
   over pathnames. Authentication, maintenance eligibility and cache scoping are
   middleware; services take parsed values and return typed protocol objects,
   with the route layer doing the parsing and rendering. Only the following
-  endpoints handle raw Request/Response: OAuth, the Nix binary-cache protocol, a
-  reuse view's read probes (`missing-paths` and `path-info`), the commit
-  WebSocket, and streamed object serves.
+  endpoints handle raw Request/Response: OAuth, the Nix binary-cache protocol,
+  the commit WebSocket, and streamed object serves.
 - Hono answers HEAD by re-dispatching the request to the GET handler with the
   body stripped, so register reads with `.get()`; an explicit HEAD registration
   never matches.
@@ -114,13 +113,14 @@ This is a pnpm workspace.
   `@cupboard/protocol/contract`. `tenantContract` and `controlContract` are the
   admin APIs. `readContract` declares a cache's read probes (`missing-paths`,
   `path-info` and `attestation-info`), with paths relative to the cache URL; the
-  control Worker serves it from `routing/read-app.ts`. The server implements the
-  contracts with oRPC (`packages/server/src/orpc/`) and the CLI derives its
-  clients from them (`tenantRpc`/`controlRpc` in
-  `packages/cli/src/client/orpc.ts`), with responses validated at runtime on
-  both sides. Every contract route accepts a credential as Bearer or as the
-  password of HTTP Basic, and refuses cross-site requests and bodies that are
-  not JSON. A new JSON endpoint starts as a contract procedure; never add a
-  hand-written route and client pair for JSON. Only the raw Request/Response
-  endpoints listed above stay outside the contracts, on the slim hand-written
-  `CupboardClient`.
+  control Worker serves it from `routing/read-app.ts`. `reuseViewReadContract`
+  declares the same `missing-paths` and `path-info` probes relative to a reuse
+  view's URL; the tenant object serves it. The server implements the contracts
+  with oRPC (`packages/server/src/orpc/`) and the CLI derives its clients from
+  them (`tenantRpc`/`controlRpc` in `packages/cli/src/client/orpc.ts`), with
+  responses validated at runtime on both sides. Every contract route accepts a
+  credential as Bearer or as the password of HTTP Basic, and refuses cross-site
+  requests and bodies that are not JSON. A new JSON endpoint starts as a
+  contract procedure; never add a hand-written route and client pair for JSON.
+  Only the raw Request/Response endpoints listed above stay outside the
+  contracts, on the slim hand-written `CupboardClient`.

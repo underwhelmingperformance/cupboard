@@ -15,12 +15,10 @@ import {
 	isD1Overload
 } from '../db/transient.ts';
 import {
-	AttestationInfoHttpError,
 	BuildInputsCapabilityRequiredError,
 	ControlDatabaseMigrationPendingError,
 	InsufficientScopeError,
 	InvalidAccessTokenError,
-	MetadataHttpError,
 	OAuthError,
 	ServerHttpError,
 	TenantDispatchInterruptedError,
@@ -118,34 +116,6 @@ export function serverHttpErrorResponse(error: ServerHttpError): Response {
 			{ status: error.status, headers }
 		);
 	}
-	if (error instanceof AttestationInfoHttpError) {
-		return Response.json(
-			{
-				code: error.code,
-				message: error.message,
-				...(error.storePathHash !== undefined && {
-					storePathHash: error.storePathHash
-				})
-			},
-			{
-				status: error.status,
-				headers: { ...Object.fromEntries(headers), 'cache-control': 'no-store' }
-			}
-		);
-	}
-	if (error instanceof MetadataHttpError) {
-		headers.set('content-type', 'application/json');
-		headers.set('cache-control', 'no-store');
-		return Response.json(
-			{
-				code: error.code,
-				message: error.message,
-				...(error.storePath !== undefined && { storePath: error.storePath })
-			},
-			{ status: error.status, headers }
-		);
-	}
-
 	return new Response(`${error.message}\n`, {
 		status: error.status,
 		headers

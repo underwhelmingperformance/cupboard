@@ -1,12 +1,7 @@
 import { attestationInfoMaxRequestBytes } from '@cupboard/protocol/attestations';
 import { cacheAvailabilityMaxRequestBytes } from '@cupboard/protocol/cache-availability';
 import { cacheMetadataMaxRequestBytes } from '@cupboard/protocol/cache-metadata';
-import {
-	type AuthzMeta,
-	readContract,
-	readRequestTooLargeErrorCode
-} from '@cupboard/protocol/contract';
-import { ORPCError } from '@orpc/server';
+import { type AuthzMeta, readContract } from '@cupboard/protocol/contract';
 import { type Context, Hono } from 'hono';
 import { StatusCodes } from 'http-status-codes';
 
@@ -29,6 +24,7 @@ import {
 	authenticateOnce,
 	ContractRequest
 } from '../orpc/contract-request.ts';
+import { readRequestTooLargeResponse } from '../orpc/error-bridge.ts';
 import { readOrpcHandler } from '../orpc/handler.ts';
 import { publicReadGrants } from '../read/cache-read-grants.ts';
 import { narAuthorityForScope, serveNar, serveNarInfo } from '../read/read.ts';
@@ -290,7 +286,9 @@ function serveReadProbe(authority: AuthzMeta, maximumBytes: number) {
 			return notFoundResponse();
 		}
 
-		return contract.isOversize ? readRequestTooLarge(maximumBytes) : response;
+		return contract.isOversize
+			? readRequestTooLargeResponse(maximumBytes)
+			: response;
 	};
 }
 
@@ -322,22 +320,6 @@ async function authoriseReadProbe(
 	context.set('readPrincipal', principal);
 
 	return principal;
-}
-
-// The contract handler answers a body over the limit with a parse error, so
-// the probe replaces that response with the contract's typed refusal.
-function readRequestTooLarge(maximumBytes: number): Response {
-	const error = new ORPCError(readRequestTooLargeErrorCode, {
-		defined: true,
-		status: StatusCodes.REQUEST_TOO_LONG,
-		message: `The request body exceeds ${String(maximumBytes)} bytes.`,
-		data: { maxBytes: maximumBytes }
-	});
-
-	return Response.json(error.toJSON(), {
-		status: error.status,
-		headers: { 'cache-control': 'no-store' }
-	});
 }
 
 // Authentication runs within what admission left of its budget, so admission

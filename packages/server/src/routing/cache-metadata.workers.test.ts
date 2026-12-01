@@ -10,7 +10,6 @@ import { attestationInfoCapability } from '@cupboard/protocol/attestations';
 import {
 	cacheMetadataCapability,
 	cacheMetadataCapabilityHeader,
-	cacheMetadataErrorCodes,
 	cacheMetadataMaxNarInfoBytes,
 	cacheMetadataResponseSchema
 } from '@cupboard/protocol/cache-metadata';
@@ -1237,7 +1236,9 @@ describe('cache metadata probe', () => {
 				status: StatusCodes.CONFLICT,
 				cacheControl: 'no-store',
 				body: {
-					code: cacheMetadataErrorCodes.scopeChanged,
+					defined: true,
+					code: readScopeChangedErrorCode,
+					status: StatusCodes.CONFLICT,
 					message: stringMatcher
 				}
 			});

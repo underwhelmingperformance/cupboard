@@ -11,7 +11,8 @@ import {
 } from '../attestations.ts';
 import {
 	cacheAvailabilityRequestSchema,
-	cacheAvailabilityResponseSchema
+	cacheAvailabilityResponseSchema,
+	reuseViewAvailabilityRequestSchema
 } from '../cache-availability.ts';
 import {
 	cacheMetadataRequestSchema,
@@ -46,6 +47,13 @@ The cache has a narinfo that it cannot return as metadata. `storePath` is
 the path when the server knows which one.
 */
 export const narInfoInvalidErrorCode = 'NARINFO_INVALID';
+
+/**
+The paths in a metadata page of a reuse view have more candidate narinfos
+than the server reads for one page. A smaller page can succeed. A single
+path over the budget needs a reuse view with fewer sources.
+*/
+export const candidateBudgetExceededErrorCode = 'CANDIDATE_BUDGET_EXCEEDED';
 
 /**
 A path's attestation list is larger than discovery returns.
@@ -139,6 +147,48 @@ export const readContract = {
 			[attestationListInvalidErrorCode]: {
 				status: StatusCodes.BAD_GATEWAY,
 				data: z.strictObject({ storePathHash: storePathHashSchema })
+			}
+		})
+};
+
+/**
+The authority for a Nix read or a read probe of the reuse view in the
+request path.
+*/
+export const viewContentReadAuthority: AuthzMeta = {
+	requires: 'view:content-read',
+	resource: { view: { fromPath: true } },
+	replaySafety: 'replay-safe'
+};
+
+/**
+The read probes of a reuse view, with the same requests, responses and
+errors as the probes of a cache. Paths are relative to the view URL,
+`/t/<tenant>/reuse/<view>`. The tenant object serves them.
+
+Every probe needs `view:content-read` on the view, which a public view
+grants to every request.
+*/
+export const reuseViewReadContract = {
+	// Reports which of up to `reuseViewAvailabilityMaxPaths` paths are missing
+	// from every source of the view.
+	missingPaths: baseProcedure
+		.meta(viewContentReadAuthority)
+		.route({ method: 'POST', path: '/api/v1/missing-paths' })
+		.input(reuseViewAvailabilityRequestSchema)
+		.output(cacheAvailabilityResponseSchema)
+		.errors(requestTooLargeError),
+
+	// The narinfos of a page of paths, chosen from the view's sources.
+	pathInfo: baseProcedure
+		.meta(viewContentReadAuthority)
+		.route({ method: 'POST', path: '/api/v1/path-info' })
+		.input(cacheMetadataRequestSchema)
+		.output(cacheMetadataResponseSchema)
+		.errors({
+			...metadataErrors,
+			[candidateBudgetExceededErrorCode]: {
+				status: StatusCodes.REQUEST_TOO_LONG
 			}
 		})
 };

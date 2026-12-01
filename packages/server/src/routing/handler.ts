@@ -7,6 +7,7 @@ import {
 import { attestationInfoCapability } from '@cupboard/protocol/attestations';
 import {
 	reuseViewAvailabilityMaxRequestBytes,
+	type ReuseViewAvailabilityRequest,
 	reuseViewAvailabilityRequestSchema
 } from '@cupboard/protocol/cache-availability';
 import {
@@ -17,6 +18,10 @@ import { dependencySourcesCapability } from '@cupboard/protocol/dependency-statu
 import { type TenantStatus } from '@cupboard/protocol/tenants';
 import { uploadRequestMaxPathsHeader } from '@cupboard/protocol/upload';
 import { discardResponseBody } from '@cupboard/shared/cleanup';
+import {
+	readResponseBytes,
+	RemoteBodyTooLargeError
+} from '@cupboard/shared/response-body';
 import { eq } from 'drizzle-orm';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import { type Context, Hono } from 'hono';
@@ -45,9 +50,11 @@ import {
 	withSubrequestSlice
 } from '../do/subrequest-slice.ts';
 import {
+	CrossSiteRequestError,
 	InsecureTransportError,
 	MetadataScopeChangedError,
-	TenantWritesStoppedError
+	TenantWritesStoppedError,
+	UnsupportedRequestMediaTypeError
 } from '../errors.ts';
 import { serverErrorHandler } from '../http/error-response.ts';
 import {
@@ -56,7 +63,6 @@ import {
 	textResponse,
 	uncachedNotFoundResponse
 } from '../http/http.ts';
-import { parseRequestBody } from '../http/parse.ts';
 import {
 	loggerMiddleware,
 	recordMethodCost,
@@ -66,14 +72,15 @@ import {
 import { withPublicRequest } from '../observability/request-context.ts';
 import { canUseLoopbackHttp } from '../oidc/issuer-policy.ts';
 import { admitContractRequest } from '../orpc/contract-request.ts';
+import { readProbeErrorResponse } from '../orpc/error-bridge.ts';
 import { readRequestBudgetMs } from '../policy/streaming.ts';
 import { subrequestsPerInvocation } from '../policy/subrequests.ts';
 import { uploadRequestSubrequestsFor } from '../policy/upload-pages.ts';
-import { parseCacheMetadataRequest } from '../read/metadata-page.ts';
 
 import { admitTenant, type TenantEntry, tenantRefusal } from './admission.ts';
 import {
 	answerAvailabilityInChunks,
+	forwardedHeaders,
 	reuseViewAvailabilityChunkSizeFor
 } from './chunked-availability.ts';
 import {
@@ -384,17 +391,12 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 		withoutStoring(await answerReuseViewAvailability(context))
 	);
 	app.post('/t/:tenant/reuse/:view/api/v1/path-info', async (context) => {
-		const request = await parseCacheMetadataRequest(context.req.raw);
 		const target = new URL(context.req.url);
 		target.pathname = context.get('tenantRest');
 		// The object reads every candidate of every requested path.
 		const response = await forwardRead(context, 'none', () =>
 			tenantServer(context.env, context.get('tenant')).fetch(
-				new Request(target, {
-					method: 'POST',
-					headers: context.req.raw.headers,
-					body: JSON.stringify(request)
-				})
+				new Request(target, context.req.raw)
 			)
 		);
 		try {
@@ -406,6 +408,11 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 			}
 		} catch (error) {
 			await discardResponseBody(response);
+
+			if (error instanceof MetadataScopeChangedError) {
+				return readProbeErrorResponse(error);
+			}
+
 			throw error;
 		}
 		return withoutStoring(response);
@@ -762,16 +769,39 @@ const handlers = controlWorker();
 
 export default handlers;
 
-// The object resolves the view and answers each chunk; an unknown view is a
-// miss for every hash of every chunk.
+// The object resolves the view, authorises each chunk and answers it. The
+// Worker sends a page that it cannot parse, or a page without hashes, to the
+// object unchanged as one chunk. An empty page splits into no chunks, so the
+// object would not see it, and the object must admit and authorise every
+// page.
+//
+// The Worker forwards two kinds of request to the object unread. Only the
+// object can authorise against the view, and it must do so before it refuses
+// a body over the limit, so the Worker measures a clone of the body and
+// forwards the original when it is too large. The Worker also forwards a
+// request that admission refuses, so the object's contract handler reports the
+// refusal in the same error form as the cache probes.
 async function answerReuseViewAvailability(
 	context: Context<WorkerHonoEnv>
 ): Promise<Response> {
-	const request = await parseRequestBody(
-		reuseViewAvailabilityRequestSchema,
-		context.req.raw,
-		reuseViewAvailabilityMaxRequestBytes
-	);
+	const original = context.req.raw;
+
+	if (!isAdmittedContractRequest(original)) {
+		return forwardReuseViewPage(context, original.body);
+	}
+
+	const body = await reuseViewAvailabilityBody(original.clone());
+
+	if (body === undefined) {
+		return forwardReuseViewPage(context, original.body);
+	}
+
+	await original.body?.cancel();
+	const request = parsedReuseViewAvailabilityRequest(body);
+
+	if (request === undefined || request.storePathHashes.length === 0) {
+		return forwardReuseViewPage(context, body);
+	}
 
 	const result = await answerAvailabilityInChunks(
 		context,
@@ -784,6 +814,80 @@ async function answerReuseViewAvailability(
 	}
 
 	return Response.json(result.answer);
+}
+
+function isAdmittedContractRequest(request: Request): boolean {
+	try {
+		admitContractRequest(request);
+
+		return true;
+	} catch (error) {
+		if (
+			error instanceof CrossSiteRequestError ||
+			error instanceof UnsupportedRequestMediaTypeError
+		) {
+			return false;
+		}
+
+		throw error;
+	}
+}
+
+// Sends a reuse-view availability page to the object as one request with the
+// original request's headers.
+function forwardReuseViewPage(
+	context: Context<WorkerHonoEnv>,
+	body: BodyInit | null
+): Promise<Response> {
+	const target = new URL(context.req.url);
+	target.pathname = context.get('tenantRest');
+
+	return forwardRead(context, 'none', () =>
+		tenantServer(context.env, context.get('tenant')).fetch(
+			new Request(target, {
+				method: 'POST',
+				headers: forwardedHeaders(context.req.raw),
+				body
+			})
+		)
+	);
+}
+
+// Returns the body of a reuse-view availability request, or undefined when
+// it exceeds the request limit.
+async function reuseViewAvailabilityBody(
+	request: Request
+): Promise<Uint8Array | undefined> {
+	try {
+		return await readResponseBytes(request, {
+			description: 'Reuse-view availability request',
+			maximumBytes: reuseViewAvailabilityMaxRequestBytes
+		});
+	} catch (error) {
+		if (error instanceof RemoteBodyTooLargeError) {
+			return undefined;
+		}
+
+		throw error;
+	}
+}
+
+function parsedReuseViewAvailabilityRequest(
+	body: Uint8Array
+): ReuseViewAvailabilityRequest | undefined {
+	try {
+		return reuseViewAvailabilityRequestSchema.safeParse(
+			JSON.parse(
+				new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(body)
+			)
+		).data;
+	} catch (error) {
+		if (error instanceof SyntaxError || error instanceof TypeError) {
+			return undefined;
+		}
+
+		throw error;
+	}
 }
 
 // Confirm mutable requests against authoritative D1 status before Durable

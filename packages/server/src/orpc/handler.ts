@@ -12,6 +12,10 @@ import { recordRoute } from '../do/operation-cost.ts';
 import { type TenantOrpcContext } from './context.ts';
 import { type ControlOrpcContext, controlRouter } from './control-router.ts';
 import { type ReadOrpcContext, readRouter } from './read-router.ts';
+import {
+	type ReuseViewReadOrpcContext,
+	reuseViewReadRouter
+} from './reuse-view-read-router.ts';
 import { tenantRouter } from './tenant-router.ts';
 
 /**
@@ -76,3 +80,13 @@ export const readOrpcHandler = new OpenAPIHandler<ReadOrpcContext>(
 	readRouter,
 	contractHandlerOptions()
 );
+
+/**
+The handler for the read probes of a reuse view. Its routes are relative to
+the view URL, which a request passes as the handler's prefix.
+*/
+export const reuseViewReadOrpcHandler =
+	new OpenAPIHandler<ReuseViewReadOrpcContext>(
+		reuseViewReadRouter,
+		contractHandlerOptions()
+	);
