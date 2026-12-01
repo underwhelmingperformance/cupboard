@@ -2,6 +2,7 @@ import { rootLogger } from '@cupboard/logger';
 import {
 	type CacheScope,
 	firstCacheGeneration,
+	type NarInfoGeneration,
 	narInfoGenerationSchema,
 	nixSha256HashSchema,
 	type NixSha256HashString,
@@ -18,13 +19,14 @@ import { isoTimestamp, isoTimestampSchema } from '@cupboard/protocol/scalars';
 import { uploadIdSchema } from '@cupboard/protocol/upload';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, type SQL, sql } from 'drizzle-orm';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { type ResolvedCache } from '../db/cache.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import {
 	attestationInheritances,
@@ -104,7 +106,10 @@ import {
 	PathReadAuthorityService,
 	reclaimPathReadFence
 } from './path-read-authority-service.ts';
-import { ProtectedInheritanceService } from './protected-inheritance-service.ts';
+import {
+	InheritanceCursor,
+	ProtectedInheritanceService
+} from './protected-inheritance-service.ts';
 import { gcContinuationKey, maintenancePassCursorKey } from './server.ts';
 
 const selectDeletions =
@@ -160,6 +165,20 @@ function byPurgeRow(left: QueuedPurgeRow, right: QueuedPurgeRow): number {
 
 function storePathString(storePathHash: StorePathHash): StorePathString {
 	return storePathSchema.parse(`/nix/store/${storePathHash}-app`);
+}
+
+function destinationQueueFilter(
+	cache: ResolvedCache,
+	storePathHash: StorePathHash,
+	generation: NarInfoGeneration
+): SQL {
+	return (
+		and(
+			eq(attestationInheritances.cacheId, cache.id),
+			eq(attestationInheritances.storePathHash, storePathHash),
+			eq(attestationInheritances.generation, generation)
+		) ?? sql`false`
+	);
 }
 
 const keptPath = syntheticStorePathHash(1);
@@ -1958,18 +1977,37 @@ describe('narinfo deletion queue', () => {
 					})
 					.run();
 				const service = new ProtectedInheritanceService(context);
-				const first = service.nextSource(cache, path, narHash, generation);
+				const cursor = InheritanceCursor.read(
+					context.db,
+					destinationQueueFilter(cache, path, generation)
+				);
+				if (cursor === undefined) {
+					throw new Error('The destination must be queued.');
+				}
+				const first = service.nextSource(
+					cache,
+					path,
+					narHash,
+					generation,
+					cursor
+				);
 				if (first === undefined) {
 					throw new Error('The first source must exist.');
 				}
-				service.advanceSource(cache, path, generation, first);
+				service.advanceSource(cursor, first);
 				state.storage.sql.exec(
 					'INSERT INTO narinfo_deletion(cache_id, store_path_hash, nar_hash, generation, created_at) VALUES (10, ?, ?, 1, ?)',
 					path,
 					narHash,
 					isoTimestamp(testBase)
 				);
-				const next = service.nextSource(cache, path, narHash, generation);
+				const next = service.nextSource(
+					cache,
+					path,
+					narHash,
+					generation,
+					cursor
+				);
 				return {
 					first: { cacheId: first.cacheId, generation: first.generation },
 					next:
@@ -2061,13 +2099,26 @@ describe('narinfo deletion queue', () => {
 						now
 					);
 				});
+				const cursor = InheritanceCursor.read(
+					context.db,
+					destinationQueueFilter(cache, path, generation)
+				);
+				if (cursor === undefined) {
+					throw new Error('The destination must be queued.');
+				}
 				const names: string[] = [];
 				let pages = 0;
 				let maxRead = 0;
 				let maxWrite = 0;
 				for (let visited = 0; visited <= 25_001; visited += 1) {
 					const { cost, value: source } = measure(() => {
-						const source = service.nextSource(cache, path, narHash, generation);
+						const source = service.nextSource(
+							cache,
+							path,
+							narHash,
+							generation,
+							cursor
+						);
 						if (source === undefined) {
 							return;
 						}
@@ -2083,7 +2134,8 @@ describe('narinfo deletion queue', () => {
 						) {
 							names.push(source.cache?.name ?? '');
 						}
-						service.advanceSource(cache, path, generation, source);
+						service.advanceSource(cursor, source);
+						cursor.save();
 						return source;
 					});
 					if (source === undefined) {
@@ -2160,8 +2212,8 @@ describe('narinfo deletion queue', () => {
 				)
 			],
 			pages: 25_001,
-			maxRead: 15,
-			maxWrite: 3,
+			maxRead: 11,
+			maxWrite: 1,
 			capture: { rowsRead: 2, rowsWritten: 3 },
 			transfer: { rowsRead: 5, rowsWritten: 6 },
 			release: { rowsRead: 1, rowsWritten: 1 },
