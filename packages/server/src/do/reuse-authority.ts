@@ -89,19 +89,28 @@ export class ReuseAuthority {
 		);
 	}
 
-	private isReadableThroughView(reference: ReferencingCache): boolean {
-		const { grants, views } = this.input;
+	private isViewGranted(view: ReuseViewName): boolean {
+		return isCoveredByToken(this.input.grants, 'view:content-read', { view });
+	}
 
-		return views.some(
+	private isReadableThroughView(reference: ReferencingCache): boolean {
+		return this.input.views.some(
 			(membership) =>
 				membership.access === reference.access &&
-				isCoveredByToken(grants, 'view:content-read', {
-					view: membership.view
-				}) &&
+				this.isViewGranted(membership.view) &&
 				membership.caches.some((cache) =>
 					isSameCacheScope(cache, reference.cache)
 				)
 		);
+	}
+
+	/**
+	Whether the token can read through `view`, which has `access`. Any token
+	can read through a public view. A private view needs `view:content-read`
+	for it, as the read guard of a private view requires.
+	*/
+	permitsViewRead(view: ReuseViewName, access: CacheAccessMode): boolean {
+		return access === 'public' || this.isViewGranted(view);
 	}
 
 	permits(reference: ReferencingCache): boolean {

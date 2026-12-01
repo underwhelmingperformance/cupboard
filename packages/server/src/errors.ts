@@ -290,6 +290,17 @@ export class BuildInputsCapabilityRequiredError extends ServerHttpError {
 	}
 }
 
+export class DependencySourcesRequiredError extends ServerHttpError {
+	readonly status = StatusCodes.BAD_REQUEST;
+
+	constructor() {
+		super(
+			'This server suggests copies of dependency outputs only from the sources that a request declares. Update the cupboard CLI, or the pin of the flake publish workflow, to v0.0.56 or later.'
+		);
+		this.name = 'DependencySourcesRequiredError';
+	}
+}
+
 export class RootBatchLimitExceededError extends ServerHttpError {
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
 
@@ -1710,6 +1721,15 @@ export class StoredReferencesInvalidError extends ServerHttpError {
 	) {
 		super('Stored narinfo references are invalid');
 		this.name = 'StoredReferencesInvalidError';
+	}
+}
+
+export class StoredNarInfoRowInvalidError extends ServerHttpError {
+	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+
+	constructor(public override readonly cause: Error) {
+		super('A stored narinfo row is invalid');
+		this.name = 'StoredNarInfoRowInvalidError';
 	}
 }
 

@@ -13,6 +13,7 @@ import {
 	cacheMetadataCapability,
 	cacheMetadataCapabilityHeader
 } from '@cupboard/protocol/cache-metadata';
+import { dependencySourcesCapability } from '@cupboard/protocol/dependency-status';
 import { type TenantStatus } from '@cupboard/protocol/tenants';
 import { uploadRequestMaxPathsHeader } from '@cupboard/protocol/upload';
 import { discardResponseBody } from '@cupboard/shared/cleanup';
@@ -172,7 +173,7 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 		const headers = new Headers(context.res.headers);
 		headers.set(
 			cacheMetadataCapabilityHeader,
-			`${cacheMetadataCapability} ${attestationInfoCapability}`
+			`${cacheMetadataCapability} ${attestationInfoCapability} ${dependencySourcesCapability}`
 		);
 		context.res = new Response(context.res.body, {
 			status: context.res.status,

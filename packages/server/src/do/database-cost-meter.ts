@@ -19,8 +19,9 @@ export class DatabaseCostMeter {
 	rowsRead = 0;
 	rowsWritten = 0;
 
-	// A cursor's row totals become final only after Drizzle consumes it. Account
-	// for the preceding cursor when the next statement starts.
+	// A cursor's row totals become final only when nothing reads it any more.
+	// No reader in this object keeps a cursor past the next statement, so
+	// record the preceding cursor then.
 	track<T extends Record<string, SqlStorageValue>>(
 		cursor: SqlStorageCursor<T>
 	): SqlStorageCursor<T> {
@@ -51,7 +52,7 @@ undefined when no such scope is open.
 */
 type ScopedMeter = () => CursorTracker | undefined;
 
-// Keep the platform cursor unchanged. Drizzle consumes it before the next
+// Keep the platform cursor unchanged. No reader keeps it past the next
 // statement, which is when the lifetime and scoped meters record it.
 function meteredSql(
 	sql: SqlStorage,

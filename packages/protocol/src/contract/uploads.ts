@@ -2,6 +2,7 @@ import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
 import {
+	dependencySourcesRequiredErrorCode,
 	dependencyStatusRequestSchema,
 	dependencyStatusResponseSchema
 } from '../dependency-status.ts';
@@ -131,10 +132,16 @@ const plan = cacheScopedProcedure(
 );
 
 // Reports the state in this cache of up to `dependencyStatusMaxPaths` store
-// paths, and for each absent path at most one other cache of the tenant that
-// can supply it. A publisher calls it to decide which dependency outputs to
-// copy and which to record build inputs for, so it needs `upload:negotiate`
-// as publication does. It reads only tenant-object SQLite and writes nothing.
+// paths, and for each absent path at most one of the request's declared
+// sources that can supply it. A publisher calls it to decide which dependency
+// outputs to copy and which to record build inputs for, so it needs
+// `upload:negotiate` as publication does. It reads only tenant-object SQLite
+// and writes nothing.
+const dependencyStatusErrors = {
+	...uploadRequestErrors,
+	[dependencySourcesRequiredErrorCode]: { status: StatusCodes.BAD_REQUEST }
+};
+
 const dependencyStatus = cacheScopedProcedure(
 	{
 		method: 'POST',
@@ -193,8 +200,10 @@ export const uploadsContract = {
 		inNamedCache: confirmPresent.inNamedCache.errors(confirmPresentErrors)
 	},
 	dependencyStatus: {
-		inDefaultCache: dependencyStatus.inDefaultCache.errors(uploadRequestErrors),
-		inNamedCache: dependencyStatus.inNamedCache.errors(uploadRequestErrors)
+		inDefaultCache: dependencyStatus.inDefaultCache.errors(
+			dependencyStatusErrors
+		),
+		inNamedCache: dependencyStatus.inNamedCache.errors(dependencyStatusErrors)
 	},
 
 	// Confirms an unretained publication by store path without uploading bytes.

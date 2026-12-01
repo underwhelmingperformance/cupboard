@@ -31,11 +31,13 @@ import {
 import { type IsoTimestamp } from '@cupboard/protocol/scalars';
 import { type TenantStatus } from '@cupboard/protocol/tenants';
 import { chunk } from '@cupboard/shared/collections';
+import { type DrizzleConfig, type SQL } from 'drizzle-orm';
 import { drizzle as drizzleD1, type DrizzleD1Database } from 'drizzle-orm/d1';
 import {
 	drizzle,
 	type DrizzleSqliteDODatabase
 } from 'drizzle-orm/durable-sqlite';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 
 import { r2PresignConfiguration, R2Presigner } from '../blob/presign.ts';
@@ -48,6 +50,7 @@ import { CacheRepository } from '../db/cache-repository.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import * as schema from '../db/schema.ts';
 import {
+	StoredNarInfoRowInvalidError,
 	StoredOidcTrustInvalidError,
 	TenantNotConfiguredError,
 	WorkersCachePurgeError
@@ -62,6 +65,7 @@ import { subrequestsPerInvocation } from '../policy/subrequests.ts';
 
 import { AccessKeyStore } from './access-key-store.ts';
 import { boundedBlobs, boundedD1 } from './bounded-io.ts';
+import { type CandidateBudget } from './candidate-budget.ts';
 import { observeCriticalSection } from './critical-section-telemetry.ts';
 import { DatabaseCostMeter, meteredStorage } from './database-cost-meter.ts';
 import { criticalSectionBudgetMs } from './deadline.ts';
@@ -173,9 +177,26 @@ export type MaterialiseOutcome =
 			readonly tenantStatus: TenantStatus | undefined;
 	  };
 
+function* parsedCandidateRows<T>(
+	rows: Iterable<unknown>,
+	rowSchema: z.ZodType<T>
+): Generator<T, void, undefined> {
+	for (const row of rows) {
+		const result = rowSchema.safeParse(row);
+
+		if (!result.success) {
+			throw new StoredNarInfoRowInvalidError(result.error);
+		}
+
+		yield result.data;
+	}
+}
+
 export class ServerContext {
 	private presigner: R2Presigner | undefined;
 	private credentialIssuer: PushCredentialIssuer | undefined;
+	private readonly storageSql: SqlStorage;
+	private readonly dialect: SQLiteSyncDialect;
 	readonly db: SchemaDatabase;
 	readonly d1: DrizzleD1Database<typeof d1Schema>;
 	// One gate per object, so every service uses the same reading of the schema
@@ -215,19 +236,48 @@ export class ServerContext {
 		this.discovery = new OidcDiscoveryStore({
 			canUseLoopbackHttp: canUseLoopbackHttp(env)
 		});
-		this.db = drizzle(
-			meteredStorage(ctx.storage, this.dbCost, [
-				currentRowBudgetMeter,
-				currentOperationCost
-			]),
-			{ schema }
-		);
+		const storage = meteredStorage(ctx.storage, this.dbCost, [
+			currentRowBudgetMeter,
+			currentOperationCost
+		]);
+		const config: DrizzleConfig<typeof schema> = { schema };
+		this.storageSql = storage.sql;
+		this.dialect = new SQLiteSyncDialect({ casing: config.casing });
+		this.db = drizzle(storage, config);
 		this.d1 = drizzleD1(boundedD1(env.CUPBOARD_DB), { schema: d1Schema });
 		this.transitions = new TransitionGate(this.d1);
 		this.subrequestsPerInvocation = subrequestsPerInvocation(env);
 		this.planArchives = new PlanArchiveStore(this.db);
 		this.accessKeys = new AccessKeyStore(this.db);
 		this.cacheRepository = new CacheRepository(this.db);
+	}
+
+	/**
+	Runs `query` on the same metered storage as `db`, parses each row with
+	`rowSchema` as SQLite reads it, and counts the row against `budget`. At
+	the first row over the budget, it throws
+	`MetadataCandidateBudgetExceededError` and leaves the remaining rows
+	unread. A row that does not match `rowSchema` throws
+	`StoredNarInfoRowInvalidError`. This method exists because `db` reads
+	every row of a result before it returns any.
+
+	The query must return its rows in index order. When SQLite has to sort the
+	rows or materialise the result, it reads every row before the first one
+	reaches the budget.
+
+	The storage cursor does not outlive this call, and no other statement runs
+	while it is open. The meters therefore record the cursor's rows when the
+	next statement starts.
+	*/
+	collectCandidateRows<T extends { readonly candidateBytes: number }>(
+		query: SQL,
+		rowSchema: z.ZodType<T>,
+		budget: CandidateBudget
+	): T[] {
+		const { sql: text, params } = this.dialect.sqlToQuery(query);
+		const cursor = this.storageSql.exec(text, ...params);
+
+		return budget.collect(parsedCandidateRows(cursor, rowSchema));
 	}
 
 	// Do not let an error escape from `blockConcurrencyWhile`: the runtime would
