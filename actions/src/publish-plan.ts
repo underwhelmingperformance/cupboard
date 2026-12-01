@@ -4,6 +4,12 @@ import { promisify } from 'node:util';
 
 import { withReadAuthentication } from '@cupboard/nix';
 import {
+	ReadRefusalError,
+	ReadResponseInvalidError,
+	type ReadRpc,
+	readRpc
+} from '@cupboard/nix/read-rpc';
+import {
 	type CacheScope,
 	type StoreDirectory,
 	type StorePathHash,
@@ -12,10 +18,7 @@ import {
 } from '@cupboard/nix-store/scalars';
 import { StorePath } from '@cupboard/nix-store/store-path';
 import { canonicalHref } from '@cupboard/nix-store/url';
-import {
-	cacheAvailabilityMaxPaths,
-	cacheAvailabilityResponseSchema
-} from '@cupboard/protocol/cache-availability';
+import { cacheAvailabilityMaxPaths } from '@cupboard/protocol/cache-availability';
 import {
 	canonicalRootSuffix,
 	type Cohort,
@@ -25,16 +28,11 @@ import {
 	type RetainedTarget
 } from '@cupboard/protocol/publish-plan';
 import { type RandomSource } from '@cupboard/shared/backoff';
-import { discardResponseBody } from '@cupboard/shared/cleanup';
 import { basicAuthHeader, type BasicCredential } from '@cupboard/shared/http';
 import { lookupInPages } from '@cupboard/shared/paging';
-import { readResponseJson } from '@cupboard/shared/response-body';
-import {
-	loggedUrl,
-	responseBodyFailureCode,
-	retryingFetcher
-} from '@cupboard/shared/retry';
+import { loggedUrl, retryingFetcher } from '@cupboard/shared/retry';
 import { type DeadlineTimer } from '@cupboard/shared/timeout';
+import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
 import {
@@ -56,6 +54,7 @@ import { cacheUrlFor } from './substituters.ts';
 
 const execFileAsync = promisify(execFile);
 const maximumAvailabilityResponseBytes = 16 * 1024 * 1024;
+const minimumErrorStatus: number = StatusCodes.BAD_REQUEST;
 
 export const maximumConcurrentAvailabilityQueries = 4;
 
@@ -500,20 +499,23 @@ async function availablePathsAt(
 	);
 
 	const hashes = pathsByHash.keys().toArray();
-	const fetcher = retryingFetcher(
-		withReadAuthentication(options.fetcher ?? fetch, {
-			tenantUrl: options.baseUrl
-		}),
-		'replay-safe',
-		{ trustedOrigin: new URL(options.baseUrl).origin, random: options.random }
-	);
-	const headers = {
-		'content-type': 'application/json',
-		...(options.credentials !== undefined &&
-			basicAuthHeader(options.credentials))
-	};
 	// Append the protocol path to one canonical rendering of the cache URL.
-	const target = `${canonicalHref(probeUrl)}/api/v1/missing-paths`;
+	const url = new URL(canonicalHref(probeUrl));
+	const { missingPaths } = readRpc(url, {
+		fetcher: retryingFetcher(
+			withReadAuthentication(options.fetcher ?? fetch, {
+				tenantUrl: options.baseUrl
+			}),
+			'replay-safe',
+			{ trustedOrigin: new URL(options.baseUrl).origin, random: options.random }
+		),
+		...(options.credentials !== undefined && {
+			headers: basicAuthHeader(options.credentials)
+		}),
+		maximumResponseBytes: maximumAvailabilityResponseBytes,
+		description: 'cache availability response'
+	});
+	const target = `${url.href}/api/v1/missing-paths`;
 	const availability = await lookupInPages(hashes, {
 		pageSize: maximumBatchSize,
 		concurrency: maximumConcurrentAvailabilityQueries,
@@ -526,12 +528,7 @@ async function availablePathsAt(
 		},
 		request: async (batch, signal) => {
 			const missing = new Set(
-				await queryMissingStorePathHashes(fetcher, target, batch, {
-					body: JSON.stringify({ storePathHashes: batch }),
-					headers,
-					method: 'POST',
-					signal
-				})
+				await queryMissingStorePathHashes(missingPaths, batch, signal)
 			);
 			return batch.map((hash) => (missing.has(hash) ? 'missing' : 'available'));
 		}
@@ -555,42 +552,23 @@ async function availablePathsAt(
 }
 
 async function queryMissingStorePathHashes(
-	fetcher: typeof fetch,
-	target: string,
+	missingPaths: ReadRpc['missingPaths'],
 	storePathHashes: readonly StorePathHash[],
-	init: RequestInit
-): Promise<StorePathHash[]> {
-	const response = await fetcher(target, init);
-
-	if (!response.ok) {
-		await discardResponseBody(response);
-		throw new CacheAvailabilityQueryError(response.status);
-	}
-
-	let value: unknown;
+	signal: AbortSignal
+): Promise<readonly StorePathHash[]> {
+	let answer: Awaited<ReturnType<ReadRpc['missingPaths']>>;
 
 	try {
-		value = await readResponseJson(response, {
-			description: 'cache availability response',
-			maximumBytes: maximumAvailabilityResponseBytes
-		});
-	} catch (error) {
-		if (responseBodyFailureCode(error) !== undefined) {
-			throw error;
-		}
-		throw new CacheAvailabilityResponseMalformedError(
-			error instanceof SyntaxError ? error : new SyntaxError(String(error))
+		answer = await missingPaths(
+			{ storePathHashes: [...storePathHashes] },
+			{ signal }
 		);
-	}
-
-	const parsed = cacheAvailabilityResponseSchema.safeParse(value);
-
-	if (!parsed.success) {
-		throw new CacheAvailabilityResponseSchemaError(parsed.error);
+	} catch (error) {
+		throw availabilityQueryError(error);
 	}
 
 	const requested = new Set(storePathHashes);
-	const unexpected = parsed.data.missingStorePathHashes.find(
+	const unexpected = answer.missingStorePathHashes.find(
 		(storePathHash) => !requested.has(storePathHash)
 	);
 
@@ -598,7 +576,27 @@ async function queryMissingStorePathHashes(
 		throw new CacheAvailabilityResponseUnexpectedHashError(unexpected);
 	}
 
-	return parsed.data.missingStorePathHashes;
+	return answer.missingStorePathHashes;
+}
+
+// Every refusal is reported by its status. A failure of the transport or of a
+// body while it is read keeps its error, so the deadline can retry it.
+function availabilityQueryError(error: unknown): unknown {
+	if (error instanceof ReadRefusalError) {
+		return new CacheAvailabilityQueryError(error.status);
+	}
+
+	if (!(error instanceof ReadResponseInvalidError)) {
+		return error;
+	}
+
+	if (error.status >= minimumErrorStatus) {
+		return new CacheAvailabilityQueryError(error.status);
+	}
+
+	return error.reason === 'schema'
+		? new CacheAvailabilityResponseSchemaError(error)
+		: new CacheAvailabilityResponseMalformedError(error);
 }
 
 /**

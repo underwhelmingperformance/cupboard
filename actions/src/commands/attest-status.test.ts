@@ -11,13 +11,15 @@ import { UsageError } from '@cupboard/shared/errors';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { destinationAccessKey } from '../access-key.test-support.ts';
-import { AccessKeyVersionError } from '../errors.ts';
+import { CliVersionError } from '../errors.ts';
 import { buildProgram } from '../program.ts';
 
 const mocks = vi.hoisted(() => ({
 	runCupboard: vi.fn<typeof import('../cupboard-run.ts').runCupboard>(),
-	inspectCupboardVersion:
-		vi.fn<typeof import('../cupboard-run.ts').inspectCupboardVersion>(),
+	// A test without its own version runs against a supported release.
+	inspectCupboardVersion: vi.fn<
+		typeof import('../cupboard-run.ts').inspectCupboardVersion
+	>(() => Promise.resolve('v0.0.56')),
 	result: vi.fn<import('@cupboard/reporter').Reporter['result']>()
 }));
 vi.mock('@cupboard/reporter', async (importOriginal) => {
@@ -244,7 +246,7 @@ describe('publication attestation coverage', () => {
 			}
 
 			expect({
-				refused: error instanceof AccessKeyVersionError,
+				refused: error instanceof CliVersionError,
 				calls: mocks.runCupboard.mock.calls.map((call) => ({
 					arguments: call[1].filter(
 						(argument) => !argument.startsWith(files.directory)

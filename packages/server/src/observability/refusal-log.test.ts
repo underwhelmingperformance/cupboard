@@ -1,5 +1,5 @@
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
-import { cacheMetadataErrorCodes } from '@cupboard/protocol/cache-metadata';
+import { narInfoInvalidErrorCode } from '@cupboard/protocol/contract';
 import { uploadIdSchema } from '@cupboard/protocol/upload';
 import { StatusCodes } from 'http-status-codes';
 import { describe, expect, it } from 'vitest';
@@ -31,7 +31,7 @@ describe('errorFacts', () => {
 			error: new MetadataNarInfoInvalidError(undefined, new Error('cause')),
 			facts: {
 				errorName: 'MetadataNarInfoInvalidError',
-				errorCode: cacheMetadataErrorCodes.narInfoInvalid,
+				errorCode: narInfoInvalidErrorCode,
 				errorStatus: StatusCodes.INTERNAL_SERVER_ERROR
 			}
 		},

@@ -110,13 +110,14 @@ import {
 } from '../cohort-summary.ts';
 import {
 	accessKeyInvocation,
+	cliVersionCheck,
 	type CupboardInvocation,
 	type CupboardRunDependencies,
 	inspectCommandOptions,
 	inspectCupboardVersion,
 	inspectDocumentVersions,
-	requireAccessKeySupport,
 	resolveAccessKey,
+	runAfterVersionCheck,
 	runCupboard as defaultRunCupboard,
 	withoutAccessKey
 } from '../cupboard-run.ts';
@@ -891,35 +892,6 @@ export interface BuildCohortDependencies {
 	readonly now?: () => number;
 }
 
-/**
-Whether the cohort's cupboard commands receive an access key. Every command
-that addresses the destination receives the destination's key. The commands
-for queryable members and the dependency pass read a reuse view or reference
-source, so the view's key reaches the CLI when the cohort has such a member
-or a run root, which enables the dependency pass.
-*/
-function isPassingAccessKey(
-	inputs: Pick<
-		BuildCohortInputs,
-		| 'url'
-		| 'accessKey'
-		| 'viewAccessKey'
-		| 'reuseView'
-		| 'referenceSource'
-		| 'runRoot'
-	>,
-	hasQueryableMember: boolean
-): boolean {
-	const isReadingReferenceSource = hasQueryableMember || inputs.runRoot !== '';
-
-	return (
-		inputs.accessKey !== '' ||
-		(isReadingReferenceSource &&
-			inputs.viewAccessKey !== '' &&
-			cohortReferenceSource(inputs) !== '')
-	);
-}
-
 export const minimumFailOnDivergenceRelease = 'v0.0.50';
 
 /**
@@ -1043,12 +1015,16 @@ export async function buildCohortAction(
 		);
 	}
 
-	if (isPassingAccessKey(inputs, queryable.length > 0)) {
-		await requireAccessKeySupport(
-			inputs.cupboardPath,
-			dependencies.inspectVersion ?? inspectCupboardVersion,
-			dependencies.signal
-		);
+	const requireSupportedCli = cliVersionCheck(
+		inputs.cupboardPath,
+		dependencies.inspectVersion ?? inspectCupboardVersion,
+		dependencies.signal
+	);
+
+	// Publication runs the CLI after the builds, so a cohort that publishes
+	// checks the version before it builds anything.
+	if (inputs.push) {
+		await requireSupportedCli();
 	}
 
 	if (inputs.push && inputs.store === '') {
@@ -1059,7 +1035,10 @@ export async function buildCohortAction(
 		);
 	}
 
-	const runCupboard = dependencies.runCupboard ?? defaultRunCupboard;
+	const runCupboard = runAfterVersionCheck(
+		dependencies.runCupboard ?? defaultRunCupboard,
+		requireSupportedCli
+	);
 	const runNix = dependencies.runNixBuild ?? runNixBuild;
 	const runNixWithResults =
 		dependencies.runNixBuildWithResults ?? runNixBuildWithResults;

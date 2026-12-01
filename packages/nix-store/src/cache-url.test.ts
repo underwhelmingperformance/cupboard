@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	cacheUrl,
 	parseTenantCacheUrl,
+	parseTenantReuseViewUrl,
 	publicKeyUrl,
 	reuseViewUrl,
 	tenantUrl,
@@ -228,6 +229,53 @@ describe('reuseViewUrl', () => {
 		expect(() =>
 			reuseViewUrl(base('https://cupboard.example.workers.dev'), view)
 		).toThrow(InvalidCacheUrlSegmentError);
+	});
+});
+
+describe('parseTenantReuseViewUrl', () => {
+	it.each([
+		{
+			value: 'https://cupboard.example.workers.dev/t/acme/reuse/nightly',
+			expected: {
+				tenantUrl: 'https://cupboard.example.workers.dev/t/acme',
+				view: 'nightly'
+			}
+		},
+		{
+			value: 'https://cupboard.example.workers.dev/t/acme/reuse/nightly/',
+			expected: {
+				tenantUrl: 'https://cupboard.example.workers.dev/t/acme',
+				view: 'nightly'
+			}
+		},
+		{
+			value: 'https://cupboard.example.workers.dev/t/acme',
+			expected: undefined
+		},
+		{
+			value: 'https://cupboard.example.workers.dev/t/acme/cache/reuse',
+			expected: undefined
+		},
+		{
+			value: 'https://cupboard.example.workers.dev/t/acme/reuse/%6Eightly',
+			expected: undefined
+		},
+		{
+			value: 'https://cupboard.example.workers.dev/t/acme/reuse/Nightly',
+			expected: undefined
+		},
+		{
+			value: 'https://cupboard.example.workers.dev/t/ACME/reuse/nightly',
+			expected: undefined
+		}
+	])('parses $value', ({ value, expected }) => {
+		const parsed = parseTenantReuseViewUrl(new URL(value));
+
+		expect(
+			parsed === undefined
+				? undefined
+				: { tenantUrl: parsed.tenantUrl.href, view: parsed.view }
+		).toStrictEqual(expected);
 	});
 });
 

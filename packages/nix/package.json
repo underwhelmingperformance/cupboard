@@ -7,6 +7,9 @@
 		"@cupboard/shared": "workspace:*",
 		"@opentelemetry/api": "^1.10.0",
 		"@opentelemetry/core": "^3.0.0",
+		"@orpc/client": "catalog:",
+		"@orpc/contract": "catalog:",
+		"@orpc/openapi-client": "catalog:",
 		"http-status-codes": "catalog:",
 		"undici": "^8.14.0",
 		"zod": "catalog:"
@@ -19,6 +22,7 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./cache-metadata": "./src/cache-metadata.ts",
+		"./read-rpc": "./src/read-rpc.ts",
 		"./build-observation": "./src/build-observation/index.ts"
 	},
 	"license": "AGPL-3.0-or-later",

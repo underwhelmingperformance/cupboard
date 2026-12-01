@@ -1,5 +1,14 @@
 import { withReadAuthentication } from '@cupboard/nix';
 import {
+	ReadRefusalError,
+	ReadResponseInvalidError,
+	type ReadRpc,
+	readRpc,
+	type ReadRpcOptions,
+	type ReuseViewReadRpc,
+	reuseViewReadRpc
+} from '@cupboard/nix/read-rpc';
+import {
 	cacheUrl,
 	parseTenantCacheUrl,
 	reuseViewUrl
@@ -13,14 +22,11 @@ import { StorePath } from '@cupboard/nix-store/store-path';
 import { canonicalHref } from '@cupboard/nix-store/url';
 import {
 	cacheAvailabilityMaxPaths,
-	cacheAvailabilityResponseSchema,
 	reuseViewAvailabilityMaxPaths
 } from '@cupboard/protocol/cache-availability';
-import { discardResponseBody } from '@cupboard/shared/cleanup';
 import { basicAuthHeader, type BasicCredential } from '@cupboard/shared/http';
 import { keepAliveFetch } from '@cupboard/shared/keep-alive-fetch';
 import { lookupInPages, type ProbeFetchOptions } from '@cupboard/shared/paging';
-import { readResponseJson } from '@cupboard/shared/response-body';
 import { loggedUrl } from '@cupboard/shared/retry';
 import { StatusCodes } from 'http-status-codes';
 
@@ -59,6 +65,7 @@ export function destinationServedPaths(
 ): Promise<ReadonlySet<StorePathString>> {
 	return availablePathsAt(
 		cacheUrl(options.baseUrl, options.cache),
+		readRpc,
 		{
 			...options,
 			fetcher: withReadAuthentication(options.fetcher ?? keepAliveFetch, {
@@ -82,6 +89,7 @@ export async function viewServedPaths(
 	try {
 		return await availablePathsAt(
 			reuseViewUrl(options.baseUrl, options.view.trim()),
+			reuseViewReadRpc,
 			{
 				...options,
 				fetcher: withReadAuthentication(options.fetcher ?? keepAliveFetch, {
@@ -215,8 +223,15 @@ function pathsByStorePathHash(
 	return grouped;
 }
 
+// Creates the client for the probes at a cache URL or at a view URL.
+type AvailabilityClient = (
+	url: URL,
+	options: ReadRpcOptions
+) => { readonly missingPaths: MissingPaths };
+
 async function availablePathsAt(
 	probeUrl: URL,
+	client: AvailabilityClient,
 	options: DestinationProbeOptions,
 	maximumBatchSize: number
 ): Promise<Set<StorePathString>> {
@@ -227,13 +242,17 @@ async function availablePathsAt(
 	}
 
 	const hashes = pathsByHash.keys().toArray();
-	const fetcher = options.fetcher ?? keepAliveFetch;
-	const headers = {
-		'content-type': 'application/json',
-		...(options.credentials !== undefined &&
-			basicAuthHeader(options.credentials))
+	const url = new URL(canonicalHref(probeUrl));
+	const rpcOptions = {
+		fetcher: options.fetcher ?? keepAliveFetch,
+		...(options.credentials !== undefined && {
+			headers: basicAuthHeader(options.credentials)
+		}),
+		maximumResponseBytes: maximumProbeResponseBytes,
+		description: `destination availability response from ${url.href}`
 	};
-	const target = `${canonicalHref(probeUrl)}/api/v1/missing-paths`;
+	const { missingPaths } = client(url, rpcOptions);
+	const target = `${url.href}/api/v1/missing-paths`;
 	const availability = await lookupInPages(hashes, {
 		pageSize: maximumBatchSize,
 		concurrency: maximumConcurrentProbes,
@@ -244,12 +263,7 @@ async function availablePathsAt(
 		},
 		request: async (batch, signal) => {
 			const missing = new Set(
-				await queryMissingStorePathHashes(fetcher, target, {
-					method: 'POST',
-					headers,
-					body: JSON.stringify({ storePathHashes: batch }),
-					signal
-				})
+				await queryMissingStorePathHashes(missingPaths, target, batch, signal)
 			);
 			return batch.map((hash) => (missing.has(hash) ? 'missing' : 'available'));
 		}
@@ -272,42 +286,29 @@ async function availablePathsAt(
 	return available;
 }
 
+type MissingPaths = ReadRpc['missingPaths'] | ReuseViewReadRpc['missingPaths'];
+
 async function queryMissingStorePathHashes(
-	fetcher: typeof fetch,
+	missingPaths: MissingPaths,
 	target: string,
-	init: RequestInit
-): Promise<StorePathHash[]> {
-	const response = await fetcher(target, init);
-
-	if (!response.ok) {
-		await discardResponseBody(response);
-		throw new DestinationProbeResponseError(target, response.status);
-	}
-
-	let value: unknown;
-
+	storePathHashes: readonly StorePathHash[],
+	signal: AbortSignal
+): Promise<readonly StorePathHash[]> {
 	try {
-		value = await readResponseJson(response, {
-			description: `Destination availability response from ${target}`,
-			maximumBytes: maximumProbeResponseBytes
-		});
+		const answer = await missingPaths(
+			{ storePathHashes: [...storePathHashes] },
+			{ signal }
+		);
+
+		return answer.missingStorePathHashes;
 	} catch (error) {
-		throw new DestinationProbeResponseError(
-			target,
-			response.status,
-			error instanceof Error ? error : new Error(String(error))
-		);
+		if (
+			error instanceof ReadRefusalError ||
+			error instanceof ReadResponseInvalidError
+		) {
+			throw new DestinationProbeResponseError(target, error.status, error);
+		}
+
+		throw error;
 	}
-
-	const parsed = cacheAvailabilityResponseSchema.safeParse(value);
-
-	if (!parsed.success) {
-		throw new DestinationProbeResponseError(
-			target,
-			response.status,
-			parsed.error
-		);
-	}
-
-	return parsed.data.missingStorePathHashes;
 }

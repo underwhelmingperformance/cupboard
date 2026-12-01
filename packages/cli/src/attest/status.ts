@@ -1,3 +1,8 @@
+import {
+	ReadRefusalError,
+	ReadResponseInvalidError,
+	readRpc
+} from '@cupboard/nix/read-rpc';
 import { cacheUrl } from '@cupboard/nix-store/cache-url';
 import { NarInfo } from '@cupboard/nix-store/narinfo';
 import {
@@ -5,18 +10,24 @@ import {
 	type PredicateType,
 	type StorePathHash
 } from '@cupboard/nix-store/scalars';
+import { canonicalHref } from '@cupboard/nix-store/url';
 import { type AccessKeySecret } from '@cupboard/protocol/access-keys';
 import {
 	attestationInfoCapability,
 	type AttestationInfoEntry,
-	attestationInfoErrorSchema,
 	attestationInfoMaxListBytes,
 	attestationInfoMaxPaths,
 	attestationInfoMaxResponseBytes,
-	attestationInfoResponseSchema,
+	type AttestationInfoResponse,
 	attestationListSchema
 } from '@cupboard/protocol/attestations';
 import { cacheMetadataCapabilityHeader } from '@cupboard/protocol/cache-metadata';
+import {
+	attestationListInvalidErrorCode,
+	attestationListTooLargeErrorCode,
+	readRequestTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { type RandomSource } from '@cupboard/shared/backoff';
 import { discardResponseBody } from '@cupboard/shared/cleanup';
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
@@ -37,8 +48,7 @@ import { CliError, CliUsageError, CupboardHttpError } from '../errors.ts';
 
 const notFoundStatus: number = StatusCodes.NOT_FOUND;
 const conflictStatus: number = StatusCodes.CONFLICT;
-const requestTooLongStatus: number = StatusCodes.REQUEST_TOO_LONG;
-const badGatewayStatus: number = StatusCodes.BAD_GATEWAY;
+const firstErrorStatus: number = StatusCodes.BAD_REQUEST;
 
 export interface AttestationDiscoveryOptions {
 	readonly url: URL;
@@ -134,23 +144,6 @@ export async function readAttestationInfo(
 			throw new AttestationDiscoveryScopeChangedError();
 		}
 		const body = await discoveryRefusalText(response, options.signal);
-		if (path === 'api/v1/attestation-info') {
-			const failure = parseDiscoveryFailure(body);
-			if (
-				response.status === requestTooLongStatus &&
-				failure?.code === 'request-too-large'
-			) {
-				throw new AttestationDiscoveryRequestLimitError();
-			}
-			if (
-				(response.status === requestTooLongStatus &&
-					failure?.code === 'list-too-large') ||
-				(response.status === badGatewayStatus &&
-					failure?.code === 'list-invalid')
-			) {
-				throw new InvalidAttestationDiscoveryError();
-			}
-		}
 		throw new CupboardHttpError(
 			method,
 			path,
@@ -250,6 +243,12 @@ export async function readAttestationInfo(
 		);
 	}
 	const pagePath = 'api/v1/attestation-info';
+	const { attestationInfo } = readRpc(new URL(canonicalHref(base)), {
+		fetcher: fetchRead,
+		headers,
+		maximumResponseBytes: attestationInfoMaxResponseBytes,
+		description: 'attestation discovery page'
+	});
 	let scopeVersion: string | undefined;
 	return lookupInPages(hashes, {
 		pageSize: attestationInfoMaxPaths,
@@ -262,43 +261,24 @@ export async function readAttestationInfo(
 			deadlineTimer: options.deadlineTimer
 		},
 		request: async (remaining, signal) => {
-			const response = await fetchRead(target(pagePath), {
-				method: 'POST',
-				headers: requestHeaders(headers, {
-					'content-type': 'application/json'
-				}),
-				body: JSON.stringify({
-					storePathHashes: remaining,
-					...(options.predicateTypes !== undefined && {
-						predicateTypes: options.predicateTypes
-					}),
-					...(scopeVersion !== undefined && {
-						expectedScopeVersion: scopeVersion
-					})
-				}),
-				signal
-			});
-			await refuseUnexpected(pagePath, 'POST', response);
-			if (!response.ok) {
-				await discardResponseBody(response);
-				throw new CupboardHttpError(
-					'POST',
-					pagePath,
-					response.status,
-					'The advertised attestation discovery endpoint is unavailable.'
+			let page: AttestationInfoResponse;
+			try {
+				page = await attestationInfo(
+					{
+						storePathHashes: [...remaining],
+						...(options.predicateTypes !== undefined && {
+							predicateTypes: [...options.predicateTypes]
+						}),
+						...(scopeVersion !== undefined && {
+							expectedScopeVersion: scopeVersion
+						})
+					},
+					{ signal }
 				);
+			} catch (error) {
+				throwIfAborted(options.signal);
+				throw discoveryPageError(error, pagePath);
 			}
-			const result = attestationInfoResponseSchema.safeParse(
-				await discoveryJson(response, {
-					description: 'Attestation discovery page',
-					maximumBytes: attestationInfoMaxResponseBytes,
-					signal: options.signal
-				})
-			);
-			if (!result.success) {
-				throw new InvalidAttestationDiscoveryError(result.error);
-			}
-			const page = result.data;
 			if (
 				(scopeVersion !== undefined && page.scopeVersion !== scopeVersion) ||
 				page.entries.length > remaining.length ||
@@ -340,13 +320,52 @@ async function discoveryRefusalText(
 	}
 }
 
-function parseDiscoveryFailure(body: string) {
-	try {
-		const result = attestationInfoErrorSchema.safeParse(JSON.parse(body));
-		return result.success ? result.data : undefined;
-	} catch {
-		return;
+// Converts a failed discovery page to the command's error for it. A failure of
+// the transport or of a body while it is read keeps its error, so the
+// deadline can retry it.
+function discoveryPageError(error: unknown, path: string): unknown {
+	if (error instanceof ReadResponseInvalidError) {
+		return error.status >= firstErrorStatus
+			? new CupboardHttpError(
+					'POST',
+					path,
+					error.status,
+					error.message,
+					error.ray
+				)
+			: new InvalidAttestationDiscoveryError(error);
 	}
+
+	if (!(error instanceof ReadRefusalError)) {
+		return error;
+	}
+
+	const { code } = error;
+
+	if (code === readScopeChangedErrorCode || error.status === conflictStatus) {
+		return new AttestationDiscoveryScopeChangedError();
+	}
+
+	if (code === readRequestTooLargeErrorCode) {
+		return new AttestationDiscoveryRequestLimitError();
+	}
+
+	if (
+		code === attestationListTooLargeErrorCode ||
+		code === attestationListInvalidErrorCode
+	) {
+		return new InvalidAttestationDiscoveryError(error);
+	}
+
+	return new CupboardHttpError(
+		'POST',
+		path,
+		error.status,
+		error.status === notFoundStatus
+			? 'The advertised attestation discovery endpoint is unavailable.'
+			: error.message,
+		error.ray
+	);
 }
 
 async function discoveryText(

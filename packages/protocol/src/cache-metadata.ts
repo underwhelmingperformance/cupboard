@@ -8,20 +8,6 @@ export const cacheMetadataMaxResponseBytes = 4 * 1024 * 1024;
 export const cacheMetadataMaxCandidateBytes = 8 * 1024 * 1024;
 export const cacheMetadataCapabilityHeader = 'x-cupboard-read-capabilities';
 export const cacheMetadataCapability = 'path-info-v1';
-export const cacheMetadataErrorCodes = {
-	requestTooLarge: 'request-too-large',
-	narInfoTooLarge: 'narinfo-too-large',
-	candidateBudget: 'candidate-budget-exceeded',
-	scopeChanged: 'scope-changed',
-	narInfoInvalid: 'narinfo-invalid'
-} as const;
-export const cacheMetadataErrorSchema = z.strictObject({
-	code: z.enum(Object.values(cacheMetadataErrorCodes)),
-	message: z.string(),
-	storePath: storePathSchema.optional()
-});
-export type CacheMetadataError = z.output<typeof cacheMetadataErrorSchema>;
-
 export const cacheMetadataRequestSchema = z.strictObject({
 	storePaths: z
 		.array(storePathSchema)

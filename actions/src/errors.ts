@@ -797,15 +797,15 @@ export class ReleaseInstallationRollbackError extends CodedError {
 	}
 }
 
-export class AccessKeyVersionError extends UsageError {
+export class CliVersionError extends UsageError {
 	constructor(
 		public readonly minimumVersion: string,
 		public readonly version: string
 	) {
 		super(
-			`cupboard ${version} cannot read an access key from its environment; select cupboard ${minimumVersion} or later to use an access key`
+			`The actions need cupboard ${minimumVersion} or later, and the selected CLI is ${version}. Earlier releases cannot read an access key from the environment or the error responses of the server's read probes. Select cupboard ${minimumVersion} or later with cupboard-version.`
 		);
-		this.name = 'AccessKeyVersionError';
+		this.name = 'CliVersionError';
 	}
 }
 
@@ -1435,7 +1435,7 @@ export class CacheAvailabilityQueryError extends CodedError {
 }
 
 export class CacheAvailabilityResponseMalformedError extends CodedError {
-	constructor(public override readonly cause: SyntaxError) {
+	constructor(public override readonly cause: Error) {
 		super(
 			'the cache availability query returned malformed JSON',
 			withCause(cause)
@@ -1445,7 +1445,7 @@ export class CacheAvailabilityResponseMalformedError extends CodedError {
 }
 
 export class CacheAvailabilityResponseSchemaError extends CodedError {
-	constructor(public override readonly cause: z.ZodError) {
+	constructor(public override readonly cause: Error) {
 		super(
 			'the cache availability query returned an invalid response',
 			withCause(cause)

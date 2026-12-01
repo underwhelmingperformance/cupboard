@@ -10,6 +10,7 @@ import {
 	cacheMetadataMaxNarInfoBytes,
 	cacheMetadataMaxPaths
 } from '@cupboard/protocol/cache-metadata';
+import { candidateBudgetExceededErrorCode } from '@cupboard/protocol/contract';
 import { reuseViewNameSchema } from '@cupboard/protocol/reuse-views';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -504,7 +505,7 @@ describe('reuse-view metadata rendering', () => {
 			],
 			excessBytes: cacheMetadataMaxCandidateBytes + 1,
 			refusal: {
-				code: 'candidate-budget-exceeded',
+				code: candidateBudgetExceededErrorCode,
 				status: StatusCodes.REQUEST_TOO_LONG
 			}
 		});

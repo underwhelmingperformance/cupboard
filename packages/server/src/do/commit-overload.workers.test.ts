@@ -4,7 +4,7 @@ import {
 	type StorePathHash,
 	tenantIdSchema
 } from '@cupboard/nix-store/scalars';
-import { cacheMetadataErrorCodes } from '@cupboard/protocol/cache-metadata';
+import { narInfoInvalidErrorCode } from '@cupboard/protocol/contract';
 import {
 	commitAcceptCapabilitiesHeader,
 	type CommitSessionFrame,
@@ -78,7 +78,7 @@ const serverFaults = [
 		error: new MetadataNarInfoInvalidError(undefined, new Error(providerUrl)),
 		facts: {
 			errorName: 'MetadataNarInfoInvalidError',
-			errorCode: cacheMetadataErrorCodes.narInfoInvalid,
+			errorCode: narInfoInvalidErrorCode,
 			errorStatus: StatusCodes.INTERNAL_SERVER_ERROR
 		}
 	}

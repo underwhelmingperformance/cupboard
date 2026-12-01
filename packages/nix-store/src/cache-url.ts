@@ -3,7 +3,12 @@ import {
 	InvalidCacheUrlSegmentError,
 	InvalidTenantCacheUrlError
 } from './errors.ts';
-import { cacheNameSchema, type CacheScope, tenantIdSchema } from './scalars.ts';
+import {
+	cacheNamePattern,
+	cacheNameSchema,
+	type CacheScope,
+	tenantIdSchema
+} from './scalars.ts';
 import {
 	isHttpsOrLoopbackHttp,
 	parseBaseUrl,
@@ -124,6 +129,52 @@ export function tenantUrl(baseUrl: URL, tenant: string): URL {
 
 export function reuseViewUrl(baseUrl: URL, view: string): URL {
 	return appendPathSegments(baseUrl, 'reuse', view);
+}
+
+export interface TenantReuseViewUrl {
+	readonly tenantUrl: URL;
+	readonly view: string;
+}
+
+/**
+Separates a reuse-view URL, `<tenant URL>/reuse/<view>`, into its tenant URL
+and view name. The tenant and the view must be canonically encoded and
+valid. Returns `undefined` for any other URL, such as a cache URL.
+*/
+export function parseTenantReuseViewUrl(
+	value: URL
+): TenantReuseViewUrl | undefined {
+	try {
+		const url = parseBaseUrl(value);
+		const segments = url.pathname.split('/');
+		const tenantMarker = segments.at(-4);
+		const encodedTenant = segments.at(-3);
+		const viewMarker = segments.at(-2);
+		const encodedView = segments.at(-1);
+
+		if (
+			tenantMarker !== 't' ||
+			encodedTenant === undefined ||
+			viewMarker !== 'reuse' ||
+			encodedView === undefined
+		) {
+			return undefined;
+		}
+
+		tenantIdSchema.parse(canonicalPathSegment(encodedTenant));
+		const view = canonicalPathSegment(encodedView);
+
+		if (!cacheNamePattern.test(view)) {
+			return undefined;
+		}
+
+		const tenant = new URL(url);
+		tenant.pathname = segments.slice(0, -2).join('/');
+
+		return { tenantUrl: tenant, view };
+	} catch {
+		return undefined;
+	}
 }
 
 export function publicKeyUrl(baseUrl: URL): URL {

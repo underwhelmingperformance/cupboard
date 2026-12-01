@@ -7,6 +7,11 @@ import {
 	type AttestationInfoResponse,
 	attestationListSchema
 } from '@cupboard/protocol/attestations';
+import {
+	attestationListInvalidErrorCode,
+	attestationListTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { chunk } from '@cupboard/shared/collections';
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
@@ -38,7 +43,7 @@ import {
 
 function scopeChanged(): AttestationInfoHttpError {
 	return new AttestationInfoHttpError(
-		'scope-changed',
+		readScopeChangedErrorCode,
 		'The cache changed during attestation discovery. Refresh the discovery page before retrying.'
 	);
 }
@@ -94,7 +99,7 @@ async function* entriesFor(
 					if (object.size > attestationInfoMaxListBytes) {
 						await cancelUnread(object.body);
 						throw new AttestationInfoHttpError(
-							'list-too-large',
+							attestationListTooLargeErrorCode,
 							'The attestation list exceeds 1 MiB.',
 							hash
 						);
@@ -123,7 +128,7 @@ async function* entriesFor(
 						);
 					} catch (error) {
 						throw new AttestationInfoHttpError(
-							'list-invalid',
+							attestationListInvalidErrorCode,
 							'The cache returned an invalid attestation list.',
 							hash,
 							error
@@ -132,7 +137,7 @@ async function* entriesFor(
 					const list = attestationListSchema.safeParse(value);
 					if (!list.success) {
 						throw new AttestationInfoHttpError(
-							'list-invalid',
+							attestationListInvalidErrorCode,
 							'The cache returned an invalid attestation list.',
 							hash,
 							list.error

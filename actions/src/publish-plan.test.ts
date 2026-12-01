@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { ReadResponseInvalidError } from '@cupboard/nix/read-rpc';
 import {
 	cacheNameSchema,
 	type CacheScope,
@@ -1230,7 +1231,9 @@ describe('availableCachePaths', () => {
 			requests: [
 				'https://cupboard.example/t/acme/cache/pr-1/api/v1/missing-paths'
 			],
-			headers: [{ 'content-type': 'application/json' }]
+			headers: [
+				{ accept: 'application/json', 'content-type': 'application/json' }
+			]
 		});
 	});
 
@@ -1385,18 +1388,20 @@ describe('availableCachePaths', () => {
 
 		expect({
 			malformed: malformed instanceof CacheAvailabilityResponseMalformedError,
-			malformedCause:
+			malformedReason:
 				malformed instanceof CacheAvailabilityResponseMalformedError &&
-				malformed.cause instanceof SyntaxError,
+				malformed.cause instanceof ReadResponseInvalidError &&
+				malformed.cause.reason,
 			invalid: invalid instanceof CacheAvailabilityResponseSchemaError,
-			invalidCause:
+			invalidReason:
 				invalid instanceof CacheAvailabilityResponseSchemaError &&
-				invalid.cause.name
+				invalid.cause instanceof ReadResponseInvalidError &&
+				invalid.cause.reason
 		}).toStrictEqual({
 			malformed: true,
-			malformedCause: true,
+			malformedReason: 'malformed',
 			invalid: true,
-			invalidCause: 'ZodError'
+			invalidReason: 'schema'
 		});
 	});
 
@@ -1459,6 +1464,7 @@ describe('availableCachePaths', () => {
 
 		expect(headers).toStrictEqual([
 			{
+				accept: 'application/json',
 				authorization: accessKeyAuthorization(destinationAccessKey),
 				'content-type': 'application/json'
 			}

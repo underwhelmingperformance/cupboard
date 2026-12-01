@@ -29,8 +29,8 @@ import {
 } from '../access-key.test-support.ts';
 import {
 	AccessKeyInvalidError,
-	AccessKeyVersionError,
 	BooleanInputInvalidError,
+	CliVersionError,
 	CohortFailureToleranceError,
 	ComponentRootTargetLimitError,
 	MatrixJobLimitError,
@@ -69,6 +69,13 @@ import {
 	validateRemoteOutputPredictability
 } from './plan.ts';
 
+// The action checks the CLI's version before it runs the CLI. A test without
+// its own version inspector runs against a supported release.
+vi.mock('../cupboard-run.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../cupboard-run.ts')>()),
+	inspectCupboardVersion: () => Promise.resolve('v0.0.56')
+}));
+
 function storePath(value: string): StorePathString {
 	return storePathSchema.parse(value);
 }
@@ -101,8 +108,9 @@ function derivationNode(basename: string): unknown {
 	};
 }
 
-// A released cupboard whose `plan cohort` accepts `--complete-targets`.
-const releasedCupboard = (): Promise<string> => Promise.resolve('v0.0.52');
+// A released cupboard whose `plan cohort` accepts `--complete-targets`, and
+// which the actions accept.
+const releasedCupboard = (): Promise<string> => Promise.resolve('v0.0.56');
 const completeTargetsOption = (): Promise<ReadonlySet<string>> =>
 	Promise.resolve(new Set(['--complete-targets']));
 
@@ -239,16 +247,16 @@ describe('planAction', () => {
 			inspected: [['/unused/cupboard', undefined]]
 		},
 		{
-			name: 'does not check the CLI version without a reference key',
+			name: 'refuses an earlier CLI without a reference key',
 			environment: {},
-			error: 'evaluated',
-			inspected: []
+			error: { minimumVersion: 'v0.0.56', version: 'v0.0.55' },
+			inspected: [['/unused/cupboard', undefined]]
 		},
 		{
-			name: 'does not check the CLI version when the job sets an empty key variable',
+			name: 'refuses an earlier CLI when the job sets an empty key variable',
 			environment: { CUPBOARD_VIEW_ACCESS_KEY: '' },
-			error: 'evaluated',
-			inspected: []
+			error: { minimumVersion: 'v0.0.56', version: 'v0.0.55' },
+			inspected: [['/unused/cupboard', undefined]]
 		},
 		{
 			name: 'rejects an access token set as the reference key variable',
@@ -259,10 +267,18 @@ describe('planAction', () => {
 			inspected: []
 		}
 	])('$name', async ({ environment, error, inspected }) => {
-		const evaluation = new Error('evaluation stops the plan');
-		const evaluator = vi.fn(() => Promise.reject(evaluation));
-		const runner = vi.fn(() => Promise.resolve({ stdout: '', stderr: '' }));
-		const fetcher = vi.fn(() => Promise.resolve(new Response('{}')));
+		const appNode = {
+			env: { out: `/nix/store/${'1'.repeat(32)}-app` },
+			inputs: { drvs: {} },
+			outputs: { out: { path: `${'1'.repeat(32)}-app` } }
+		};
+		const evaluator: NixEvaluator = () =>
+			Promise.resolve({
+				stdout: JSON.stringify({
+					derivations: { [targetRootDrvPath]: appNode }
+				})
+			});
+		const runner = vi.fn(preFilterRunner({}));
 		const inspectVersion = vi.fn(() => Promise.resolve('v0.0.55'));
 		let failure: unknown;
 
@@ -278,7 +294,7 @@ describe('planAction', () => {
 					dependencies: {
 						evaluator,
 						runner,
-						fetcher,
+						fetcher: alwaysAvailableFetcher,
 						inspectVersion,
 						storeDirectory: storeDirectorySchema.parse('/nix/store'),
 						inspectCommandOptions: completeTargetsOption,
@@ -290,23 +306,56 @@ describe('planAction', () => {
 			failure = error_;
 		}
 
+		// The plan first runs the CLI to ensure the target's retention root.
+		const refusal =
+			failure instanceof RootEnsureCommandError ? failure.cause : failure;
+
 		expect({
 			error:
-				failure instanceof AccessKeyVersionError
+				refusal instanceof CliVersionError
 					? {
-							minimumVersion: failure.minimumVersion,
-							version: failure.version
+							minimumVersion: refusal.minimumVersion,
+							version: refusal.version
 						}
-					: failure instanceof AccessKeyInvalidError
-						? { source: failure.source }
-						: failure instanceof TargetEvaluationError &&
-							  failure.cause === evaluation
-							? 'evaluated'
-							: failure,
+					: refusal instanceof AccessKeyInvalidError
+						? { source: refusal.source }
+						: refusal,
 			inspected: inspectVersion.mock.calls,
-			runs: runner.mock.calls,
-			probes: fetcher.mock.calls
-		}).toStrictEqual({ error, inspected, runs: [], probes: [] });
+			runs: runner.mock.calls
+		}).toStrictEqual({ error, inspected, runs: [] });
+	});
+
+	it('reads no CLI version when the plan stops before it runs the CLI', async () => {
+		const evaluation = new Error('evaluation stops the plan');
+		const runner = vi.fn(() => Promise.resolve({ stdout: '', stderr: '' }));
+		const inspectVersion = vi.fn(() => Promise.resolve('v0.0.55'));
+		let failure: unknown;
+
+		try {
+			await planAction(
+				{ ...baseOptions, optimise: 'true' },
+				{
+					environment: { RUNNER_TEMP: '/tmp' },
+					dependencies: {
+						evaluator: () => Promise.reject(evaluation),
+						runner,
+						inspectVersion,
+						storeDirectory: storeDirectorySchema.parse('/nix/store'),
+						buildSettings: { systems: ['x86_64-linux'], features: [] }
+					}
+				}
+			);
+		} catch (error) {
+			failure = error;
+		}
+
+		expect({
+			isEvaluationFailure:
+				failure instanceof TargetEvaluationError &&
+				failure.cause === evaluation,
+			inspected: inspectVersion.mock.calls,
+			runs: runner.mock.calls
+		}).toStrictEqual({ isEvaluationFailure: true, inspected: [], runs: [] });
 	});
 
 	it('emits every target directly when optimisation is disabled', async () => {
@@ -2972,18 +3021,18 @@ describe('cohort-matrix output', () => {
 		{
 			name: 'cupboard is a release with --complete-targets',
 			maximiseSpace: 'true',
-			version: 'v0.0.52',
+			version: 'v0.0.56',
 			options: ['--complete-targets'],
 			mayBuild: false,
-			inspections: { versions: 1, helps: 1 }
+			inspections: { versions: 2, helps: 1 }
 		},
 		{
 			name: 'cupboard is a release without --complete-targets',
 			maximiseSpace: 'true',
-			version: 'v0.0.52',
+			version: 'v0.0.56',
 			options: [],
 			mayBuild: true,
-			inspections: { versions: 1, helps: 1 }
+			inspections: { versions: 2, helps: 1 }
 		},
 		{
 			name: 'cupboard is built from source',
@@ -2991,7 +3040,7 @@ describe('cohort-matrix output', () => {
 			version: '5fd164a',
 			options: ['--complete-targets'],
 			mayBuild: true,
-			inspections: { versions: 1, helps: 0 }
+			inspections: { versions: 2, helps: 0 }
 		},
 		{
 			name: 'cupboard is a development build',
@@ -2999,15 +3048,15 @@ describe('cohort-matrix output', () => {
 			version: '0.0.0',
 			options: ['--complete-targets'],
 			mayBuild: true,
-			inspections: { versions: 1, helps: 0 }
+			inspections: { versions: 2, helps: 0 }
 		},
 		{
 			name: 'the cohorts do not free disk space',
 			maximiseSpace: 'false',
-			version: 'v0.0.52',
+			version: 'v0.0.56',
 			options: ['--complete-targets'],
 			mayBuild: true,
-			inspections: { versions: 0, helps: 0 }
+			inspections: { versions: 1, helps: 0 }
 		}
 	])(
 		'keeps mayBuild for a served cohort when $name',

@@ -35,7 +35,7 @@ import { z } from 'zod';
 import { subprocessLogFile } from './diagnostics/logging.ts';
 import {
 	AccessKeyInvalidError,
-	AccessKeyVersionError,
+	CliVersionError,
 	CommandFailedError,
 	CupboardReportedError,
 	CupboardVersionOutputMissingError
@@ -157,29 +157,30 @@ export function resolveAccessKey(
 }
 
 /**
-The first release whose commands read an access key from
-`CUPBOARD_ACCESS_KEY` and `CUPBOARD_VIEW_ACCESS_KEY`.
+The oldest CLI release that the actions run: the first release whose
+commands read an access key from `CUPBOARD_ACCESS_KEY` and
+`CUPBOARD_VIEW_ACCESS_KEY`, and whose commands read the error bodies of the
+read probes, which the read contracts declare.
 */
-const minimumAccessKeyVersion = 'v0.0.56';
+const minimumCliVersion = 'v0.0.56';
 
 /**
-Throws {@link AccessKeyVersionError} when `version` is a release older than
-{@link minimumAccessKeyVersion}. A development build
-reports 0.0.0 and a build from source reports its commit, so the check
-accepts both.
+Throws {@link CliVersionError} when `version` is a release older than
+{@link minimumCliVersion}. A development build reports 0.0.0 and a build
+from source reports its commit, so the check accepts both.
 */
-export function assertAccessKeySupport(version: string): void {
+export function assertCliVersion(version: string): void {
 	const release = semverParse(version);
 
 	if (
 		release === null ||
 		(release.major === 0 && release.minor === 0 && release.patch === 0) ||
-		!semverLt(release, minimumAccessKeyVersion)
+		!semverLt(release, minimumCliVersion)
 	) {
 		return;
 	}
 
-	throw new AccessKeyVersionError(minimumAccessKeyVersion, version);
+	throw new CliVersionError(minimumCliVersion, version);
 }
 
 /**
@@ -196,16 +197,47 @@ export function isReleaseVersion(version: string): boolean {
 }
 
 /**
-Reads the version of the CLI at `binaryPath` and applies
-{@link assertAccessKeySupport}. An action calls this before it starts work
-that passes an access key to the CLI.
+Returns a check that reads the version of the CLI at `binaryPath` with
+`inspectVersion` and applies {@link assertCliVersion}. The check reads the
+version on its first call, and every later call returns the same result.
 */
-export async function requireAccessKeySupport(
+export function cliVersionCheck(
+	binaryPath: string,
+	inspectVersion: typeof inspectCupboardVersion,
+	signal?: AbortSignal
+): () => Promise<void> {
+	let checked: Promise<void> | undefined;
+
+	return () => {
+		checked ??= requireCliVersion(binaryPath, inspectVersion, signal);
+
+		return checked;
+	};
+}
+
+async function requireCliVersion(
 	binaryPath: string,
 	inspectVersion: typeof inspectCupboardVersion,
 	signal?: AbortSignal
 ): Promise<void> {
-	assertAccessKeySupport(await inspectVersion(binaryPath, signal));
+	assertCliVersion(await inspectVersion(binaryPath, signal));
+}
+
+/**
+Returns a runner that calls `check`, from {@link cliVersionCheck}, before
+each call to `run`. An action wraps the runner that it uses, so it reads the
+version only on a path that runs the CLI, and the `inspectVersion` that it
+receives with the runner decides the version.
+*/
+export function runAfterVersionCheck<Arguments extends unknown[], Result>(
+	run: (...arguments_: Arguments) => Promise<Result>,
+	check: () => Promise<void>
+): (...arguments_: Arguments) => Promise<Result> {
+	return async (...arguments_) => {
+		await check();
+
+		return run(...arguments_);
+	};
 }
 
 /**

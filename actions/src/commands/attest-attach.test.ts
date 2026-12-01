@@ -5,14 +5,14 @@ import path from 'node:path';
 import { StorePath } from '@cupboard/nix-store/store-path';
 import { buildOriginPredicateType } from '@cupboard/protocol/build-origin';
 import type { Reporter, WarnOptions } from '@cupboard/reporter';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { destinationAccessKey } from '../access-key.test-support.ts';
 import {
 	AccessKeyInvalidError,
-	AccessKeyVersionError,
 	AttestationBundlesMissingError,
 	AttestationChecksumsMismatchError,
+	CliVersionError,
 	MissingInputError
 } from '../errors.ts';
 import type { Environment } from '../inputs.ts';
@@ -23,6 +23,13 @@ import {
 	type AttestAttachOptions,
 	resolveAttestAttachInputs
 } from './attest-attach.ts';
+
+// The action checks the CLI's version before it runs the CLI. A test without
+// its own version inspector runs against a supported release.
+vi.mock('../cupboard-run.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../cupboard-run.ts')>()),
+	inspectCupboardVersion: () => Promise.resolve('v0.0.56')
+}));
 
 const appPath = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app';
 const runtimePath = '/nix/store/3123456789abcdfghijklmnpqrsvwxyz-runtime';
@@ -526,7 +533,7 @@ describe('attestAttachAction', () => {
 				}
 
 				expect({
-					refused: error instanceof AccessKeyVersionError,
+					refused: error instanceof CliVersionError,
 					calls
 				}).toStrictEqual({
 					refused,

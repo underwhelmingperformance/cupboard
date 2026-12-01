@@ -100,18 +100,6 @@ export const attestationInfoResponseSchema = z
 export type AttestationInfoResponse = z.output<
 	typeof attestationInfoResponseSchema
 >;
-export const attestationInfoErrorSchema = z.strictObject({
-	code: z.enum([
-		'request-too-large',
-		'list-too-large',
-		'list-invalid',
-		'scope-changed'
-	]),
-	message: z.string(),
-	storePathHash: storePathHashSchema.optional()
-});
-export type AttestationInfoError = z.output<typeof attestationInfoErrorSchema>;
-
 const attestationBundleRequestSchema = z.strictObject({
 	storePathHash: storePathHashSchema,
 	digest: sha256HexDigestSchema

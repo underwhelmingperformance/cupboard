@@ -295,7 +295,9 @@ Once no tenants are pending, run `cupboard init` again to finish the upgrade.
 
 The CLI and the server agree between them which optional features to use. This
 means that an older CLI keeps working against a newer server for everyday use,
-and a newer CLI falls back to older behaviour when it talks to an older server.
+and a newer CLI falls back to older behaviour for most features when it talks to
+an older server. The upgrade notes for a release say where it doesn't, such as
+for the error responses of the read probes.
 
 Upgrade the server first. Some newer CLI features need support from the server,
 such as `push --no-retain`, and refuse to run against an older server. The

@@ -234,6 +234,8 @@ describe.skipIf(!isNixPresent)('cohort job store isolation', () => {
 				},
 				dependencies: {
 					runCupboard: runCupboardMock,
+					// The mock behaves as a development build, which reports 0.0.0.
+					inspectVersion: () => Promise.resolve('0.0.0'),
 					runNixDerivationShow: (installables, options) =>
 						runNixDerivationShow(installables, {
 							...options,

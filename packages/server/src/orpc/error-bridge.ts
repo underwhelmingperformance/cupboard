@@ -5,8 +5,6 @@ import {
 } from '@cupboard/protocol/access-keys';
 import { buildInputsPageLimitErrorCode } from '@cupboard/protocol/build-inputs';
 import {
-	attestationListInvalidErrorCode,
-	attestationListTooLargeErrorCode,
 	candidateBudgetExceededErrorCode,
 	narInfoInvalidErrorCode,
 	narInfoTooLargeErrorCode,
@@ -436,24 +434,7 @@ function readProbeErrorOf(
 		return undefined;
 	}
 
-	switch (error.code) {
-		case 'scope-changed': {
-			return { code: readScopeChangedErrorCode };
-		}
-		case 'list-too-large': {
-			return {
-				code: attestationListTooLargeErrorCode,
-				data: { storePathHash: error.storePathHash }
-			};
-		}
-		case 'list-invalid': {
-			return {
-				code: attestationListInvalidErrorCode,
-				data: { storePathHash: error.storePathHash }
-			};
-		}
-		case 'request-too-large': {
-			return undefined;
-		}
-	}
+	return error.storePathHash === undefined
+		? { code: error.code }
+		: { code: error.code, data: { storePathHash: error.storePathHash } };
 }

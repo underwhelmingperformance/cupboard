@@ -82,9 +82,9 @@ import {
 import { runCupboard } from '../cupboard-run.ts';
 import {
 	AccessKeyInvalidError,
-	AccessKeyVersionError,
 	BuildObservationMissingError,
 	BuildRebuildRemoteDispatchError,
+	CliVersionError,
 	CohortJsonInvalidError,
 	CohortJsonSchemaError,
 	CohortPlanCommandError,
@@ -158,6 +158,13 @@ import {
 	withdrawFromPartition,
 	type WithLocalDerivationRoots
 } from './build-cohort.ts';
+
+// The action checks the CLI's version before it runs the CLI. A test without
+// its own version inspector runs against a supported release.
+vi.mock('../cupboard-run.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../cupboard-run.ts')>()),
+	inspectCupboardVersion: () => Promise.resolve('v0.0.56')
+}));
 
 const appPath = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app';
 const appQueryInstallable =
@@ -3644,6 +3651,18 @@ function planReprobeSuccess(
 	return [{ kind: 'plan-reprobe', data: { buildSet, withdrawn } }];
 }
 
+// A cohort that publishes refuses an earlier CLI before it builds. Any other
+// cohort refuses it when it first runs the CLI, which is to plan the cohort.
+// Returns the version fields of the refusal, or `error` when the action failed
+// in another way.
+function versionRefusal(error: unknown): unknown {
+	const refusal = error instanceof CohortPlanCommandError ? error.cause : error;
+
+	return refusal instanceof CliVersionError
+		? { minimumVersion: refusal.minimumVersion, version: refusal.version }
+		: error;
+}
+
 // Returns independently configured results for the plan and re-probe commands.
 function cupboardStub(
 	answers: {
@@ -4056,7 +4075,8 @@ describe('buildCohortAction', () => {
 			options: {
 				cohortJson: cohortJson({
 					queryInstallables: [undefined, undefined, undefined]
-				})
+				}),
+				publish: 'outputs'
 			},
 			variables: { ACCESS_KEY: destinationAccessKey }
 		},
@@ -4067,7 +4087,8 @@ describe('buildCohortAction', () => {
 					queryInstallables: [undefined, undefined, undefined]
 				}),
 				reuseView: 'pr-view',
-				runRoot: 'github:owner/repo/_cupboard-run/1'
+				runRoot: 'github:owner/repo/_cupboard-run/1',
+				publish: 'outputs'
 			},
 			variables: { CUPBOARD_VIEW_ACCESS_KEY: viewAccessKey }
 		}
@@ -4091,10 +4112,7 @@ describe('buildCohortAction', () => {
 			}
 
 			expect({
-				error:
-					error instanceof AccessKeyVersionError
-						? { minimumVersion: error.minimumVersion, version: error.version }
-						: error,
+				error: versionRefusal(error),
 				inspected: inspectVersion.mock.calls,
 				cupboardCalls: runCupboardMock.mock.calls
 			}).toStrictEqual({
@@ -4161,35 +4179,33 @@ describe('buildCohortAction', () => {
 			options: { reuseView: 'pr-view' },
 			variables: { CUPBOARD_ACCESS_KEY: '', CUPBOARD_VIEW_ACCESS_KEY: '' }
 		}
-	])(
-		'does not check the CLI version with $name',
-		async ({ options, variables }) => {
-			const runCupboardMock = vi.fn<typeof runCupboard>(cupboardStub());
-			const inspectVersion = vi.fn(() => Promise.resolve('v0.0.49'));
+	])('refuses an earlier CLI with $name', async ({ options, variables }) => {
+		const runCupboardMock = vi.fn<typeof runCupboard>(cupboardStub());
+		const inspectVersion = vi.fn(() => Promise.resolve('v0.0.55'));
+		let error: unknown;
 
+		try {
 			await buildCohortAction(
 				{ ...baseOptions(), ...options },
 				{
 					environment: { ...environment, ...variables },
-					dependencies: {
-						runCupboard: runCupboardMock,
-						runNixBuild: () =>
-							Promise.resolve({
-								paths: [libraryBuiltPath, floatingBuiltPath],
-								status: 0,
-								copiedFrom: new Map()
-							}),
-						inspectVersion
-					}
+					dependencies: { runCupboard: runCupboardMock, inspectVersion }
 				}
 			);
-
-			expect({
-				inspected: inspectVersion.mock.calls,
-				cupboardCalls: runCupboardMock.mock.calls.length
-			}).toStrictEqual({ inspected: [], cupboardCalls: 1 });
+		} catch (error_) {
+			error = error_;
 		}
-	);
+
+		expect({
+			error: versionRefusal(error),
+			inspected: inspectVersion.mock.calls,
+			cupboardCalls: runCupboardMock.mock.calls
+		}).toStrictEqual({
+			error: { minimumVersion: 'v0.0.56', version: 'v0.0.55' },
+			inspected: [['/opt/cupboard/cupboard', undefined]],
+			cupboardCalls: []
+		});
+	});
 
 	it.each([
 		{

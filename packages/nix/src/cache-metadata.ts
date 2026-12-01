@@ -1,36 +1,49 @@
+import { parseTenantReuseViewUrl } from '@cupboard/nix-store/cache-url';
 import {
 	type NarInfoOffer,
 	offerFromNarInfo
 } from '@cupboard/nix-store/narinfo-reader';
-import { type StorePathString } from '@cupboard/nix-store/scalars';
+import {
+	storePathSchema,
+	type StorePathString
+} from '@cupboard/nix-store/scalars';
 import { StorePath } from '@cupboard/nix-store/store-path';
 import { canonicalHref } from '@cupboard/nix-store/url';
 import {
 	cacheMetadataCapability,
 	cacheMetadataCapabilityHeader,
-	type CacheMetadataError,
-	cacheMetadataErrorCodes,
-	cacheMetadataErrorSchema,
 	cacheMetadataMaxNarInfoBytes,
 	cacheMetadataMaxPaths,
 	cacheMetadataMaxRequestBytes,
 	cacheMetadataMaxResponseBytes,
 	cacheMetadataRequestSchema,
-	type CacheMetadataResponse,
-	cacheMetadataResponseSchema
+	type CacheMetadataResponse
 } from '@cupboard/protocol/cache-metadata';
+import {
+	candidateBudgetExceededErrorCode,
+	narInfoInvalidErrorCode,
+	narInfoTooLargeErrorCode,
+	readRequestTooLargeErrorCode,
+	readScopeChangedErrorCode
+} from '@cupboard/protocol/contract';
 import { type RandomSource } from '@cupboard/shared/backoff';
 import { discardResponseBody } from '@cupboard/shared/cleanup';
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
 import { basicAuthHeader, type BasicCredential } from '@cupboard/shared/http';
 import { fetchWithProbeRetries, lookupInPages } from '@cupboard/shared/paging';
-import {
-	type BoundedResponseBodyOptions,
-	readResponseBytes,
-	readResponseText
-} from '@cupboard/shared/response-body';
-import { loggedUrl, responseBodyFailureCode } from '@cupboard/shared/retry';
+import { readResponseText } from '@cupboard/shared/response-body';
+import { loggedUrl } from '@cupboard/shared/retry';
 import { type DeadlineTimer } from '@cupboard/shared/timeout';
+import { z } from 'zod';
+
+import {
+	ReadRefusalError,
+	ReadResponseInvalidError,
+	type ReadRpc,
+	readRpc,
+	type ReuseViewReadRpc,
+	reuseViewReadRpc
+} from './read-rpc.ts';
 
 const narInfoConcurrency = 6;
 const utf8 = new TextEncoder();
@@ -101,16 +114,23 @@ export class CachedClosureSourceUnavailableError extends Error {
 	}
 }
 
+// The typed error in a refusal of a metadata page, and the store path that it
+// concerns when the server reports one.
+interface MetadataRefusalError {
+	readonly code: string;
+	readonly storePath?: StorePathString;
+}
+
 interface MetadataRefusal {
 	readonly status: number;
-	readonly error?: CacheMetadataError;
+	readonly error?: MetadataRefusalError;
 }
 
 function metadataRefusalReason(
 	paths: readonly StorePathString[],
-	error?: CacheMetadataError
+	error?: MetadataRefusalError
 ): string {
-	if (error?.code !== cacheMetadataErrorCodes.narInfoInvalid) {
+	if (error?.code !== narInfoInvalidErrorCode) {
 		return `for the metadata page. Requested paths: ${paths.join(', ')}.`;
 	}
 	if (error.storePath !== undefined) {
@@ -158,8 +178,7 @@ export class CachedClosureMetadataBudgetError extends Error {
 }
 
 type MetadataSizeErrorCode =
-	| typeof cacheMetadataErrorCodes.requestTooLarge
-	| typeof cacheMetadataErrorCodes.narInfoTooLarge;
+	typeof readRequestTooLargeErrorCode | typeof narInfoTooLargeErrorCode;
 
 export class CachedClosureMetadataTooLargeError extends Error {
 	constructor(
@@ -168,7 +187,7 @@ export class CachedClosureMetadataTooLargeError extends Error {
 		public readonly code: MetadataSizeErrorCode
 	) {
 		const reason =
-			code === cacheMetadataErrorCodes.requestTooLarge
+			code === readRequestTooLargeErrorCode
 				? `The request exceeds ${String(cacheMetadataMaxRequestBytes)} bytes. Reduce the number of store paths per metadata page before retrying.`
 				: `A narinfo exceeds ${String(cacheMetadataMaxNarInfoBytes)} bytes. Smaller pages cannot resolve an oversized metadata entry. Ask the cache operator to inspect these paths.`;
 		super(
@@ -318,26 +337,32 @@ function parseSourceOffer(
 	}
 }
 
-async function readMetadataText(
-	response: Response,
-	options: BoundedResponseBodyOptions
-): Promise<string> {
-	const bytes = await readResponseBytes(response, options);
-	return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+// The parts of a refused metadata request that decide the reader's error.
+interface MetadataRefusalResponse {
+	readonly code: unknown;
+	readonly status: number;
+	readonly defined: boolean;
+	readonly data: unknown;
 }
 
-async function readMetadataJson(
-	response: Response,
-	options: BoundedResponseBodyOptions
-): Promise<unknown> {
-	return JSON.parse(await readMetadataText(response, options));
-}
+// The typed refusals of a metadata page that include data.
+const pathInfoErrorCodes = new Set<unknown>([
+	readRequestTooLargeErrorCode,
+	narInfoTooLargeErrorCode,
+	narInfoInvalidErrorCode
+]);
+
+// The data of a typed refusal that concerns one store path.
+const refusedStorePathSchema = z.looseObject({
+	storePath: storePathSchema.optional()
+});
 
 export class CachedClosureReader {
 	#mode: 'bulk' | 'legacy' | undefined;
 	#scopeVersion: string | undefined;
 	readonly #random: RandomSource | undefined;
 	readonly #deadlineTimer: DeadlineTimer | undefined;
+	readonly #pathInfo: ReadRpc['pathInfo'] | ReuseViewReadRpc['pathInfo'];
 
 	readonly signal: AbortSignal | undefined;
 	readonly onProgress: ((progress: CachedClosureProgress) => void) | undefined;
@@ -351,6 +376,17 @@ export class CachedClosureReader {
 		this.onProgress = options.onProgress;
 		this.#random = options.random;
 		this.#deadlineTimer = options.deadlineTimer;
+		const url = new URL(canonicalHref(source.url));
+		const rpcOptions = {
+			fetcher,
+			headers: source.credential && basicAuthHeader(source.credential),
+			maximumResponseBytes: cacheMetadataMaxResponseBytes,
+			description: `cache metadata from ${sourceLabel(source.url)}`
+		};
+		this.#pathInfo =
+			parseTenantReuseViewUrl(url) === undefined
+				? readRpc(url, rpcOptions).pathInfo
+				: reuseViewReadRpc(url, rpcOptions).pathInfo;
 	}
 
 	async #legacy(
@@ -422,149 +458,91 @@ export class CachedClosureReader {
 				expectedScopeVersion: this.#scopeVersion
 			})
 		});
-		const body = JSON.stringify(request);
-		if (utf8.encode(body).byteLength > cacheMetadataMaxRequestBytes) {
+		if (
+			utf8.encode(JSON.stringify(request)).byteLength >
+			cacheMetadataMaxRequestBytes
+		) {
 			throw new CachedClosureSourceInvalidError(
 				this.source.url,
 				'the metadata request exceeds the byte limit'
 			);
 		}
-		const response = await this.fetcher(this.#pathInfoUrl(), {
-			method: 'POST',
-			headers: {
-				accept: 'application/json',
-				'content-type': 'application/json',
-				...(this.source.credential && basicAuthHeader(this.source.credential))
-			},
-			body,
-			signal
-		});
-		return this.#readResponse(response, request.storePaths);
+		try {
+			return await this.#pathInfo(request, { signal });
+		} catch (error) {
+			this.signal?.throwIfAborted();
+			if (error instanceof ReadResponseInvalidError) {
+				throw new CachedClosureSourceInvalidError(
+					this.source.url,
+					`the metadata response is invalid: ${String(error)}`
+				);
+			}
+			if (!(error instanceof ReadRefusalError)) {
+				throw error;
+			}
+			throw this.#refusal(error, request.storePaths);
+		}
 	}
 
 	#pathInfoUrl(): string {
 		return `${canonicalHref(this.source.url)}/api/v1/path-info`;
 	}
 
-	async #readError(
-		response: Response,
+	// Converts a refused metadata request to the reader's error for it.
+	#refusal(
+		error: MetadataRefusalResponse,
 		paths: readonly StorePathString[]
-	): Promise<CacheMetadataError | undefined> {
-		let text: string;
-		try {
-			text = await readMetadataText(response, {
-				description: 'cache metadata error',
-				maximumBytes: cacheMetadataMaxRequestBytes,
-				...(this.signal && { signal: this.signal })
-			});
-		} catch (error) {
-			this.signal?.throwIfAborted();
-			if (responseBodyFailureCode(error) !== undefined) {
-				throw error;
-			}
-			throw new CachedClosureSourceInvalidError(
-				this.source.url,
-				'the metadata error response could not be read as bounded UTF-8'
-			);
-		}
-		let body: unknown;
-		try {
-			body = JSON.parse(text);
-		} catch {
-			if (response.status !== 413) {
-				return undefined;
-			}
-			throw new CachedClosureSourceInvalidError(
-				this.source.url,
-				'the metadata error response is not valid JSON'
-			);
-		}
-		const parsed = cacheMetadataErrorSchema.safeParse(body);
-		if (!parsed.success) {
-			const code =
-				typeof body === 'object' && body !== null && 'code' in body
-					? body.code
-					: undefined;
-			if (
-				response.status !== 413 &&
-				!cacheMetadataErrorSchema.shape.code.safeParse(code).success
-			) {
-				return undefined;
-			}
-			throw new CachedClosureSourceInvalidError(
-				this.source.url,
-				'the metadata error response does not match the protocol'
-			);
-		}
-		if (
-			parsed.data.storePath !== undefined &&
-			!paths.includes(parsed.data.storePath)
-		) {
-			throw new CachedClosureSourceInvalidError(
-				this.source.url,
-				'the metadata error response identifies a store path outside the requested page'
-			);
-		}
-		return parsed.data;
-	}
-
-	async #readResponse(
-		response: Response,
-		paths: readonly StorePathString[]
-	): Promise<CacheMetadataResponse> {
+	): Error {
 		const first = paths[0];
 		if (first === undefined) {
-			throw new CachedClosureSourceInvalidError(
+			return new CachedClosureSourceInvalidError(
 				this.source.url,
 				'a metadata request must contain a store path'
 			);
 		}
-		if (!response.ok) {
-			const errorBody = await this.#readError(response, paths);
-			if (
-				response.status === 409 ||
-				errorBody?.code === cacheMetadataErrorCodes.scopeChanged
-			) {
-				throw new CachedClosureSourceChangedError(this.source.url);
-			}
-			if (response.status === 413) {
-				if (errorBody?.code === cacheMetadataErrorCodes.candidateBudget) {
-					throw new CachedClosureMetadataBudgetError(this.source.url, first);
-				}
-				if (
-					errorBody?.code === cacheMetadataErrorCodes.requestTooLarge ||
-					errorBody?.code === cacheMetadataErrorCodes.narInfoTooLarge
-				) {
-					throw new CachedClosureMetadataTooLargeError(
-						this.source.url,
-						errorBody.storePath === undefined ? paths : [errorBody.storePath],
-						errorBody.code
-					);
-				}
-			}
-			throw new CachedClosureMetadataUnavailableError(this.source.url, paths, {
-				status: response.status,
-				...(errorBody && { error: errorBody })
-			});
+		const code: unknown = error.code;
+		if (code === readScopeChangedErrorCode || error.status === 409) {
+			return new CachedClosureSourceChangedError(this.source.url);
 		}
-		try {
-			return cacheMetadataResponseSchema.parse(
-				await readMetadataJson(response, {
-					description: `cache metadata from ${sourceLabel(this.source.url)}`,
-					maximumBytes: cacheMetadataMaxResponseBytes,
-					...(this.signal && { signal: this.signal })
-				})
-			);
-		} catch (error) {
-			this.signal?.throwIfAborted();
-			if (responseBodyFailureCode(error) !== undefined) {
-				throw error;
-			}
-			throw new CachedClosureSourceInvalidError(
+		// Only the contract of a reuse view declares this code, and it has no
+		// data, so the code alone decides.
+		if (code === candidateBudgetExceededErrorCode) {
+			return new CachedClosureMetadataBudgetError(this.source.url, first);
+		}
+		// The client marks a declared code as undefined when its status or data
+		// does not match the contract.
+		if (!error.defined && pathInfoErrorCodes.has(code)) {
+			return new CachedClosureSourceInvalidError(
 				this.source.url,
-				`the metadata response is invalid: ${String(error)}`
+				'the metadata error response does not match the protocol'
 			);
 		}
+		const storePath = error.defined
+			? refusedStorePathSchema.safeParse(error.data).data?.storePath
+			: undefined;
+		if (storePath !== undefined && !paths.includes(storePath)) {
+			return new CachedClosureSourceInvalidError(
+				this.source.url,
+				'the metadata error response identifies a store path outside the requested page'
+			);
+		}
+		if (
+			code === readRequestTooLargeErrorCode ||
+			code === narInfoTooLargeErrorCode
+		) {
+			return new CachedClosureMetadataTooLargeError(
+				this.source.url,
+				storePath === undefined ? paths : [storePath],
+				code
+			);
+		}
+		return new CachedClosureMetadataUnavailableError(this.source.url, paths, {
+			status: error.status,
+			...(error.defined &&
+				typeof code === 'string' && {
+					error: { code, ...(storePath !== undefined && { storePath }) }
+				})
+		});
 	}
 	async offers(
 		paths: readonly StorePathString[]
