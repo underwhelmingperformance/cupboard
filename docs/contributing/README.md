@@ -26,8 +26,9 @@ You need these to install dependencies and run the unit tests:
   can differ from the workspace pin. The build only uses pnpm to fetch packages
   and install them from the lockfile.
 
-- pre-commit, to install the Git hooks. The hook that checks commit messages,
-  `wrapscallion-system`, also needs Deno on your `PATH`.
+- pre-commit, to install the Git hooks. The hook that checks commit messages
+  downloads a wrapscallion release binary on first use, so it needs network
+  access the first time that it runs.
 
 You also need these for some of the slower checks:
 
@@ -360,6 +361,25 @@ Commit messages follow [Conventional Commits], and the body must be wrapped at
 machine, and in CI on every pull request and merge-queue run. The repository has
 no `.wrapscallion.toml`, so wrapscallion uses its defaults. If the hook rejects
 your message, it prints a correctly wrapped version that you can use instead.
+
+The hook, [`scripts/wrapscallion-hook.ts`][wrapscallion-hook], runs a
+wrapscallion release binary at the same version as the CI check. It downloads
+the binary into `cupboard/wrapscallion` in your user cache directory. That
+directory is `$XDG_CACHE_HOME` when the variable specifies an absolute path.
+Otherwise it is `~/.cache` on Linux, `~/Library/Caches` on macOS and
+`%LOCALAPPDATA%` on Windows. The script contains the SHA-256 digest of each
+release binary, and it checks the binary against that digest before every run.
+It downloads the binary again when the cached copy has a different digest, and
+refuses to run a download with a different digest.
+
+The Linux binaries are dynamically linked against glibc and need its ELF
+interpreter at `/lib64/ld-linux-x86-64.so.2` or `/lib/ld-linux-aarch64.so.1`. By
+default NixOS installs a stub at that path, which cannot start the binary, and
+only `programs.nix-ld` replaces it with a working interpreter. On NixOS without
+nix-ld, and on any other system without the interpreter, the hook stops before
+it downloads anything and tells you what is missing.
+
+[wrapscallion-hook]: ../../scripts/wrapscallion-hook.ts
 
 The history uses these types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`,
 `ci` and `chore`. Add a scope for the area that you changed, such as `cli`,
