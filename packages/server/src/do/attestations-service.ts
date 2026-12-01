@@ -128,6 +128,7 @@ import { type ServerContext } from './context.ts';
 import { jsonRowList, jsonValueLists } from './json-list.ts';
 import { type NarInfoObjectsService } from './narinfo-objects-service.ts';
 import {
+	InheritanceCursor,
 	ProtectedInheritanceService,
 	protectedSourcePageSize
 } from './protected-inheritance-service.ts';
@@ -1586,18 +1587,12 @@ export class AttestationsService {
 
 	// The cache's generation is part of the key, so a cache created after a
 	// deletion of the same name never writes over what its predecessor left.
-	private async nextInheritancePage(request: InheritanceRequest) {
+	private async nextInheritancePage(
+		request: InheritanceRequest,
+		cursor: InheritanceCursor
+	) {
 		const { cache, storePathHash, narHash, generation } = request;
 		const service = new ProtectedInheritanceService(this.context);
-		const table = schema.attestationInheritances;
-		const queueFilter = and(
-			eq(table.cacheId, cache.id),
-			eq(table.storePathHash, storePathHash),
-			eq(table.generation, generation),
-			request.claimOwner === undefined
-				? undefined
-				: eq(table.claimOwner, request.claimOwner)
-		);
 		const referenceTable = d1Schema.attestationReference;
 		const destinationIdentity = cacheIdentityCondition(
 			referenceTable.cacheKind,
@@ -1620,9 +1615,11 @@ export class AttestationsService {
 				cache,
 				storePathHash,
 				narHash,
-				generation
+				generation,
+				cursor
 			);
 			if (cohort === undefined) {
+				cursor.save();
 				const existing = await existingQuery.all();
 				if (existing.length > 0) {
 					await this.writeInheritedList(request);
@@ -1630,7 +1627,7 @@ export class AttestationsService {
 				return { kind: 'complete' as const };
 			}
 			if (cohort.scope === undefined) {
-				service.advanceSource(cache, storePathHash, generation, cohort);
+				service.advanceSource(cursor, cohort);
 				continue;
 			}
 			if (
@@ -1651,11 +1648,12 @@ export class AttestationsService {
 				cohort.queue.sourceReferenceGeneration,
 				cohort.queue.sourceReferenceComplete
 			);
-			const cursor = cohort.queue;
+			const position = cohort.queue;
 			const afterCursor =
-				cursor.sourcePredicateType === null || cursor.sourceDigest === null
+				position.sourcePredicateType === undefined ||
+				position.sourceDigest === undefined
 					? undefined
-					: sql`(${referenceTable.predicateType}, ${referenceTable.digest}) > (${cursor.sourcePredicateType}, ${cursor.sourceDigest})`;
+					: sql`(${referenceTable.predicateType}, ${referenceTable.digest}) > (${position.sourcePredicateType}, ${position.sourceDigest})`;
 			const otherSource = sql`not (${destinationIdentity} and ${eq(referenceTable.generation, generation)})`;
 			const filter =
 				and(
@@ -1665,6 +1663,7 @@ export class AttestationsService {
 				) ?? sql`false`;
 			// The page query embeds the reference query as a subquery, so one batch
 			// reads the generation and the bundles of that generation.
+			cursor.save();
 			const [references, rows, existing] = await this.context.d1.batch([
 				referenceQuery,
 				this.inheritanceSourceQuery({
@@ -1683,17 +1682,13 @@ export class AttestationsService {
 			}
 			const [reference] = references;
 			if (reference === undefined) {
-				service.advanceSource(cache, storePathHash, generation, cohort);
+				service.advanceSource(cursor, cohort);
 				continue;
 			}
-			this.context.db
-				.update(table)
-				.set({
-					sourceReferenceGeneration: reference.generation,
-					sourceReferenceComplete: false
-				})
-				.where(queueFilter)
-				.run();
+			cursor.move({
+				sourceReferenceGeneration: reference.generation,
+				sourceReferenceComplete: false
+			});
 			if (rows.length > 0) {
 				const isProtected = service.isReferenceProtected(
 					cache,
@@ -1715,17 +1710,303 @@ export class AttestationsService {
 					hasExisting: existing.length > 0
 				};
 			}
-			this.context.db
-				.update(table)
-				.set({
-					sourceReferenceComplete: true,
-					sourcePredicateType: sql`null`,
-					sourceDigest: sql`null`
-				})
-				.where(queueFilter)
-				.run();
+			cursor.move({
+				sourceReferenceComplete: true,
+				sourcePredicateType: undefined,
+				sourceDigest: undefined
+			});
 		}
 		return { kind: 'continuation' as const };
+	}
+
+	private async inheritWithCursor(
+		logger: Logger,
+		request: InheritanceRequest,
+		cursor: InheritanceCursor
+	): Promise<InheritanceResult> {
+		const { cache, storePathHash, generation, narHash } = request;
+		const listSubrequests = inheritanceListSubrequests;
+		const lookup = inheritanceLookupSubrequests;
+		const maxRows = Math.min(
+			maxInheritedBundlesPerPass,
+			affordableSubrequestOperations(
+				inheritedBundleSubrequests,
+				lookup + listSubrequests
+			)
+		);
+		const destinationIdentity = cacheIdentityCondition(
+			d1Schema.attestationReference.cacheKind,
+			d1Schema.attestationReference.cacheName,
+			cache.scope
+		);
+		const otherSource = sql`not (${destinationIdentity} and ${eq(d1Schema.attestationReference.generation, generation)})`;
+		const sourceService = new ProtectedInheritanceService(this.context);
+		const page = await this.nextInheritancePage(request, cursor);
+		if (page.kind === 'superseded') {
+			return 'superseded';
+		}
+		if (page.kind !== 'page') {
+			return page.kind === 'complete'
+				? 'complete'
+				: 'budget-exhausted-after-progress';
+		}
+		const { cohort, referenceGeneration, rows: sourceRows, hasExisting } = page;
+		const advanceCursor = (source: InheritanceSourceRow) => {
+			cursor.move({
+				sourcePredicateType: source.predicateType,
+				sourceDigest: source.digest
+			});
+		};
+
+		// An earlier attempt can create references and stop before it writes the
+		// list, for example when the runtime resets the Durable Object or the list
+		// write fails. The sources of those references can be gone by the retry.
+		// Write the list whenever the destination already has a reference for
+		// this generation.
+		let shouldWriteList = hasExisting;
+		let hasProgressed = false;
+		const missingRows = sourceRows.slice(0, maxInheritedBundlesPerPass);
+		let result: InheritanceResult = 'complete';
+
+		if (
+			missingRows.filter((row) => row.available && !row.alreadyInherited)
+				.length > maxRows ||
+			sourceRows.length > maxInheritedBundlesPerPass
+		) {
+			result = 'budget-exhausted';
+		}
+
+		let attemptedRows = 0;
+		try {
+			inheritanceSources: for (const row of missingRows) {
+				if (!row.available) {
+					advanceCursor(row);
+					hasProgressed = true;
+					continue;
+				}
+				if (row.alreadyInherited) {
+					advanceCursor(row);
+					shouldWriteList = true;
+					hasProgressed = true;
+					continue;
+				}
+				if (
+					attemptedRows >= maxRows ||
+					!hasSubrequestsFor(inheritedBundleSubrequests + listSubrequests)
+				) {
+					result = 'budget-exhausted';
+					break;
+				}
+
+				attemptedRows += 1;
+				cursor.save();
+				const object =
+					row.incarnation === null
+						? undefined
+						: await this.context.env.BLOBS.head(
+								casObjectKey(row.digest, row.incarnation)
+							);
+
+				// Source access and reference generations can change during the CAS
+				// head. Revalidate them inside the destination write gate.
+				const outcome = await this.context.criticalSection(async () => {
+					if (!this.isQueuedGenerationCurrent(cache, request)) {
+						return 'superseded';
+					}
+
+					const sourceFilter =
+						and(
+							eq(d1Schema.attestationReference.storePathHash, storePathHash),
+							eq(
+								d1Schema.attestationReference.predicateType,
+								row.predicateType
+							),
+							eq(d1Schema.attestationReference.digest, row.digest),
+							otherSource
+						) ?? sql`false`;
+					const currentSource = sourceService.nextSource(
+						cache,
+						storePathHash,
+						narHash,
+						generation,
+						cursor
+					);
+					if (
+						currentSource?.scope === undefined ||
+						currentSource.cacheId !== cohort.cacheId ||
+						currentSource.generation !== cohort.generation
+					) {
+						return 'unavailable' as const;
+					}
+					const isProtected = sourceService.isReferenceProtected(
+						cache,
+						storePathHash,
+						generation,
+						currentSource.cacheId,
+						referenceGeneration
+					);
+					const availableSource = this.inheritanceSourceQuery({
+						cache,
+						source: currentSource.scope,
+						narHash,
+						referenceGeneration,
+						candidates: sourceFilter,
+						limit: 1
+					}).as('available_inheritance_source');
+					const registry = and(
+						eq(d1Schema.objectIncarnation.kind, 'cas'),
+						eq(d1Schema.objectIncarnation.objectId, availableSource.digest)
+					);
+					// Drizzle maps D1 batch rows by column name, so every column in this
+					// select needs a distinct name.
+					const registryIncarnation = sql<
+						number | null
+					>`${d1Schema.objectIncarnation.incarnation}`.as(
+						'registry_incarnation'
+					);
+					const sourceQuery = this.context.d1
+						.select({
+							size: availableSource.size,
+							incarnation: availableSource.incarnation,
+							servable: availableSource.servable,
+							readable: availableSource.readable,
+							registryIncarnation,
+							registryState: d1Schema.objectIncarnation.state
+						})
+						.from(availableSource)
+						.leftJoin(d1Schema.objectIncarnation, registry);
+					const reference = {
+						cache: cache.scope,
+						storePathHash,
+						generation,
+						predicateType: row.predicateType,
+						digest: row.digest
+					};
+					const [[source], ...reservationRows] = await this.context.d1.batch([
+						sourceQuery,
+						...this.attestationCas.reservationReads(reference)
+					]);
+
+					if (
+						source === undefined ||
+						!isSourceAvailable(source, isProtected) ||
+						source.registryState === 'absent'
+					) {
+						return 'unavailable' as const;
+					}
+					if (source.registryState === 'pending') {
+						return 'lease-contended' as const;
+					}
+					if (
+						source.incarnation !== row.incarnation ||
+						(source.registryIncarnation !== null &&
+							source.registryIncarnation !== row.incarnation)
+					) {
+						throw new AttestationInheritanceSourceChangedError(row.digest);
+					}
+					if (
+						object == undefined ||
+						source.size === null ||
+						source.incarnation === null
+					) {
+						logger.warn('attestation inheritance source missing', {
+							cache: cache.scope,
+							storePathHash,
+							digest: row.digest
+						});
+						return 'unavailable' as const;
+					}
+
+					const reserved = await this.attestationCas.reserveReferenceAndCharge(
+						reference,
+						source.size,
+						source.incarnation,
+						{ reference, rows: reservationRows }
+					);
+					if (reserved === 'object-changed') {
+						throw new AttestationInheritanceSourceChangedError(row.digest);
+					}
+					return reserved;
+				});
+
+				switch (outcome) {
+					case 'superseded':
+					case 'over-quota':
+					case 'lease-contended': {
+						result = outcome;
+						break inheritanceSources;
+					}
+				}
+
+				shouldWriteList ||= outcome !== 'unavailable';
+				advanceCursor(row);
+				hasProgressed = true;
+			}
+
+			// Save inside the `try` so the `catch` writes the list if the save fails.
+			if (shouldWriteList) {
+				cursor.save();
+			}
+		} catch (error) {
+			// Write the list for the references that this attempt created, but
+			// report the error that stopped the attempt.
+			if (shouldWriteList) {
+				try {
+					await this.writeInheritedList(request);
+				} catch {
+					logger.warn('attestation inheritance list write failed', {
+						cacheId: cache.id,
+						storePathHash,
+						generation,
+						category: 'inheritance-list-write-failed'
+					});
+				}
+			}
+
+			throw error;
+		}
+
+		if (shouldWriteList && result !== 'budget-exhausted') {
+			await this.writeInheritedList(request);
+		}
+
+		if (!this.isQueuedGenerationCurrent(cache, request)) {
+			return 'superseded';
+		}
+
+		if (result === 'complete') {
+			cursor.move({
+				sourceReferenceComplete: true,
+				sourcePredicateType: undefined,
+				sourceDigest: undefined
+			});
+			const upper =
+				cohort.cacheId === cache.id
+					? Math.min(cohort.generation, generation - 1)
+					: cohort.generation;
+			if (referenceGeneration >= upper) {
+				sourceService.advanceSource(cursor, cohort);
+				return sourceService.nextSourceWithReferences(
+					cache,
+					storePathHash,
+					narHash,
+					generation,
+					cursor
+				) === undefined
+					? 'complete'
+					: 'budget-exhausted-after-progress';
+			}
+			const next = await this.nextInheritancePage(request, cursor);
+			if (next.kind === 'superseded') {
+				return 'superseded';
+			}
+			return next.kind === 'complete'
+				? 'complete'
+				: 'budget-exhausted-after-progress';
+		}
+		return result === 'budget-exhausted' && hasProgressed
+			? 'budget-exhausted-after-progress'
+			: result;
 	}
 
 	listKey(cache: ResolvedCache, storePathHash: StorePathHash): R2ObjectKey {
@@ -1890,304 +2171,53 @@ export class AttestationsService {
 		if (!this.isQueuedGenerationCurrent(cache, request)) {
 			return 'superseded';
 		}
-		const queue = schema.attestationInheritances;
-		const queueFilter = and(
-			eq(queue.cacheId, cache.id),
-			eq(queue.storePathHash, storePathHash),
-			eq(queue.generation, generation),
-			eq(queue.narHash, narHash),
-			request.claimOwner === undefined
-				? undefined
-				: eq(queue.claimOwner, request.claimOwner)
-		);
-
-		const advanceCursor = (source: InheritanceSourceRow) => {
-			this.context.db
-				.update(queue)
-				.set({
-					sourcePredicateType: source.predicateType,
-					sourceDigest: source.digest
-				})
-				.where(queueFilter)
-				.run();
-		};
-		const listSubrequests = inheritanceListSubrequests;
-		const lookup = inheritanceLookupSubrequests;
-
-		if (!hasSubrequestsFor(lookup + listSubrequests)) {
+		if (
+			!hasSubrequestsFor(
+				inheritanceLookupSubrequests + inheritanceListSubrequests
+			)
+		) {
 			return 'budget-exhausted';
 		}
 
-		const maxRows = Math.min(
-			maxInheritedBundlesPerPass,
-			affordableSubrequestOperations(
-				inheritedBundleSubrequests,
-				lookup + listSubrequests
-			)
-		);
-		const destinationIdentity = cacheIdentityCondition(
-			d1Schema.attestationReference.cacheKind,
-			d1Schema.attestationReference.cacheName,
-			cache.scope
-		);
-		const otherSource = sql`not (${destinationIdentity} and ${eq(d1Schema.attestationReference.generation, generation)})`;
-		const sourceService = new ProtectedInheritanceService(this.context);
-		const page = await this.nextInheritancePage(request);
-		if (page.kind === 'superseded') {
+		const queue = schema.attestationInheritances;
+		const queueFilter =
+			and(
+				eq(queue.cacheId, cache.id),
+				eq(queue.storePathHash, storePathHash),
+				eq(queue.generation, generation),
+				eq(queue.narHash, narHash),
+				request.claimOwner === undefined
+					? undefined
+					: eq(queue.claimOwner, request.claimOwner)
+			) ?? sql`false`;
+		const cursor = InheritanceCursor.read(this.context.db, queueFilter);
+
+		if (cursor === undefined) {
 			return 'superseded';
 		}
-		if (page.kind !== 'page') {
-			return page.kind === 'complete'
-				? 'complete'
-				: 'budget-exhausted-after-progress';
-		}
-		const { cohort, referenceGeneration, rows: sourceRows, hasExisting } = page;
 
-		// An earlier attempt can create references and stop before it writes the
-		// list, for example when the runtime resets the Durable Object or the list
-		// write fails. The sources of those references can be gone by the retry.
-		// Write the list whenever the destination already has a reference for
-		// this generation.
-		let shouldWriteList = hasExisting;
-		let hasProgressed = false;
-		const missingRows = sourceRows.slice(0, maxInheritedBundlesPerPass);
-		let result: InheritanceResult = 'complete';
+		let result: InheritanceResult;
 
-		if (
-			missingRows.filter((row) => row.available && !row.alreadyInherited)
-				.length > maxRows ||
-			sourceRows.length > maxInheritedBundlesPerPass
-		) {
-			result = 'budget-exhausted';
-		}
-
-		let attemptedRows = 0;
 		try {
-			inheritanceSources: for (const row of missingRows) {
-				if (!row.available) {
-					advanceCursor(row);
-					hasProgressed = true;
-					continue;
-				}
-				if (row.alreadyInherited) {
-					advanceCursor(row);
-					shouldWriteList = true;
-					hasProgressed = true;
-					continue;
-				}
-				if (
-					attemptedRows >= maxRows ||
-					!hasSubrequestsFor(inheritedBundleSubrequests + listSubrequests)
-				) {
-					result = 'budget-exhausted';
-					break;
-				}
-
-				attemptedRows += 1;
-				const object =
-					row.incarnation === null
-						? undefined
-						: await this.context.env.BLOBS.head(
-								casObjectKey(row.digest, row.incarnation)
-							);
-
-				// Source access and reference generations can change during the CAS
-				// head. Revalidate them inside the destination write gate.
-				const outcome = await this.context.criticalSection(async () => {
-					if (!this.isQueuedGenerationCurrent(cache, request)) {
-						return 'superseded';
-					}
-
-					const sourceFilter =
-						and(
-							eq(d1Schema.attestationReference.storePathHash, storePathHash),
-							eq(
-								d1Schema.attestationReference.predicateType,
-								row.predicateType
-							),
-							eq(d1Schema.attestationReference.digest, row.digest),
-							otherSource
-						) ?? sql`false`;
-					const currentSource = sourceService.nextSource(
-						cache,
-						storePathHash,
-						narHash,
-						generation
-					);
-					if (
-						currentSource?.scope === undefined ||
-						currentSource.cacheId !== cohort.cacheId ||
-						currentSource.generation !== cohort.generation
-					) {
-						return 'unavailable' as const;
-					}
-					const isProtected = sourceService.isReferenceProtected(
-						cache,
-						storePathHash,
-						generation,
-						currentSource.cacheId,
-						referenceGeneration
-					);
-					const availableSource = this.inheritanceSourceQuery({
-						cache,
-						source: currentSource.scope,
-						narHash,
-						referenceGeneration,
-						candidates: sourceFilter,
-						limit: 1
-					}).as('available_inheritance_source');
-					const registry = and(
-						eq(d1Schema.objectIncarnation.kind, 'cas'),
-						eq(d1Schema.objectIncarnation.objectId, availableSource.digest)
-					);
-					// Drizzle maps D1 batch rows by column name, so every column in this
-					// select needs a distinct name.
-					const registryIncarnation = sql<
-						number | null
-					>`${d1Schema.objectIncarnation.incarnation}`.as(
-						'registry_incarnation'
-					);
-					const sourceQuery = this.context.d1
-						.select({
-							size: availableSource.size,
-							incarnation: availableSource.incarnation,
-							servable: availableSource.servable,
-							readable: availableSource.readable,
-							registryIncarnation,
-							registryState: d1Schema.objectIncarnation.state
-						})
-						.from(availableSource)
-						.leftJoin(d1Schema.objectIncarnation, registry);
-					const reference = {
-						cache: cache.scope,
-						storePathHash,
-						generation,
-						predicateType: row.predicateType,
-						digest: row.digest
-					};
-					const [[source], ...reservationRows] = await this.context.d1.batch([
-						sourceQuery,
-						...this.attestationCas.reservationReads(reference)
-					]);
-
-					if (
-						source === undefined ||
-						!isSourceAvailable(source, isProtected) ||
-						source.registryState === 'absent'
-					) {
-						return 'unavailable' as const;
-					}
-					if (source.registryState === 'pending') {
-						return 'lease-contended' as const;
-					}
-					if (
-						source.incarnation !== row.incarnation ||
-						(source.registryIncarnation !== null &&
-							source.registryIncarnation !== row.incarnation)
-					) {
-						throw new AttestationInheritanceSourceChangedError(row.digest);
-					}
-					if (
-						object == undefined ||
-						source.size === null ||
-						source.incarnation === null
-					) {
-						logger.warn('attestation inheritance source missing', {
-							cache: cache.scope,
-							storePathHash,
-							digest: row.digest
-						});
-						return 'unavailable' as const;
-					}
-
-					const reserved = await this.attestationCas.reserveReferenceAndCharge(
-						reference,
-						source.size,
-						source.incarnation,
-						{ reference, rows: reservationRows }
-					);
-					if (reserved === 'object-changed') {
-						throw new AttestationInheritanceSourceChangedError(row.digest);
-					}
-					return reserved;
-				});
-
-				switch (outcome) {
-					case 'superseded':
-					case 'over-quota':
-					case 'lease-contended': {
-						result = outcome;
-						break inheritanceSources;
-					}
-				}
-
-				shouldWriteList ||= outcome !== 'unavailable';
-				advanceCursor(row);
-				hasProgressed = true;
-			}
+			result = await this.inheritWithCursor(logger, request, cursor);
 		} catch (error) {
-			// Write the list for the references that this attempt created, but
-			// report the error that stopped the attempt.
-			if (shouldWriteList) {
-				try {
-					await this.writeInheritedList(request);
-				} catch {
-					logger.warn('attestation inheritance list write failed', {
-						cacheId: cache.id,
-						storePathHash,
-						generation,
-						category: 'inheritance-list-write-failed'
-					});
-				}
+			try {
+				cursor.save();
+			} catch (saveError) {
+				logger.warn('attestation inheritance cursor write failed', {
+					cacheId: cache.id,
+					storePathHash,
+					generation,
+					error: saveError
+				});
 			}
 
 			throw error;
 		}
 
-		if (shouldWriteList && result !== 'budget-exhausted') {
-			await this.writeInheritedList(request);
-		}
+		cursor.save();
 
-		if (!this.isQueuedGenerationCurrent(cache, request)) {
-			return 'superseded';
-		}
-
-		if (result === 'complete') {
-			this.context.db
-				.update(queue)
-				.set({
-					sourceReferenceComplete: true,
-					sourcePredicateType: sql`null`,
-					sourceDigest: sql`null`
-				})
-				.where(queueFilter)
-				.run();
-			const upper =
-				cohort.cacheId === cache.id
-					? Math.min(cohort.generation, generation - 1)
-					: cohort.generation;
-			if (referenceGeneration >= upper) {
-				sourceService.advanceSource(cache, storePathHash, generation, cohort);
-				return sourceService.nextSourceWithReferences(
-					cache,
-					storePathHash,
-					narHash,
-					generation
-				) === undefined
-					? 'complete'
-					: 'budget-exhausted-after-progress';
-			}
-			const next = await this.nextInheritancePage(request);
-			if (next.kind === 'superseded') {
-				return 'superseded';
-			}
-			return next.kind === 'complete'
-				? 'complete'
-				: 'budget-exhausted-after-progress';
-		}
-		return result === 'budget-exhausted' && hasProgressed
-			? 'budget-exhausted-after-progress'
-			: result;
+		return result;
 	}
 
 	async negotiateBundles(

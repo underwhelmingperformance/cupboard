@@ -139,10 +139,17 @@ import { jsonRowList } from './json-list.ts';
 import { NarInfoObjectsService } from './narinfo-objects-service.ts';
 import { noCost } from './operation-cost.test-support.ts';
 import {
+	type OperationCostRecord,
+	withOperationCost
+} from './operation-cost.ts';
+import {
 	PathReadAuthorityService,
 	pathReadDemotionPendingKey
 } from './path-read-authority-service.ts';
-import { ProtectedInheritanceService } from './protected-inheritance-service.ts';
+import {
+	InheritanceCursor,
+	ProtectedInheritanceService
+} from './protected-inheritance-service.ts';
 import { rowsRemaining, withRowBudget } from './row-budget.ts';
 import {
 	CupboardServer,
@@ -159,6 +166,8 @@ import { WorkSequenceService } from './work-sequence-service.ts';
 
 const predicateType = 'https://slsa.dev/provenance/v1';
 const defaultCacheScope: CacheScope = { kind: 'default' };
+const inheritanceCursorWrite =
+	'update "attestation_inheritance" set "source_end_cache_id"';
 
 async function casIncarnation(digest: Sha256HexDigest): Promise<number> {
 	const row = await drizzleD1(env.CUPBOARD_DB, { schema: d1Schema })
@@ -1249,6 +1258,12 @@ describe('attestation attach and reads', () => {
 				async (instance) => {
 					const service = attestationsFor(instance.context);
 					const cache = resolvedCache(instance.context, destination);
+					await service.queueInheritance(
+						cache,
+						metadata.storePathHash,
+						narInfoGenerationSchema.parse(0),
+						metadata.narHash
+					);
 					return service.inheritFromTenant(rootLogger(), {
 						cache,
 						storePathHash: metadata.storePathHash,
@@ -1489,8 +1504,8 @@ describe('attestation attach and reads', () => {
 					method: 'attestation-inheritance',
 					durationMs: 'number',
 					...noCost,
-					rowsRead: 249,
-					rowsWritten: 34,
+					rowsRead: 222,
+					rowsWritten: 22,
 					d1Calls: 13,
 					d1RowsRead: 101,
 					d1RowsWritten: 18,
@@ -1499,6 +1514,54 @@ describe('attestation attach and reads', () => {
 					r2Put: 3
 				}
 			],
+			queued: []
+		});
+	});
+
+	it('measures the rows of a drain that inherits two bundles for one path', async () => {
+		const destination = namedCache('inheritance-cursor-cost');
+		const token = await initialiseViaWorker();
+		await putWorkerTestCache(token, destination);
+		const nar = await verifiableNar('inheritance-cursor-cost');
+		const metadata = uploadMetadata({
+			storePathHash: uniqueStorePathHash(),
+			narHash: nar.narHash,
+			narSize: nar.narSize,
+			fileHash: nar.fileHash,
+			fileSize: nar.narBytes.byteLength
+		});
+		await pushPathThroughTenant(fixtureTenant, token, metadata, nar);
+		for (const type of [predicateType, buildOriginPredicateType]) {
+			await attachBundle(
+				token,
+				metadata.storePathHash,
+				sigstoreBundleBytes(narDigestHex(nar.narHash), type)
+			);
+		}
+		await drainInheritance();
+		await pushPathThroughTenant(
+			fixtureTenant,
+			token,
+			metadata,
+			nar,
+			destination
+		);
+
+		expect({
+			cost: await drainInheritanceCost(),
+			queued: await queuedInheritances()
+		}).toStrictEqual({
+			cost: {
+				...noCost,
+				rowsRead: 92,
+				rowsWritten: 9,
+				d1Calls: 7,
+				d1RowsRead: 64,
+				d1RowsWritten: 12,
+				d1CallsWithoutRows: 2,
+				r2Head: 2,
+				r2Put: 1
+			},
 			queued: []
 		});
 	});
@@ -3969,18 +4032,269 @@ describe('attestation attach and reads', () => {
 		const list = await readFetch(
 			`/cache/${destination.name}/attestations/${metadata.storePathHash}`
 		);
+		const [inherited] = await sortedSources(bundles);
 
 		expect({
 			queued: await queuedInheritances(),
+			cursor: await queuedBundleCursor(),
 			listStatus: list.status,
 			listed: list.ok
 				? attestationListSchema.parse(await list.json()).attestations.length
 				: 0
 		}).toStrictEqual({
 			queued: [{ storePathHash: metadata.storePathHash, attempts: 1 }],
+			cursor: [
+				{
+					sourcePredicateType: inherited?.predicateType,
+					sourceDigest: inherited?.digest,
+					sourceReferenceComplete: false
+				}
+			],
 			listStatus: StatusCodes.OK,
 			listed: 1
 		});
+	});
+
+	it('writes the inherited list of the destination when the cursor write after the last bundle fails', async () => {
+		const { destination, metadata, digest } = await reusedPathWithSourceBundle(
+			'cursor-save-after-bundle'
+		);
+		const rejection = await runInDurableObject(
+			fixtureWorkerServer(),
+			async (instance, state) => {
+				const { sql } = state.storage;
+				const exec = sql.exec.bind(sql);
+				const refusal = vi
+					.spyOn(sql, 'exec')
+					.mockImplementation((query: string, ...bindings: unknown[]) => {
+						if (
+							query.startsWith(inheritanceCursorWrite) &&
+							bindings.includes(digest)
+						) {
+							throw new Error('cursor write refused');
+						}
+
+						return exec(query, ...bindings);
+					});
+
+				try {
+					await attestationsFor(instance.context).drainInheritanceQueue(
+						rootLogger()
+					);
+				} catch (error) {
+					return error;
+				} finally {
+					refusal.mockRestore();
+				}
+
+				return;
+			}
+		);
+		const list = await readFetch(
+			`/cache/${destination.name}/attestations/${metadata.storePathHash}`
+		);
+
+		expect({
+			rejection,
+			queued: await queuedInheritances(),
+			listStatus: list.status,
+			listed: list.ok
+				? attestationListSchema
+						.parse(await list.json())
+						.attestations.map((entry) => entry.digest)
+				: []
+		}).toStrictEqual({
+			rejection: undefined,
+			queued: [{ storePathHash: metadata.storePathHash, attempts: 1 }],
+			listStatus: StatusCodes.OK,
+			listed: [digest]
+		});
+	});
+
+	// The slice pays for the clock read, the page and one bundle, so the attempt
+	// inherits one bundle and stops with `budget-exhausted` before the second.
+	// The path has 11 earlier failures, so the failed cursor write exhausts it.
+	it('writes the inherited list of the destination when the cursor write fails after an attempt runs out of subrequests', async () => {
+		const destination = namedCache('cursor-save-budget');
+		const token = await initialiseViaWorker();
+		await putWorkerTestCache(token, destination);
+		const nar = await verifiableNar('cursor-save-budget');
+		const metadata = uploadMetadata({
+			storePathHash: uniqueStorePathHash(),
+			narHash: nar.narHash,
+			narSize: nar.narSize,
+			fileHash: nar.fileHash,
+			fileSize: nar.narBytes.byteLength
+		});
+		await pushPathThroughTenant(fixtureTenant, token, metadata, nar);
+		const digests: Sha256HexDigest[] = [];
+		for (const type of [predicateType, buildOriginPredicateType]) {
+			const bundle = sigstoreBundleBytes(narDigestHex(nar.narHash), type);
+			digests.push(sha256HexDigestSchema.parse(await sha256HexBytes(bundle)));
+			await attachBundle(token, metadata.storePathHash, bundle);
+		}
+		await drainInheritance();
+		await pushPathThroughTenant(
+			fixtureTenant,
+			token,
+			metadata,
+			nar,
+			destination
+		);
+		await runInDurableObject(fixtureWorkerServer(), (instance) => {
+			instance.context.db
+				.update(schema.attestationInheritances)
+				.set({ attempts: 11 })
+				.run();
+		});
+		const refused: string[] = [];
+		await runInDurableObject(fixtureWorkerServer(), async (instance, state) => {
+			const { sql } = state.storage;
+			const exec = sql.exec.bind(sql);
+			const refusal = vi
+				.spyOn(sql, 'exec')
+				.mockImplementation((query: string, ...bindings: unknown[]) => {
+					const passed = digests.find((digest) => bindings.includes(digest));
+					if (
+						passed !== undefined &&
+						query.startsWith(inheritanceCursorWrite)
+					) {
+						refused.push(passed);
+						throw new Error('cursor write refused');
+					}
+
+					return exec(query, ...bindings);
+				});
+
+			try {
+				await withSubrequestSlice(
+					() =>
+						attestationsFor(instance.context).drainInheritanceQueue(
+							rootLogger()
+						),
+					{ subrequests: 8, reserve: 0 }
+				);
+			} finally {
+				refusal.mockRestore();
+			}
+		});
+		const list = await readFetch(
+			`/cache/${destination.name}/attestations/${metadata.storePathHash}`
+		);
+		const failures = await runInDurableObject(
+			fixtureWorkerServer(),
+			(instance) =>
+				instance.context.db
+					.select({
+						exhaustion: schema.attestationInheritanceFailures.exhaustion
+					})
+					.from(schema.attestationInheritanceFailures)
+					.all()
+		);
+
+		expect({
+			queued: await queuedInheritances(),
+			failures,
+			listStatus: list.status,
+			listed: list.ok
+				? attestationListSchema
+						.parse(await list.json())
+						.attestations.map((entry) => entry.digest)
+				: []
+		}).toStrictEqual({
+			queued: [],
+			failures: [{ exhaustion: 'attempt-limit' }],
+			listStatus: StatusCodes.OK,
+			listed: refused.slice(0, 1)
+		});
+	});
+
+	it('reports the original inheritance error when saving the cursor also fails', async () => {
+		const destination = namedCache('cursor-write-failure');
+		const token = await initialiseViaWorker();
+		await putWorkerTestCache(token, destination);
+		const nar = await verifiableNar('cursor-write-failure');
+		const metadata = uploadMetadata({
+			storePathHash: uniqueStorePathHash(),
+			narHash: nar.narHash,
+			narSize: nar.narSize,
+			fileHash: nar.fileHash,
+			fileSize: nar.narBytes.byteLength
+		});
+		await pushPathThroughTenant(fixtureTenant, token, metadata, nar);
+		for (const type of [predicateType, buildOriginPredicateType]) {
+			await attachBundle(
+				token,
+				metadata.storePathHash,
+				sigstoreBundleBytes(narDigestHex(nar.narHash), type)
+			);
+		}
+		await pushPathThroughTenant(
+			fixtureTenant,
+			token,
+			metadata,
+			nar,
+			destination
+		);
+		const headFailure = new Error('head failed');
+		const originalHead = env.BLOBS.head.bind(env.BLOBS);
+		const save = vi.spyOn(InheritanceCursor.prototype, 'save');
+		let casHeads = 0;
+		const failing = vi
+			.spyOn(env.BLOBS, 'head')
+			.mockImplementation((key: string) => {
+				if (key.startsWith('cas/')) {
+					casHeads += 1;
+
+					if (casHeads === 2) {
+						save.mockImplementation(() => {
+							throw new Error('cursor write failed');
+						});
+						return Promise.reject(headFailure);
+					}
+				}
+
+				return originalHead(key);
+			});
+		const capture = startCapture();
+		let rejection: unknown;
+
+		try {
+			await runInDurableObject(fixtureWorkerServer(), async (instance) => {
+				const cache = resolvedCache(instance.context, destination);
+				const [narInfo] = new NarInfoObjectsService(
+					instance.context
+				).narInfoRowsFor(cache, [metadata.storePathHash]);
+				if (narInfo === undefined) {
+					throw new Error('The destination must have the path.');
+				}
+				await attestationsFor(instance.context).inheritFromTenant(
+					rootLogger(),
+					{
+						cache,
+						storePathHash: metadata.storePathHash,
+						generation: narInfo.generation,
+						narHash: narInfo.narHash
+					}
+				);
+			});
+		} catch (error) {
+			rejection = error;
+		} finally {
+			capture.stop();
+			failing.mockRestore();
+			save.mockRestore();
+		}
+
+		expect({
+			isHeadFailure: rejection === headFailure,
+			cursorWriteFailures: capture.logs
+				.filter(
+					(entry) =>
+						entry.message === 'attestation inheritance cursor write failed'
+				)
+				.map((entry) => entry.level)
+		}).toStrictEqual({ isHeadFailure: true, cursorWriteFailures: ['warning'] });
 	});
 
 	it.each([
@@ -4941,6 +5255,23 @@ async function drainInheritance(): Promise<MaintenanceProgress> {
 	return outcome.progress;
 }
 
+async function drainInheritanceCost(): Promise<OperationCostRecord> {
+	let cost: OperationCostRecord = noCost;
+
+	await runInDurableObject(fixtureWorkerServer(), (instance) =>
+		withOperationCost(
+			'test-measurement',
+			() =>
+				attestationsFor(instance.context).drainInheritanceQueue(rootLogger()),
+			(recorded) => {
+				cost = recorded;
+			}
+		)
+	);
+
+	return cost;
+}
+
 function deletionQueueFor(context: ServerContext): DeletionQueueService {
 	const narInfoObjects = new NarInfoObjectsService(context);
 	const attestationCas = new AttestationCasService(context);
@@ -5101,6 +5432,41 @@ async function makeQueuedInheritancesDue(): Promise<void> {
 			.set({ notBefore: isoTimestamp(new Date()) })
 			.run();
 	});
+}
+
+// The predicate types and digests of bundles built by `sigstoreBundleBytes`
+// for the default predicate type and then the build-origin predicate type, in
+// the order that inheritance reads them.
+async function sortedSources(
+	bundles: readonly Uint8Array[]
+): Promise<{ readonly predicateType: string; readonly digest: string }[]> {
+	const types = [predicateType, buildOriginPredicateType];
+	const sources = await Promise.all(
+		bundles.map(async (bundle, index) => ({
+			predicateType: types[index] ?? predicateType,
+			digest: await sha256HexBytes(bundle)
+		}))
+	);
+
+	return sources.toSorted(
+		(left, right) =>
+			byCodeUnit(left.predicateType, right.predicateType) ||
+			byCodeUnit(left.digest, right.digest)
+	);
+}
+
+async function queuedBundleCursor(): Promise<unknown> {
+	return runInDurableObject(fixtureWorkerServer(), (instance) =>
+		instance.context.db
+			.select({
+				sourcePredicateType: schema.attestationInheritances.sourcePredicateType,
+				sourceDigest: schema.attestationInheritances.sourceDigest,
+				sourceReferenceComplete:
+					schema.attestationInheritances.sourceReferenceComplete
+			})
+			.from(schema.attestationInheritances)
+			.all()
+	);
 }
 
 async function queuedInheritances(): Promise<

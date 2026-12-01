@@ -1,11 +1,14 @@
 import {
 	type NarInfoGeneration,
 	type NixSha256HashString,
+	type PredicateType,
+	type Sha256HexDigest,
 	type StorePathHash
 } from '@cupboard/nix-store/scalars';
 import { type IsoTimestamp } from '@cupboard/protocol/scalars';
 import { type UploadId } from '@cupboard/protocol/upload';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
+import { type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 import { cacheScopeFromRow, type ResolvedCache } from '../db/cache.ts';
 import * as schema from '../db/schema.ts';
@@ -26,6 +29,137 @@ export function inheritanceAcceptedBeforeDeletion(): SQL {
 	const queue = schema.attestationInheritances;
 	const deletion = schema.narInfoDeletions;
 	return sql`${queue.acceptedSequence} <= ${deletion.protectionCutoff} and (${queue.queuedSequence} <= ${deletion.protectionCutoff} or ${queue.acceptedExpiresAt} > ${deletion.protectionCapturedAt} or ${queue.commitStartedSequence} <= ${deletion.protectionCutoff})`;
+}
+
+/**
+How far a queued inheritance has read its sources: the source cohorts
+already finished, and the position within the references of the current
+cohort.
+*/
+export interface InheritanceSourceCursor {
+	readonly sourceEndCacheId: number | undefined;
+	readonly sourceEndGeneration: number | undefined;
+	readonly sourceCacheId: number;
+	readonly sourceGeneration: number;
+	readonly sourceReferenceCacheId: number;
+	readonly sourceReferenceEndGeneration: number | undefined;
+	readonly sourceReferenceGeneration: number;
+	readonly sourceReferenceComplete: boolean;
+	readonly sourcePredicateType: PredicateType | undefined;
+	readonly sourceDigest: Sha256HexDigest | undefined;
+}
+
+const cursorColumns = {
+	sourceEndCacheId: schema.attestationInheritances.sourceEndCacheId,
+	sourceEndGeneration: schema.attestationInheritances.sourceEndGeneration,
+	sourceCacheId: schema.attestationInheritances.sourceCacheId,
+	sourceGeneration: schema.attestationInheritances.sourceGeneration,
+	sourceReferenceCacheId: schema.attestationInheritances.sourceReferenceCacheId,
+	sourceReferenceEndGeneration:
+		schema.attestationInheritances.sourceReferenceEndGeneration,
+	sourceReferenceGeneration:
+		schema.attestationInheritances.sourceReferenceGeneration,
+	sourceReferenceComplete:
+		schema.attestationInheritances.sourceReferenceComplete,
+	sourcePredicateType: schema.attestationInheritances.sourcePredicateType,
+	sourceDigest: schema.attestationInheritances.sourceDigest
+} satisfies Record<keyof InheritanceSourceCursor, AnySQLiteColumn>;
+
+function isCursorField(field: string): field is keyof InheritanceSourceCursor {
+	return Object.hasOwn(cursorColumns, field);
+}
+
+const cursorFields = Object.keys(cursorColumns).filter(isCursorField);
+
+/**
+The source cursor of one queued inheritance while an attempt runs. The
+attempt reads the queue row once and moves the cursor in memory.
+{@link InheritanceCursor.save} writes the cursor back in one statement when
+it has moved, so the attempt can save it before each `await` and write only
+the positions that changed.
+*/
+export class InheritanceCursor {
+	/**
+	Reads the cursor of the queue row that `filter` selects, or returns
+	undefined when no row matches. {@link InheritanceCursor.save} writes to
+	the same row.
+	*/
+	static read(
+		database: SchemaWriter,
+		filter: SQL
+	): InheritanceCursor | undefined {
+		const row = database
+			.select(cursorColumns)
+			.from(schema.attestationInheritances)
+			.where(filter)
+			.get();
+
+		if (row === undefined) {
+			return undefined;
+		}
+
+		return new InheritanceCursor(database, filter, {
+			...row,
+			sourceEndCacheId: row.sourceEndCacheId ?? undefined,
+			sourceEndGeneration: row.sourceEndGeneration ?? undefined,
+			sourceReferenceEndGeneration:
+				row.sourceReferenceEndGeneration ?? undefined,
+			sourcePredicateType: row.sourcePredicateType ?? undefined,
+			sourceDigest: row.sourceDigest ?? undefined
+		});
+	}
+
+	#position: InheritanceSourceCursor;
+	#stored: InheritanceSourceCursor;
+
+	private constructor(
+		private readonly database: SchemaWriter,
+		private readonly filter: SQL,
+		position: InheritanceSourceCursor
+	) {
+		this.#position = position;
+		this.#stored = position;
+	}
+
+	get position(): InheritanceSourceCursor {
+		return this.#position;
+	}
+
+	move(changes: Partial<InheritanceSourceCursor>): void {
+		this.#position = { ...this.#position, ...changes };
+	}
+
+	/**
+	Writes the cursor to its queue row when it differs from the cursor that
+	was read or last saved.
+	*/
+	save(): void {
+		const position = this.#position;
+		const stored = this.#stored;
+
+		if (cursorFields.every((field) => position[field] === stored[field])) {
+			return;
+		}
+
+		this.database
+			.update(schema.attestationInheritances)
+			.set({
+				sourceEndCacheId: position.sourceEndCacheId ?? sql`null`,
+				sourceEndGeneration: position.sourceEndGeneration ?? sql`null`,
+				sourceCacheId: position.sourceCacheId,
+				sourceGeneration: position.sourceGeneration,
+				sourceReferenceCacheId: position.sourceReferenceCacheId,
+				sourceReferenceEndGeneration:
+					position.sourceReferenceEndGeneration ?? sql`null`,
+				sourceReferenceGeneration: position.sourceReferenceGeneration,
+				sourceReferenceComplete: position.sourceReferenceComplete,
+				sourcePredicateType: position.sourcePredicateType ?? sql`null`,
+				sourceDigest: position.sourceDigest ?? sql`null`
+			} satisfies Record<keyof InheritanceSourceCursor, unknown>)
+			.where(this.filter)
+			.run();
+		this.#stored = position;
+	}
 }
 
 export class ProtectedInheritanceService {
@@ -109,15 +243,14 @@ export class ProtectedInheritanceService {
 		cache: ResolvedCache,
 		storePathHash: StorePathHash,
 		narHash: NixSha256HashString,
-		generation: NarInfoGeneration
+		generation: NarInfoGeneration,
+		cursor: InheritanceCursor
 	) {
-		const table = schema.attestationInheritances;
-		const filter = this.queueFilter(cache, storePathHash, generation);
-		let queue = this.context.db.select().from(table).where(filter).get();
-		if (queue === undefined) {
-			return;
-		}
-		if (queue.sourceEndCacheId === null || queue.sourceEndGeneration === null) {
+		let queue = cursor.position;
+		if (
+			queue.sourceEndCacheId === undefined ||
+			queue.sourceEndGeneration === undefined
+		) {
 			const end = this.cohortRows(
 				storePathHash,
 				narHash,
@@ -127,21 +260,16 @@ export class ProtectedInheritanceService {
 			if (end === undefined) {
 				return;
 			}
-			this.context.db
-				.update(table)
-				.set({
-					sourceEndCacheId: end.cacheId,
-					sourceEndGeneration: end.generation
-				})
-				.where(filter)
-				.run();
-			queue = {
-				...queue,
+			cursor.move({
 				sourceEndCacheId: end.cacheId,
 				sourceEndGeneration: end.generation
-			};
+			});
+			queue = cursor.position;
 		}
-		if (queue.sourceEndCacheId === null || queue.sourceEndGeneration === null) {
+		if (
+			queue.sourceEndCacheId === undefined ||
+			queue.sourceEndGeneration === undefined
+		) {
 			return;
 		}
 		const upper = {
@@ -159,17 +287,13 @@ export class ProtectedInheritanceService {
 		}
 		if (
 			source.cacheId === queue.sourceReferenceCacheId &&
-			queue.sourceReferenceEndGeneration !== null &&
+			queue.sourceReferenceEndGeneration !== undefined &&
 			source.generation > queue.sourceReferenceEndGeneration
 		) {
-			this.context.db
-				.update(table)
-				.set({
-					sourceCacheId: source.cacheId,
-					sourceGeneration: Number.MAX_SAFE_INTEGER
-				})
-				.where(filter)
-				.run();
+			cursor.move({
+				sourceCacheId: source.cacheId,
+				sourceGeneration: Number.MAX_SAFE_INTEGER
+			});
 			source = this.cohortRows(
 				storePathHash,
 				narHash,
@@ -182,7 +306,7 @@ export class ProtectedInheritanceService {
 		}
 		if (
 			source.cacheId !== queue.sourceReferenceCacheId ||
-			queue.sourceReferenceEndGeneration === null
+			queue.sourceReferenceEndGeneration === undefined
 		) {
 			const end = this.cohortRows(
 				storePathHash,
@@ -193,23 +317,15 @@ export class ProtectedInheritanceService {
 			if (end === undefined) {
 				return;
 			}
-			const [reset] = this.context.db
-				.update(table)
-				.set({
-					sourceReferenceCacheId: source.cacheId,
-					sourceReferenceEndGeneration: end.generation,
-					sourceReferenceGeneration: -1,
-					sourceReferenceComplete: false,
-					sourcePredicateType: sql`null`,
-					sourceDigest: sql`null`
-				})
-				.where(filter)
-				.returning()
-				.all();
-			if (reset === undefined) {
-				return;
-			}
-			queue = reset;
+			cursor.move({
+				sourceReferenceCacheId: source.cacheId,
+				sourceReferenceEndGeneration: end.generation,
+				sourceReferenceGeneration: -1,
+				sourceReferenceComplete: false,
+				sourcePredicateType: undefined,
+				sourceDigest: undefined
+			});
+			queue = cursor.position;
 		}
 
 		const identity = source.cache;
@@ -228,19 +344,33 @@ export class ProtectedInheritanceService {
 		cache: ResolvedCache,
 		storePathHash: StorePathHash,
 		narHash: NixSha256HashString,
-		generation: NarInfoGeneration
+		generation: NarInfoGeneration,
+		cursor: InheritanceCursor
 	) {
-		return this.sourceAfterCursor(cache, storePathHash, narHash, generation);
+		return this.sourceAfterCursor(
+			cache,
+			storePathHash,
+			narHash,
+			generation,
+			cursor
+		);
 	}
 
 	nextSourceWithReferences(
 		cache: ResolvedCache,
 		storePathHash: StorePathHash,
 		narHash: NixSha256HashString,
-		generation: NarInfoGeneration
+		generation: NarInfoGeneration,
+		cursor: InheritanceCursor
 	) {
 		for (let visited = 0; visited < protectedSourcePageSize; visited += 1) {
-			const source = this.nextSource(cache, storePathHash, narHash, generation);
+			const source = this.nextSource(
+				cache,
+				storePathHash,
+				narHash,
+				generation,
+				cursor
+			);
 			if (source === undefined) {
 				return;
 			}
@@ -255,9 +385,9 @@ export class ProtectedInheritanceService {
 			) {
 				return source;
 			}
-			this.advanceSource(cache, storePathHash, generation, source);
+			this.advanceSource(cursor, source);
 		}
-		return this.nextSource(cache, storePathHash, narHash, generation);
+		return this.nextSource(cache, storePathHash, narHash, generation, cursor);
 	}
 
 	isReferenceProtected(
@@ -304,22 +434,16 @@ export class ProtectedInheritanceService {
 	}
 
 	advanceSource(
-		cache: ResolvedCache,
-		storePathHash: StorePathHash,
-		generation: NarInfoGeneration,
+		cursor: InheritanceCursor,
 		source: { readonly cacheId: number; readonly generation: number }
 	): void {
-		this.context.db
-			.update(schema.attestationInheritances)
-			.set({
-				sourceCacheId: source.cacheId,
-				sourceGeneration: source.generation,
-				sourceReferenceComplete: true,
-				sourcePredicateType: sql`null`,
-				sourceDigest: sql`null`
-			})
-			.where(this.queueFilter(cache, storePathHash, generation))
-			.run();
+		cursor.move({
+			sourceCacheId: source.cacheId,
+			sourceGeneration: source.generation,
+			sourceReferenceComplete: true,
+			sourcePredicateType: undefined,
+			sourceDigest: undefined
+		});
 	}
 
 	/**
