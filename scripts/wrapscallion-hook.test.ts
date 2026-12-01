@@ -16,7 +16,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	DigestMismatchError,
+	type LinuxRuntime,
 	MissingInterpreterError,
+	NixLdLoaderMissingError,
 	type ReleaseAsset,
 	runWrapscallion,
 	selectReleaseAsset,
@@ -39,9 +41,29 @@ const assetUrl =
 	'https://github.com/underwhelmingperformance/wrapscallion/releases/download/v0.2.2/wrapscallion-0.2.2-test';
 const messagePath = '/repository/.git/COMMIT_EDITMSG';
 const wrapscallionArguments = ['--output-format', 'terminal', '--edit'];
-const interpreter = '/lib64/ld-linux-x86-64.so.2';
-const linuxAsset: ReleaseAsset = { ...asset, interpreter };
+const x86_64Linux: LinuxRuntime = {
+	interpreter: '/lib64/ld-linux-x86-64.so.2',
+	nixSystem: 'x86_64-linux'
+};
+const aarch64Linux: LinuxRuntime = {
+	interpreter: '/lib/ld-linux-aarch64.so.1',
+	nixSystem: 'aarch64-linux'
+};
+const interpreter = x86_64Linux.interpreter;
+const linuxAsset: ReleaseAsset = { ...asset, linux: x86_64Linux };
 const nixosMarker = '/etc/NIXOS';
+const nixLd =
+	'/nix/store/00000000000000000000000000000000-nix-ld-2.0.7/bin/nix-ld';
+// These stub paths were taken from nixos-unstable. The tests rely only on the
+// `<hash>-stub-ld-<config triple>` shape of the name.
+const x86_64Stub =
+	'/nix/store/lmw04wy550jaksham6w4lxbvxmnppf1n-stub-ld-x86_64-unknown-linux-musl';
+const aarch64Stub =
+	'/nix/store/cyz2h7afshrabb7wrh4p6hzg5zcq6wgz-stub-ld-aarch64-unknown-linux-musl';
+const defaultNixLdLoader = '/run/current-system/sw/share/nix-ld/lib/ld.so';
+const glibcLoader =
+	'/nix/store/22222222222222222222222222222222-glibc-2.40/lib/ld-linux-x86-64.so.2';
+const otherLoader = '/opt/glibc/lib/ld-linux-x86-64.so.2';
 
 // Windows has no POSIX permission bits to compare.
 const executableMode = process.platform === 'win32' ? {} : { mode: 0o755 };
@@ -57,19 +79,26 @@ function fakeHost(
 		download?: Uint8Array;
 		status?: number;
 		missingFiles?: readonly string[];
+		links?: Readonly<Record<string, string | undefined>>;
 		environment?: Readonly<Record<string, string | undefined>>;
 	} = {}
 ): WrapscallionHost & { downloads: string[]; runs: Run[] } {
 	const downloads: string[] = [];
 	const runs: Run[] = [];
+	const missingFiles = options.missingFiles ?? [];
 
 	return {
 		cacheDirectory,
 		environment: options.environment ?? {},
 		downloads,
 		runs,
-		hasFile: (file) =>
-			Promise.resolve(!(options.missingFiles ?? []).includes(file)),
+		hasFile: (file) => Promise.resolve(!missingFiles.includes(file)),
+		realPath: (file) =>
+			Promise.resolve(
+				missingFiles.includes(file)
+					? undefined
+					: (options.links?.[file] ?? file)
+			),
 		download: (url) => {
 			downloads.push(url);
 
@@ -164,7 +193,7 @@ describe('selectReleaseAsset', () => {
 				name: 'wrapscallion-0.2.2-aarch64-unknown-linux-gnu',
 				sha256:
 					'c0441cc4f503a1fb6b46b752d039fa3d5b1ca4ceef9a9e5f2b5f16e0a8a70e2b',
-				interpreter: '/lib/ld-linux-aarch64.so.1'
+				linux: aarch64Linux
 			}
 		},
 		{
@@ -174,7 +203,7 @@ describe('selectReleaseAsset', () => {
 				name: 'wrapscallion-0.2.2-x86_64-unknown-linux-gnu',
 				sha256:
 					'49da8c0f6985718bb7493c7bba9ac8d57a5722c46274a741ab309d7453488580',
-				interpreter: '/lib64/ld-linux-x86-64.so.2'
+				linux: x86_64Linux
 			}
 		},
 		{
@@ -293,20 +322,22 @@ describe('runWrapscallion', () => {
 		{
 			system: 'a Linux system without the interpreter',
 			missingFiles: [interpreter, nixosMarker],
+			links: {},
 			environment: {},
 			reason: 'missing'
 		},
 		{
-			system: 'NixOS without nix-ld',
-			missingFiles: [],
-			environment: {},
+			system: 'NixOS without an interpreter',
+			missingFiles: [interpreter],
+			links: {},
+			environment: { NIX_LD: glibcLoader },
 			reason: 'nixos-without-nix-ld'
 		}
 	] as const)(
 		'refuses to download or run the binary on $system',
-		async ({ missingFiles, environment, reason }) => {
+		async ({ missingFiles, links, environment, reason }) => {
 			await withCacheDirectory(async ({ directory }) => {
-				const host = fakeHost(directory, { missingFiles, environment });
+				const host = fakeHost(directory, { missingFiles, links, environment });
 
 				const error = await captureError(MissingInterpreterError, () =>
 					runWrapscallion(linuxAsset, host, messagePath)
@@ -329,20 +360,169 @@ describe('runWrapscallion', () => {
 
 	it.each([
 		{
-			system: 'a Linux system with the interpreter',
-			missingFiles: [nixosMarker],
+			stub: 'the x86_64 stub',
+			target: x86_64Stub,
+			linux: x86_64Linux,
 			environment: {}
 		},
 		{
-			system: 'NixOS with nix-ld',
+			stub: 'the x86_64 stub with NIX_LD set',
+			target: x86_64Stub,
+			linux: x86_64Linux,
+			environment: { NIX_LD: glibcLoader }
+		},
+		{
+			stub: 'the aarch64 stub with NIX_LD set',
+			target: aarch64Stub,
+			linux: aarch64Linux,
+			environment: { NIX_LD: glibcLoader }
+		}
+	])(
+		'refuses to download or run the binary on NixOS when the interpreter links to $stub',
+		async ({ target, linux, environment }) => {
+			await withCacheDirectory(async ({ directory }) => {
+				const stubbed = linux.interpreter;
+				const host = fakeHost(directory, {
+					links: { [stubbed]: target },
+					environment
+				});
+
+				const error = await captureError(MissingInterpreterError, () =>
+					runWrapscallion({ ...asset, linux }, host, messagePath)
+				);
+
+				expect({
+					error: { interpreter: error.interpreter, reason: error.reason },
+					downloads: host.downloads,
+					runs: host.runs,
+					files: await readdir(directory, { recursive: true })
+				}).toStrictEqual({
+					error: { interpreter: stubbed, reason: 'nixos-without-nix-ld' },
+					downloads: [],
+					runs: [],
+					files: []
+				});
+			});
+		}
+	);
+
+	it.each([
+		{
+			condition: 'NIX_LD specifies a missing loader',
+			missingFiles: [glibcLoader],
+			environment: { NIX_LD: glibcLoader },
+			expected: {
+				loader: glibcLoader,
+				variable: 'NIX_LD',
+				isDefaultLoader: false
+			}
+		},
+		{
+			condition: 'NIX_LD is unset and the default loader is missing',
+			missingFiles: [defaultNixLdLoader],
+			environment: {},
+			expected: {
+				loader: defaultNixLdLoader,
+				variable: 'NIX_LD',
+				isDefaultLoader: true
+			}
+		},
+		{
+			condition: 'NIX_LD_x86_64_linux specifies a missing loader',
+			missingFiles: [glibcLoader],
+			environment: { NIX_LD_x86_64_linux: glibcLoader, NIX_LD: otherLoader },
+			expected: {
+				loader: glibcLoader,
+				variable: 'NIX_LD_x86_64_linux',
+				isDefaultLoader: false
+			}
+		},
+		{
+			condition:
+				'NIX_LD_x86_64_linux is empty, NIX_LD is set and the default loader is missing',
+			missingFiles: [defaultNixLdLoader],
+			environment: { NIX_LD_x86_64_linux: '', NIX_LD: glibcLoader },
+			expected: {
+				loader: defaultNixLdLoader,
+				variable: 'NIX_LD_x86_64_linux',
+				isDefaultLoader: true
+			}
+		}
+	] as const)(
+		'refuses to download or run the binary on NixOS with nix-ld when $condition',
+		async ({ missingFiles, environment, expected }) => {
+			await withCacheDirectory(async ({ directory }) => {
+				const host = fakeHost(directory, {
+					missingFiles,
+					links: { [interpreter]: nixLd },
+					environment
+				});
+
+				const error = await captureError(NixLdLoaderMissingError, () =>
+					runWrapscallion(linuxAsset, host, messagePath)
+				);
+
+				expect({
+					error: {
+						loader: error.loader,
+						variable: error.variable,
+						isDefaultLoader: error.isDefaultLoader
+					},
+					downloads: host.downloads,
+					runs: host.runs,
+					files: await readdir(directory, { recursive: true })
+				}).toStrictEqual({
+					error: expected,
+					downloads: [],
+					runs: [],
+					files: []
+				});
+			});
+		}
+	);
+
+	it.each([
+		{
+			system: 'a Linux system with the interpreter',
+			missingFiles: [nixosMarker],
+			links: {},
+			environment: {}
+		},
+		{
+			system: 'NixOS with an interpreter path that links to a glibc loader',
+			missingFiles: [defaultNixLdLoader],
+			links: { [interpreter]: glibcLoader },
+			environment: {}
+		},
+		{
+			system: 'NixOS with nix-ld and NIX_LD unset',
 			missingFiles: [],
-			environment: { NIX_LD: '/run/current-system/sw/share/nix-ld/lib/ld.so' }
+			links: { [interpreter]: nixLd },
+			environment: {}
+		},
+		{
+			system: 'NixOS with nix-ld and NIX_LD empty',
+			missingFiles: [],
+			links: { [interpreter]: nixLd },
+			environment: { NIX_LD: '' }
+		},
+		{
+			system: 'NixOS with nix-ld and NIX_LD set',
+			missingFiles: [defaultNixLdLoader],
+			links: { [interpreter]: nixLd },
+			environment: { NIX_LD: glibcLoader }
+		},
+		{
+			system: 'NixOS with nix-ld and NIX_LD_x86_64_linux set',
+			missingFiles: [defaultNixLdLoader, otherLoader],
+			links: { [interpreter]: nixLd },
+			environment: { NIX_LD_x86_64_linux: glibcLoader, NIX_LD: otherLoader }
 		}
 	] as const)(
 		'runs the binary on $system',
-		async ({ missingFiles, environment }) => {
+		async ({ missingFiles, links, environment }) => {
 			await withCacheDirectory(async ({ directory }) => {
-				const host = fakeHost(directory, { missingFiles, environment });
+				const host = fakeHost(directory, { missingFiles, links, environment });
 
 				const status = await runWrapscallion(linuxAsset, host, messagePath);
 
