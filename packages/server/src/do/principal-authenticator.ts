@@ -5,8 +5,8 @@ import {
 } from '@cupboard/protocol/access-keys';
 
 import {
-	bearerCredential,
-	type PresentedCredential
+	type PresentedCredential,
+	presentedCredential
 } from '../auth/credential.ts';
 import {
 	type AuthenticatedPrincipal,
@@ -41,11 +41,11 @@ export class PrincipalAuthenticator {
 
 	/**
 	Returns the principal of an admin, upload or commit request from its
-	Bearer credential. A request without one, or with one that fails
-	verification, has the public principal.
+	Bearer credential or Basic password. A request without one, or with one
+	that fails verification, has the public principal.
 	*/
 	resolve(logger: Logger, request: Request): Promise<Principal> {
-		return resolvePrincipal(bearerCredential(request), (credential) =>
+		return resolvePrincipal(presentedCredential(request), (credential) =>
 			this.authenticateCredential(logger, credential)
 		);
 	}

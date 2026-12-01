@@ -65,10 +65,10 @@ import { drizzle as drizzleD1, type DrizzleD1Database } from 'drizzle-orm/d1';
 import {
 	type AccessTokenClaims,
 	adminJwtTtlSeconds,
-	bearerToken,
 	issueAccessJwt,
 	verifyAccessJwt
 } from '../auth/auth.ts';
+import { presentedCredential } from '../auth/credential.ts';
 import {
 	type Principal,
 	resolvePrincipal,
@@ -599,30 +599,26 @@ export function controlAsMetadata(
 }
 
 /**
-Returns the principal of a control request from its bearer token. A valid
-token is signed by a live control key and has the control issuer and
-audience. A request without a token, or with a tenant token or a bad
-signature, has the public principal, which no control procedure authorises.
-The router authorises each operation against the token's grants.
+Returns the principal of a control request from the access token in its
+Bearer credential or Basic password. A valid token is signed by a live
+control key and has the control issuer and audience. A request without a
+token, or with an access key, a tenant token or a bad signature, has the
+public principal, which no control procedure authorises. The router
+authorises each operation against the token's grants.
 */
 export function controlPrincipal(
 	request: Request,
 	env: Env
 ): Promise<Principal<AccessTokenClaims, never>> {
-	const token = bearerToken(request);
-
-	return resolvePrincipal(
-		token === undefined ? undefined : { kind: 'access-token', token },
-		async (credential) => {
-			if (credential.kind !== 'access-token') {
-				throw new InvalidAccessTokenError();
-			}
-
-			return tokenPrincipal(
-				await verifyControlToken(request, env, credential.token)
-			);
+	return resolvePrincipal(presentedCredential(request), async (credential) => {
+		if (credential.kind !== 'access-token') {
+			throw new InvalidAccessTokenError();
 		}
-	);
+
+		return tokenPrincipal(
+			await verifyControlToken(request, env, credential.token)
+		);
+	});
 }
 
 async function verifyControlToken(

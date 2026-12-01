@@ -465,12 +465,14 @@ export async function authoriseRequest(
 }
 
 /**
-Authorises a request from the credential that it presents, verifying the
-credential only when the resource's public grants do not already authorise
-the request. A public cache can therefore serve a read without asking the
-tenant object about a credential, and a credential that fails verification
-leaves the request with the public grants. Returns the principal that the
-decision used.
+Authorises a request from the credential that it presents, reading and
+verifying the credential only when the resource's public grants do not
+already authorise the request. A public cache can therefore serve a read
+without reading the request's credential or asking the tenant object about
+it, and a credential that fails verification leaves the request with the
+public grants. `presented` reads the credential; it may throw for a
+malformed `Authorization` header, which then applies only where a
+credential would be used. Returns the principal that the decision used.
 
 The resource is resolved once for each principal that the function tries,
 so the function takes a {@link PathAuthorisationTarget}.
@@ -478,26 +480,48 @@ so the function takes a {@link PathAuthorisationTarget}.
 export async function authoriseCredential<
 	Authenticated extends AnyAuthenticatedPrincipal
 >(
-	credential: PresentedCredential | undefined,
+	presented: () => PresentedCredential | undefined,
 	verify: (credential: PresentedCredential) => Promise<Authenticated>,
 	meta: AuthzMeta,
 	input: unknown,
 	target: PathAuthorisationTarget
 ): Promise<Authenticated | PublicPrincipal> {
-	try {
-		await authoriseRequest(anonymousPrincipal, meta, input, target);
+	const refusal = await anonymousRefusal(meta, input, target);
 
+	if (refusal === undefined) {
 		return anonymousPrincipal;
-	} catch (error) {
-		if (credential === undefined || !(error instanceof UnauthenticatedError)) {
-			throw error;
-		}
+	}
+
+	const credential = presented();
+
+	if (credential === undefined) {
+		throw refusal;
 	}
 
 	const principal = await resolvePrincipal(credential, verify);
 	await authoriseRequest(principal, meta, input, target);
 
 	return principal;
+}
+
+// Returns the refusal of the public principal, or undefined when the public
+// grants authorise the request.
+async function anonymousRefusal(
+	meta: AuthzMeta,
+	input: unknown,
+	target: PathAuthorisationTarget
+): Promise<UnauthenticatedError | undefined> {
+	try {
+		await authoriseRequest(anonymousPrincipal, meta, input, target);
+
+		return undefined;
+	} catch (error) {
+		if (error instanceof UnauthenticatedError) {
+			return error;
+		}
+
+		throw error;
+	}
 }
 
 // The operations that each authorise the procedure. A procedure that derives

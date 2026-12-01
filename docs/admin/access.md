@@ -136,6 +136,13 @@ cupboard access-key create https://cupboard.example.workers.dev/t/acme \
 
 The command prints the key once. The deployment keeps only a SHA-256 hash of it.
 
+Send the key as `Authorization: Bearer <key>`, or as the password of HTTP Basic
+authentication with any username. Every route accepts both: cache reads, the
+admin API, uploads and the commit WebSocket. The server reads the credential
+only when the resource's public grants do not already allow the request. When it
+reads the credential, a request with more than one `Authorization` header gets
+status 400.
+
 A new key can have only grants that you have yourself. Its expiry can be no
 later than the expiry of the credential that creates it, unless that credential
 also has `access-key:create` for every resource in the new key's grants. With
