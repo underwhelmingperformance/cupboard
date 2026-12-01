@@ -2731,6 +2731,14 @@ public cache grants `cache:content-read` and a public reuse view grants
 `buildInputs.read`, which is a GET. The handlers therefore refuse a public
 principal that sends a request body before they read the body.
 
+Before authentication, `admitContractRequest` in `orpc/contract-request.ts`
+refuses a request that a browser sent from another site, judged by
+`Sec-Fetch-Site` or, without it, by `Origin`, with status 403. It refuses a
+request body with any media type other than `application/json` with status 415.
+The oRPC handler would otherwise parse a form body, which an HTML form on
+another site can send without a CORS preflight. The commit WebSocket upgrade
+applies the same cross-site check.
+
 All routing uses Hono:
 
 - `routing/handler.ts` for the control Worker;

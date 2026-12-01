@@ -6,6 +6,7 @@ import { serverErrorHandler } from '../http/error-response.ts';
 import { notFoundResponse } from '../http/http.ts';
 import { loggerMiddleware } from '../observability/logging.ts';
 import {
+	admitContractRequest,
 	authenticateOnce,
 	ContractRequest,
 	contractRequestMaxBytes,
@@ -46,20 +47,26 @@ function buildControlApp() {
 	});
 
 	app.use('/control/*', async (context, next) => {
-		const authenticate = authenticateOnce(async () =>
-			refusePublicBody(
+		const authenticate = authenticateOnce(async () => {
+			admitContractRequest(context.req.raw);
+
+			return refusePublicBody(
 				context.req.raw,
 				await controlPrincipal(context.req.raw, context.env)
-			)
-		);
+			);
+		});
 		const validationRoute = controlContract.database.validate['~orpc'].route;
 		const isDatabaseValidation =
 			validationRoute.path !== undefined &&
 			context.req.method === validationRoute.method &&
 			new URL(context.req.url).pathname === `/control${validationRoute.path}`;
+		const admitValidation = (): Promise<void> =>
+			Promise.try(() => {
+				admitContractRequest(context.req.raw);
+			});
 		const contract = new ContractRequest(
 			context.req.raw,
-			isDatabaseValidation ? () => Promise.resolve() : authenticate,
+			isDatabaseValidation ? admitValidation : authenticate,
 			isDatabaseValidation ? 512 : contractRequestMaxBytes
 		);
 		const { matched: isMatched, response } = await controlOrpcHandler.handle(

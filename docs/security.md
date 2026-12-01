@@ -233,6 +233,24 @@ API. A `--headless` sign-in uses the same authorisation code flow and receives
 the redirect through the loopback listener or a pasted URL. Its token is bound
 in either case.
 
+## Requests from other sites
+
+A browser can keep an access key that someone typed into its HTTP Basic prompt,
+and sends it with later requests to the deployment, including requests that
+another site starts. The admin API and the commit WebSocket therefore refuse a
+request that a browser sent from another site. A browser marks such a request
+with `Sec-Fetch-Site`, or with an `Origin` that differs from the deployment's
+when it sends no `Sec-Fetch-Site`. The CLI and the Actions send neither header.
+The admin API also accepts only a JSON request body, so an HTML form on another
+site cannot submit to it.
+
+Cache reads accept requests from other sites. A browser does not let the other
+site read the response, but the other site can see whether a request succeeded,
+for example from the load and error events of an image or script that it points
+at a narinfo. The browser sends the credentials that it keeps with that request,
+so a page on another site can learn whether a store path exists in a private
+cache when the user's browser has credentials for that cache.
+
 ## Revoking access
 
 | To revoke                     | Do this                                                                                                                | It takes effect                                                                                                                                    |
