@@ -34,6 +34,7 @@ import {
 	cacheScopedProcedure,
 	writableCacheScopedProcedure
 } from './cache-scoped.ts';
+import { candidateBudgetExceededErrorCode } from './read.ts';
 
 const uploadRequestErrors = {
 	[uploadRequestLimitErrorCode]: {
@@ -136,10 +137,12 @@ const plan = cacheScopedProcedure(
 // sources that can supply it. A publisher calls it to decide which dependency
 // outputs to copy and which to record build inputs for, so it needs
 // `upload:negotiate` as publication does. It reads only tenant-object SQLite
-// and writes nothing.
+// and writes nothing. A page whose sources have more candidate narinfos than
+// the server reads for one page gets `CANDIDATE_BUDGET_EXCEEDED`.
 const dependencyStatusErrors = {
 	...uploadRequestErrors,
-	[dependencySourcesRequiredErrorCode]: { status: StatusCodes.BAD_REQUEST }
+	[dependencySourcesRequiredErrorCode]: { status: StatusCodes.BAD_REQUEST },
+	[candidateBudgetExceededErrorCode]: { status: StatusCodes.REQUEST_TOO_LONG }
 };
 
 const dependencyStatus = cacheScopedProcedure(

@@ -2,64 +2,16 @@ import { type StorePathString } from '@cupboard/nix-store/scalars';
 import {
 	type CacheMetadataEntry,
 	cacheMetadataMaxNarInfoBytes,
-	cacheMetadataMaxRequestBytes,
 	cacheMetadataMaxResponseBytes,
-	type CacheMetadataRequest,
-	cacheMetadataRequestSchema,
 	type CacheMetadataResponse
 } from '@cupboard/protocol/cache-metadata';
-import {
-	readResponseText,
-	RemoteBodyTooLargeError
-} from '@cupboard/shared/response-body';
 
 import {
-	MalformedRequestBodyError,
 	MetadataNarInfoInvalidError,
-	MetadataNarInfoTooLargeError,
-	MetadataRequestTooLargeError
+	MetadataNarInfoTooLargeError
 } from '../errors.ts';
-import { parseRequestValue } from '../http/parse.ts';
 
 const utf8 = new TextEncoder();
-
-export async function parseCacheMetadataRequest(
-	request: Request
-): Promise<CacheMetadataRequest> {
-	let text: string;
-	try {
-		text = await readResponseText(request, {
-			description: 'Metadata request',
-			maximumBytes: cacheMetadataMaxRequestBytes
-		});
-	} catch (error) {
-		if (error instanceof RemoteBodyTooLargeError) {
-			throw new MetadataRequestTooLargeError();
-		}
-		throw error;
-	}
-	let value: unknown;
-	try {
-		value = JSON.parse(text);
-	} catch (error) {
-		if (error instanceof SyntaxError) {
-			throw new MalformedRequestBodyError(error);
-		}
-		throw error;
-	}
-	return parseRequestValue(cacheMetadataRequestSchema, value);
-}
-
-export async function cacheMetadataPageResponse(
-	scopeVersion: string,
-	requested: readonly StorePathString[],
-	source: AsyncIterable<CacheMetadataEntry> | Iterable<CacheMetadataEntry>
-): Promise<Response> {
-	return Response.json(
-		await cacheMetadataPage(scopeVersion, requested, source),
-		{ headers: { 'cache-control': 'no-store' } }
-	);
-}
 
 /**
 Builds the metadata page for `requested` from the entries of `source`, in

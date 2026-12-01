@@ -7,8 +7,10 @@ import { buildInputsPageLimitErrorCode } from '@cupboard/protocol/build-inputs';
 import {
 	attestationListInvalidErrorCode,
 	attestationListTooLargeErrorCode,
+	candidateBudgetExceededErrorCode,
 	narInfoInvalidErrorCode,
 	narInfoTooLargeErrorCode,
+	readRequestTooLargeErrorCode,
 	readScopeChangedErrorCode
 } from '@cupboard/protocol/contract';
 import { dependencySourcesRequiredErrorCode } from '@cupboard/protocol/dependency-status';
@@ -44,6 +46,7 @@ import {
 	CacheRetirementTtlRequiredError,
 	ControlDatabaseMigrationPendingError,
 	DependencySourcesRequiredError,
+	MetadataCandidateBudgetExceededError,
 	MetadataNarInfoInvalidError,
 	MetadataNarInfoTooLargeError,
 	MetadataScopeChangedError,
@@ -347,6 +350,42 @@ export function bridgedError(
 	return error;
 }
 
+/**
+Renders a read probe's refusal in the form that the read contracts' handlers
+use. A route calls it for a refusal that it decides outside a handler.
+*/
+export function readProbeErrorResponse(error: ServerHttpError): Response {
+	const orpcError =
+		readProbeOrpcError(error) ??
+		new ORPCError(codeByStatus[error.status] ?? 'INTERNAL_SERVER_ERROR', {
+			status: error.status,
+			message: error.message
+		});
+	const headers = serverHttpErrorHeaders(error);
+	headers.set('cache-control', 'no-store');
+
+	return Response.json(orpcError.toJSON(), { status: error.status, headers });
+}
+
+/**
+The read contracts' refusal of a request body over `maximumBytes`. A
+contract handler reports a body that it could not read as a parse error, so
+a probe that finds its body over the limit returns this response instead.
+*/
+export function readRequestTooLargeResponse(maximumBytes: number): Response {
+	const error = new ORPCError(readRequestTooLargeErrorCode, {
+		defined: true,
+		status: StatusCodes.REQUEST_TOO_LONG,
+		message: `The request body exceeds ${String(maximumBytes)} bytes.`,
+		data: { maxBytes: maximumBytes }
+	});
+
+	return Response.json(error.toJSON(), {
+		status: error.status,
+		headers: { 'cache-control': 'no-store' }
+	});
+}
+
 // Converts the refusals of the read probes to the read contract's typed
 // errors, or returns undefined for any other error.
 function readProbeOrpcError(
@@ -387,6 +426,10 @@ function readProbeErrorOf(
 			code: narInfoInvalidErrorCode,
 			data: error.storePath === undefined ? {} : { storePath: error.storePath }
 		};
+	}
+
+	if (error instanceof MetadataCandidateBudgetExceededError) {
+		return { code: candidateBudgetExceededErrorCode };
 	}
 
 	if (!(error instanceof AttestationInfoHttpError)) {

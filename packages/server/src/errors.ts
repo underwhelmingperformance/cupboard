@@ -196,17 +196,6 @@ export abstract class MetadataHttpError extends ServerHttpError {
 	readonly storePath?: StorePathString;
 }
 
-export class MetadataRequestTooLargeError extends MetadataHttpError {
-	readonly code = cacheMetadataErrorCodes.requestTooLarge;
-	readonly status = StatusCodes.REQUEST_TOO_LONG;
-	constructor() {
-		super(
-			'The metadata request exceeds 64 KiB. Split the store paths into smaller pages.'
-		);
-		this.name = 'MetadataRequestTooLargeError';
-	}
-}
-
 export class MetadataNarInfoTooLargeError extends MetadataHttpError {
 	readonly code = cacheMetadataErrorCodes.narInfoTooLarge;
 	readonly status = StatusCodes.REQUEST_TOO_LONG;

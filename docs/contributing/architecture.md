@@ -126,10 +126,25 @@ Availability and attestation probes report cache state; the metadata probe
 returns complete narinfos for a bounded page of store paths. For public caches,
 the metadata probe admits the page once and reads each canonical narinfo through
 `CachedTenantReads`, so each entry uses the existing Workers Cache. Private
-pages read committed versions and bounded R2 bodies. Reuse-view pages go to the
-tenant object, which verifies the selected candidates and rechecks the view
-revision before returning the page. Each page checks its source scope; the
-client's traversal across pages and sources is not an atomic closure snapshot.
+pages read committed versions and bounded R2 bodies. Each page checks its source
+scope; the client's traversal across pages and sources is not an atomic closure
+snapshot.
+
+A reuse view's `missing-paths` and `path-info` probes are the procedures of
+`reuseViewReadContract`, at paths relative to the view URL. The tenant object
+serves them through an oRPC handler that authorises `view:content-read` on the
+view in the path. A public view grants it to every request; an unknown view
+grants it to no request. The control Worker splits an availability page into
+chunks and sends each chunk to the object with the original request's headers,
+so the object admits and authorises each chunk. When the Worker cannot parse the
+page, it sends the body to the object unchanged, and the object's handler
+reports the error. When the body is over the limit, the Worker sends the request
+to the object unread, so the object authorises the request before it refuses the
+body's size. When admission refuses the request, the Worker also sends it to the
+object unread, so the object reports the refusal in the same error form as the
+cache probes. A metadata page goes to the object unchanged. The object verifies
+the selected candidates, rechecks the view revision and authorises the request
+again before it returns the page.
 
 `POST /api/v1/attestation-info` discovers stored attestation descriptors for a
 cache. The same route is available under a named-cache prefix. It accepts up to
@@ -1386,7 +1401,7 @@ otherwise.
 - A request has no deadline when its work grows with the request, or when the
   capped worst case of a read exceeds the read budget. Middleware derives the
   size-bound procedures from the contract (`routing/size-bound-routes.ts`) and
-  runs them within `withoutForwardDeadline`. Of the raw reads, the
+  runs them within `withoutForwardDeadline`. Of the read probes, the
   `missing-paths` probes of a cache and of a reuse view and a reuse view's
   `path-info` probe grow with the request. Every other reuse-view read can
   exceed the budget: a private view's guard reads D1 with one retry, up to 30
@@ -2753,9 +2768,10 @@ All routing uses Hono:
 - `do/server.ts` for the tenant's Durable Object.
 
 A cache's read probes are a third contract, `readContract`, which the control
-Worker serves. A few endpoints handle raw requests outside the contracts: the
-OAuth endpoints, the Nix binary-cache protocol, a reuse view's read probes, the
-commit WebSocket, and endpoints that stream objects.
+Worker serves. A reuse view's read probes are a fourth, `reuseViewReadContract`,
+which the tenant object serves. A few endpoints handle raw requests outside the
+contracts: the OAuth endpoints, the Nix binary-cache protocol, the commit
+WebSocket, and endpoints that stream objects.
 
 ## Deployments and upgrades
 

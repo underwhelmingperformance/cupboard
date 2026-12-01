@@ -11,6 +11,7 @@ import {
 	reuseViewAvailabilityMaxRequestBytes
 } from '@cupboard/protocol/cache-availability';
 import { readRequestTooLargeErrorCode } from '@cupboard/protocol/contract';
+import { reuseViewNameSchema } from '@cupboard/protocol/reuse-views';
 import { type UploadPathMetadata } from '@cupboard/protocol/upload';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -40,6 +41,7 @@ import {
 	defaultCache,
 	fixtureReaderAuthorization,
 	handlerFetch,
+	issueWorkerSignedToken,
 	namedCache,
 	narBytes,
 	provisionFixtureReader,
@@ -460,6 +462,7 @@ describe('cache availability query', () => {
 		readonly send: (path: string, init: RequestInit) => Promise<Response>;
 		readonly objectRequests: number;
 		readonly isContract?: boolean;
+		readonly credential?: () => Promise<string>;
 	}>([
 		{
 			name: 'the Worker for a cache',
@@ -470,13 +473,24 @@ describe('cache availability query', () => {
 			objectRequests: 0,
 			isContract: true
 		},
+		// The Worker sends an oversized page for a reuse view to the fixture
+		// tenant's object, which authorises it before it refuses the size.
 		{
 			name: 'the Worker for a reuse view',
 			path: '/reuse/reuse/api/v1/missing-paths',
 			maximumBytes: reuseViewAvailabilityMaxRequestBytes,
 			send: (path, init) =>
 				handlerFetch(`/t/${fixtureTenant}${path}`, { init }),
-			objectRequests: 0
+			objectRequests: 1,
+			isContract: true,
+			credential: () =>
+				issueWorkerSignedToken([
+					{
+						type: 'cupboard_view',
+						actions: ['view:content-read'],
+						view: reuseViewNameSchema.parse('reuse')
+					}
+				])
 		},
 		{
 			name: 'the object for a cache',
@@ -492,12 +506,24 @@ describe('cache availability query', () => {
 			maximumBytes: reuseViewAvailabilityMaxRequestBytes,
 			send: (path, init) =>
 				currentServer().fetch(new Request(`${currentOrigin()}${path}`, init)),
-			objectRequests: 1
+			objectRequests: 1,
+			isContract: true
 		}
 	])(
 		'refuses a request body over the limit at $name',
-		async ({ path, maximumBytes, send, objectRequests, isContract }) => {
-			await bootstrap();
+		async ({
+			path,
+			maximumBytes,
+			send,
+			objectRequests,
+			isContract,
+			credential
+		}) => {
+			// The object authorises a read of a reuse view before it reads the
+			// body, so every request presents a credential.
+			const { token: bootstrapToken } = await bootstrap();
+			const token =
+				credential === undefined ? bootstrapToken : await credential();
 			const body = JSON.stringify({ storePathHashes: [] }).padEnd(
 				maximumBytes + 1,
 				' '
@@ -508,7 +534,10 @@ describe('cache availability query', () => {
 				async () => {
 					const response = await send(path, {
 						body,
-						headers: { 'content-type': 'application/json' },
+						headers: {
+							authorization: `Bearer ${token}`,
+							'content-type': 'application/json'
+						},
 						method: 'POST'
 					});
 

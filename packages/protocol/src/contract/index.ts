@@ -12,10 +12,13 @@ export {
 	attestationListInvalidErrorCode,
 	attestationListTooLargeErrorCode,
 	cacheContentReadAuthority,
+	candidateBudgetExceededErrorCode,
 	narInfoInvalidErrorCode,
 	narInfoTooLargeErrorCode,
 	readContract,
 	readRequestTooLargeErrorCode,
-	readScopeChangedErrorCode
+	readScopeChangedErrorCode,
+	reuseViewReadContract,
+	viewContentReadAuthority
 } from './read.ts';
 export { tenantContract } from './tenant.ts';
