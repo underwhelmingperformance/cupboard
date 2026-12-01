@@ -12,6 +12,7 @@ import {
 } from '@cupboard/protocol/build-inputs';
 import { tenantContract } from '@cupboard/protocol/contract';
 import {
+	type DependencySource,
 	type DependencyStatusEntry,
 	dependencyStatusMaxPaths,
 	type DependencyStatusResponse
@@ -30,7 +31,7 @@ import { procedureDeadline } from './orpc.ts';
 
 export interface DependencyStatusClient {
 	readonly dependencyStatus: CacheScopedClient<
-		{ storePathHashes: string[] },
+		{ storePathHashes: string[]; sources?: DependencySource[] },
 		DependencyStatusResponse
 	>;
 }
@@ -57,11 +58,16 @@ const dependencyStatusConcurrency = 2;
 Reports the state of each store path in `cache`, in the order of
 `storePathHashes`. Sends at most `dependencyStatusMaxPaths` hashes in one
 request.
+
+`sources` lists the caches and reuse views that may supply an absent path.
+Without `sources`, the requests omit the field. A server without
+`dependencySourcesCapability` accepts only that request shape.
 */
 export function dependencyStatuses(
 	client: DependencyStatusClient,
 	cache: CacheScope,
 	storePathHashes: readonly StorePathHash[],
+	sources: readonly DependencySource[] | undefined,
 	options: PagedRequestOptions = {}
 ): Promise<DependencyStatusEntry[]> {
 	return lookupInPages(storePathHashes, {
@@ -76,7 +82,10 @@ export function dependencyStatuses(
 			const { paths } = await callInCache(
 				client.dependencyStatus,
 				cache,
-				{ storePathHashes: [...page] },
+				{
+					storePathHashes: [...page],
+					...(sources !== undefined && { sources: [...sources] })
+				},
 				{ signal }
 			);
 			const mismatch = page.findIndex(

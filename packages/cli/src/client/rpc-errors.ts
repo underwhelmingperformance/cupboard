@@ -4,6 +4,7 @@ import {
 	accessKeyRefusedErrorCode,
 	accessKeyRefusedErrorDataSchema
 } from '@cupboard/protocol/access-keys';
+import { dependencySourcesRequiredErrorCode } from '@cupboard/protocol/dependency-status';
 import {
 	tenantMembershipUnpublishedErrorDataSchema,
 	tenantOffboardingErrorDataSchema,
@@ -92,6 +93,17 @@ export function isRpcProcedureMissingError(error: unknown): boolean {
 
 export function isRpcCacheAlreadyExistsError(error: unknown): boolean {
 	return error instanceof ORPCError && error.code === 'CACHE_ALREADY_EXISTS';
+}
+
+/**
+Whether a dependency-status request was refused because it did not declare
+its sources.
+*/
+export function isDependencySourcesRequiredError(error: unknown): boolean {
+	return (
+		error instanceof ORPCError &&
+		error.code === dependencySourcesRequiredErrorCode
+	);
 }
 
 /**

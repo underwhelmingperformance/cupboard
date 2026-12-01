@@ -1669,10 +1669,31 @@ on the destination, `root:attach` for the run root, and read access to the
 private reference source and read caches. Without it, the command uses the
 cached owner session from `cupboard login` for every request, so neither of its
 exchanges narrows the token. With its token the command asks for the status of
-every path. A plain 404 means that the server has no `dependency-status`, and
-the command reports `unsupported` without writing anything, so the workflow
-falls back to probing and republishing. Otherwise the command copies each absent
-path that has a `source`, by reference: from the configured source for that
+every path. It first reads the destination's `nix-cache-info` without
+credentials, and refuses any status other than 200, 401 and 404, which come from
+the cache read. When the response lists `dependency-sources-v1`, each request
+declares the reference source and the read caches that are caches or reuse views
+of the tenant, in that order, at most 16 of them, and leaves out the
+destination. Against a server that does not list the capability, the command
+sends requests without `sources`, and after the first answer it warns that the
+server may choose as a source any cache of the tenant that the token may reuse
+NARs from. An intermediary, such as a sign-in page, can answer the probe without
+the header. When a request without `sources` is refused with
+`DEPENDENCY_SOURCES_REQUIRED`, the command asks again with them and declares
+them from then on. In both cases the command counts the absent paths of the
+graph that have no source, including paths whose sources disagree. Paths that
+the run publishes itself do not count. When the count is not zero, the command
+warns, and its summary reports it as `absentWithoutSource`. The cache cannot
+serve those paths, so it cannot serve the build-time closure of the targets that
+need them. A plain 404 means that the server has no `dependency-status`, and the
+command reports `unsupported` without writing anything, so the workflow falls
+back to probing and republishing. Otherwise the command copies each absent path
+that has a `source`, by reference: through the declared source in the answer's
+`via`, which is the cache itself or the declared view that includes it. The
+command compares the cache or view of each configured source with `via`, so a
+reuse view URL with a percent-encoded name also matches. It reads the reference
+source with its credential and a read cache with the run's read session. Without
+`via`, as earlier servers answer, it reads from the configured source for that
 cache, from the cache itself when it is public, and otherwise through the
 reference source, which is the view that grants the access. It asks each source
 cache for its access at most once. A source whose access probe or metadata

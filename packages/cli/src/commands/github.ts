@@ -6,6 +6,7 @@ import {
 } from '@cupboard/nix-store/scalars';
 import { withoutTrailingSlashes } from '@cupboard/nix-store/url';
 import { type AccessKeySecret } from '@cupboard/protocol/access-keys';
+import { cacheMetadataCapabilityHeader } from '@cupboard/protocol/cache-metadata';
 import {
 	type OidcTrustAddBodyInput,
 	type OidcTrustExtendBodyInput,
@@ -105,10 +106,21 @@ const tooManyRequestsStatus: number = StatusCodes.TOO_MANY_REQUESTS;
 const serverErrorStatus: number = StatusCodes.INTERNAL_SERVER_ERROR;
 const okStatus: number = StatusCodes.OK;
 const unauthorisedStatus: number = StatusCodes.UNAUTHORIZED;
+const cacheReadStatuses: ReadonlySet<number> = new Set([
+	okStatus,
+	unauthorisedStatus,
+	StatusCodes.NOT_FOUND
+]);
 
-export function cacheAccessFetcher(
-	dependencies: CacheInfoFetcherDependencies = {}
-): (url: URL) => Promise<CacheAccessMode> {
+interface CacheInfoResponse {
+	readonly target: URL;
+	readonly response: Response;
+	readonly signal: AbortSignal;
+}
+
+function cacheInfoRequester(
+	dependencies: CacheInfoFetcherDependencies
+): (url: URL) => Promise<CacheInfoResponse> {
 	const fetcher = resilientFetcher('replay-safe', dependencies.fetch);
 	const timeoutMs = dependencies.timeoutMs ?? cacheInfoTimeoutMs;
 
@@ -120,10 +132,9 @@ export function cacheAccessFetcher(
 			dependencies.signal === undefined
 				? timeoutSignal
 				: AbortSignal.any([dependencies.signal, timeoutSignal]);
-		let response: Response;
 
 		try {
-			response = await fetcher(target, { signal });
+			return { target, response: await fetcher(target, { signal }), signal };
 		} catch (error) {
 			if (dependencies.signal?.aborted === true) {
 				throw abortReason(dependencies.signal);
@@ -135,6 +146,49 @@ export function cacheAccessFetcher(
 
 			throw error;
 		}
+	};
+}
+
+/**
+Returns a function that reads the capabilities that a cache's
+`nix-cache-info` lists in `x-cupboard-read-capabilities`. It sends no
+credentials. The server lists them on the refusal for a private cache and on
+the 404 for a cache that does not exist, and a server that lists none is an
+earlier server. Any other status comes from something other than the cache
+read, such as an edge error page, so it throws
+`CacheInfoUnavailableError`.
+*/
+export function cacheReadCapabilitiesFetcher(
+	dependencies: CacheInfoFetcherDependencies = {}
+): (url: URL) => Promise<ReadonlySet<string>> {
+	const request = cacheInfoRequester(dependencies);
+
+	return async (url) => {
+		const { target, response } = await request(url);
+
+		try {
+			if (!cacheReadStatuses.has(response.status)) {
+				throw new CacheInfoUnavailableError(target, response.status);
+			}
+
+			const advertised =
+				response.headers.get(cacheMetadataCapabilityHeader)?.split(/[\s,]+/u) ??
+				[];
+
+			return new Set(advertised.filter((capability) => capability !== ''));
+		} finally {
+			await discardResponseBody(response);
+		}
+	};
+}
+
+export function cacheAccessFetcher(
+	dependencies: CacheInfoFetcherDependencies = {}
+): (url: URL) => Promise<CacheAccessMode> {
+	const request = cacheInfoRequester(dependencies);
+
+	return async (url) => {
+		const { target, response, signal } = await request(url);
 
 		try {
 			if (response.status === okStatus) {

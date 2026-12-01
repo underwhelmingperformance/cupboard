@@ -6,6 +6,7 @@ import {
 	isSameCacheScope
 } from '@cupboard/nix-store/scalars';
 import { canonicalHref, withoutTrailingSlashes } from '@cupboard/nix-store/url';
+import { type DependencySource } from '@cupboard/protocol/dependency-status';
 import { reuseViewNameSchema } from '@cupboard/protocol/reuse-views';
 
 import { type ContentReadGrantIntent } from '../auth/attenuate.ts';
@@ -88,6 +89,82 @@ async function referenceSourceReadIntent(
 	}
 
 	return resource.intent;
+}
+
+/**
+Returns the caches and reuse views of the destination's tenant among
+`sources`, in order and each once, as a dependency-status request declares
+them. The destination itself, unrecognised URLs and sources in other tenants
+are left out.
+*/
+export function dependencySources(
+	sources: readonly URL[],
+	destination: ReferenceDestination
+): readonly DependencySource[] {
+	const declared = new Map<string, DependencySource>();
+
+	for (const source of sources) {
+		const declaredSource = dependencySourceOf(source, destination);
+
+		if (declaredSource === undefined) {
+			continue;
+		}
+
+		declared.set(dependencySourceKey(declaredSource), declaredSource);
+	}
+
+	return declared.values().toArray();
+}
+
+/**
+Returns the cache or reuse view of the destination's tenant that `source`
+refers to, as a dependency-status request declares it. Returns `undefined`
+for the destination itself, an unrecognised URL and a source in another
+tenant.
+*/
+export function dependencySourceOf(
+	source: URL,
+	destination: ReferenceDestination
+): DependencySource | undefined {
+	const resource = sourceResource(source);
+
+	if (
+		resource === undefined ||
+		canonicalHref(resource.tenantUrl) !== canonicalHref(destination.tenantUrl)
+	) {
+		return undefined;
+	}
+
+	return dependencySource(resource.intent, destination);
+}
+
+/**
+Returns a key that two dependency sources share exactly when they refer to
+the same cache or reuse view.
+*/
+export function dependencySourceKey(source: DependencySource): string {
+	if (source.kind === 'view') {
+		return `view:${source.view}`;
+	}
+
+	return source.cache.kind === 'default'
+		? 'cache:default'
+		: `cache:named:${source.cache.name}`;
+}
+
+function dependencySource(
+	{ cache, view }: ContentReadGrantIntent,
+	destination: ReferenceDestination
+): DependencySource | undefined {
+	if (view !== undefined) {
+		return { kind: 'view', view };
+	}
+
+	if (cache === undefined || isSameCacheScope(cache, destination.cache)) {
+		return undefined;
+	}
+
+	return { kind: 'cache', cache };
 }
 
 /**

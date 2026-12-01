@@ -14,7 +14,13 @@ import type {
 	BuildInputsRecordEntry,
 	BuildInputsRecordResult
 } from '@cupboard/protocol/build-inputs';
-import type { DependencyStatusEntry } from '@cupboard/protocol/dependency-status';
+import {
+	type DependencySource,
+	dependencySourcesCapability,
+	dependencySourcesRequiredErrorCode,
+	type DependencyStatusEntry,
+	dependencyStatusResponseSchema
+} from '@cupboard/protocol/dependency-status';
 import {
 	type DependencyGraphDocument,
 	dependencyGraphDocumentVersion
@@ -27,10 +33,11 @@ import {
 } from '@cupboard/protocol/upload';
 import { readUserInputSchema } from '@cupboard/shared/http';
 import { ORPCError } from '@orpc/client';
+import { StatusCodes } from 'http-status-codes';
 import { describe, expect, it } from 'vitest';
 
 import { buildInputsRecordAuthorizationDetails } from '../auth/attenuate.ts';
-import { CupboardHttpError } from '../errors.ts';
+import { CacheInfoTimeoutError, CupboardHttpError } from '../errors.ts';
 import { type PushClient, runPush } from '../push/push.ts';
 
 import {
@@ -83,6 +90,22 @@ const document: DependencyGraphDocument = {
 	]
 };
 
+async function rejection(pending: Promise<unknown>): Promise<unknown> {
+	try {
+		await pending;
+	} catch (error) {
+		return error;
+	}
+
+	return undefined;
+}
+
+// The titles of the captured warnings. The capture joins a title and its
+// detail with `: `, and no title contains that separator.
+function warningTitles(warnings: readonly string[]): string[] {
+	return warnings.map((warning) => warning.split(': ', 1)[0] ?? warning);
+}
+
 type State =
 	| { readonly state: 'absent'; readonly hasSource?: boolean }
 	| { readonly state: 'in-flight' | 'present' }
@@ -90,6 +113,11 @@ type State =
 
 interface FakeBehaviour {
 	readonly isUnsupported?: boolean;
+	/**
+	The server does not accept declared sources and chooses the sources
+	itself.
+	*/
+	readonly isUndeclared?: boolean;
 	readonly uncopied?: readonly StorePathString[];
 	readonly unreadable?: readonly StorePathString[];
 	/**
@@ -174,6 +202,7 @@ function fakeService(
 		records,
 		attached,
 		statusRequests,
+		hasDeclaredSources: behaviour.isUndeclared !== true,
 		statuses: (storePathHashes) => {
 			statusRequests.push(storePathHashes.length);
 
@@ -407,6 +436,7 @@ describe('runPlanDependencies', () => {
 					status: 'completed',
 					record: expected.record,
 					paths: 6,
+					absentWithoutSource: 0,
 					copied: behaviour.uncopied === undefined ? 1 : 0,
 					recorded: expected.recorded,
 					unchanged: 0,
@@ -417,6 +447,70 @@ describe('runPlanDependencies', () => {
 				},
 				results: [summary],
 				warnings: expected.warnings
+			});
+		}
+	);
+
+	it.each([
+		{ server: 'that accepts declared sources', isUndeclared: false },
+		{ server: 'that chooses the sources itself', isUndeclared: true }
+	])(
+		'counts and warns about the dependency outputs that it cannot copy, against a server $server',
+		async ({ isUndeclared }) => {
+			const withPublishedManual: DependencyGraphDocument = {
+				...document,
+				paths: document.paths.map((node) =>
+					node.storePath === manual ? { ...node, kind: 'published' } : node
+				)
+			};
+			const service = fakeService(
+				stateMap({
+					[compiler]: { state: 'absent' },
+					[manual]: { state: 'absent' }
+				}),
+				{ isUndeclared }
+			);
+			const { ui, captured } = fakeCliUi();
+
+			const summary = await runPlanDependencies(
+				{ document: withPublishedManual, shouldRecord: false },
+				ui.reporter(),
+				service
+			);
+
+			expect({
+				summary,
+				rows: captured.results.map((result) => result.rows),
+				warnings: warningTitles(captured.warnings)
+			}).toStrictEqual({
+				summary: {
+					status: 'completed',
+					record: 'not-requested',
+					paths: 6,
+					absentWithoutSource: 1,
+					copied: 0,
+					recorded: 0,
+					unchanged: 0,
+					blocked: 0,
+					attached: 3,
+					unattached: 0,
+					attachRounds: 1
+				},
+				rows: [
+					[
+						{ label: 'Paths', value: '6' },
+						{ label: 'Absent without a usable source', value: '1' },
+						{ label: 'Copied', value: '0' },
+						{ label: 'Build inputs', value: 'not-requested' },
+						{ label: 'Recorded', value: '0' },
+						{ label: 'Unchanged', value: '0' },
+						{ label: 'Blocked', value: '0' },
+						{ label: 'Attached to the run root', value: '3' },
+						{ label: 'Not attached', value: '0' },
+						{ label: 'Attach rounds', value: '1' }
+					]
+				],
+				warnings: ['cannot keep every dependency output']
 			});
 		}
 	);
@@ -441,6 +535,7 @@ describe('runPlanDependencies', () => {
 				status: 'completed',
 				record: 'not-requested',
 				paths: 6,
+				absentWithoutSource: 0,
 				copied: 0,
 				recorded: 0,
 				unchanged: 0,
@@ -494,6 +589,7 @@ describe('runPlanDependencies', () => {
 					status: 'completed',
 					record: 'not-requested',
 					paths: 6,
+					absentWithoutSource: 0,
 					copied: 0,
 					recorded: 0,
 					unchanged: 0,
@@ -574,6 +670,7 @@ describe('runPlanDependencies', () => {
 				status: 'completed',
 				record: 'recorded',
 				paths: 6,
+				absentWithoutSource: 0,
 				copied: 0,
 				unchanged: 0,
 				blocked: 0,
@@ -614,6 +711,7 @@ describe('runPlanDependencies', () => {
 				status: 'completed',
 				record: 'not-requested',
 				paths: 6,
+				absentWithoutSource: 2,
 				copied: 1,
 				recorded: 0,
 				unchanged: 0,
@@ -640,6 +738,7 @@ describe('runPlanDependencies', () => {
 				status: 'completed',
 				record: 'not-requested',
 				paths: 6,
+				absentWithoutSource: 0,
 				copied: 0,
 				recorded: 0,
 				unchanged: 0,
@@ -857,6 +956,8 @@ describe('dependencyPassService', () => {
 		readonly accessProbes: string[];
 		readonly clientCalls: string[];
 		readonly confirmRoots: unknown[];
+		readonly statusRequests: unknown[];
+		readonly capabilityProbes: string[];
 	}
 
 	// A push client whose destination already has `present` and whose commit
@@ -957,6 +1058,16 @@ describe('dependencyPassService', () => {
 			readonly accessFailures?: readonly string[];
 			// Source URLs whose metadata lookup fails.
 			readonly lookupFailures?: readonly string[];
+			readonly readCaches?: readonly URL[];
+			// The read capabilities that the destination's cache information
+			// advertises.
+			readonly readCapabilities?: readonly string[];
+			readonly capabilityFailure?: Error;
+			// The server refuses a status request without `sources`.
+			readonly isRefusingUndeclared?: boolean;
+			// The source URLs that have each path. Without an entry, every source
+			// has the path.
+			readonly holders?: Partial<Record<StorePathString, readonly string[]>>;
 		} = {}
 	): {
 		readonly recorded: Recorded;
@@ -971,7 +1082,9 @@ describe('dependencyPassService', () => {
 			records: [],
 			accessProbes: [],
 			clientCalls: [],
-			confirmRoots: []
+			confirmRoots: [],
+			statusRequests: [],
+			capabilityProbes: []
 		};
 		const reporter = fakeCliUi();
 		const tokens = ['token-a', 'token-b'];
@@ -1000,7 +1113,33 @@ describe('dependencyPassService', () => {
 				uploads: {
 					dependencyStatus: {
 						inDefaultCache: () => Promise.reject(new Error('unexpected')),
-						inNamedCache: () => Promise.reject(new Error('unexpected'))
+						inNamedCache: (input: {
+							storePathHashes: string[];
+							sources?: DependencySource[];
+						}) => {
+							recorded.statusRequests.push(input);
+
+							if (
+								behaviour.isRefusingUndeclared === true &&
+								input.sources === undefined
+							) {
+								return Promise.reject(
+									new ORPCError(dependencySourcesRequiredErrorCode, {
+										status: StatusCodes.BAD_REQUEST,
+										defined: true
+									})
+								);
+							}
+
+							return Promise.resolve(
+								dependencyStatusResponseSchema.parse({
+									paths: input.storePathHashes.map((storePathHash) => ({
+										storePathHash,
+										state: 'absent'
+									}))
+								})
+							);
+						}
 					}
 				},
 				buildInputs: {
@@ -1050,9 +1189,17 @@ describe('dependencyPassService', () => {
 					);
 				}
 
+				const sourceUrl = options.sources[0]?.url.href ?? '';
+				const isHeldBySource = (path: StorePathString): boolean =>
+					behaviour.holders?.[path]?.includes(sourceUrl) ?? true;
+
 				return Promise.resolve(
 					paths
-						.filter((path) => !(behaviour.unreadable ?? []).includes(path))
+						.filter(
+							(path) =>
+								!(behaviour.unreadable ?? []).includes(path) &&
+								isHeldBySource(path)
+						)
 						.map((path) => ({
 							storePath: path,
 							source: options.sources[0]?.url.href ?? '',
@@ -1085,6 +1232,17 @@ describe('dependencyPassService', () => {
 				return Promise.resolve(
 					url.href === publicCache.href ? 'public' : 'private'
 				);
+			},
+			fetchReadCapabilities: (url) => {
+				recorded.capabilityProbes.push(url.href);
+
+				if (behaviour.capabilityFailure !== undefined) {
+					return Promise.reject(behaviour.capabilityFailure);
+				}
+
+				return Promise.resolve(
+					new Set(behaviour.readCapabilities ?? [dependencySourcesCapability])
+				);
 			}
 		};
 
@@ -1098,7 +1256,7 @@ describe('dependencyPassService', () => {
 						cache,
 						runRoot,
 						referenceSource: view,
-						readCaches: [shared],
+						readCaches: behaviour.readCaches ?? [shared],
 						sourceCredential,
 						destinationCredential,
 						buildInputs,
@@ -1167,8 +1325,179 @@ describe('dependencyPassService', () => {
 					runRoot
 				}
 			],
-			records: []
+			records: [],
+			statusRequests: [],
+			capabilityProbes: [`${tenantUrl.href}/cache/ci`]
 		});
+	});
+
+	it('declares the tenant caches and reuse views among its sources in its status requests', async () => {
+		const { recorded, reporter, create } = service({
+			readCaches: [
+				shared,
+				new URL(`${tenantUrl.href}/cache/ci`),
+				new URL('https://other.example.test/t/acme/cache/shared'),
+				view
+			]
+		});
+		const pass = await create();
+		const storePathHash = StorePath.hash(fetched);
+
+		expect({
+			hasDeclaredSources: pass.hasDeclaredSources,
+			statuses: await pass.statuses([storePathHash]),
+			statusRequests: recorded.statusRequests,
+			capabilityProbes: recorded.capabilityProbes,
+			warnings: warningTitles(reporter.captured.warnings)
+		}).toStrictEqual({
+			hasDeclaredSources: true,
+			statuses: [{ storePathHash, state: 'absent' }],
+			statusRequests: [
+				{
+					cacheName: 'ci',
+					storePathHashes: [storePathHash],
+					sources: [
+						{ kind: 'view', view: 'prs' },
+						{ kind: 'cache', cache: named('shared') }
+					]
+				}
+			],
+			capabilityProbes: [`${tenantUrl.href}/cache/ci`],
+			warnings: []
+		});
+	});
+
+	it('declares the first 16 sources, and warns about the rest', async () => {
+		const readCaches = Array.from(
+			{ length: 17 },
+			(_, index) => new URL(`${tenantUrl.href}/cache/pr-${String(index)}`)
+		);
+		const { recorded, reporter, create } = service({ readCaches });
+		const pass = await create();
+		const storePathHash = StorePath.hash(fetched);
+
+		await pass.statuses([storePathHash]);
+
+		expect({
+			statusRequests: recorded.statusRequests,
+			warnings: warningTitles(reporter.captured.warnings)
+		}).toStrictEqual({
+			statusRequests: [
+				{
+					cacheName: 'ci',
+					storePathHashes: [storePathHash],
+					sources: [
+						{ kind: 'view', view: 'prs' },
+						...readCaches.slice(0, 15).map((_, index) => ({
+							kind: 'cache',
+							cache: named(`pr-${String(index)}`)
+						}))
+					]
+				}
+			],
+			warnings: ['cannot declare every dependency source']
+		});
+	});
+
+	it('asks a server that cannot restrict dependency sources without them, and warns once', async () => {
+		const { recorded, reporter, create } = service({
+			readCapabilities: ['path-info-v1']
+		});
+		const pass = await create();
+		const storePathHash = StorePath.hash(fetched);
+		const statuses = [
+			await pass.statuses([storePathHash]),
+			await pass.statuses([storePathHash])
+		];
+
+		expect({
+			hasDeclaredSources: pass.hasDeclaredSources,
+			statuses,
+			statusRequests: recorded.statusRequests,
+			warnings: warningTitles(reporter.captured.warnings)
+		}).toStrictEqual({
+			hasDeclaredSources: false,
+			statuses: [
+				[{ storePathHash, state: 'absent' }],
+				[{ storePathHash, state: 'absent' }]
+			],
+			statusRequests: [
+				{ cacheName: 'ci', storePathHashes: [storePathHash] },
+				{ cacheName: 'ci', storePathHashes: [storePathHash] }
+			],
+			warnings: ['cannot restrict dependency sources']
+		});
+	});
+
+	it('asks again with its sources when a server without the capability header refuses a request without them', async () => {
+		const { recorded, reporter, create } = service({
+			readCapabilities: [],
+			isRefusingUndeclared: true
+		});
+		const pass = await create();
+		const storePathHash = StorePath.hash(fetched);
+		const statuses = await pass.statuses([storePathHash]);
+		const sources = [
+			{ kind: 'view', view: 'prs' },
+			{ kind: 'cache', cache: named('shared') }
+		];
+
+		expect({
+			hasDeclaredSources: pass.hasDeclaredSources,
+			statuses,
+			statusRequests: recorded.statusRequests,
+			warnings: warningTitles(reporter.captured.warnings)
+		}).toStrictEqual({
+			hasDeclaredSources: true,
+			statuses: [{ storePathHash, state: 'absent' }],
+			statusRequests: [
+				{ cacheName: 'ci', storePathHashes: [storePathHash] },
+				{ cacheName: 'ci', storePathHashes: [storePathHash], sources }
+			],
+			warnings: []
+		});
+	});
+
+	it.each(['other', '%6fther'])(
+		'copies a path through the declared reuse view that supplied it, configured as /reuse/%s',
+		async (spelling) => {
+			const otherView = new URL(`${tenantUrl.href}/reuse/${spelling}`);
+			const { recorded, create } = service({
+				readCaches: [otherView],
+				holders: { [fetched]: [otherView.href] }
+			});
+			const pass = await create();
+			const copied = await pass.copy([
+				{
+					storePath: fetched,
+					source: named('member'),
+					via: { kind: 'view', view: reuseViewNameSchema.parse('other') }
+				}
+			]);
+
+			expect({
+				copied: [...copied],
+				lookups: recorded.lookups
+			}).toStrictEqual({
+				copied: [fetched],
+				lookups: [{ paths: [fetched], sources: [{ url: otherView.href }] }]
+			});
+		}
+	);
+
+	it('stops the pass when the capability probe of the destination times out', async () => {
+		const timeout = new CacheInfoTimeoutError(
+			new URL(`${tenantUrl.href}/cache/ci/nix-cache-info`),
+			30_000,
+			{ cause: new DOMException('Timed out', 'TimeoutError') }
+		);
+		const { recorded, create } = service({ capabilityFailure: timeout });
+		const failure = await rejection(create());
+
+		expect({
+			failure,
+			statusRequests: recorded.statusRequests
+		}).toStrictEqual({ failure: timeout, statusRequests: [] });
 	});
 
 	it('returns only the paths that a failed copy committed, and warns about the rest', async () => {

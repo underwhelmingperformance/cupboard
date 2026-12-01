@@ -14,6 +14,7 @@ import {
 	cachePrioritySchema,
 	type CacheScope
 } from '@cupboard/nix-store/scalars';
+import { cacheMetadataCapabilityHeader } from '@cupboard/protocol/cache-metadata';
 import {
 	type OidcTrustAddBodyInput,
 	oidcTrustListResponseSchema,
@@ -60,6 +61,7 @@ import {
 import {
 	cacheAccessFetcher,
 	cacheInfoFetcher,
+	cacheReadCapabilitiesFetcher,
 	type GithubSetupClient,
 	type GithubSetupOptions,
 	registerGithubCommands,
@@ -79,6 +81,16 @@ import {
 import { buildCacheGrant } from './oidc-trust/rule-builder.ts';
 
 const url = parseWorkerUrl('https://cupboard.example.workers.dev/t/acme');
+
+async function rejection(pending: Promise<unknown>): Promise<unknown> {
+	try {
+		await pending;
+	} catch (error) {
+		return error;
+	}
+
+	return undefined;
+}
 const identity: RepositoryIdentity = {
 	repositoryId: 1234,
 	repositoryOwnerId: 5678,
@@ -2335,6 +2347,136 @@ it.each([
 		});
 	}
 );
+
+it.each([
+	{
+		response: 'a public cache',
+		status: StatusCodes.OK,
+		header: 'path-info-v1 dependency-sources-v1',
+		capabilities: ['path-info-v1', 'dependency-sources-v1']
+	},
+	{
+		response: 'the refusal of a private cache',
+		status: StatusCodes.UNAUTHORIZED,
+		header: 'path-info-v1 dependency-sources-v1',
+		capabilities: ['path-info-v1', 'dependency-sources-v1']
+	},
+	{
+		response: 'a cache that does not exist yet',
+		status: StatusCodes.NOT_FOUND,
+		header: 'path-info-v1 dependency-sources-v1',
+		capabilities: ['path-info-v1', 'dependency-sources-v1']
+	},
+	{
+		response: 'an older server',
+		status: StatusCodes.UNAUTHORIZED,
+		header: undefined,
+		capabilities: []
+	}
+])(
+	'reads the read capabilities that $response lists without credentials',
+	async ({ status, header, capabilities }) => {
+		const requests: { url: string; authorization: string | undefined }[] = [];
+		const probe = cacheReadCapabilitiesFetcher({
+			fetch: (input, init) => {
+				requests.push({
+					url: new Request(input).url,
+					authorization:
+						new Headers(init?.headers).get('authorization') ?? undefined
+				});
+
+				return Promise.resolve(
+					new Response(undefined, {
+						status,
+						headers:
+							header === undefined
+								? {}
+								: { [cacheMetadataCapabilityHeader]: header }
+					})
+				);
+			}
+		});
+
+		expect({
+			capabilities: [
+				...(await probe(new URL('https://cupboard.example/t/acme/cache/ci')))
+			],
+			requests
+		}).toStrictEqual({
+			capabilities,
+			requests: [
+				{
+					url: 'https://cupboard.example/t/acme/cache/ci/nix-cache-info',
+					authorization: undefined
+				}
+			]
+		});
+	}
+);
+
+it.each([
+	{ response: 'a server error', status: StatusCodes.INTERNAL_SERVER_ERROR },
+	{ response: 'an edge error page', status: 520 }
+])(
+	'refuses $response in place of the read capabilities',
+	async ({ status }) => {
+		const probe = cacheReadCapabilitiesFetcher({
+			fetch: () =>
+				Promise.resolve(
+					new Response('<html>Error</html>', {
+						status,
+						headers: { [cacheMetadataCapabilityHeader]: 'path-info-v1' }
+					})
+				)
+		});
+		const target = new URL(
+			'https://cupboard.example/t/acme/cache/ci/nix-cache-info'
+		);
+		const failure = await rejection(
+			probe(new URL('https://cupboard.example/t/acme/cache/ci'))
+		);
+
+		expect({
+			isUnavailable: failure instanceof CacheInfoUnavailableError,
+			fields:
+				failure instanceof CacheInfoUnavailableError
+					? { target: failure.target.href, status: failure.status }
+					: undefined
+		}).toStrictEqual({
+			isUnavailable: true,
+			fields: { target: target.href, status }
+		});
+	}
+);
+
+it('refuses a read-capability probe that does not answer before its deadline', async () => {
+	const probe = cacheReadCapabilitiesFetcher({
+		timeoutMs: 1,
+		fetch: (_input, init) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener('abort', () => {
+					reject(new Error('aborted', { cause: init.signal?.reason }));
+				});
+			})
+	});
+	const failure = await rejection(
+		probe(new URL('https://cupboard.example/t/acme/cache/ci'))
+	);
+
+	expect({
+		isTimeout: failure instanceof CacheInfoTimeoutError,
+		fields:
+			failure instanceof CacheInfoTimeoutError
+				? { target: failure.target.href, timeoutMs: failure.timeoutMs }
+				: undefined
+	}).toStrictEqual({
+		isTimeout: true,
+		fields: {
+			target: 'https://cupboard.example/t/acme/cache/ci/nix-cache-info',
+			timeoutMs: 1
+		}
+	});
+});
 
 it('does not classify an HTML login response as a public cache', async () => {
 	const probe = cacheAccessFetcher({
