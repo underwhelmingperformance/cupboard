@@ -69,6 +69,11 @@ import {
 	issueAccessJwt,
 	verifyAccessJwt
 } from '../auth/auth.ts';
+import {
+	type Principal,
+	resolvePrincipal,
+	tokenPrincipal
+} from '../auth/principal.ts';
 import { RefreshCredential } from '../auth/refresh-credential.ts';
 import {
 	issueAttenuatedAccessToken,
@@ -89,7 +94,6 @@ import {
 	SubjectTokenVerificationFailedError,
 	TenantMembershipUnpublishedError,
 	TenantOwnerIssuerUnsupportedError,
-	UnauthenticatedError,
 	UnsupportedGrantTypeError,
 	UnsupportedSubjectTokenTypeError,
 	UnsupportedTokenTypeError
@@ -594,20 +598,38 @@ export function controlAsMetadata(
 	};
 }
 
-// Authenticates a control bearer token: signed by a live control key and
-// carrying the control issuer and audience. A missing token, a tenant token, or
-// a bad signature is rejected. The grants it carries decide what it may do; the
-// router authorises each operation against them.
-export async function controlAuthenticate(
+/**
+Returns the principal of a control request from its bearer token. A valid
+token is signed by a live control key and has the control issuer and
+audience. A request without a token, or with a tenant token or a bad
+signature, has the public principal, which no control procedure authorises.
+The router authorises each operation against the token's grants.
+*/
+export function controlPrincipal(
 	request: Request,
 	env: Env
-): Promise<AccessTokenClaims> {
+): Promise<Principal<AccessTokenClaims, never>> {
 	const token = bearerToken(request);
 
-	if (token === undefined) {
-		throw new UnauthenticatedError();
-	}
+	return resolvePrincipal(
+		token === undefined ? undefined : { kind: 'access-token', token },
+		async (credential) => {
+			if (credential.kind !== 'access-token') {
+				throw new InvalidAccessTokenError();
+			}
 
+			return tokenPrincipal(
+				await verifyControlToken(request, env, credential.token)
+			);
+		}
+	);
+}
+
+async function verifyControlToken(
+	request: Request,
+	env: Env,
+	token: string
+): Promise<AccessTokenClaims> {
 	const audience = controlAudience(env);
 	const keys = await controlVerificationKeys(await controlDatabase(env));
 

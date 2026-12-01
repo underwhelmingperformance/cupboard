@@ -4,7 +4,7 @@ import { implement } from '@orpc/server';
 import { z } from 'zod';
 
 import { type AccessTokenClaims } from '../auth/auth.ts';
-import { tokenPrincipal } from '../auth/principal.ts';
+import { type Principal } from '../auth/principal.ts';
 import {
 	controlCheck,
 	controlInstance,
@@ -46,8 +46,9 @@ import { bridgedError } from './error-bridge.ts';
 
 export interface ControlOrpcContext {
 	readonly request: Request;
-	// Verifies the request's bearer token. Every call returns the same result.
-	readonly authenticate: () => Promise<AccessTokenClaims>;
+	// Returns the request's principal, which is the public principal when the
+	// request has no valid control token. Every call returns the same result.
+	readonly authenticate: () => Promise<Principal<AccessTokenClaims, never>>;
 	readonly env: Env;
 	readonly logger: Logger;
 	readonly resHeaders?: Headers;
@@ -81,10 +82,8 @@ const os = implement(controlContract)
 			return next();
 		}
 
-		const claims = await context.authenticate();
-
 		await authoriseRequest(
-			tokenPrincipal(claims),
+			await context.authenticate(),
 			procedure['~orpc'].meta,
 			input
 		);

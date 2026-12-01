@@ -2716,6 +2716,15 @@ Control-plane procedures are served under `/control/` by the control Worker.
 Tenant procedures are served by the tenant's Durable Object. The CLI builds its
 clients from the same contract. Both sides validate responses at runtime.
 
+Every request is authorised as a principal: an access token, an access key, or
+the public principal of a request without a valid credential. One authoriser,
+`authoriseRequest` in `orpc/authorise.ts`, allows an operation when the
+principal's grants, together with the public grants of the resource, cover it. A
+public cache grants `cache:content-read` and a public reuse view grants
+`view:content-read`. The only admin procedure that these grants can authorise is
+`buildInputs.read`, which is a GET. The handlers therefore refuse a public
+principal that sends a request body before they read the body.
+
 All routing uses Hono:
 
 - `routing/handler.ts` for the control Worker;

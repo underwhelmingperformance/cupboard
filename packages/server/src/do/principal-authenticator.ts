@@ -10,11 +10,13 @@ import {
 } from '../auth/credential.ts';
 import {
 	type AuthenticatedPrincipal,
+	type Principal,
+	resolvePrincipal,
 	tokenPrincipal,
 	type VerifiedAccessKey
 } from '../auth/principal.ts';
 import { isConstantTimeEqual, sha256Hex } from '../crypto/crypto.ts';
-import { InvalidAccessTokenError, UnauthenticatedError } from '../errors.ts';
+import { InvalidAccessTokenError } from '../errors.ts';
 
 import { type AccessKeyStore } from './access-key-store.ts';
 import { type AuthKeysService } from './auth-keys-service.ts';
@@ -38,20 +40,14 @@ export class PrincipalAuthenticator {
 	) {}
 
 	/**
-	Authenticates the Bearer credential of an admin, upload or commit
-	request.
+	Returns the principal of an admin, upload or commit request from its
+	Bearer credential. A request without one, or with one that fails
+	verification, has the public principal.
 	*/
-	authenticate(
-		logger: Logger,
-		request: Request
-	): Promise<AuthenticatedPrincipal> {
-		const credential = bearerCredential(request);
-
-		if (credential === undefined) {
-			throw new UnauthenticatedError();
-		}
-
-		return this.authenticateCredential(logger, credential);
+	resolve(logger: Logger, request: Request): Promise<Principal> {
+		return resolvePrincipal(bearerCredential(request), (credential) =>
+			this.authenticateCredential(logger, credential)
+		);
 	}
 
 	async authenticateCredential(

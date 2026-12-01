@@ -208,6 +208,16 @@ export const operationSchema = z.enum([
 export type Operation = z.infer<typeof operationSchema>;
 
 /**
+The operations that a public cache or a public reuse view grants to every
+request, whatever credential it presents. The server builds a resource's
+public grants from these operations only.
+*/
+export const publicOperations: readonly Operation[] = [
+	'cache:content-read',
+	'view:content-read'
+];
+
+/**
 Whether the operation uses the grant's root selector.
 */
 export function isRootOperation(operation: Operation): boolean {

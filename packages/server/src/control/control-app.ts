@@ -8,14 +8,15 @@ import { loggerMiddleware } from '../observability/logging.ts';
 import {
 	authenticateOnce,
 	ContractRequest,
-	contractRequestMaxBytes
+	contractRequestMaxBytes,
+	refusePublicBody
 } from '../orpc/contract-request.ts';
 import { controlOrpcHandler } from '../orpc/handler.ts';
 
 import {
 	controlAsMetadata,
-	controlAuthenticate,
 	controlJwks,
+	controlPrincipal,
 	controlRevoke,
 	controlTokenExchange
 } from './control-plane.ts';
@@ -45,8 +46,11 @@ function buildControlApp() {
 	});
 
 	app.use('/control/*', async (context, next) => {
-		const authenticate = authenticateOnce(() =>
-			controlAuthenticate(context.req.raw, context.env)
+		const authenticate = authenticateOnce(async () =>
+			refusePublicBody(
+				context.req.raw,
+				await controlPrincipal(context.req.raw, context.env)
+			)
 		);
 		const validationRoute = controlContract.database.validate['~orpc'].route;
 		const isDatabaseValidation =

@@ -12,6 +12,10 @@ import {
 	RemoteBodyTooLargeError
 } from '@cupboard/shared/response-body';
 
+import {
+	type AnyPrincipal,
+	publicPrincipalRefusal
+} from '../auth/principal.ts';
 import { RequestBodyTooLargeError } from '../errors.ts';
 import { uploadPageSize } from '../policy/upload-pages.ts';
 
@@ -50,6 +54,25 @@ export function authenticateOnce<Authenticated>(
 	let authenticated: Promise<Authenticated> | undefined;
 
 	return () => (authenticated ??= authenticate());
+}
+
+/**
+Returns `principal`, or refuses a public principal whose request has a body.
+Public grants authorise only procedures that take no request body:
+`authority.test.ts` in `@cupboard/protocol` checks that every tenant or
+control procedure whose operation a public grant can include is a GET. A
+public principal that sends a body therefore cannot be authorised, and the
+handler refuses it before it reads the body.
+*/
+export function refusePublicBody<Resolved extends AnyPrincipal>(
+	request: Request,
+	principal: Resolved
+): Resolved {
+	if (principal.kind === 'public' && request.body !== null) {
+		throw publicPrincipalRefusal(principal);
+	}
+
+	return principal;
 }
 
 /**
