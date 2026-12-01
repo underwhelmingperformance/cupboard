@@ -356,10 +356,16 @@ describe('cupboardDebugArguments', () => {
 		});
 
 		await expect(
-			cupboardDebugArguments(binary, { RUNNER_DEBUG: '1' }, undefined, {
-				platform: 'darwin',
-				architecture: 'x64'
-			})
+			cupboardDebugArguments(
+				binary,
+				{ RUNNER_DEBUG: '1' },
+				{
+					host: {
+						platform: 'darwin',
+						architecture: 'x64'
+					}
+				}
+			)
 		).rejects.toBeInstanceOf(IntelMacOsUnsupportedError);
 		await expect(readFile(captureArgvFile, 'utf8')).rejects.toMatchObject({
 			code: 'ENOENT'

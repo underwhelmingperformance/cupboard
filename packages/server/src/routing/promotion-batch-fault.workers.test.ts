@@ -227,7 +227,7 @@ describe('promotion after a transient D1 batch failure', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 		} finally {
 			fault.restore();
@@ -295,7 +295,7 @@ describe('promotion followed by a persistent D1 fault', () => {
 					env,
 					new NarReadBufferPool(),
 					currentServerTenant(),
-					10
+					{ batchSize: 10 }
 				);
 			} finally {
 				fault.restore();
@@ -319,7 +319,7 @@ describe('promotion followed by a persistent D1 fault', () => {
 				env,
 				new NarReadBufferPool(),
 				currentServerTenant(),
-				10
+				{ batchSize: 10 }
 			);
 			const afterConsumer = {
 				pending: await pendingState(),
@@ -412,7 +412,7 @@ describe('reaper pin for claimed hashes', () => {
 			env,
 			new NarReadBufferPool(),
 			currentServerTenant(),
-			10
+			{ batchSize: 10 }
 		);
 
 		const afterPass = await blobStateArmTimes();

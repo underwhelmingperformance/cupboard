@@ -75,7 +75,7 @@ const counter = { next: 1 };
 
 function writeGrantsWith(extra: readonly object[]): AuthorizationDetails {
 	return authorizationDetailsSchema.parse([
-		...cacheWriteGrants([], destination),
+		...cacheWriteGrants({ roots: [], cache: destination }),
 		...extra
 	]);
 }
@@ -92,7 +92,10 @@ async function publishedIn(holder: CacheScope): Promise<UploadPathMetadata> {
 		`access-checked-reuse-${String(index)}`,
 		{ storePathHash: syntheticStorePathHash(index) }
 	);
-	await pushPathToTenant(fixtureTenant, owner, metadata, nar, holder);
+	await pushPathToTenant(fixtureTenant, owner, metadata, {
+		nar,
+		cache: holder
+	});
 
 	return uploadMetadata({
 		storePathHash: syntheticStorePathHash(index + 1),
@@ -133,7 +136,7 @@ async function negotiateThrough(
 	const [path, init] = negotiation(token, metadata);
 	const response =
 		route === 'worker'
-			? await handlerFetch(`/t/${fixtureTenant}${path}`, init)
+			? await handlerFetch(`/t/${fixtureTenant}${path}`, { init })
 			: await workerFetch(path, init);
 
 	expect(response.status).toBe(StatusCodes.OK);

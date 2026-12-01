@@ -61,21 +61,22 @@ describe('cross-tenant NAR read isolation', () => {
 			fileHash: nar.fileHash,
 			fileSize: nar.narBytes.byteLength
 		});
-		await pushPathToTenant(
-			tenantIdSchema.parse('acme'),
-			ownerToken,
-			metadata,
+		await pushPathToTenant(tenantIdSchema.parse('acme'), ownerToken, metadata, {
 			nar
-		);
+		});
 
 		const narPath = `/${await currentNarObjectKey(nar.narHash)}`;
 		const ownerGet = await handlerFetch(`/t/acme${narPath}`);
 		const intruderGet = await handlerFetch(`/t/mallory${narPath}`);
 		const ownerHead = await handlerFetch(`/t/acme${narPath}`, {
-			method: 'HEAD'
+			init: {
+				method: 'HEAD'
+			}
 		});
 		const intruderHead = await handlerFetch(`/t/mallory${narPath}`, {
-			method: 'HEAD'
+			init: {
+				method: 'HEAD'
+			}
 		});
 
 		expect({
@@ -119,11 +120,11 @@ describe('cross-tenant NAR read isolation', () => {
 				issuer,
 				cacheWriteGrants()
 			);
-			await pushPathToTenant(acme, acmeToken, metadata, nar);
+			await pushPathToTenant(acme, acmeToken, metadata, { nar });
 			const key = await currentNarObjectKey(nar.narHash);
 			const firstVersion = await storedObjectVersion(key);
 			const later = await bootstrap();
-			await pushPath(later.token, metadata, defaultCache(), nar);
+			await pushPath(later.token, metadata, { cache: defaultCache(), nar });
 			await provisionFixtureTenant({ defaultCacheAccess: access });
 			await provisionFixtureReader();
 			const laterKey = await currentNarObjectKey(nar.narHash);
@@ -132,8 +133,10 @@ describe('cross-tenant NAR read isolation', () => {
 				conditions: Readonly<Record<string, string>> = {}
 			) => {
 				const response = await readFetch(`/${laterKey}`, {
-					method,
-					headers: { ...credentials, ...conditions }
+					init: {
+						method,
+						headers: { ...credentials, ...conditions }
+					}
 				});
 				await response.arrayBuffer();
 

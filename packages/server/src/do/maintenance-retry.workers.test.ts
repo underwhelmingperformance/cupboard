@@ -116,7 +116,7 @@ async function driveStalledPasses(server: string): Promise<StalledPassRun> {
 	const token = await initialise();
 	await putTestCache(token, buildsCache);
 	await collectVerificationPasses();
-	await pushPath(token, reconciledPath, buildsCache);
+	await pushPath(token, reconciledPath, { cache: buildsCache });
 
 	const upload = await deferFreshUpload(
 		token,

@@ -139,10 +139,9 @@ interface ConfirmCommandDependencies {
 
 export function registerConfirmCommand(
 	program: Command,
-	programOptions: ProgramOptions = {},
-	dependencies: ConfirmCommandDependencies = {}
+	programOptions: ProgramOptions & ConfirmCommandDependencies = {}
 ): void {
-	const authenticate = dependencies.authenticate ?? authenticateForPush;
+	const authenticate = programOptions.authenticate ?? authenticateForPush;
 
 	program
 		.command('confirm')

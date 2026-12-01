@@ -2696,8 +2696,7 @@ it.each([
 					ARGUMENTS_FILE: capture,
 					GITHUB_OUTPUT: path.join(directory, 'output')
 				},
-				undefined,
-				{ workerPath: path.join(directory, 'worker.cjs') }
+				{ dependencies: { workerPath: path.join(directory, 'worker.cjs') } }
 			);
 			argumentsByStep.push(JSON.parse(await readFile(capture, 'utf8')));
 			for (const step of [remove, reopen]) {

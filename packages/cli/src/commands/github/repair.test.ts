@@ -139,24 +139,25 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 async function fixture(
-	script?: CliUiScript,
-	workflowContent = content,
 	options: {
-		branch?: string;
-		defaultBranch?: string;
-		rules?: readonly OidcTrustSummary[];
-		views?: readonly ReuseViewSummary[];
-		cacheAccess?: CacheAccessMode;
-		publishingWorkflow?: string;
-		workflowFiles?: Readonly<Record<string, string>>;
-		fetchCacheAccess?: (target: URL) => Promise<CacheAccessMode>;
-		isEarlierServer?: boolean;
-		isProbeFailing?: boolean;
-		canCheckGrantBuildInputs?: boolean;
+		readonly script?: CliUiScript;
+		readonly workflowContent?: string;
+		readonly branch?: string;
+		readonly defaultBranch?: string;
+		readonly rules?: readonly OidcTrustSummary[];
+		readonly views?: readonly ReuseViewSummary[];
+		readonly cacheAccess?: CacheAccessMode;
+		readonly publishingWorkflow?: string;
+		readonly workflowFiles?: Readonly<Record<string, string>>;
+		readonly fetchCacheAccess?: (target: URL) => Promise<CacheAccessMode>;
+		readonly isEarlierServer?: boolean;
+		readonly isProbeFailing?: boolean;
+		readonly canCheckGrantBuildInputs?: boolean;
 	} = {}
 ) {
+	const workflowContent = options.workflowContent ?? content;
 	const { ui, captured } = fakeCliUi(
-		script ?? { interactive: true, confirm: 'yes' }
+		options.script ?? { interactive: true, confirm: 'yes' }
 	);
 	const added: OidcTrustAddBodyInput[] = [];
 	const extended: {
@@ -436,15 +437,12 @@ it('repairs the repository main, PR and release workflows together', async () =>
 				source.replaceAll('https://cupboard.supply/t/cupboard', () => url.href)
 			])
 	);
-	const { ui, client, dependencies, check, extended, added } = await fixture(
-		undefined,
-		content,
-		{
-			rules: original,
-			publishingWorkflow: sources['cupboard-publish.yml'],
-			workflowFiles
-		}
-	);
+	const { ui, client, dependencies, check, extended, added } = await fixture({
+		workflowContent: content,
+		rules: original,
+		publishingWorkflow: sources['cupboard-publish.yml'],
+		workflowFiles
+	});
 	expect(check.jobs.map(({ job, status }) => ({ job, status }))).toStrictEqual([
 		{ job: 'publish-pr', status: 'failed' },
 		{ job: 'publish-main', status: 'failed' },
@@ -579,7 +577,10 @@ it.each([
 			)
 		});
 		const workflow = `on:\n  release:\n    types: [published]\njobs:\n  publish:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35\n    with:\n      url: ${url.href}\n      cache: releases\n      root: github:\${{ github.repository }}/\${{ github.event.release.tag_name }}\n`;
-		const { check } = await fixture(undefined, workflow, { rules: [rule] });
+		const { check } = await fixture({
+			workflowContent: workflow,
+			rules: [rule]
+		});
 		expect(check.jobs.map(({ status }) => status)).toStrictEqual([
 			'unverified'
 		]);
@@ -619,7 +620,7 @@ it('keeps a sufficient release grant usable beside a legacy exact-root grant', a
 		]
 	});
 	const workflow = `on: release\njobs:\n  publish:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35\n    with:\n      url: ${url.href}\n      cache: releases\n      root: github:\${{ github.repository }}/\${{ github.event.release.tag_name }}\n`;
-	const { check } = await fixture(undefined, workflow, { rules: [rule] });
+	const { check } = await fixture({ workflowContent: workflow, rules: [rule] });
 	expect(check.jobs.map(({ job, status }) => ({ job, status }))).toStrictEqual([
 		{ job: 'publish', status: 'ready' }
 	]);
@@ -656,7 +657,10 @@ it.each(['literal', 'tag-dependent'] as const)(
 				? 'release'
 				: 'release/${{ github.event.release.tag_name }}';
 		const workflow = `on: release\njobs:\n  publish:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35\n    with:\n      url: ${url.href}\n      cache: releases\n      root: ${root}\n`;
-		const { check } = await fixture(undefined, workflow, { rules: [rule] });
+		const { check } = await fixture({
+			workflowContent: workflow,
+			rules: [rule]
+		});
 		expect(
 			check.jobs.map(({ job, status }) => ({ job, status }))
 		).toStrictEqual([{ job: 'publish', status: 'ready' }]);
@@ -693,11 +697,11 @@ it.each(['release event', 'exact tag'] as const)(
 			'.github/workflows/tag.yml': `on:\n  push:\n    tags: [v1.2.3]\njobs:\n  publish:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35\n    with:\n      url: ${url.href}\n      cache: packages\n      root: tags\n`,
 			'.github/workflows/release.yml': `on: release\njobs:\n  publish:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35\n    with:\n      url: ${url.href}\n      cache: releases\n      root: release\n`
 		};
-		const { ui, check, client, dependencies, added, extended } = await fixture(
-			undefined,
-			content,
-			{ rules: [old], workflowFiles }
-		);
+		const { ui, check, client, dependencies, added, extended } = await fixture({
+			workflowContent: content,
+			rules: [old],
+			workflowFiles
+		});
 		expect(
 			check.jobs.map(({ caller, status }) => ({ caller, status }))
 		).toStrictEqual([
@@ -738,13 +742,14 @@ jobs:
       preset: pull-request-and-branch
       push: false
 `;
-	const { ui, added, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		readOnlyWorkflow,
+	const { ui, added, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: readOnlyWorkflow,
 		// The rule for a run that only reads never receives the build-inputs
 		// grant, so the repair must not depend on the probe.
-		{ cacheAccess: 'private', isProbeFailing: true }
-	);
+		cacheAccess: 'private',
+		isProbeFailing: true
+	});
 
 	await runDiscoveredGithubRepair(
 		url,
@@ -771,11 +776,11 @@ jobs:
       preset: pull-request-and-branch
       push: false
 `;
-	const { ui, added, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		readOnlyWorkflow,
-		{ cacheAccess: 'private' }
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: readOnlyWorkflow,
+		cacheAccess: 'private'
+	});
 
 	await runDiscoveredGithubRepair(
 		url,
@@ -819,11 +824,11 @@ jobs:
     secrets:
       access_key: \${{ secrets.CACHE_USER }}
 `;
-	const { ui, added, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		staticWorkflow,
-		{ cacheAccess: 'private' }
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: staticWorkflow,
+		cacheAccess: 'private'
+	});
 
 	expect(check.repairableJobs.map(({ job }) => job)).toStrictEqual(['publish']);
 	await runDiscoveredGithubRepair(
@@ -865,11 +870,11 @@ jobs:
 		createdAt: '2026-01-01T00:00:00.000Z',
 		updatedAt: '2026-01-01T00:00:00.000Z'
 	});
-	const { ui, added, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		staticWorkflow,
-		{ views: [view] }
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: staticWorkflow,
+		views: [view]
+	});
 
 	expect(check.repairableJobs.map(({ job }) => job)).toStrictEqual(['publish']);
 	await runDiscoveredGithubRepair(
@@ -901,11 +906,11 @@ it('shows that a repair retains a matching rule with insufficient grants', async
 		permittedGrants: [buildCacheGrant({ cache: 'other', allow: ['push'] })],
 		disabled: false
 	});
-	const { ui, captured, added, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		content,
-		{ rules: [stale] }
-	);
+	const { ui, captured, added, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: content,
+		rules: [stale]
+	});
 
 	await runDiscoveredGithubRepair(
 		url,
@@ -938,11 +943,11 @@ jobs:
     with:
       url: https://cupboard.supply/t/laney
 `;
-	const { ui, captured, added, client, dependencies, check } = await fixture(
-		undefined,
+	const { ui, captured, added, client, dependencies, check } = await fixture({
 		workflowContent,
-		{ branch: 'feature/add-schedule', defaultBranch: 'main' }
-	);
+		branch: 'feature/add-schedule',
+		defaultBranch: 'main'
+	});
 
 	await runDiscoveredGithubRepair(
 		url,
@@ -995,10 +1000,9 @@ jobs:
       cache: packages
       root: builds
 `;
-	const { ui, captured, client, dependencies, check } = await fixture(
-		undefined,
+	const { ui, captured, client, dependencies, check } = await fixture({
 		workflowContent
-	);
+	});
 
 	await runDiscoveredGithubRepair(
 		url,
@@ -1036,10 +1040,9 @@ jobs:
       url: https://cupboard.supply/t/laney
       cache: packages
 `;
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
+	const { ui, added, client, dependencies, check } = await fixture({
 		workflowContent
-	);
+	});
 	let attempts = 0;
 	const failingClient = {
 		...client,
@@ -1091,10 +1094,9 @@ jobs:
       url: https://cupboard.supply/t/laney
       cache: packages
 `;
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
+	const { ui, added, client, dependencies, check } = await fixture({
 		workflowContent
-	);
+	});
 	const aborted = new CliAbortError();
 	let attempts = 0;
 	const abortingClient = {
@@ -1238,7 +1240,9 @@ it('applies a selected release tag pattern to all matching jobs', async () => {
 
 it('rejects a release tag pattern for a commit-pinned workflow', async () => {
 	const pinned = content.replaceAll('@v0.0.35', () => `@${'a'.repeat(40)}`);
-	const { ui, client, dependencies, check } = await fixture(undefined, pinned);
+	const { ui, client, dependencies, check } = await fixture({
+		workflowContent: pinned
+	});
 
 	await expect(
 		runDiscoveredGithubRepair(
@@ -1257,10 +1261,10 @@ it('rejects a release tag pattern for a commit-pinned workflow', async () => {
 
 it('does not offer a tag pattern for a commit-pinned workflow', async () => {
 	const pinned = content.replaceAll('@v0.0.35', () => `@${'a'.repeat(40)}`);
-	const { ui, captured, client, dependencies, check } = await fixture(
-		{ interactive: true, menu: 'tag-pattern' },
-		pinned
-	);
+	const { ui, captured, client, dependencies, check } = await fixture({
+		script: { interactive: true, menu: 'tag-pattern' },
+		workflowContent: pinned
+	});
 
 	await expect(
 		runDiscoveredGithubRepair(url, {}, ui, client, dependencies, check)
@@ -1273,8 +1277,10 @@ it('does not offer a tag pattern for a commit-pinned workflow', async () => {
 
 it('reports a cancelled tag-pattern prompt without a usage error', async () => {
 	const { ui, captured, client, dependencies, check } = await fixture({
-		interactive: true,
-		menu: 'tag-pattern'
+		script: {
+			interactive: true,
+			menu: 'tag-pattern'
+		}
 	});
 
 	await expect(
@@ -1288,10 +1294,12 @@ it('reports a cancelled tag-pattern prompt without a usage error', async () => {
 
 it('asks for a tag pattern after an interactive scope choice', async () => {
 	const { ui, added, client, dependencies, check } = await fixture({
-		interactive: true,
-		menu: 'tag-pattern',
-		prefixedText: 'v*',
-		confirm: 'yes'
+		script: {
+			interactive: true,
+			menu: 'tag-pattern',
+			prefixedText: 'v*',
+			confirm: 'yes'
+		}
 	});
 
 	await runDiscoveredGithubRepair(url, {}, ui, client, dependencies, check);
@@ -1384,7 +1392,9 @@ it('returns an error for --fix when every discovered failure needs manual review
 
 it('keeps a failed check unsuccessful when the repair is declined', async () => {
 	const { ui, added, client, dependencies, check } = await fixture({
-		confirm: 'no'
+		script: {
+			confirm: 'no'
+		}
 	});
 
 	await expect(
@@ -1546,9 +1556,8 @@ it.each([
 		grant: buildCacheGrant({ allow: ['push', 'attest'] })
 	}
 ])('adds the rule for $name', async ({ trigger, inputs, ref, grant }) => {
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		`
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: `
 ${trigger}
 jobs:
   publish:
@@ -1557,7 +1566,7 @@ jobs:
       url: https://cupboard.supply/t/laney
 ${inputs}
 `
-	);
+	});
 
 	await runDiscoveredGithubRepair(
 		url,
@@ -1597,9 +1606,8 @@ it.each([
 ])(
 	'does not offer a partial trust repair for $name',
 	async ({ trigger, status }) => {
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
-			`
+		const { ui, added, client, dependencies, check } = await fixture({
+			workflowContent: `
 ${trigger}
 jobs:
   publish:
@@ -1607,7 +1615,7 @@ jobs:
     with:
       url: https://cupboard.supply/t/laney
 `
-		);
+		});
 		const error = await rejection(
 			runDiscoveredGithubRepair(
 				url,
@@ -1658,9 +1666,8 @@ it('leaves a flake branch rule from an earlier release in place', async () => {
 		id: 'earlier',
 		disabled: false
 	});
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		`
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: `
 on:
   push:
     branches: [main]
@@ -1671,8 +1678,8 @@ jobs:
       url: https://cupboard.supply/t/laney
       root-prefix: github:iainlane/dotfiles/main
 `,
-		{ rules: [earlier] }
-	);
+		rules: [earlier]
+	});
 
 	await runDiscoveredGithubRepair(
 		url,
@@ -1718,11 +1725,11 @@ it.each([
 			createdAt: '2026-01-01T00:00:00.000Z',
 			updatedAt: '2026-01-01T00:00:00.000Z'
 		});
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
-			customViewWorkflow,
-			{ views: [view], isEarlierServer }
-		);
+		const { ui, added, client, dependencies, check } = await fixture({
+			workflowContent: customViewWorkflow,
+			views: [view],
+			isEarlierServer
+		});
 
 		await runDiscoveredGithubRepair(
 			url,
@@ -1762,10 +1769,9 @@ jobs:
 `
 	}
 ])('returns an error without writing for $name', async ({ workflow }) => {
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		workflow
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: workflow
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -1785,9 +1791,8 @@ jobs:
 });
 
 it('repairs the jobs that it can and still reports an unverified job', async () => {
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		`
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: `
 on:
   push:
     branches: [main]
@@ -1802,7 +1807,7 @@ jobs:
     with:
       url: \${{ vars.CUPBOARD_URL }}
 `
-	);
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -1905,9 +1910,8 @@ it('offers a repair for a reported warning when no job failed', async () => {
 		id: 'branch',
 		disabled: false
 	});
-	const { check } = await fixture(
-		undefined,
-		`
+	const { check } = await fixture({
+		workflowContent: `
 on:
   push:
     branches: [main]
@@ -1918,8 +1922,9 @@ jobs:
       url: https://cupboard.supply/t/laney
       root-prefix: github:iainlane/dotfiles/main
 `,
-		{ rules: [existing], canCheckGrantBuildInputs: true }
-	);
+		rules: [existing],
+		canCheckGrantBuildInputs: true
+	});
 	const { ui, captured } = fakeCliUi({ interactive: true, confirm: 'no' });
 	const failure = await rejection(
 		offerDiscoveredGithubRepair(check, ui, false, () => Promise.resolve())
@@ -1960,10 +1965,9 @@ it.each([
 ])(
 	'stops without writing when $name during review',
 	async ({ change, workflow }) => {
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
-			workflow
-		);
+		const { ui, added, client, dependencies, check } = await fixture({
+			workflowContent: workflow
+		});
 		let isReviewed = false;
 		const extraView = reuseViewSummarySchema.parse({
 			name: 'shared',
@@ -2055,11 +2059,12 @@ it.each([
 ])(
 	'returns an error for rules from an unmerged branch $name',
 	async ({ script, yes }) => {
-		const { ui, added, client, dependencies, check } = await fixture(
-			{ ...script, confirm: 'yes' },
-			unmergedBranchContent,
-			{ branch: 'feature/publish', defaultBranch: 'main' }
-		);
+		const { ui, added, client, dependencies, check } = await fixture({
+			script: { ...script, confirm: 'yes' },
+			workflowContent: unmergedBranchContent,
+			branch: 'feature/publish',
+			defaultBranch: 'main'
+		});
 		const error = await rejection(
 			runDiscoveredGithubRepair(
 				url,
@@ -2080,11 +2085,12 @@ it.each([
 );
 
 it('shows an unmerged branch in the preview at a terminal', async () => {
-	const { ui, captured, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'no' },
-		unmergedBranchContent,
-		{ branch: 'feature/publish', defaultBranch: 'main' }
-	);
+	const { ui, captured, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'no' },
+		workflowContent: unmergedBranchContent,
+		branch: 'feature/publish',
+		defaultBranch: 'main'
+	});
 
 	await rejection(
 		runDiscoveredGithubRepair(
@@ -2140,8 +2146,10 @@ it('applies a repair under --yes at an interactive terminal without a prompt', a
 
 it('reports the check after the writes under its own result kind', async () => {
 	const { ui, captured, client, dependencies, check } = await fixture({
-		interactive: false,
-		confirm: 'yes'
+		script: {
+			interactive: false,
+			confirm: 'yes'
+		}
 	});
 
 	await runDiscoveredGithubRepair(
@@ -2183,9 +2191,8 @@ it('stops without writing when a planned rule would replace the rule that anothe
 		id: 'shared',
 		disabled: false
 	});
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		`
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: `
 on:
   push:
     branches: [main]
@@ -2203,8 +2210,8 @@ jobs:
       cache: packages
       root: sys
 `,
-		{ rules: [shared] }
-	);
+		rules: [shared]
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -2284,9 +2291,8 @@ it.each([
 			id: 'broad',
 			disabled: false
 		});
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
-			`
+		const { ui, added, client, dependencies, check } = await fixture({
+			workflowContent: `
 on:
   push:
     branches: [main]
@@ -2297,8 +2303,8 @@ jobs:
       url: https://cupboard.supply/t/laney
       cache: packages
 ${job}`,
-			{ rules: [broad] }
-		);
+			rules: [broad]
+		});
 		const error = await rejection(
 			runDiscoveredGithubRepair(
 				url,
@@ -2348,9 +2354,9 @@ it.each([
 			id: 'setup-rule',
 			disabled: false
 		});
-		const { ui, added, extended, client, dependencies, check } = await fixture(
-			{ interactive: true, confirm: 'yes' },
-			`
+		const { ui, added, extended, client, dependencies, check } = await fixture({
+			script: { interactive: true, confirm: 'yes' },
+			workflowContent: `
 on:
   push:
     branches: [main]
@@ -2364,8 +2370,9 @@ jobs:
 `,
 			// This job never receives the build-inputs grant, so the repair must
 			// not depend on the probe.
-			{ rules: [existing], isProbeFailing: true }
-		);
+			rules: [existing],
+			isProbeFailing: true
+		});
 		const error = await rejection(
 			runDiscoveredGithubRepair(
 				url,
@@ -2417,9 +2424,9 @@ it('adds the build-inputs grant to the rule of a flake branch job that publishes
 		id: 'branch',
 		disabled: false
 	});
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		`
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: `
 on:
   push:
     branches: [main]
@@ -2430,8 +2437,9 @@ jobs:
       url: https://cupboard.supply/t/laney
       root-prefix: github:iainlane/dotfiles/main
 `,
-		{ rules: [existing], canCheckGrantBuildInputs: true }
-	);
+		rules: [existing],
+		canCheckGrantBuildInputs: true
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -2479,9 +2487,9 @@ it('skips a warning-only job on a branch workflow and repairs the other jobs', a
 		disabled: false
 	});
 	const { ui, captured, added, extended, client, dependencies, check } =
-		await fixture(
-			{ interactive: true, confirm: 'yes' },
-			`
+		await fixture({
+			script: { interactive: true, confirm: 'yes' },
+			workflowContent: `
 on:
   push:
     branches: [main]
@@ -2497,8 +2505,9 @@ jobs:
       url: https://cupboard.supply/t/laney
       cache: systems
 `,
-			{ rules: [existing], canCheckGrantBuildInputs: true }
-		);
+			rules: [existing],
+			canCheckGrantBuildInputs: true
+		});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -2549,9 +2558,9 @@ it('extends the operator rule that accepts a warning-only job with only the buil
 		id: 'tag-pattern',
 		disabled: false
 	});
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		`
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: `
 on:
   push:
     branches: [main]
@@ -2562,8 +2571,9 @@ jobs:
       url: https://cupboard.supply/t/laney
       root-prefix: github:iainlane/dotfiles/main
 `,
-		{ rules: [existing], canCheckGrantBuildInputs: true }
-	);
+		rules: [existing],
+		canCheckGrantBuildInputs: true
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -2632,7 +2642,9 @@ jobs:
 
 it('leaves the rules unchanged and says why when two rules of equal specificity accept a warning-only job', async () => {
 	const { ui, captured, added, extended, client, dependencies, check } =
-		await fixture({ interactive: true, confirm: 'yes' }, flakePushWorkflow, {
+		await fixture({
+			script: { interactive: true, confirm: 'yes' },
+			workflowContent: flakePushWorkflow,
 			rules: equalBranchRules(),
 			canCheckGrantBuildInputs: true
 		});
@@ -2683,19 +2695,17 @@ it('leaves the rules unchanged and says why when two rules of equal specificity 
 
 it('adds no separate build-inputs grant when the extension for a failed job already covers it', async () => {
 	const [branch] = equalBranchRules();
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		`${flakePushWorkflow}  other:
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: `${flakePushWorkflow}  other:
     uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@v0.0.35
     with:
       url: https://cupboard.supply/t/laney
       root-prefix: github:iainlane/dotfiles/other
 `,
-		{
-			rules: branch === undefined ? [] : [branch],
-			canCheckGrantBuildInputs: true
-		}
-	);
+		rules: branch === undefined ? [] : [branch],
+		canCheckGrantBuildInputs: true
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -2749,7 +2759,9 @@ it('adds no separate build-inputs grant when the extension for a failed job alre
 it('ends with a message and changes nothing when its probe fails for a warning-only job', async () => {
 	const [branch] = equalBranchRules();
 	const { ui, captured, added, extended, client, dependencies, check } =
-		await fixture({ interactive: true, confirm: 'yes' }, flakePushWorkflow, {
+		await fixture({
+			script: { interactive: true, confirm: 'yes' },
+			workflowContent: flakePushWorkflow,
 			rules: branch === undefined ? [] : [branch],
 			canCheckGrantBuildInputs: true
 		});
@@ -2807,15 +2819,12 @@ it('still fails for an unrepairable sibling after it skips an advisory job on a 
 		disabled: false
 	});
 	const packagesPath = '.github/workflows/packages.yml';
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		undefined,
-		{
-			rules: [existing],
-			canCheckGrantBuildInputs: true,
-			workflowFiles: {
-				[path]: flakePushWorkflow.replace('@v0.0.35', '@main'),
-				[packagesPath]: `
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		rules: [existing],
+		canCheckGrantBuildInputs: true,
+		workflowFiles: {
+			[path]: flakePushWorkflow.replace('@v0.0.35', '@main'),
+			[packagesPath]: `
 on: [push, pull_request]
 jobs:
   packages:
@@ -2823,9 +2832,8 @@ jobs:
     with:
       url: https://cupboard.supply/t/laney
 `
-			}
 		}
-	);
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -2856,18 +2864,16 @@ jobs:
 it('still reports an unverified sibling when the repair has nothing to change', async () => {
 	const [branch] = equalBranchRules();
 	const { ui, captured, added, extended, client, dependencies, check } =
-		await fixture(
-			{ interactive: true, confirm: 'yes' },
-			`${flakePushWorkflow}  dynamic:
+		await fixture({
+			script: { interactive: true, confirm: 'yes' },
+			workflowContent: `${flakePushWorkflow}  dynamic:
     uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35
     with:
       url: \${{ vars.CUPBOARD_URL }}
 `,
-			{
-				rules: branch === undefined ? [] : [branch],
-				canCheckGrantBuildInputs: true
-			}
-		);
+			rules: branch === undefined ? [] : [branch],
+			canCheckGrantBuildInputs: true
+		});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -2917,9 +2923,8 @@ it('repairs a failed release case when the build-inputs probe fails', async () =
 		disabled: false
 	});
 	const { ui, captured, added, extended, client, dependencies, check } =
-		await fixture(
-			undefined,
-			`
+		await fixture({
+			workflowContent: `
 on:
   push:
     branches: [main]
@@ -2932,8 +2937,9 @@ jobs:
       url: https://cupboard.supply/t/laney
       root-prefix: github:iainlane/dotfiles/main
 `,
-			{ rules: [existing], isProbeFailing: true }
-		);
+			rules: [existing],
+			isProbeFailing: true
+		});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -2997,9 +3003,8 @@ it('adds no rule for a missing build-inputs grant that an earlier server cannot 
 		id: 'tag-pattern',
 		disabled: false
 	});
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		`
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: `
 on:
   push:
     branches: [main]
@@ -3012,8 +3017,9 @@ jobs:
       url: https://cupboard.supply/t/laney
       root-prefix: github:iainlane/dotfiles/main
 `,
-		{ rules: [existing], isEarlierServer: true }
-	);
+		rules: [existing],
+		isEarlierServer: true
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -3051,11 +3057,10 @@ it('previews preserved claims and grants before extending an existing rule', asy
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, captured, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, captured, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 
 	await runDiscoveredGithubRepair(
 		url,
@@ -3094,11 +3099,10 @@ it('stops before extending a rule that changed during review', async () => {
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	let lists = 0;
 	const changing = {
 		...client,
@@ -3138,11 +3142,10 @@ it('explains that an older server must be upgraded before a rule extension', asy
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	const older = {
 		...client,
 		oidcTrust: {
@@ -3189,11 +3192,10 @@ it('reports an applied extension when a later addition fails and retries only th
       url: https://cupboard.supply/t/laney
       cache: systems
 `;
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		workflow,
-		{ rules: [expected] }
-	);
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: workflow,
+		rules: [expected]
+	});
 	const failing = {
 		...client,
 		oidcTrust: {
@@ -3268,11 +3270,10 @@ it.each([
 		claims,
 		disabled: false
 	});
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -3298,11 +3299,10 @@ it('reports a successful extension that cannot be read back as a partial repair'
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	const stale = {
 		...client,
 		oidcTrust: {
@@ -3366,7 +3366,7 @@ it.each([false, true])(
 			client,
 			dependencies,
 			check
-		} = await fixture(undefined, workflow, { rules: [expected] });
+		} = await fixture({ workflowContent: workflow, rules: [expected] });
 		const error = await rejection(
 			runDiscoveredGithubRepair(
 				url,
@@ -3398,10 +3398,9 @@ it.each([false, true])(
 
 it('rechecks the branch workflow before any write', async () => {
 	const workflow = upgradeWorkflow.replace('@v0.0.35', '@refs/heads/main');
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		workflow
-	);
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: workflow
+	});
 	const missing = new Error('branch workflow was removed');
 	const error = await rejection(
 		runDiscoveredGithubRepair(
@@ -3430,11 +3429,10 @@ it('reports an unconfirmed first extension and checks current policy before retr
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, extended, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, extended, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	const lost = new Error('response lost');
 	const uncertain = {
 		...client,
@@ -3514,11 +3512,10 @@ jobs:
 		),
 		'utf8'
 	);
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		workflow,
-		{ publishingWorkflow }
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: workflow,
+		publishingWorkflow
+	});
 	await runDiscoveredGithubRepair(
 		url,
 		{ trustScope: 'exact', allowBranchWorkflow: true },
@@ -3682,11 +3679,11 @@ it('upgrades the current main and PR publication jobs without removing existing 
 		),
 		'utf8'
 	);
-	const { ui, extended, added, client, dependencies, check } = await fixture(
-		undefined,
-		workflow,
-		{ rules: [main, pr], publishingWorkflow }
-	);
+	const { ui, extended, added, client, dependencies, check } = await fixture({
+		workflowContent: workflow,
+		rules: [main, pr],
+		publishingWorkflow
+	});
 
 	expect({
 		jobs: check.jobs.map(({ job, status }) => ({ job, status })),
@@ -3807,11 +3804,10 @@ it('stops before writing when a new tag changes the meaning of a bare branch wor
 		'utf8'
 	);
 	const workflow = upgradeWorkflow.replace('@v0.0.35', '@main');
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		workflow,
-		{ publishingWorkflow }
-	);
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: workflow,
+		publishingWorkflow
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -3842,11 +3838,10 @@ it('reports confirmed extensions when the post-write check is cancelled', async 
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	const aborted = new CliAbortError();
 	let reads = 0;
 	const cancelling = {
@@ -3890,10 +3885,9 @@ it('reports confirmed extensions when the post-write check is cancelled', async 
 });
 
 it('reports an unconfirmed first addition and avoids adding a second rule on retry', async () => {
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow
+	});
 	const lost = new Error('response lost');
 	const uncertain = {
 		...client,
@@ -3973,11 +3967,10 @@ it('reports an unconfirmed reuse-view write after a confirmed extension', async 
 		disabled: false,
 		permittedGrants: [buildCacheGrant({ cache: 'unrelated', allow: ['push'] })]
 	});
-	const { ui, client, dependencies, check } = await fixture(
-		undefined,
-		prefixViewPushWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, client, dependencies, check } = await fixture({
+		workflowContent: prefixViewPushWorkflow,
+		rules: [expected]
+	});
 	const lost = new Error('view response lost');
 	const uncertain = {
 		...client,
@@ -4017,11 +4010,11 @@ it('includes the expected rule and additive grants in a JSON repair preview', as
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, captured, client, dependencies, check } = await fixture(
-		{ interactive: false, confirm: 'yes' },
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, captured, client, dependencies, check } = await fixture({
+		script: { interactive: false, confirm: 'yes' },
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	await runDiscoveredGithubRepair(
 		url,
 		{ trustScope: 'exact', yes: true },
@@ -4060,11 +4053,10 @@ it('stops before writing when repository ownership changes during review', async
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -4103,11 +4095,10 @@ it('refuses an extension when another matching job cannot be modelled', async ()
       cache: systems
       root: \${{ vars.ROOT }}
 `;
-	const { ui, added, extended, client, dependencies, check } = await fixture(
-		undefined,
-		workflow,
-		{ rules: [expected] }
-	);
+	const { ui, added, extended, client, dependencies, check } = await fixture({
+		workflowContent: workflow,
+		rules: [expected]
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -4139,11 +4130,10 @@ it('reports an unconfirmed extension after cancellation and preserves exit statu
 		id: 'existing',
 		disabled: false
 	});
-	const { ui, extended, client, dependencies, check } = await fixture(
-		undefined,
-		upgradeWorkflow,
-		{ rules: [expected] }
-	);
+	const { ui, extended, client, dependencies, check } = await fixture({
+		workflowContent: upgradeWorkflow,
+		rules: [expected]
+	});
 	const aborted = new CliAbortError();
 	const uncertain = {
 		...client,
@@ -4238,10 +4228,9 @@ it('reports unverified jobs after the writes as an incomplete check', async () =
 });
 
 it('stops without writing a public prefix view over private pull-request caches', async () => {
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		prefixViewPushWorkflow
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: prefixViewPushWorkflow
+	});
 	const privateCaches = {
 		...client,
 		caches: {
@@ -4282,8 +4271,10 @@ it('stops without writing a public prefix view over private pull-request caches'
 
 it('validates a release tag pattern at the prompt', async () => {
 	const { ui, client, dependencies, check } = await fixture({
-		interactive: true,
-		menu: 'tag-pattern'
+		script: {
+			interactive: true,
+			menu: 'tag-pattern'
+		}
 	});
 	let problems: (string | undefined)[] = [];
 	const promptingUi = {
@@ -4349,11 +4340,11 @@ jobs:
       root-prefix: legacy
 `
 	};
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		workflows.feature,
-		{ branch: 'feature', rules: [broad] }
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: workflows.feature,
+		branch: 'feature',
+		rules: [broad]
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -4457,11 +4448,10 @@ ${
 `
 		: ''
 }`;
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
+		const { ui, added, client, dependencies, check } = await fixture({
 			workflowContent,
-			{ views: [audienceView] }
-		);
+			views: [audienceView]
+		});
 		await runDiscoveredGithubRepair(
 			url,
 			{ trustScope: 'exact' },
@@ -4543,9 +4533,8 @@ ${
 );
 
 it('repairs only closure for a split installable PR handler', async () => {
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		`
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: `
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -4565,7 +4554,7 @@ jobs:
       cache: pr-cache
       manage-pr-cache: true
 `
-	);
+	});
 	const error = await rejection(
 		runDiscoveredGithubRepair(
 			url,
@@ -4715,9 +4704,8 @@ const audienceRepairCases = [
 it.each(audienceRepairCases)(
 	'repairs and verifies the configured audience for $label',
 	async ({ workflow, trigger, inputs, access, body }) => {
-		const { ui, added, client, dependencies, check, captured } = await fixture(
-			undefined,
-			`${trigger}
+		const { ui, added, client, dependencies, check, captured } = await fixture({
+			workflowContent: `${trigger}
 jobs:
   publish:
     uses: underwhelmingperformance/cupboard/.github/workflows/${workflow}.yml@v0.0.35
@@ -4726,8 +4714,9 @@ jobs:
       audience: ${customAudience}
 ${inputs}
 `,
-			{ cacheAccess: access, views: [audienceView] }
-		);
+			cacheAccess: access,
+			views: [audienceView]
+		});
 		await runDiscoveredGithubRepair(
 			url,
 			{ trustScope: 'exact' },
@@ -4767,9 +4756,8 @@ ${inputs}
 it.each(['cupboard-publish', 'cupboard-flake-publish'])(
 	'refuses repair for an unresolved audience in %s',
 	async (workflow) => {
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
-			`
+		const { ui, added, client, dependencies, check } = await fixture({
+			workflowContent: `
 on:
   push:
     branches: [main]
@@ -4781,7 +4769,7 @@ jobs:
       audience: \${{ inputs.audience }}
       ${workflow === 'cupboard-flake-publish' ? 'root-prefix: ci/' : 'root: ci/'}
 `
-		);
+		});
 		const error = await rejection(
 			runDiscoveredGithubRepair(
 				url,
@@ -4816,9 +4804,8 @@ it.each(
 )(
 	'detects a wrong stored audience during $label repair verification',
 	async ({ workflow, trigger, inputs, body }) => {
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
-			`${trigger}
+		const { ui, added, client, dependencies, check } = await fixture({
+			workflowContent: `${trigger}
 jobs:
   publish:
     uses: underwhelmingperformance/cupboard/.github/workflows/${workflow}.yml@v0.0.35
@@ -4827,7 +4814,7 @@ jobs:
       audience: ${customAudience}
 ${inputs}
 `
-		);
+		});
 		const attempted: OidcTrustAddBodyInput[] = [];
 		const incorrectClient = {
 			...client,
@@ -4873,13 +4860,12 @@ ${inputs}
 );
 
 it('keeps different caller audiences separate when repairing identical claims', async () => {
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		content.replace(
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: content.replace(
 			'cache: packages',
 			() => `cache: packages\n      audience: ${customAudience}`
 		)
-	);
+	});
 	await runDiscoveredGithubRepair(
 		url,
 		{ trustScope: 'exact' },
@@ -4961,9 +4947,8 @@ const extraReadRepairCases = [
 it.each(extraReadRepairCases)(
 	'repairs and verifies a rootless additional private cache read for $label',
 	async ({ trigger, inputs, body }) => {
-		const { ui, captured, added, client, dependencies, check } = await fixture(
-			undefined,
-			`
+		const { ui, captured, added, client, dependencies, check } = await fixture({
+			workflowContent: `
 ${trigger}
 jobs:
   build:
@@ -4973,14 +4958,12 @@ jobs:
 ${inputs}
       read-caches: ${url.href}/cache/falcon
 `,
-			{
-				views: [audienceView],
-				fetchCacheAccess: (target) =>
-					Promise.resolve(
-						target.pathname.endsWith('/falcon') ? 'private' : 'public'
-					)
-			}
-		);
+			views: [audienceView],
+			fetchCacheAccess: (target) =>
+				Promise.resolve(
+					target.pathname.endsWith('/falcon') ? 'private' : 'public'
+				)
+		});
 		await runDiscoveredGithubRepair(
 			url,
 			{ trustScope: 'exact' },
@@ -5027,9 +5010,8 @@ it.each([
 ])(
 	'refuses repair when additional reads cannot be modelled: %s',
 	async (input) => {
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
-			`
+		const { ui, added, client, dependencies, check } = await fixture({
+			workflowContent: `
 on: pull_request
 jobs:
   build:
@@ -5040,7 +5022,7 @@ jobs:
       publish: none
       read-caches: ${input}
 `
-		);
+		});
 		const error = await rejection(
 			runDiscoveredGithubRepair(
 				url,
@@ -5065,9 +5047,8 @@ jobs:
 );
 
 it('rejects a post-repair rule that omits the additional cache authority', async () => {
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		`
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: `
 on: pull_request
 jobs:
   build:
@@ -5078,13 +5059,11 @@ jobs:
       publish: none
       read-caches: ${url.href}/cache/falcon
 `,
-		{
-			fetchCacheAccess: (target) =>
-				Promise.resolve(
-					target.pathname.endsWith('/falcon') ? 'private' : 'public'
-				)
-		}
-	);
+		fetchCacheAccess: (target) =>
+			Promise.resolve(
+				target.pathname.endsWith('/falcon') ? 'private' : 'public'
+			)
+	});
 	const attempted: OidcTrustAddBodyInput[] = [];
 	const incorrectClient = {
 		...client,
@@ -5152,11 +5131,10 @@ it.each([false, true])(
 	'repairs private trusted-source reads with static metadata credentials %s',
 	async (configured) => {
 		const workflow = `on:\n  push:\n    branches: [main]\npermissions:\n  pull-requests: read\njobs:\n  build:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish-trusted.yml@v0.0.35\n    with:\n      url: ${url.href}\n      preset: pull-request-and-branch\n${configured ? '    secrets:\n      access_key: ${{ secrets.READ_USER }}\n      view_access_key: ${{ secrets.VIEW_ACCESS_KEY }}\n' : ''}`;
-		const { ui, added, client, dependencies, check } = await fixture(
-			undefined,
-			workflow,
-			{ cacheAccess: 'private' }
-		);
+		const { ui, added, client, dependencies, check } = await fixture({
+			workflowContent: workflow,
+			cacheAccess: 'private'
+		});
 		await runDiscoveredGithubRepair(
 			url,
 			{ trustScope: 'exact' },
@@ -5203,11 +5181,10 @@ jobs:
       access_key: \${{ secrets.READ_USER }}
       view_access_key: \${{ secrets.VIEW_ACCESS_KEY }}
 `;
-	const { ui, added, client, dependencies, check } = await fixture(
-		undefined,
-		workflow,
-		{ cacheAccess: 'private' }
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		workflowContent: workflow,
+		cacheAccess: 'private'
+	});
 	await runDiscoveredGithubRepair(
 		url,
 		{ trustScope: 'exact' },
@@ -5286,10 +5263,9 @@ it.each(
 	'repairs $label PR-family authority with a public default and static metadata $configured',
 	async ({ existing, requiresFamilyRead, laterPage, configured }) => {
 		const workflow = `on:\n  push:\n    branches: [main]\npermissions:\n  pull-requests: read\njobs:\n  build:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish-trusted.yml@v0.0.35\n    with:\n      url: ${url.href}\n      preset: pull-request-and-branch\n${configured ? '    secrets:\n      access_key: ${{ secrets.READ_USER }}\n      view_access_key: ${{ secrets.VIEW_ACCESS_KEY }}\n' : ''}`;
-		const { ui, added, client, dependencies } = await fixture(
-			undefined,
-			workflow
-		);
+		const { ui, added, client, dependencies } = await fixture({
+			workflowContent: workflow
+		});
 		const familyClient = {
 			...client,
 			caches: {
@@ -5352,11 +5328,12 @@ it.each(
 async function repairPrivateWorkflows(
 	workflowFiles: Record<string, string>
 ): Promise<{ statuses: string[]; added: OidcTrustAddBodyInput[] }> {
-	const { ui, added, client, dependencies, check } = await fixture(
-		{ interactive: true, confirm: 'yes' },
-		content,
-		{ workflowFiles, cacheAccess: 'private' }
-	);
+	const { ui, added, client, dependencies, check } = await fixture({
+		script: { interactive: true, confirm: 'yes' },
+		workflowContent: content,
+		workflowFiles,
+		cacheAccess: 'private'
+	});
 
 	await runDiscoveredGithubRepair(
 		url,

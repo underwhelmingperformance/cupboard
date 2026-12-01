@@ -85,10 +85,9 @@ async function uploadScriptForPlan(
 			throw error;
 		}
 
-		context.warn(
-			'CPU limit not applied',
-			`${scriptName}: this plan does not support CPU limits, so the Worker runs within the plan's CPU budget`
-		);
+		context.warn('CPU limit not applied', {
+			value: `${scriptName}: this plan does not support CPU limits, so the Worker runs within the plan's CPU budget`
+		});
 
 		const { limits: _limits, ...withoutLimits } = metadata;
 		await dependencies.api.uploadScript(scriptName, withoutLimits, bundle);
@@ -236,10 +235,13 @@ export function deploymentReviewRows(
 	plan: DeploymentPlan,
 	secrets: DeploySecrets,
 	domain: string | undefined,
-	annotatedSecrets: readonly string[] = [],
-	presentation: PresentationLevel = 'summary',
-	target?: DeploymentTarget
+	options: {
+		readonly annotatedSecrets?: readonly string[];
+		readonly presentation?: PresentationLevel;
+		readonly target?: DeploymentTarget;
+	} = {}
 ): ResultRow[] {
+	const { annotatedSecrets = [], presentation = 'summary', target } = options;
 	const observed = plan.observation;
 	const config = plan.artifact.config;
 	const resources = collectResources(config);
@@ -512,10 +514,9 @@ async function configureTriggers(
 			});
 
 			if (outcome === 'zone-missing') {
-				context.warn(
-					'No Cloudflare zone for',
-					`${options.domain}; add the domain to this account, then re-run.`
-				);
+				context.warn('No Cloudflare zone for', {
+					value: `${options.domain}; add the domain to this account, then re-run.`
+				});
 			}
 		},
 		{ humanLabel: 'Configuring maintenance and domain' }

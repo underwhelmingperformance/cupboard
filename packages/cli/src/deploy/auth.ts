@@ -104,7 +104,11 @@ export function defaultCredentialChain(
 		env: process.env,
 		readGrant: readCachedGrant,
 		writeGrant: writeCachedGrant,
-		withGrantLock: withCachedGrantLock,
+		withGrantLock: (action, signal) =>
+			withCachedGrantLock(
+				async ({ signal: lockSignal }) => action(lockSignal),
+				signal
+			),
 		refreshGrant: (previous, signal = options.signal) =>
 			refreshCloudflareGrant(previous, undefined, Date.now, signal),
 		...(options.wrangler && { readWranglerToken }),

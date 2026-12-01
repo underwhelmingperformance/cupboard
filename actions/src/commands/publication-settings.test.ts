@@ -205,10 +205,9 @@ describe('publicationSettingsAction', () => {
 			const recording = recordingGithubReporter();
 			const requested: string[] = [];
 
-			await publicationSettingsAction(
-				options,
-				{},
-				{
+			await publicationSettingsAction(options, {
+				environment: {},
+				dependencies: {
 					reporter: recording.reporter,
 					fetch: (input) => {
 						requested.push(
@@ -218,7 +217,7 @@ describe('publicationSettingsAction', () => {
 						return Promise.resolve(new Response(`${publicKey}\n`));
 					}
 				}
-			);
+			});
 
 			expect({
 				requests: requested,
@@ -248,10 +247,12 @@ describe('publicationSettingsAction', () => {
 				reuseView: '',
 				trustedPublicKey: ''
 			},
-			{},
 			{
-				reporter: recording.reporter,
-				fetch: () => Promise.resolve(new Response('', { status: 404 }))
+				environment: {},
+				dependencies: {
+					reporter: recording.reporter,
+					fetch: () => Promise.resolve(new Response('', { status: 404 }))
+				}
 			}
 		);
 

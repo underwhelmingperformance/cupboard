@@ -95,7 +95,7 @@ export function registerPublicationSettingsCommand(
 			"the tenant's public key; downloaded from /pubkey when empty"
 		)
 		.action((options: PublicationSettingsOptions) =>
-			publicationSettingsAction(options, environment)
+			publicationSettingsAction(options, { environment })
 		);
 }
 
@@ -106,9 +106,13 @@ the tenant's public key, it warns and leaves the nix.conf lines out.
 */
 export async function publicationSettingsAction(
 	options: PublicationSettingsOptions,
-	environment: Environment = env,
-	dependencies: PublicationSettingsDependencies = {}
+	injected: {
+		environment?: Environment;
+		dependencies?: PublicationSettingsDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const dependencies = injected.dependencies ?? {};
 	const settings = resolvePublicationSettings(options);
 	const reporter =
 		dependencies.reporter ?? createGithubReporter({ environment });
@@ -280,10 +284,9 @@ async function trustedPublicKey(
 			dependencies.fetch
 		);
 	} catch (error) {
-		reporter.warn(
-			'Leaving the nix.conf lines out of the job summary',
-			error instanceof Error ? error.message : String(error)
-		);
+		reporter.warn('Leaving the nix.conf lines out of the job summary', {
+			value: error instanceof Error ? error.message : String(error)
+		});
 
 		return undefined;
 	}

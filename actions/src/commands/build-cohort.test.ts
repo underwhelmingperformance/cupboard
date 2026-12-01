@@ -113,6 +113,7 @@ import {
 	RetentionChoiceConflictError
 } from '../errors.ts';
 import type { Environment } from '../inputs.ts';
+import type { NixCopyDependencies } from '../nix-copy.ts';
 import {
 	jobSummaryFile,
 	recordingGithubReporter
@@ -140,9 +141,11 @@ import {
 	mergedCohortPushes,
 	nixBuildArguments,
 	nixDerivationShowArguments,
+	type NixDerivationShowDependencies,
 	parseNixDerivationShow,
 	type PlannedCohortPush,
 	planReprobeInvocation,
+	type RemoteBuildPublisher,
 	type RemoteBuildSessionOptions,
 	remoteBuildSetOptions,
 	resolveBuildCohortInputs,
@@ -217,22 +220,29 @@ const withoutLocalDerivationRoots: WithLocalDerivationRoots = (
 
 function buildCohortAction(
 	options: BuildCohortOptions,
-	environment: Environment,
-	dependencies: BuildCohortDependencies = {}
+	injected: {
+		environment?: Environment;
+		dependencies?: BuildCohortDependencies;
+	} = {}
 ): Promise<void> {
-	return productionBuildCohortAction(options, environment, {
-		runNixDerivationShow: (installables) =>
-			Promise.resolve(evaluatedDerivations(installables)),
-		materialiseDerivationGraph: () => Promise.resolve(),
-		resolveLocalDerivationGraph: (derivations) =>
-			Promise.resolve({
-				closure: derivations,
-				floatingOutputs: [],
-				substitutableDerivations: [],
-				outputs: []
-			}),
-		withLocalDerivationRoots: withoutLocalDerivationRoots,
-		...dependencies
+	const environment = injected.environment ?? env;
+	const dependencies = injected.dependencies ?? {};
+	return productionBuildCohortAction(options, {
+		environment,
+		dependencies: {
+			runNixDerivationShow: (installables) =>
+				Promise.resolve(evaluatedDerivations(installables)),
+			materialiseDerivationGraph: () => Promise.resolve(),
+			resolveLocalDerivationGraph: (derivations) =>
+				Promise.resolve({
+					closure: derivations,
+					floatingOutputs: [],
+					substitutableDerivations: [],
+					outputs: []
+				}),
+			withLocalDerivationRoots: withoutLocalDerivationRoots,
+			...dependencies
+		}
 	});
 }
 
@@ -719,8 +729,7 @@ describe('resolveBuildCohortInputs', () => {
 					publish: 'built',
 					store: 'ssh-ng://build@example.test'
 				},
-				{ RUNNER_TEMP: '/tmp' },
-				{ runCupboard }
+				{ environment: { RUNNER_TEMP: '/tmp' }, dependencies: { runCupboard } }
 			)
 		).rejects.toThrow('cannot observe all build intermediates');
 		expect(runCupboard.mock.calls).toStrictEqual([]);
@@ -949,7 +958,7 @@ describe('runNixBuild rebuild policy', () => {
 
 		try {
 			await expect(
-				runNixBuild([libraryQueryInstallable], '', '', directory, undefined, {
+				runNixBuild([libraryQueryInstallable], '', '', directory, {
 					start,
 					nix,
 					evaluationNix: nix,
@@ -1079,7 +1088,6 @@ describe('runNixBuild rebuild policy', () => {
 				'',
 				scenario.store,
 				directory,
-				undefined,
 				{ start, nix, evaluationNix: nix, rebuild: true }
 			);
 			if (scenario.machine !== undefined && scenario.machine !== '') {
@@ -1156,7 +1164,6 @@ describe('runNixBuild activity log', () => {
 				'',
 				'',
 				directory,
-				undefined,
 				{ start }
 			);
 
@@ -1212,7 +1219,6 @@ describe('runNixBuild activity log', () => {
 				'',
 				'',
 				directory,
-				undefined,
 				{ start, nix, evaluationNix: nix, rebuild: true }
 			);
 
@@ -1233,8 +1239,10 @@ describe('buildPushCohortsFile', () => {
 			buildPushCohortsFile(
 				[libraryQueryInstallable, floatingQueryInstallable],
 				'',
-				false,
-				new Set([floatingQueryInstallable])
+				{
+					shouldSeparateTargets: false,
+					rebuildInstallables: new Set([floatingQueryInstallable])
+				}
 			)
 		).toStrictEqual({
 			cohorts: [
@@ -1256,8 +1264,10 @@ describe('buildPushCohortsFile', () => {
 			buildPushCohortsFile(
 				[libraryQueryInstallable, floatingQueryInstallable],
 				'',
-				true,
-				new Set([floatingQueryInstallable])
+				{
+					shouldSeparateTargets: true,
+					rebuildInstallables: new Set([floatingQueryInstallable])
+				}
 			)
 		).toStrictEqual({
 			cohorts: [
@@ -1429,8 +1439,7 @@ process.stdin.on('end', () => {
 				)
 			],
 			'ssh-ng://build@example.test',
-			controller.signal,
-			{ start }
+			{ signal: controller.signal, dependencies: { start } }
 		);
 
 		void copy.then(settled).catch(settled);
@@ -1465,8 +1474,7 @@ describe('materialiseDerivationGraph', () => {
 		const start = vi.fn(() => process);
 		const materialise = materialiseDerivationGraph(
 			['.#packages.x86_64-linux.app^out'],
-			undefined,
-			{ start, evalStore: 'local?root=/work/store' }
+			{ dependencies: { start, evalStore: 'local?root=/work/store' } }
 		);
 
 		process.emitClose(0);
@@ -1496,8 +1504,7 @@ describe('materialiseDerivationGraph', () => {
 		const process = new ControlledNixProcess();
 		const materialise = materialiseDerivationGraph(
 			['.#packages.x86_64-linux.app^out'],
-			undefined,
-			{ start: () => process }
+			{ dependencies: { start: () => process } }
 		);
 
 		process.emitClose(1);
@@ -1518,10 +1525,13 @@ describe('captured Nix subprocesses', () => {
 				start: () => CapturedNixProcess,
 				scheduler: ChildProcessEscalationScheduler
 			) =>
-				runNixDerivationShow(['.#package'], undefined, true, {
-					start,
-					maximumStdoutBytes: 4,
-					scheduler
+				runNixDerivationShow(['.#package'], {
+					isRecursive: true,
+					dependencies: {
+						start,
+						maximumStdoutBytes: 4,
+						scheduler
+					}
 				})
 		},
 		{
@@ -1531,7 +1541,7 @@ describe('captured Nix subprocesses', () => {
 				start: () => CapturedNixProcess,
 				scheduler: ChildProcessEscalationScheduler
 			) =>
-				runNixBuild(['.#package'], '', '', directory, undefined, {
+				runNixBuild(['.#package'], '', '', directory, {
 					start,
 					maximumStdoutBytes: 4,
 					scheduler
@@ -1604,8 +1614,11 @@ describe('captured Nix subprocesses', () => {
 
 	it('reports the signal that terminated derivation evaluation', async () => {
 		const process = new ControlledNixProcess();
-		const evaluation = runNixDerivationShow(['.#package'], undefined, true, {
-			start: () => process
+		const evaluation = runNixDerivationShow(['.#package'], {
+			isRecursive: true,
+			dependencies: {
+				start: () => process
+			}
 		});
 
 		process.emitClose(1, 'SIGKILL');
@@ -1626,7 +1639,12 @@ describe('captured Nix subprocesses', () => {
 				_directory: string,
 				signal: AbortSignal,
 				start: () => CapturedNixProcess
-			) => runNixDerivationShow(['.#package'], signal, true, { start })
+			) =>
+				runNixDerivationShow(['.#package'], {
+					signal,
+					isRecursive: true,
+					dependencies: { start }
+				})
 		},
 		{
 			command: 'local build',
@@ -1634,7 +1652,7 @@ describe('captured Nix subprocesses', () => {
 				directory: string,
 				signal: AbortSignal,
 				start: () => CapturedNixProcess
-			) => runNixBuild(['.#package'], '', '', directory, signal, { start })
+			) => runNixBuild(['.#package'], '', '', directory, { signal, start })
 		}
 	])(
 		'waits for $command closure before propagating the exact cancellation reason',
@@ -1708,15 +1726,17 @@ describe('runWithLocalDerivationRoots', () => {
 
 				return Promise.resolve('published');
 			},
-			controller.signal,
 			{
-				runDaemon: () => {
-					throw new Error('the scoped daemon must not start');
-				},
-				openNix: (options) => {
-					opened.push(options);
+				signal: controller.signal,
+				dependencies: {
+					runDaemon: () => {
+						throw new Error('the scoped daemon must not start');
+					},
+					openNix: (options) => {
+						opened.push(options);
 
-					return nix;
+						return nix;
+					}
 				}
 			}
 		);
@@ -1765,19 +1785,20 @@ describe('runWithLocalDerivationRoots', () => {
 
 				return Promise.resolve('published');
 			},
-			undefined,
 			{
-				runDaemon,
-				openNix: (options) => {
-					opened.push(options);
+				dependencies: {
+					runDaemon,
+					openNix: (options) => {
+						opened.push(options);
 
-					if (options.storeUri === 'daemon') {
-						throw new NixDaemonUnavailableError(
-							'/nix/var/nix/daemon-socket/socket'
-						);
+						if (options.storeUri === 'daemon') {
+							throw new NixDaemonUnavailableError(
+								'/nix/var/nix/daemon-socket/socket'
+							);
+						}
+
+						return Nix.openForAvailability({ ...options });
 					}
-
-					return Nix.openForAvailability(undefined, options);
 				}
 			}
 		);
@@ -1822,14 +1843,15 @@ describe('runWithLocalDerivationRoots', () => {
 					)
 				],
 				() => Promise.resolve('unused'),
-				undefined,
 				{
-					openNix: (options) => {
-						stores.push(options.storeUri);
+					dependencies: {
+						openNix: (options) => {
+							stores.push(options.storeUri);
 
-						return {
-							withConnection: <T>() => Promise.reject<T>(failure)
-						};
+							return {
+								withConnection: <T>() => Promise.reject<T>(failure)
+							};
+						}
 					}
 				}
 			)
@@ -1854,17 +1876,19 @@ describe('runWithLocalDerivationRoots', () => {
 				entered.resolve(true);
 				await blocked.promise;
 			},
-			controller.signal,
 			{
-				runDaemon: () => child,
-				openNix: (options) => {
-					if (options.storeUri === 'daemon') {
-						throw new NixDaemonUnavailableError(
-							'/nix/var/nix/daemon-socket/socket'
-						);
-					}
+				signal: controller.signal,
+				dependencies: {
+					runDaemon: () => child,
+					openNix: (options) => {
+						if (options.storeUri === 'daemon') {
+							throw new NixDaemonUnavailableError(
+								'/nix/var/nix/daemon-socket/socket'
+							);
+						}
 
-					return Nix.openForAvailability(undefined, options);
+						return Nix.openForAvailability({ ...options });
+					}
 				}
 			}
 		);
@@ -1954,21 +1978,22 @@ describe('resolveLocalDerivationGraph', () => {
 
 		const graph = await resolveLocalDerivationGraph(
 			[appDerivation, libraryDerivation],
-			undefined,
 			{
-				openNix: () => ({
-					resolveClosure: (paths) =>
-						Promise.resolve(paths.map((path) => remotePathInfo(path))),
-					readDerivation: (derivation) => {
-						const term = derivations.get(storePathSchema.parse(derivation));
+				dependencies: {
+					openNix: () => ({
+						resolveClosure: (paths) =>
+							Promise.resolve(paths.map((path) => remotePathInfo(path))),
+						readDerivation: (derivation) => {
+							const term = derivations.get(storePathSchema.parse(derivation));
 
-						return term === undefined
-							? Promise.reject(
-									new Error('The derivation is not in the test graph')
-								)
-							: Promise.resolve(term);
-					}
-				})
+							return term === undefined
+								? Promise.reject(
+										new Error('The derivation is not in the test graph')
+									)
+								: Promise.resolve(term);
+						}
+					})
+				}
 			}
 		);
 
@@ -3560,24 +3585,32 @@ function parseJson(text: string): unknown {
 const measuredCapacity = { available: 1000, capacity: 2000, headroom: 100 };
 
 function planCohortSuccess(
-	capacity: unknown = measuredCapacity,
-	buildSet: readonly string[] = [libraryQueryInstallable],
-	dependencyBuilds: readonly {
-		readonly path: StorePathString;
-		readonly installables: readonly NixDerivedPathString[];
-		readonly requiredBy: readonly NixDerivedPathString[];
-	}[] = [],
-	dependencyCopies: readonly {
-		readonly path: StorePathString;
-		readonly requiredBy: readonly NixDerivedPathString[];
-	}[] = [],
-	rebuildSet: readonly string[] = [],
-	availability: {
-		readonly attachOnly?: readonly string[];
-		readonly publishByReference?: readonly string[];
-		readonly closureTargets?: readonly string[];
+	options: {
+		capacity?: unknown;
+		buildSet?: readonly string[];
+		dependencyBuilds?: readonly {
+			readonly path: StorePathString;
+			readonly installables: readonly NixDerivedPathString[];
+			readonly requiredBy: readonly NixDerivedPathString[];
+		}[];
+		dependencyCopies?: readonly {
+			readonly path: StorePathString;
+			readonly requiredBy: readonly NixDerivedPathString[];
+		}[];
+		rebuildSet?: readonly string[];
+		availability?: {
+			readonly attachOnly?: readonly string[];
+			readonly publishByReference?: readonly string[];
+			readonly closureTargets?: readonly string[];
+		};
 	} = {}
 ): readonly ReporterResultEvent[] {
+	const capacity = options.capacity ?? measuredCapacity;
+	const buildSet = options.buildSet ?? [libraryQueryInstallable];
+	const dependencyBuilds = options.dependencyBuilds ?? [];
+	const dependencyCopies = options.dependencyCopies ?? [];
+	const rebuildSet = options.rebuildSet ?? [];
+	const availability = options.availability ?? {};
 	return [
 		{
 			kind: 'plan-cohort',
@@ -3687,9 +3720,9 @@ function recordingReporter(
 			),
 		result: noop,
 		data: noop,
-		warn(label, message) {
+		warn(label, options) {
 			warnings.push(label);
-			warningMessages.push({ label, message });
+			warningMessages.push({ label, message: options?.value });
 		},
 		info(message) {
 			information.push(message);
@@ -3727,13 +3760,15 @@ describe('buildCohortAction', () => {
 						cohortJson: remotelyQueryableCohortJson({ remote }),
 						build: 'rebuild'
 					},
-					environment,
 					{
-						runCupboard: runCupboardMock,
-						buildSettings: {
-							systems: ['x86_64-linux'],
-							features: [],
-							...(builders !== undefined && { builders })
+						environment,
+						dependencies: {
+							runCupboard: runCupboardMock,
+							buildSettings: {
+								systems: ['x86_64-linux'],
+								features: [],
+								...(builders !== undefined && { builders })
+							}
 						}
 					}
 				)
@@ -3752,7 +3787,7 @@ describe('buildCohortAction', () => {
 					}),
 					store: 'ssh-ng://build@example.test'
 				},
-				environment
+				{ environment }
 			)
 		).rejects.toBeInstanceOf(PlannedTargetNotDerivationError);
 	});
@@ -3768,7 +3803,7 @@ describe('buildCohortAction', () => {
 		async ({ store }) => {
 			const sequence: string[] = [];
 			const plan = cupboardStub({
-				plan: planCohortSuccess(measuredCapacity, []),
+				plan: planCohortSuccess({ capacity: measuredCapacity, buildSet: [] }),
 				reprobe: planReprobeSuccess([], [])
 			});
 			const runCupboardMock = vi.fn<typeof runCupboard>(
@@ -3781,9 +3816,13 @@ describe('buildCohortAction', () => {
 			const runNixDerivationShow = vi.fn(
 				(
 					installables: readonly string[],
-					_signal?: AbortSignal,
-					isRecursive = true
+					options?: {
+						signal?: AbortSignal;
+						isRecursive?: boolean;
+						dependencies?: NixDerivationShowDependencies;
+					}
 				) => {
+					const isRecursive = options?.isRecursive ?? true;
 					sequence.push(
 						`evaluate ${isRecursive ? 'recursive' : 'root'} ${installables.join(',')}`
 					);
@@ -3823,12 +3862,14 @@ describe('buildCohortAction', () => {
 					}),
 					...(store !== undefined && { store })
 				},
-				environment,
 				{
-					runCupboard: runCupboardMock,
-					runNixDerivationShow,
-					materialiseDerivationGraph: materialiseGraph,
-					withLocalDerivationRoots
+					environment,
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixDerivationShow,
+						materialiseDerivationGraph: materialiseGraph,
+						withLocalDerivationRoots
+					}
 				}
 			);
 
@@ -3861,7 +3902,7 @@ describe('buildCohortAction', () => {
 			importClosure: BuildCohortDependencies['importEncryptedDerivations']
 		): BuildCohortDependencies {
 			const plan = cupboardStub({
-				plan: planCohortSuccess(measuredCapacity, []),
+				plan: planCohortSuccess({ capacity: measuredCapacity, buildSet: [] }),
 				reprobe: planReprobeSuccess([], [])
 			});
 
@@ -3921,24 +3962,26 @@ describe('buildCohortAction', () => {
 						derivationCacheFile: archive,
 						...(store !== undefined && { store })
 					},
-					{ ...environment, DERIVATION_TICKET: 'from-plan' },
-					recordingDependencies(
-						sequence,
-						(archiveFile, derivations, cacheDirectory, _access, ticket) => {
-							expect(ticket).toBe('from-plan');
-							sequence.push(
-								`import ${archiveFile} ${derivations.join(',')} into ${cacheDirectory}`
-							);
+					{
+						environment: { ...environment, DERIVATION_TICKET: 'from-plan' },
+						dependencies: recordingDependencies(
+							sequence,
+							(archiveFile, derivations, cacheDirectory, _access, ticket) => {
+								expect(ticket).toBe('from-plan');
+								sequence.push(
+									`import ${archiveFile} ${derivations.join(',')} into ${cacheDirectory}`
+								);
 
-							return Promise.resolve({
-								archivePaths: 2000,
-								decryptMs: 10,
-								unpackMs: 1,
-								verifyMs: 1,
-								copyMs: 2
-							});
-						}
-					)
+								return Promise.resolve({
+									archivePaths: 2000,
+									decryptMs: 10,
+									unpackMs: 1,
+									verifyMs: 1,
+									copyMs: 2
+								});
+							}
+						)
+					}
 				);
 
 				expect(sequence).toStrictEqual([
@@ -3963,12 +4006,14 @@ describe('buildCohortAction', () => {
 						cohortJson: appCohortJson,
 						derivationCacheFile: archive
 					},
-					environment,
-					recordingDependencies(sequence, () => {
-						sequence.push('import');
+					{
+						environment,
+						dependencies: recordingDependencies(sequence, () => {
+							sequence.push('import');
 
-						return Promise.reject(failure);
-					})
+							return Promise.reject(failure);
+						})
+					}
 				)
 			).rejects.toBe(failure);
 			expect(sequence).toStrictEqual([
@@ -4036,8 +4081,10 @@ describe('buildCohortAction', () => {
 			try {
 				await buildCohortAction(
 					{ ...baseOptions(), ...options },
-					{ ...environment, ...variables },
-					{ runCupboard: runCupboardMock, inspectVersion }
+					{
+						environment: { ...environment, ...variables },
+						dependencies: { runCupboard: runCupboardMock, inspectVersion }
+					}
 				);
 			} catch (error_) {
 				error = error_;
@@ -4072,10 +4119,12 @@ describe('buildCohortAction', () => {
 				await buildCohortAction(
 					{ ...baseOptions(), ...options },
 					{
-						...environment,
-						[variable]: 'eyJhbGciOiJFZERTQSJ9.e30.signature'
-					},
-					{ runCupboard: runCupboardMock, inspectVersion }
+						environment: {
+							...environment,
+							[variable]: 'eyJhbGciOiJFZERTQSJ9.e30.signature'
+						},
+						dependencies: { runCupboard: runCupboardMock, inspectVersion }
+					}
 				);
 			} catch (error_) {
 				error = error_;
@@ -4120,16 +4169,18 @@ describe('buildCohortAction', () => {
 
 			await buildCohortAction(
 				{ ...baseOptions(), ...options },
-				{ ...environment, ...variables },
 				{
-					runCupboard: runCupboardMock,
-					runNixBuild: () =>
-						Promise.resolve({
-							paths: [libraryBuiltPath, floatingBuiltPath],
-							status: 0,
-							copiedFrom: new Map()
-						}),
-					inspectVersion
+					environment: { ...environment, ...variables },
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixBuild: () =>
+							Promise.resolve({
+								paths: [libraryBuiltPath, floatingBuiltPath],
+								status: 0,
+								copiedFrom: new Map()
+							}),
+						inspectVersion
+					}
 				}
 			);
 
@@ -4158,16 +4209,18 @@ describe('buildCohortAction', () => {
 
 			await buildCohortAction(
 				{ ...baseOptions(), audience: 'cupboard-aud' },
-				{ ...environment, ...variables },
 				{
-					runCupboard: runCupboardMock,
-					runNixBuild: () =>
-						Promise.resolve({
-							paths: [libraryBuiltPath, floatingBuiltPath],
-							status: 0,
-							copiedFrom: new Map()
-						}),
-					inspectVersion: () => Promise.resolve('v0.0.56')
+					environment: { ...environment, ...variables },
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixBuild: () =>
+							Promise.resolve({
+								paths: [libraryBuiltPath, floatingBuiltPath],
+								status: 0,
+								copiedFrom: new Map()
+							}),
+						inspectVersion: () => Promise.resolve('v0.0.56')
+					}
 				}
 			);
 
@@ -4199,11 +4252,13 @@ describe('buildCohortAction', () => {
 
 			await buildCohortAction(
 				{ ...baseOptions(), reuseView: 'pr-view', ...options },
-				{ ...environment, ...variables },
 				{
-					runCupboard: runCupboardMock,
-					runNixBuild,
-					inspectVersion: () => Promise.resolve('v0.0.56')
+					environment: { ...environment, ...variables },
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixBuild,
+						inspectVersion: () => Promise.resolve('v0.0.56')
+					}
 				}
 			);
 
@@ -4273,7 +4328,7 @@ describe('buildCohortAction', () => {
 				'',
 				'',
 				outLinkDirectory(directory),
-				undefined
+				{ signal: undefined }
 			);
 
 			const inputs = resolveBuildCohortInputs(baseOptions(), environment);
@@ -4328,16 +4383,18 @@ describe('buildCohortAction', () => {
 
 		await buildCohortAction(
 			{ ...baseOptions(), substituter: 'copy' },
-			environment,
 			{
-				runCupboard: runCupboardMock,
-				runNixBuild: vi.fn(() =>
-					Promise.resolve({
-						paths: [libraryBuiltPath],
-						status: 0,
-						copiedFrom: new Map()
-					})
-				)
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild: vi.fn(() =>
+						Promise.resolve({
+							paths: [libraryBuiltPath],
+							status: 0,
+							copiedFrom: new Map()
+						})
+					)
+				}
 			}
 		);
 
@@ -4389,20 +4446,22 @@ describe('buildCohortAction', () => {
 
 			await buildCohortAction(
 				{ ...baseOptions(), cohortJson: cohort },
-				environment,
 				{
-					runCupboard: (binaryPath, arguments_, passedEnvironment) => {
-						calls.push(arguments_);
+					environment,
+					dependencies: {
+						runCupboard: (binaryPath, arguments_, passedEnvironment) => {
+							calls.push(arguments_);
 
-						return cupboardStub()(binaryPath, arguments_, passedEnvironment);
-					},
-					runNixBuild: () =>
-						Promise.resolve({
-							paths: [libraryBuiltPath],
-							status: 0,
-							copiedFrom: new Map()
-						}),
-					reporter: recordingReporter([])
+							return cupboardStub()(binaryPath, arguments_, passedEnvironment);
+						},
+						runNixBuild: () =>
+							Promise.resolve({
+								paths: [libraryBuiltPath],
+								status: 0,
+								copiedFrom: new Map()
+							}),
+						reporter: recordingReporter([])
+					}
 				}
 			);
 
@@ -4452,8 +4511,13 @@ describe('buildCohortAction', () => {
 				cohortJson: remotelyQueryableCohortJson(),
 				build: 'missing'
 			},
-			environment,
-			{ runCupboard: vi.fn<typeof runCupboard>(cupboardStub()), runNixBuild }
+			{
+				environment,
+				dependencies: {
+					runCupboard: vi.fn<typeof runCupboard>(cupboardStub()),
+					runNixBuild
+				}
+			}
 		);
 
 		const inputs = resolveBuildCohortInputs(baseOptions(), environment);
@@ -4487,8 +4551,13 @@ describe('buildCohortAction', () => {
 					build: 'rebuild',
 					store
 				},
-				environment,
-				{ runCupboard: vi.fn<typeof runCupboard>(cupboardStub()), runNixBuild }
+				{
+					environment,
+					dependencies: {
+						runCupboard: vi.fn<typeof runCupboard>(cupboardStub()),
+						runNixBuild
+					}
+				}
 			);
 
 			expect(runNixBuild.mock.calls).toStrictEqual([
@@ -4497,8 +4566,7 @@ describe('buildCohortAction', () => {
 					'',
 					store,
 					outLinkDirectory(directory),
-					undefined,
-					{ rebuild: true }
+					{ signal: undefined, rebuild: true }
 				]
 			]);
 		}
@@ -4538,10 +4606,10 @@ describe('buildCohortAction', () => {
 
 					if (arguments_[1] !== 'build-push') {
 						return cupboardStub({
-							plan: planCohortSuccess(measuredCapacity, [
-								libraryQueryInstallable,
-								multiOutputQueryInstallable
-							]),
+							plan: planCohortSuccess({
+								capacity: measuredCapacity,
+								buildSet: [libraryQueryInstallable, multiOutputQueryInstallable]
+							}),
 							reprobe: planReprobeSuccess(
 								[],
 								[libraryQueryInstallable, multiOutputQueryInstallable]
@@ -4615,11 +4683,13 @@ describe('buildCohortAction', () => {
 						bestEffort: 'true',
 						...(requireProvenance && { build: 'rebuild' })
 					},
-					environment,
 					{
-						runCupboard: runCupboardMock,
-						runNixBuild,
-						reporter: recordingReporter([], progress)
+						environment,
+						dependencies: {
+							runCupboard: runCupboardMock,
+							runNixBuild,
+							reporter: recordingReporter([], progress)
+						}
 					}
 				)
 			).resolves.toBeUndefined();
@@ -4717,8 +4787,13 @@ describe('buildCohortAction', () => {
 			await expect(
 				buildCohortAction(
 					{ ...baseOptions(), publish: 'outputs', bestEffort: 'true' },
-					environment,
-					{ runCupboard: runCupboardMock, runNixBuild: runNixBuildMock }
+					{
+						environment,
+						dependencies: {
+							runCupboard: runCupboardMock,
+							runNixBuild: runNixBuildMock
+						}
+					}
 				)
 			).rejects.toMatchObject(expected);
 			expect({
@@ -4755,10 +4830,12 @@ describe('buildCohortAction', () => {
 		await expect(
 			buildCohortAction(
 				{ ...baseOptions(), publish: 'outputs' },
-				{ ...environment, ACCESS_KEY: destinationAccessKey },
 				{
-					runCupboard: runCupboardMock,
-					inspectVersion: () => Promise.resolve('v0.0.56')
+					environment: { ...environment, ACCESS_KEY: destinationAccessKey },
+					dependencies: {
+						runCupboard: runCupboardMock,
+						inspectVersion: () => Promise.resolve('v0.0.56')
+					}
 				}
 			)
 		).rejects.toBe(stop);
@@ -4773,7 +4850,10 @@ describe('buildCohortAction', () => {
 	});
 
 	it('reports a typed error when a local build omits its expected output', async () => {
-		const plan = planCohortSuccess(measuredCapacity, [appQueryInstallable]);
+		const plan = planCohortSuccess({
+			capacity: measuredCapacity,
+			buildSet: [appQueryInstallable]
+		});
 		const reprobe = planReprobeSuccess([], [appQueryInstallable]);
 		const runCupboardMock = vi.fn<typeof runCupboard>(
 			cupboardStub({ plan, reprobe })
@@ -4787,10 +4867,12 @@ describe('buildCohortAction', () => {
 		);
 		const run = buildCohortAction(
 			{ ...baseOptions(), publish: 'outputs' },
-			environment,
 			{
-				runCupboard: runCupboardMock,
-				runNixBuild
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild
+				}
 			}
 		);
 
@@ -4827,10 +4909,12 @@ describe('buildCohortAction', () => {
 				});
 			const run = buildCohortAction(
 				{ ...baseOptions(), publish: 'outputs' },
-				environment,
 				{
-					runCupboard: vi.fn<typeof runCupboard>(cupboardStub()),
-					runNixBuild: runNixBuildMock
+					environment,
+					dependencies: {
+						runCupboard: vi.fn<typeof runCupboard>(cupboardStub()),
+						runNixBuild: runNixBuildMock
+					}
 				}
 			);
 
@@ -4876,8 +4960,7 @@ describe('buildCohortAction', () => {
 			await expect(
 				buildCohortAction(
 					{ ...baseOptions(), publish: 'outputs', bestEffort: 'true' },
-					environment,
-					{ runCupboard: runCupboardMock }
+					{ environment, dependencies: { runCupboard: runCupboardMock } }
 				)
 			).rejects.toBe(failure);
 			expect(
@@ -4917,8 +5000,13 @@ describe('buildCohortAction', () => {
 			await expect(
 				buildCohortAction(
 					{ ...baseOptions(), publish, bestEffort: 'true' },
-					environment,
-					{ runCupboard: runCupboardMock, runNixBuild: runNixBuildMock }
+					{
+						environment,
+						dependencies: {
+							runCupboard: runCupboardMock,
+							runNixBuild: runNixBuildMock
+						}
+					}
 				)
 			).rejects.toBe(failure);
 			expect({
@@ -4943,9 +5031,12 @@ describe('buildCohortAction', () => {
 		);
 
 		await expect(
-			buildCohortAction(baseOptions(), environment, {
-				runCupboard: runCupboardMock,
-				runNixBuild
+			buildCohortAction(baseOptions(), {
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild
+				}
 			})
 		).rejects.toMatchObject({
 			name: 'CommandFailedError',
@@ -4974,11 +5065,13 @@ describe('buildCohortAction', () => {
 		await expect(
 			buildCohortAction(
 				{ ...baseOptions(), bestEffort: 'true', publish: 'none' },
-				environment,
 				{
-					runCupboard: runCupboardMock,
-					runNixBuild,
-					reporter: recordingReporter(warnings)
+					environment,
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixBuild,
+						reporter: recordingReporter(warnings)
+					}
 				}
 			)
 		).rejects.toMatchObject({
@@ -5034,7 +5127,7 @@ describe('buildCohortAction', () => {
 		}
 	])('$name', async ({ store, planStoreArguments, buildStore, capacity }) => {
 		const runCupboardMock = vi.fn<typeof runCupboard>(
-			cupboardStub({ plan: planCohortSuccess(capacity) })
+			cupboardStub({ plan: planCohortSuccess({ capacity }) })
 		);
 		const runNixBuild = vi.fn(() =>
 			Promise.resolve({
@@ -5049,9 +5142,13 @@ describe('buildCohortAction', () => {
 		}[] = [];
 		const runNixDerivationShow = (
 			installables: readonly string[],
-			_signal?: AbortSignal,
-			isRecursive = true
+			options?: {
+				signal?: AbortSignal;
+				isRecursive?: boolean;
+				dependencies?: NixDerivationShowDependencies;
+			}
 		): Promise<readonly StorePathString[]> => {
+			const isRecursive = options?.isRecursive ?? true;
 			evaluated.push({ installables, isRecursive });
 
 			return Promise.resolve(evaluatedDerivations(installables));
@@ -5069,12 +5166,15 @@ describe('buildCohortAction', () => {
 			...(store !== undefined && { store })
 		};
 
-		await buildCohortAction(options, environment, {
-			runCupboard: runCupboardMock,
-			runNixBuild,
-			runNixDerivationShow,
-			materialiseDerivationGraph: materialiseGraph,
-			runNixCopy: vi.fn(() => Promise.resolve())
+		await buildCohortAction(options, {
+			environment,
+			dependencies: {
+				runCupboard: runCupboardMock,
+				runNixBuild,
+				runNixDerivationShow,
+				materialiseDerivationGraph: materialiseGraph,
+				runNixCopy: vi.fn(() => Promise.resolve())
+			}
 		});
 
 		expect({ materialised, evaluated }).toStrictEqual({
@@ -5113,7 +5213,7 @@ describe('buildCohortAction', () => {
 			'',
 			buildStore,
 			outLinkDirectory(directory),
-			undefined
+			{ signal: undefined }
 		);
 
 		const inputs = resolveBuildCohortInputs(options, environment);
@@ -5144,8 +5244,10 @@ describe('buildCohortAction', () => {
 
 		await buildCohortAction(
 			{ ...baseOptions(), cohortJson: unevaluated },
-			environment,
-			{ runCupboard: runCupboardMock, runNixBuild }
+			{
+				environment,
+				dependencies: { runCupboard: runCupboardMock, runNixBuild }
+			}
 		);
 
 		expect(runCupboardMock).not.toHaveBeenCalled();
@@ -5158,7 +5260,7 @@ describe('buildCohortAction', () => {
 			'',
 			'',
 			outLinkDirectory(directory),
-			undefined
+			{ signal: undefined }
 		);
 	});
 
@@ -5204,9 +5306,12 @@ describe('buildCohortAction', () => {
 		let error: unknown;
 
 		try {
-			await buildCohortAction(baseOptions(), environment, {
-				runCupboard: runCupboardMock,
-				runNixBuild
+			await buildCohortAction(baseOptions(), {
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild
+				}
 			});
 		} catch (error_: unknown) {
 			error = error_;
@@ -5257,9 +5362,12 @@ describe('buildCohortAction', () => {
 		let error: unknown;
 
 		try {
-			await buildCohortAction(baseOptions(), environment, {
-				runCupboard: runCupboardMock,
-				runNixBuild
+			await buildCohortAction(baseOptions(), {
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild
+				}
 			});
 		} catch (error_: unknown) {
 			error = error_;
@@ -5320,14 +5428,13 @@ describe('buildCohortAction', () => {
 			let outcome: unknown;
 
 			try {
-				await buildCohortAction(
-					baseOptions(),
-					{
+				await buildCohortAction(baseOptions(), {
+					environment: {
 						...environment,
 						CUPBOARD_DISK_CLEANUP_STATUS: '/runner/status',
 						CUPBOARD_DISK_CLEANUP_LOG: '/runner/log'
 					},
-					{
+					dependencies: {
 						joinDiskCleanup: (files, _reporter, options) => {
 							events.push({ join: files, options });
 
@@ -5344,7 +5451,7 @@ describe('buildCohortAction', () => {
 						},
 						runNixBuild
 					}
-				);
+				});
 			} catch (error) {
 				outcome = error;
 			}
@@ -5388,9 +5495,12 @@ describe('buildCohortAction', () => {
 		let error: unknown;
 
 		try {
-			await buildCohortAction(baseOptions(), environment, {
-				runCupboard: runCupboardMock,
-				runNixBuild
+			await buildCohortAction(baseOptions(), {
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild
+				}
 			});
 		} catch (error_: unknown) {
 			error = error_;
@@ -5447,15 +5557,21 @@ describe('buildCohortAction', () => {
 			try {
 				await buildCohortAction(
 					{ ...baseOptions(), cohortJson: cohortJson({ mayBuild }), store },
-					environment,
 					{
-						runCupboard: () =>
-							Promise.reject(
-								new CupboardReportedError(69, refusalEvents, undefined, true)
-							),
-						runNixBuild: () =>
-							Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() }),
-						reporter: recordingReporter(recorded)
+						environment,
+						dependencies: {
+							runCupboard: () =>
+								Promise.reject(
+									new CupboardReportedError(69, refusalEvents, undefined, true)
+								),
+							runNixBuild: () =>
+								Promise.resolve({
+									paths: [],
+									status: 0,
+									copiedFrom: new Map()
+								}),
+							reporter: recordingReporter(recorded)
+						}
 					}
 				);
 			} catch (error_: unknown) {
@@ -5478,9 +5594,12 @@ describe('buildCohortAction', () => {
 		);
 
 		await expect(
-			buildCohortAction(baseOptions(), environment, {
-				runCupboard: runCupboardMock,
-				runNixBuild
+			buildCohortAction(baseOptions(), {
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild
+				}
 			})
 		).rejects.toBeInstanceOf(CohortPlanCommandError);
 	});
@@ -5494,9 +5613,12 @@ describe('buildCohortAction', () => {
 		);
 
 		await expect(
-			buildCohortAction(baseOptions(), environment, {
-				runCupboard: runCupboardMock,
-				runNixBuild
+			buildCohortAction(baseOptions(), {
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild
+				}
 			})
 		).rejects.toBeInstanceOf(CohortPlanResultMissingError);
 	});
@@ -5504,16 +5626,22 @@ describe('buildCohortAction', () => {
 	it('rejects a plan build set entry that is not a Nix derived path', async () => {
 		const runCupboardMock = vi.fn<typeof runCupboard>(
 			cupboardStub({
-				plan: planCohortSuccess(measuredCapacity, ['.#packages.bad'])
+				plan: planCohortSuccess({
+					capacity: measuredCapacity,
+					buildSet: ['.#packages.bad']
+				})
 			})
 		);
 
 		await expect(
-			buildCohortAction(baseOptions(), environment, {
-				runCupboard: runCupboardMock,
-				runNixBuild: vi.fn(() =>
-					Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
-				)
+			buildCohortAction(baseOptions(), {
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild: vi.fn(() =>
+						Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
+					)
+				}
 			})
 		).rejects.toBeInstanceOf(CohortPlanResultInvalidError);
 	});
@@ -5523,26 +5651,29 @@ describe('buildCohortAction', () => {
 		const dependencyInstallable = derivedPath(appQueryInstallable);
 		const runCupboardMock = vi.fn<typeof runCupboard>(
 			cupboardStub({
-				plan: planCohortSuccess(
-					measuredCapacity,
-					[libraryQueryInstallable],
-					[
+				plan: planCohortSuccess({
+					capacity: measuredCapacity,
+					buildSet: [libraryQueryInstallable],
+					dependencyBuilds: [
 						{
 							path: dependencyPath,
 							installables: [dependencyInstallable],
 							requiredBy: []
 						}
 					]
-				)
+				})
 			})
 		);
 
 		await expect(
-			buildCohortAction(baseOptions(), environment, {
-				runCupboard: runCupboardMock,
-				runNixBuild: vi.fn(() =>
-					Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
-				)
+			buildCohortAction(baseOptions(), {
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild: vi.fn(() =>
+						Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
+					)
+				}
 			})
 		).rejects.toBeInstanceOf(CohortPlanResultInvalidError);
 	});
@@ -5621,10 +5752,13 @@ describe('buildCohortAction availability confirmation', () => {
 			cohortJson: predictableCohort(cohortOverrides)
 		};
 
-		await buildCohortAction(options, environment, {
-			runCupboard: runCupboardMock,
-			runNixBuild,
-			reporter: recordingReporter(warnings)
+		await buildCohortAction(options, {
+			environment,
+			dependencies: {
+				runCupboard: runCupboardMock,
+				runNixBuild,
+				reporter: recordingReporter(warnings)
+			}
 		});
 
 		const inputs = resolveBuildCohortInputs(options, environment);
@@ -5706,7 +5840,7 @@ describe('buildCohortAction availability confirmation', () => {
 						'',
 						'',
 						outLinkDirectory(directory),
-						undefined
+						{ signal: undefined }
 					]
 				],
 				targetPaths: targetPaths.toSorted((left, right) =>
@@ -5764,7 +5898,7 @@ describe('buildCohortAction availability confirmation', () => {
 					'',
 					'',
 					outLinkDirectory(directory),
-					undefined
+					{ signal: undefined }
 				]
 			],
 			counts: {
@@ -5807,7 +5941,7 @@ describe('buildCohortAction availability confirmation', () => {
 						'',
 						'',
 						outLinkDirectory(directory),
-						undefined
+						{ signal: undefined }
 					]
 				],
 				warnings
@@ -6655,10 +6789,12 @@ describe('buildCohortAction publication', () => {
 				publish: 'closure',
 				store: 'ssh-ng://build@example.test'
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			publicationPaths
+			{
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable],
+				publicationPaths
+			}
 		);
 		const publication =
 			run.calls.find(
@@ -6766,57 +6902,65 @@ if (args.includes('--help')) {
 		};
 	}
 
+	interface PublicationFlowPlan {
+		readonly phaseFacts?: { phase: string; label: string; value: string }[];
+		readonly inspectDependencySources?: (
+			paths: readonly StorePathString[],
+			sources: readonly CachedClosureSource[],
+			tenantUrl: URL | undefined
+		) => void;
+		readonly dependencyReferences?: readonly StorePathString[];
+		readonly dependencyBuilds?: readonly {
+			readonly path: StorePathString;
+			readonly installables: readonly NixDerivedPathString[];
+			readonly requiredBy: readonly NixDerivedPathString[];
+		}[];
+		readonly dependencyCopies?: readonly {
+			readonly path: StorePathString;
+			readonly requiredBy: readonly NixDerivedPathString[];
+		}[];
+		readonly reprobedBuildSet?: readonly string[];
+		readonly withdrawn?: readonly Record<string, unknown>[];
+		readonly captureBuildError?: boolean;
+		readonly attachOnly?: readonly string[];
+		readonly publishByReference?: readonly string[];
+		readonly referenceUploaded?: boolean;
+		readonly referenceUploadRequired?: boolean;
+		readonly closureTargets?: readonly string[];
+		readonly referencedClosure?: readonly StorePathString[];
+		readonly materialisedClosure?: readonly StorePathString[];
+		readonly localStore?: 'daemon' | 'local';
+		readonly externallyServed?: readonly string[];
+		readonly streamedLeftUpstream?: readonly string[];
+		readonly streamedPublicationPaths?: readonly string[];
+		readonly streamedFailed?: readonly string[];
+		readonly streamedBuilt?: readonly string[];
+		readonly receiptPushResults?: readonly ReporterResultEvent[];
+		readonly rootPushResults?: readonly ReporterResultEvent[];
+		readonly rootPushFailure?: readonly ReporterResultEvent[];
+		readonly environment?: Environment;
+		readonly documentVersions?: DocumentVersions;
+		readonly buildPushOptions?: readonly string[];
+		readonly dependencyPass?: Record<string, unknown>;
+	}
+
 	async function runPublicationFlow(
 		options: BuildCohortOptions,
-		builtPaths: readonly string[] = [libraryBuiltPath, floatingBuiltPath],
-		results: readonly NixBuildResult[] = [remoteResult('built')],
-		plannedBuildSet: readonly string[] = [libraryQueryInstallable],
-		publicationPaths?: readonly string[],
-		// Copies that the remote store reports during the build session. The real
-		// client records them and passes them to publication.
-		observedCopies: ReadonlyMap<StorePathString, readonly string[]> = new Map(),
-		flowPlan: {
-			readonly phaseFacts?: { phase: string; label: string; value: string }[];
-			readonly inspectDependencySources?: (
-				paths: readonly StorePathString[],
-				sources: readonly CachedClosureSource[],
-				tenantUrl: URL | undefined
-			) => void;
-			readonly dependencyReferences?: readonly StorePathString[];
-			readonly dependencyBuilds?: readonly {
-				readonly path: StorePathString;
-				readonly installables: readonly NixDerivedPathString[];
-				readonly requiredBy: readonly NixDerivedPathString[];
-			}[];
-			readonly dependencyCopies?: readonly {
-				readonly path: StorePathString;
-				readonly requiredBy: readonly NixDerivedPathString[];
-			}[];
-			readonly reprobedBuildSet?: readonly string[];
-			readonly withdrawn?: readonly Record<string, unknown>[];
-			readonly captureBuildError?: boolean;
-			readonly attachOnly?: readonly string[];
-			readonly publishByReference?: readonly string[];
-			readonly referenceUploaded?: boolean;
-			readonly referenceUploadRequired?: boolean;
-			readonly closureTargets?: readonly string[];
-			readonly referencedClosure?: readonly StorePathString[];
-			readonly materialisedClosure?: readonly StorePathString[];
-			readonly localStore?: 'daemon' | 'local';
-			readonly externallyServed?: readonly string[];
-			readonly streamedLeftUpstream?: readonly string[];
-			readonly streamedPublicationPaths?: readonly string[];
-			readonly streamedFailed?: readonly string[];
-			readonly streamedBuilt?: readonly string[];
-			readonly receiptPushResults?: readonly ReporterResultEvent[];
-			readonly rootPushResults?: readonly ReporterResultEvent[];
-			readonly rootPushFailure?: readonly ReporterResultEvent[];
-			readonly environment?: Environment;
-			readonly documentVersions?: DocumentVersions;
-			readonly buildPushOptions?: readonly string[];
-			readonly dependencyPass?: Record<string, unknown>;
+		flow: {
+			builtPaths?: readonly string[];
+			results?: readonly NixBuildResult[];
+			plannedBuildSet?: readonly string[];
+			publicationPaths?: readonly string[];
+			observedCopies?: ReadonlyMap<StorePathString, readonly string[]>;
+			flowPlan?: PublicationFlowPlan;
 		} = {}
 	): Promise<PublicationRun> {
+		const builtPaths = flow.builtPaths ?? [libraryBuiltPath, floatingBuiltPath];
+		const results = flow.results ?? [remoteResult('built')];
+		const plannedBuildSet = flow.plannedBuildSet ?? [libraryQueryInstallable];
+		const publicationPaths = flow.publicationPaths;
+		const observedCopies = flow.observedCopies ?? new Map();
+		const flowPlan = flow.flowPlan ?? {};
 		const calls: (readonly string[])[] = [];
 		const reportedResults: ResultPayload[] = [];
 		const lifecycle: string[] = [];
@@ -7120,14 +7264,14 @@ if (args.includes('--help')) {
 				}
 
 				return cupboardStub({
-					plan: planCohortSuccess(
-						measuredCapacity,
-						plannedBuildSet,
-						flowPlan.dependencyBuilds,
-						flowPlan.dependencyCopies,
-						options.build === 'rebuild' ? plannedBuildSet : [],
-						flowPlan
-					),
+					plan: planCohortSuccess({
+						capacity: measuredCapacity,
+						buildSet: plannedBuildSet,
+						dependencyBuilds: flowPlan.dependencyBuilds,
+						dependencyCopies: flowPlan.dependencyCopies,
+						rebuildSet: options.build === 'rebuild' ? plannedBuildSet : [],
+						availability: flowPlan
+					}),
 					reprobe: planReprobeSuccess(
 						flowPlan.withdrawn,
 						flowPlan.reprobedBuildSet ?? plannedBuildSet
@@ -7163,8 +7307,15 @@ if (args.includes('--help')) {
 		);
 		let didEvaluationReceiveSignal = false;
 		const runNixDerivationShow = vi.fn(
-			(installables: readonly string[], receivedSignal?: AbortSignal) => {
-				didEvaluationReceiveSignal = receivedSignal === signal;
+			(
+				installables: readonly string[],
+				options?: {
+					signal?: AbortSignal;
+					isRecursive?: boolean;
+					dependencies?: NixDerivationShowDependencies;
+				}
+			) => {
+				didEvaluationReceiveSignal = options?.signal === signal;
 				sequence.push('evaluate');
 
 				return Promise.resolve(
@@ -7218,9 +7369,12 @@ if (args.includes('--help')) {
 			(
 				_installables: readonly string[],
 				_store: string,
-				receivedSignal?: AbortSignal
+				options?: {
+					signal?: AbortSignal;
+					dependencies?: NixCopyDependencies;
+				}
 			) => {
-				didCopyReceiveSignal = receivedSignal === signal;
+				didCopyReceiveSignal = options?.signal === signal;
 				sequence.push('copy');
 
 				return Promise.resolve();
@@ -7253,24 +7407,10 @@ if (args.includes('--help')) {
 				installables: readonly NixDerivedPathString[],
 				_maxJobs: string,
 				_store: string,
-				publish?: (
-					builds: readonly NixBuildResult[],
-					failures: readonly RemoteCohortBuildFailure[],
-					publicationPaths: readonly StorePathString[],
-					provenanceRebuilds: ReadonlySet<NixDerivedPathString>,
-					copiedFrom: ReadonlyMap<StorePathString, readonly string[]>,
-					resolveClosure?: (
-						paths: readonly StorePathString[]
-					) => ReturnType<Nix['resolveClosure']>
-				) => Promise<void>,
-				receivedSignal?: AbortSignal,
-				buildOptions?: RemoteBuildSessionOptions
+				publish: RemoteBuildPublisher,
+				options?: RemoteBuildSessionOptions & { signal?: AbortSignal }
 			) => {
-				if (publish === undefined) {
-					throw new Error('Remote build publication callback is missing');
-				}
-
-				didBuildReceiveSignal = receivedSignal === signal;
+				didBuildReceiveSignal = options?.signal === signal;
 				isRemoteConnectionOpen = true;
 				lifecycle.push('opened');
 				sequence.push('session');
@@ -7315,7 +7455,7 @@ if (args.includes('--help')) {
 									).map((storePath) => remotePathInfo(storePath))
 								)
 						),
-					buildOptions
+					options
 				);
 				const [result] = await Promise.allSettled([build] as const);
 
@@ -7336,10 +7476,9 @@ if (args.includes('--help')) {
 		);
 
 		try {
-			await buildCohortAction(
-				options,
-				{ ...environment, ...flowPlan.environment },
-				{
+			await buildCohortAction(options, {
+				environment: { ...environment, ...flowPlan.environment },
+				dependencies: {
 					inspectVersion: () => Promise.resolve('v0.0.56'),
 					...(flowPlan.documentVersions !== undefined && {
 						inspectDocumentVersions: () =>
@@ -7487,7 +7626,7 @@ if (args.includes('--help')) {
 					},
 					signal
 				}
-			);
+			});
 		} catch (error: unknown) {
 			if (
 				flowPlan.referenceUploadRequired !== true &&
@@ -7563,22 +7702,23 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				store: 'ssh-ng://build@example.test'
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				receiptPushResults: [
-					{
-						kind: 'divergence-summary',
-						data: {
-							diverged: [
-								{ storePath: libraryBuiltPath, localNarHash, cacheNarHash }
-							]
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					receiptPushResults: [
+						{
+							kind: 'divergence-summary',
+							data: {
+								diverged: [
+									{ storePath: libraryBuiltPath, localNarHash, cacheNarHash }
+								]
+							}
 						}
-					}
-				]
+					]
+				}
 			}
 		);
 
@@ -7654,12 +7794,16 @@ if (args.includes('--help')) {
 				floatingQueryInstallable
 			];
 			const installables = [appQueryInstallable, ...unpredictableInstallables];
-			const run = await runPublicationFlow(
-				options,
-				[appPath, libraryBuiltPath, referencePath, floatingBuiltPath],
-				[],
-				installables
-			);
+			const run = await runPublicationFlow(options, {
+				builtPaths: [
+					appPath,
+					libraryBuiltPath,
+					referencePath,
+					floatingBuiltPath
+				],
+				results: [],
+				plannedBuildSet: installables
+			});
 
 			expect({
 				cohortsFile: run.cohortsFile,
@@ -7782,27 +7926,28 @@ if (args.includes('--help')) {
 						roots: ['github:owner/repo/main/app']
 					})
 				},
-				[],
-				[],
-				[],
-				undefined,
-				new Map(),
 				{
-					...(configured === ''
-						? { publishByReference: [appPath] }
-						: { attachOnly: [appPath] }),
-					phaseFacts,
-					environment: { VIEW_ACCESS_KEY: viewAccessKey },
-					dependencyReferences: [storePathSchema.parse(referencePath)],
-					inspectDependencySources: (paths, sources, tenantUrl) => {
-						sourceCalls.push({
-							tenantUrl: tenantUrl?.href,
-							paths,
-							sources: sources.map(({ url: sourceUrl, ...source }) => ({
-								...source,
-								url: canonicalHref(sourceUrl)
-							}))
-						});
+					builtPaths: [],
+					results: [],
+					plannedBuildSet: [],
+					observedCopies: new Map(),
+					flowPlan: {
+						...(configured === ''
+							? { publishByReference: [appPath] }
+							: { attachOnly: [appPath] }),
+						phaseFacts,
+						environment: { VIEW_ACCESS_KEY: viewAccessKey },
+						dependencyReferences: [storePathSchema.parse(referencePath)],
+						inspectDependencySources: (paths, sources, tenantUrl) => {
+							sourceCalls.push({
+								tenantUrl: tenantUrl?.href,
+								paths,
+								sources: sources.map(({ url: sourceUrl, ...source }) => ({
+									...source,
+									url: canonicalHref(sourceUrl)
+								}))
+							});
+						}
 					}
 				}
 			);
@@ -7866,14 +8011,15 @@ if (args.includes('--help')) {
 					roots: ['github:owner/repo/main/app']
 				})
 			};
-			const run = await runPublicationFlow(
-				options,
-				source === 'build' ? [appPath] : [],
-				[],
-				source === 'build' || source === 'reprobe' ? [appQueryInstallable] : [],
-				undefined,
-				new Map(),
-				{
+			const run = await runPublicationFlow(options, {
+				builtPaths: source === 'build' ? [appPath] : [],
+				results: [],
+				plannedBuildSet:
+					source === 'build' || source === 'reprobe'
+						? [appQueryInstallable]
+						: [],
+				observedCopies: new Map(),
+				flowPlan: {
 					attachOnly: source === 'destination' ? [appPath] : [],
 					publishByReference: source === 'reuse' ? [appPath] : [],
 					...(source === 'reprobe' && {
@@ -7892,7 +8038,7 @@ if (args.includes('--help')) {
 					},
 					...(source === 'build' && { streamedBuilt: [appPath] })
 				}
-			);
+			});
 			const receiptContents = await readFile(
 				path.join(directory, 'cupboard-cohort-receipt.json'),
 				'utf8'
@@ -8001,14 +8147,12 @@ if (args.includes('--help')) {
 			readonly probePaths: readonly (readonly StorePathString[])[];
 		}> {
 			const probePaths: (readonly StorePathString[])[] = [];
-			const run = await runPublicationFlow(
-				options,
-				source === 'build' ? [appPath] : [],
-				[],
-				source === 'build' ? [appQueryInstallable] : [],
-				undefined,
-				new Map(),
-				{
+			const run = await runPublicationFlow(options, {
+				builtPaths: source === 'build' ? [appPath] : [],
+				results: [],
+				plannedBuildSet: source === 'build' ? [appQueryInstallable] : [],
+				observedCopies: new Map(),
+				flowPlan: {
 					attachOnly: source === 'destination' ? [appPath] : [],
 					publishByReference: source === 'reuse' ? [appPath] : [],
 					dependencyReferences: [storePathSchema.parse(referencePath)],
@@ -8019,7 +8163,7 @@ if (args.includes('--help')) {
 					environment: { VIEW_ACCESS_KEY: viewAccessKey },
 					...flowPlan
 				}
-			);
+			});
 
 			return { run, probePaths };
 		}
@@ -8346,18 +8490,19 @@ if (args.includes('--help')) {
 						roots: ['github:owner/repo/main/app', 'github:owner/repo/main/lib']
 					})
 				}),
-				[appPath, libraryBuiltPath],
-				[],
-				[appQueryInstallable, libraryQueryInstallable],
-				undefined,
-				new Map(),
 				{
-					attachOnly: [],
-					publishByReference: [],
-					dependencyReferences: [storePathSchema.parse(libraryBuiltPath)],
-					streamedBuilt: [appPath],
-					streamedLeftUpstream: [libraryBuiltPath],
-					documentVersions: passVersions
+					builtPaths: [appPath, libraryBuiltPath],
+					results: [],
+					plannedBuildSet: [appQueryInstallable, libraryQueryInstallable],
+					observedCopies: new Map(),
+					flowPlan: {
+						attachOnly: [],
+						publishByReference: [],
+						dependencyReferences: [storePathSchema.parse(libraryBuiltPath)],
+						streamedBuilt: [appPath],
+						streamedLeftUpstream: [libraryBuiltPath],
+						documentVersions: passVersions
+					}
 				}
 			);
 			const document = await passDocument(run);
@@ -8537,20 +8682,21 @@ if (args.includes('--help')) {
 					roots: ['github:owner/repo/main/app', 'github:owner/repo/main/lib']
 				})
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				closureTargets: [appPath],
-				referencedClosure: [appPath, referencePath].map((storePath) =>
-					storePathSchema.parse(storePath)
-				),
-				materialisedClosure: [appPath, referencePath].map((storePath) =>
-					storePathSchema.parse(storePath)
-				),
-				streamedPublicationPaths: [libraryBuiltPath, floatingBuiltPath]
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					closureTargets: [appPath],
+					referencedClosure: [appPath, referencePath].map((storePath) =>
+						storePathSchema.parse(storePath)
+					),
+					materialisedClosure: [appPath, referencePath].map((storePath) =>
+						storePathSchema.parse(storePath)
+					),
+					streamedPublicationPaths: [libraryBuiltPath, floatingBuiltPath]
+				}
 			}
 		);
 		const roots = await Promise.all(
@@ -8613,8 +8759,10 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					cohortJson: remotelyQueryableCohortJson()
 				},
-				[libraryBuiltPath],
-				[remoteResult('substituted')]
+				{
+					builtPaths: [libraryBuiltPath],
+					results: [remoteResult('substituted')]
+				}
 			);
 
 			expect(run.publicationTenantUrls).toStrictEqual([url]);
@@ -8645,18 +8793,17 @@ if (args.includes('--help')) {
 					roots: ['github:owner/repo/main/app', 'github:owner/repo/main/lib']
 				})
 			};
-			const run = await runPublicationFlow(
-				options,
-				[libraryBuiltPath],
-				[remoteResult('substituted')],
-				[libraryQueryInstallable],
-				[libraryBuiltPath, referencePath],
-				new Map(),
-				{
+			const run = await runPublicationFlow(options, {
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('substituted')],
+				plannedBuildSet: [libraryQueryInstallable],
+				publicationPaths: [libraryBuiltPath, referencePath],
+				observedCopies: new Map(),
+				flowPlan: {
 					externallyServed: [libraryBuiltPath],
 					streamedLeftUpstream: [libraryBuiltPath]
 				}
-			);
+			});
 			const pushes = run.calls.filter((call) => call[1] === 'push');
 			const leftText = await readFile(
 				path.join(directory, 'cupboard-cohort-left-upstream.json'),
@@ -8718,23 +8865,22 @@ if (args.includes('--help')) {
 					roots: ['github:owner/repo/main/app', 'github:owner/repo/main/lib']
 				})
 			};
-			const run = await runPublicationFlow(
-				options,
-				[appPath, libraryBuiltPath],
-				[
+			const run = await runPublicationFlow(options, {
+				builtPaths: [appPath, libraryBuiltPath],
+				results: [
 					remoteResult('built', appQueryInstallable, appPath),
 					remoteResult('substituted')
 				],
-				[appQueryInstallable, libraryQueryInstallable],
-				[appPath, libraryBuiltPath],
-				new Map(),
-				{
+				plannedBuildSet: [appQueryInstallable, libraryQueryInstallable],
+				publicationPaths: [appPath, libraryBuiltPath],
+				observedCopies: new Map(),
+				flowPlan: {
 					attachOnly: [],
 					externallyServed: [libraryBuiltPath],
 					streamedLeftUpstream: [libraryBuiltPath],
 					streamedPublicationPaths: [appPath, libraryBuiltPath]
 				}
-			);
+			});
 			const roots = await Promise.all(
 				run.calls
 					.filter((call) => call[1] === 'push' && call.includes('--root'))
@@ -8788,16 +8934,17 @@ if (args.includes('--help')) {
 			await expect(
 				runPublicationFlow(
 					{ ...baseOptions(), publish: 'outputs' },
-					[libraryBuiltPath, floatingBuiltPath],
-					[],
-					[libraryQueryInstallable],
-					undefined,
-					new Map(),
 					{
-						streamedLeftUpstream: left,
-						streamedPublicationPaths: [libraryBuiltPath],
-						streamedFailed: failed,
-						streamedBuilt: built
+						builtPaths: [libraryBuiltPath, floatingBuiltPath],
+						results: [],
+						plannedBuildSet: [libraryQueryInstallable],
+						observedCopies: new Map(),
+						flowPlan: {
+							streamedLeftUpstream: left,
+							streamedPublicationPaths: [libraryBuiltPath],
+							streamedFailed: failed,
+							streamedBuilt: built
+						}
 					}
 				)
 			).rejects.toThrow(
@@ -8842,11 +8989,14 @@ if (args.includes('--help')) {
 			publish: 'outputs'
 		};
 
-		await buildCohortAction(options, environment, {
-			runCupboard: runCupboardMock,
-			runNixBuild: vi.fn(() =>
-				Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
-			)
+		await buildCohortAction(options, {
+			environment,
+			dependencies: {
+				runCupboard: runCupboardMock,
+				runNixBuild: vi.fn(() =>
+					Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
+				)
+			}
 		});
 
 		const pushCalls = runCupboardMock.mock.calls
@@ -9005,14 +9155,14 @@ if (args.includes('--help')) {
 					'0',
 					'',
 					outLinkDirectory(directory),
-					run.remoteConnection.signal
+					{ signal: run.remoteConnection.signal }
 				],
 				[
 					['.#packages.x86_64-linux.floating^out'],
 					'0',
 					'',
 					path.join(outLinkDirectory(directory), 'owners', '0'),
-					run.remoteConnection.signal
+					{ signal: run.remoteConnection.signal }
 				]
 			],
 			receiptLine: `receipt-file=${receiptFile}`
@@ -9036,12 +9186,7 @@ if (args.includes('--help')) {
 				runRootTtl: '2d',
 				maxJobs: '0'
 			},
-			undefined,
-			undefined,
-			undefined,
-			undefined,
-			undefined,
-			{ documentVersions: { publishPlan: 2, cohortRoots: 1 } }
+			{ flowPlan: { documentVersions: { publishPlan: 2, cohortRoots: 1 } } }
 		);
 
 		const targetPaths = path.join(
@@ -9162,21 +9307,22 @@ if (args.includes('--help')) {
 					]
 				})
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				closureTargets: [appPath],
-				referencedClosure: [appPath, referencePath].map((storePath) =>
-					storePathSchema.parse(storePath)
-				),
-				materialisedClosure: [appPath, referencePath].map((storePath) =>
-					storePathSchema.parse(storePath)
-				),
-				streamedPublicationPaths: [libraryBuiltPath, floatingBuiltPath],
-				documentVersions: { publishPlan: 2, cohortRoots: 1 }
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					closureTargets: [appPath],
+					referencedClosure: [appPath, referencePath].map((storePath) =>
+						storePathSchema.parse(storePath)
+					),
+					materialisedClosure: [appPath, referencePath].map((storePath) =>
+						storePathSchema.parse(storePath)
+					),
+					streamedPublicationPaths: [libraryBuiltPath, floatingBuiltPath],
+					documentVersions: { publishPlan: 2, cohortRoots: 1 }
+				}
 			}
 		);
 		const manifestPush =
@@ -9239,19 +9385,17 @@ if (args.includes('--help')) {
 	});
 
 	it('keeps the receipt of every merged push that reads from its own source', async () => {
-		const run = await runPublicationFlow(
-			twoSourceCohort(),
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			undefined,
-			new Map(),
-			{
+		const run = await runPublicationFlow(twoSourceCohort(), {
+			builtPaths: [libraryBuiltPath],
+			results: [remoteResult('built')],
+			plannedBuildSet: [libraryQueryInstallable],
+			observedCopies: new Map(),
+			flowPlan: {
 				attachOnly: [],
 				publishByReference: [appPath],
 				documentVersions: { publishPlan: 2, cohortRoots: 1 }
 			}
-		);
+		});
 		const receipt = buildReceiptV3Schema.parse(
 			await readJsonFile(path.join(directory, 'cupboard-cohort-receipt.json'))
 		);
@@ -9268,14 +9412,12 @@ if (args.includes('--help')) {
 	});
 
 	it('writes the cohort summary with the roots that a failed push set', async () => {
-		const run = await runPublicationFlow(
-			twoSourceCohort(),
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			undefined,
-			new Map(),
-			{
+		const run = await runPublicationFlow(twoSourceCohort(), {
+			builtPaths: [libraryBuiltPath],
+			results: [remoteResult('built')],
+			plannedBuildSet: [libraryQueryInstallable],
+			observedCopies: new Map(),
+			flowPlan: {
 				attachOnly: [],
 				publishByReference: [appPath],
 				documentVersions: { publishPlan: 2, cohortRoots: 1 },
@@ -9286,7 +9428,7 @@ if (args.includes('--help')) {
 					})
 				]
 			}
-		);
+		});
 		const summary = run.reportedResults.find(
 			(result) => result.kind === 'cohort-summary'
 		);
@@ -9325,20 +9467,21 @@ if (args.includes('--help')) {
 					roots: ['github:owner/repo/main/lib', 'github:owner/repo/main/app']
 				})
 			},
-			[libraryBuiltPath, appPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable, appQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				attachOnly: [],
-				documentVersions: { publishPlan: 2, cohortRoots: 1 },
-				rootPushResults: [
-					mergedPushSummary(
-						['github:owner/repo/main/lib', 'github:owner/repo/main/app'],
-						{ paths: 2, bytes: 40 }
-					)
-				]
+				builtPaths: [libraryBuiltPath, appPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable, appQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					attachOnly: [],
+					documentVersions: { publishPlan: 2, cohortRoots: 1 },
+					rootPushResults: [
+						mergedPushSummary(
+							['github:owner/repo/main/lib', 'github:owner/repo/main/app'],
+							{ paths: 2, bytes: 40 }
+						)
+					]
+				}
 			}
 		);
 		const summary = run.reportedResults.find(
@@ -9512,27 +9655,29 @@ if (args.includes('--help')) {
 						}),
 						publish
 					},
-					environment,
 					{
-						runCupboard: runCupboardMock,
-						runNixBuild,
-						resolveLocalDerivationGraph: (derivations) =>
-							Promise.resolve({
-								closure: [
-									...derivations,
-									storePathSchema.parse(
-										'/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app.drv'
-									)
-								],
-								floatingOutputs: [],
-								substitutableDerivations: [],
-								outputs: [
-									{
-										path: dependencyPath,
-										installable: dependencyInstallable
-									}
-								]
-							})
+						environment,
+						dependencies: {
+							runCupboard: runCupboardMock,
+							runNixBuild,
+							resolveLocalDerivationGraph: (derivations) =>
+								Promise.resolve({
+									closure: [
+										...derivations,
+										storePathSchema.parse(
+											'/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app.drv'
+										)
+									],
+									floatingOutputs: [],
+									substitutableDerivations: [],
+									outputs: [
+										{
+											path: dependencyPath,
+											installable: dependencyInstallable
+										}
+									]
+								})
+						}
 					}
 				);
 			} catch (error) {
@@ -9621,8 +9766,7 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					store: 'ssh-ng://build@example.test'
 				},
-				environment,
-				{ runCupboard: runCupboardMock }
+				{ environment, dependencies: { runCupboard: runCupboardMock } }
 			)
 		).rejects.toBeInstanceOf(RemotePublicationTargetUnresolvedError);
 		expect(runCupboardMock).not.toHaveBeenCalled();
@@ -9646,7 +9790,7 @@ if (args.includes('--help')) {
 		const runNixBuildWithResults = vi.fn(() => Promise.resolve());
 		const runCupboardMock = vi.fn<typeof runCupboard>(
 			cupboardStub({
-				plan: planCohortSuccess(measuredCapacity, []),
+				plan: planCohortSuccess({ capacity: measuredCapacity, buildSet: [] }),
 				reprobe: planReprobeSuccess([], [])
 			})
 		);
@@ -9658,15 +9802,17 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				store: 'ssh-ng://build@example.test'
 			},
-			environment,
 			{
-				runCupboard: runCupboardMock,
-				runNixDerivationShow,
-				materialiseDerivationGraph: materialiseGraphMock,
-				resolveLocalDerivationGraph,
-				runNixCopy,
-				runNixBuildWithResults,
-				withLocalDerivationRoots: withoutLocalDerivationRoots
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixDerivationShow,
+					materialiseDerivationGraph: materialiseGraphMock,
+					resolveLocalDerivationGraph,
+					runNixCopy,
+					runNixBuildWithResults,
+					withLocalDerivationRoots: withoutLocalDerivationRoots
+				}
 			}
 		);
 
@@ -9684,13 +9830,22 @@ if (args.includes('--help')) {
 						'.#packages.x86_64-linux.lib^out',
 						'.#packages.x86_64-linux.floating^out'
 					],
-					undefined
+					{ signal: undefined }
 				]
 			],
 			evaluationCalls: [
-				[['.#packages.x86_64-linux.app^out'], undefined, false],
-				[['.#packages.x86_64-linux.lib^out'], undefined, false],
-				[['.#packages.x86_64-linux.floating^out'], undefined, false]
+				[
+					['.#packages.x86_64-linux.app^out'],
+					{ isRecursive: false, signal: undefined }
+				],
+				[
+					['.#packages.x86_64-linux.lib^out'],
+					{ isRecursive: false, signal: undefined }
+				],
+				[
+					['.#packages.x86_64-linux.floating^out'],
+					{ isRecursive: false, signal: undefined }
+				]
 			],
 			closureCalls: [
 				[
@@ -9699,7 +9854,7 @@ if (args.includes('--help')) {
 						'/nix/store/3123456789abcdfghijklmnpqrsvwxyz-lib.drv',
 						'/nix/store/4123456789abcdfghijklmnpqrsvwxyz-float.drv'
 					],
-					undefined
+					{ signal: undefined }
 				]
 			],
 			copyCalls: [],
@@ -9712,7 +9867,7 @@ if (args.includes('--help')) {
 		async ({ publish }) => {
 			let targetsFileContents: unknown;
 			const stub = cupboardStub({
-				plan: planCohortSuccess(measuredCapacity, []),
+				plan: planCohortSuccess({ capacity: measuredCapacity, buildSet: [] }),
 				reprobe: planReprobeSuccess([], [])
 			});
 			const runCupboardMock = vi.fn<typeof runCupboard>(
@@ -9741,19 +9896,21 @@ if (args.includes('--help')) {
 					publish,
 					store: 'ssh-ng://build@example.test'
 				},
-				environment,
 				{
-					runCupboard: runCupboardMock,
-					resolveLocalDerivationGraph: (derivations) =>
-						Promise.resolve({
-							closure: [...derivations, storePathSchema.parse(referencePath)],
-							floatingOutputs: [],
-							substitutableDerivations: [],
-							outputs: []
-						}),
-					runNixBuild: vi.fn(() =>
-						Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
-					)
+					environment,
+					dependencies: {
+						runCupboard: runCupboardMock,
+						resolveLocalDerivationGraph: (derivations) =>
+							Promise.resolve({
+								closure: [...derivations, storePathSchema.parse(referencePath)],
+								floatingOutputs: [],
+								substitutableDerivations: [],
+								outputs: []
+							}),
+						runNixBuild: vi.fn(() =>
+							Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
+						)
+					}
 				}
 			);
 
@@ -9818,15 +9975,17 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					store: 'ssh-ng://build@example.test'
 				},
-				environment,
 				{
-					runCupboard: runCupboardMock,
-					runNixDerivationShow,
-					materialiseDerivationGraph: materialiseGraphMock,
-					runNixCopy,
-					runNixBuildWithResults,
-					withLocalDerivationRoots: withoutLocalDerivationRoots,
-					signal: controller.signal
+					environment,
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixDerivationShow,
+						materialiseDerivationGraph: materialiseGraphMock,
+						runNixCopy,
+						runNixBuildWithResults,
+						withLocalDerivationRoots: withoutLocalDerivationRoots,
+						signal: controller.signal
+					}
 				}
 			)
 		).rejects.toBe(reason);
@@ -9861,14 +10020,16 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					store: 'ssh-ng://build@example.test'
 				},
-				environment,
 				{
-					runCupboard: runCupboardMock,
-					runNixDerivationShow,
-					materialiseDerivationGraph: materialiseGraphMock,
-					runNixCopy,
-					runNixBuildWithResults,
-					withLocalDerivationRoots: withoutLocalDerivationRoots
+					environment,
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixDerivationShow,
+						materialiseDerivationGraph: materialiseGraphMock,
+						runNixCopy,
+						runNixBuildWithResults,
+						withLocalDerivationRoots: withoutLocalDerivationRoots
+					}
 				}
 			)
 		).rejects.toMatchObject({
@@ -9893,13 +10054,22 @@ if (args.includes('--help')) {
 						'.#packages.x86_64-linux.lib^out',
 						'.#packages.x86_64-linux.floating^out'
 					],
-					undefined
+					{ signal: undefined }
 				]
 			],
 			evaluationCalls: [
-				[['.#packages.x86_64-linux.app^out'], undefined, false],
-				[['.#packages.x86_64-linux.lib^out'], undefined, false],
-				[['.#packages.x86_64-linux.floating^out'], undefined, false]
+				[
+					['.#packages.x86_64-linux.app^out'],
+					{ isRecursive: false, signal: undefined }
+				],
+				[
+					['.#packages.x86_64-linux.lib^out'],
+					{ isRecursive: false, signal: undefined }
+				],
+				[
+					['.#packages.x86_64-linux.floating^out'],
+					{ isRecursive: false, signal: undefined }
+				]
 			],
 			copyCalls: [],
 			buildCalls: []
@@ -9917,7 +10087,10 @@ if (args.includes('--help')) {
 		);
 		const runCupboardMock = vi.fn<typeof runCupboard>(
 			cupboardStub({
-				plan: planCohortSuccess(measuredCapacity, [libraryQueryInstallable]),
+				plan: planCohortSuccess({
+					capacity: measuredCapacity,
+					buildSet: [libraryQueryInstallable]
+				}),
 				reprobe: planReprobeSuccess([], [libraryQueryInstallable])
 			})
 		);
@@ -9949,14 +10122,16 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					store: 'ssh-ng://build@example.test'
 				},
-				environment,
 				{
-					runCupboard: runCupboardMock,
-					runNixDerivationShow,
-					materialiseDerivationGraph: materialiseGraphMock,
-					runNixCopy,
-					runNixBuildWithResults,
-					withLocalDerivationRoots: withoutLocalDerivationRoots
+					environment,
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixDerivationShow,
+						materialiseDerivationGraph: materialiseGraphMock,
+						runNixCopy,
+						runNixBuildWithResults,
+						withLocalDerivationRoots: withoutLocalDerivationRoots
+					}
 				}
 			)
 		).rejects.toMatchObject({
@@ -9975,10 +10150,12 @@ if (args.includes('--help')) {
 			copyCalls: runNixCopy.mock.calls,
 			buildCalls: runNixBuildWithResults.mock.calls
 		}).toStrictEqual({
-			materialiseCalls: [[[stableInstallable, latestInstallable], undefined]],
+			materialiseCalls: [
+				[[stableInstallable, latestInstallable], { signal: undefined }]
+			],
 			evaluationCalls: [
-				[[stableInstallable], undefined, false],
-				[[latestInstallable], undefined, false]
+				[[stableInstallable], { isRecursive: false, signal: undefined }],
+				[[latestInstallable], { isRecursive: false, signal: undefined }]
 			],
 			copyCalls: [],
 			buildCalls: []
@@ -10034,7 +10211,10 @@ if (args.includes('--help')) {
 		const targets = [appQueryInstallable, libraryQueryInstallable];
 		const runCupboardMock = vi.fn<typeof runCupboard>(
 			cupboardStub({
-				plan: planCohortSuccess(measuredCapacity, targets),
+				plan: planCohortSuccess({
+					capacity: measuredCapacity,
+					buildSet: targets
+				}),
 				reprobe: planReprobeSuccess([], targets)
 			})
 		);
@@ -10053,14 +10233,16 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					store: 'ssh-ng://build@example.test'
 				},
-				environment,
 				{
-					runCupboard: runCupboardMock,
-					runNixDerivationShow,
-					materialiseDerivationGraph: materialiseGraphMock,
-					runNixCopy,
-					runNixBuildWithResults,
-					withLocalDerivationRoots: withoutLocalDerivationRoots
+					environment,
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixDerivationShow,
+						materialiseDerivationGraph: materialiseGraphMock,
+						runNixCopy,
+						runNixBuildWithResults,
+						withLocalDerivationRoots: withoutLocalDerivationRoots
+					}
 				}
 			)
 		).rejects.toMatchObject({
@@ -10080,13 +10262,22 @@ if (args.includes('--help')) {
 						'.#packages.x86_64-linux.lib^out',
 						'.#packages.x86_64-linux.floating^out'
 					],
-					undefined
+					{ signal: undefined }
 				]
 			],
 			evaluationCalls: [
-				[['.#packages.x86_64-linux.app^out'], undefined, false],
-				[['.#packages.x86_64-linux.lib^out'], undefined, false],
-				[['.#packages.x86_64-linux.floating^out'], undefined, false]
+				[
+					['.#packages.x86_64-linux.app^out'],
+					{ isRecursive: false, signal: undefined }
+				],
+				[
+					['.#packages.x86_64-linux.lib^out'],
+					{ isRecursive: false, signal: undefined }
+				],
+				[
+					['.#packages.x86_64-linux.floating^out'],
+					{ isRecursive: false, signal: undefined }
+				]
 			],
 			copyCalls: [],
 			buildCalls: []
@@ -10124,12 +10315,13 @@ if (args.includes('--help')) {
 					store: 'ssh-ng://build@example.test',
 					...(isVerification && { build: 'rebuild' })
 				},
-				[],
-				[result],
-				[libraryQueryInstallable],
-				undefined,
-				new Map(),
-				{ captureBuildError: true, attachOnly: [] }
+				{
+					builtPaths: [],
+					results: [result],
+					plannedBuildSet: [libraryQueryInstallable],
+					observedCopies: new Map(),
+					flowPlan: { captureBuildError: true, attachOnly: [] }
+				}
 			);
 			const error = run.buildError;
 			const receipt: unknown = JSON.parse(
@@ -10191,28 +10383,29 @@ if (args.includes('--help')) {
 					bestEffort: 'true',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[
-					{
-						...remoteFailure(appQueryInstallable),
-						outcome: {
-							kind: 'not-deterministic',
-							message: 'dependency output differs'
-						}
-					},
-					remoteFailure(libraryQueryInstallable)
-				],
-				[libraryQueryInstallable],
-				undefined,
-				new Map(),
 				{
-					dependencyBuilds: [
+					builtPaths: [],
+					results: [
 						{
-							path: storePathSchema.parse(appPath),
-							installables: [derivedPath(appQueryInstallable)],
-							requiredBy: [derivedPath(libraryQueryInstallable)]
-						}
-					]
+							...remoteFailure(appQueryInstallable),
+							outcome: {
+								kind: 'not-deterministic',
+								message: 'dependency output differs'
+							}
+						},
+						remoteFailure(libraryQueryInstallable)
+					],
+					plannedBuildSet: [libraryQueryInstallable],
+					observedCopies: new Map(),
+					flowPlan: {
+						dependencyBuilds: [
+							{
+								path: storePathSchema.parse(appPath),
+								installables: [derivedPath(appQueryInstallable)],
+								requiredBy: [derivedPath(libraryQueryInstallable)]
+							}
+						]
+					}
 				}
 			)
 		] as const);
@@ -10266,8 +10459,7 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[]
+				{ builtPaths: [], results: [] }
 			)
 		).rejects.toBeInstanceOf(RemoteCohortProtocolError);
 	});
@@ -10287,12 +10479,13 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				store: 'ssh-ng://build@example.test'
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable, floatingQueryInstallable],
-			undefined,
-			new Map(),
-			{ captureBuildError: true }
+			{
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable, floatingQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: { captureBuildError: true }
+			}
 		);
 		const rootPush = run.calls.find(
 			(arguments_) =>
@@ -10331,20 +10524,21 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				store: 'ssh-ng://build@example.test'
 			},
-			[],
-			[remoteFailure(appQueryInstallable), remoteResult('built')],
-			[libraryQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				dependencyBuilds: [
-					{
-						path: storePathSchema.parse(appPath),
-						installables: [derivedPath(appQueryInstallable)],
-						requiredBy: [derivedPath(libraryQueryInstallable)]
-					}
-				],
-				captureBuildError: true
+				builtPaths: [],
+				results: [remoteFailure(appQueryInstallable), remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					dependencyBuilds: [
+						{
+							path: storePathSchema.parse(appPath),
+							installables: [derivedPath(appQueryInstallable)],
+							requiredBy: [derivedPath(libraryQueryInstallable)]
+						}
+					],
+					captureBuildError: true
+				}
 			}
 		);
 		const rootPush = run.calls.find(
@@ -10389,9 +10583,14 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[remoteResult('substituted'), remoteFailure(floatingQueryInstallable)],
-				[libraryQueryInstallable, floatingQueryInstallable]
+				{
+					builtPaths: [],
+					results: [
+						remoteResult('substituted'),
+						remoteFailure(floatingQueryInstallable)
+					],
+					plannedBuildSet: [libraryQueryInstallable, floatingQueryInstallable]
+				}
 			)
 		).rejects.toBeInstanceOf(RemoteCohortBuildFailedError);
 
@@ -10425,8 +10624,7 @@ if (args.includes('--help')) {
 					bestEffort: 'true',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[]
+				{ builtPaths: [], results: [] }
 			)
 		).rejects.toMatchObject({ name: 'RemoteCohortProtocolError' });
 
@@ -10450,8 +10648,7 @@ if (args.includes('--help')) {
 					bestEffort: 'true',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[remoteFailure()]
+				{ builtPaths: [], results: [remoteFailure()] }
 			)
 		).resolves.toBeDefined();
 
@@ -10478,19 +10675,23 @@ if (args.includes('--help')) {
 					bestEffort: 'true',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[remoteResult('built', appQueryInstallable, appPath), remoteFailure()],
-				[libraryQueryInstallable],
-				undefined,
-				new Map(),
 				{
-					dependencyBuilds: [
-						{
-							path: storePathSchema.parse(appPath),
-							installables: [derivedPath(appQueryInstallable)],
-							requiredBy: [derivedPath(libraryQueryInstallable)]
-						}
-					]
+					builtPaths: [],
+					results: [
+						remoteResult('built', appQueryInstallable, appPath),
+						remoteFailure()
+					],
+					plannedBuildSet: [libraryQueryInstallable],
+					observedCopies: new Map(),
+					flowPlan: {
+						dependencyBuilds: [
+							{
+								path: storePathSchema.parse(appPath),
+								installables: [derivedPath(appQueryInstallable)],
+								requiredBy: [derivedPath(libraryQueryInstallable)]
+							}
+						]
+					}
 				}
 			)
 		).resolves.toBeDefined();
@@ -10525,23 +10726,24 @@ if (args.includes('--help')) {
 					bestEffort: 'true',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[
-					remoteFailure(appQueryInstallable),
-					remoteFailure(libraryQueryInstallable),
-					remoteResult('built', floatingQueryInstallable, floatingBuiltPath)
-				],
-				[libraryQueryInstallable, floatingQueryInstallable],
-				undefined,
-				new Map(),
 				{
-					dependencyBuilds: [
-						{
-							path: storePathSchema.parse(appPath),
-							installables: [derivedPath(appQueryInstallable)],
-							requiredBy: [derivedPath(libraryQueryInstallable)]
-						}
-					]
+					builtPaths: [],
+					results: [
+						remoteFailure(appQueryInstallable),
+						remoteFailure(libraryQueryInstallable),
+						remoteResult('built', floatingQueryInstallable, floatingBuiltPath)
+					],
+					plannedBuildSet: [libraryQueryInstallable, floatingQueryInstallable],
+					observedCopies: new Map(),
+					flowPlan: {
+						dependencyBuilds: [
+							{
+								path: storePathSchema.parse(appPath),
+								installables: [derivedPath(appQueryInstallable)],
+								requiredBy: [derivedPath(libraryQueryInstallable)]
+							}
+						]
+					}
 				}
 			)
 		).resolves.toBeDefined();
@@ -10576,19 +10778,20 @@ if (args.includes('--help')) {
 					bestEffort: 'true',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[remoteFailure(appQueryInstallable), remoteResult('built')],
-				[libraryQueryInstallable],
-				undefined,
-				new Map(),
 				{
-					dependencyBuilds: [
-						{
-							path: storePathSchema.parse(appPath),
-							installables: [derivedPath(appQueryInstallable)],
-							requiredBy: [derivedPath(libraryQueryInstallable)]
-						}
-					]
+					builtPaths: [],
+					results: [remoteFailure(appQueryInstallable), remoteResult('built')],
+					plannedBuildSet: [libraryQueryInstallable],
+					observedCopies: new Map(),
+					flowPlan: {
+						dependencyBuilds: [
+							{
+								path: storePathSchema.parse(appPath),
+								installables: [derivedPath(appQueryInstallable)],
+								requiredBy: [derivedPath(libraryQueryInstallable)]
+							}
+						]
+					}
 				}
 			)
 		).rejects.toBeInstanceOf(RemoteCohortBuildFailedError);
@@ -10621,34 +10824,35 @@ if (args.includes('--help')) {
 				bestEffort: 'true',
 				store: 'ssh-ng://build@example.test'
 			},
-			[],
-			[
-				remoteFailure(appQueryInstallable),
-				remoteFailure(libraryQueryInstallable)
-			],
-			[libraryQueryInstallable, floatingQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				dependencyBuilds: [
-					{
-						path: storePathSchema.parse(appPath),
-						installables: [derivedPath(appQueryInstallable)],
-						requiredBy: [
-							derivedPath(libraryQueryInstallable),
-							derivedPath(floatingQueryInstallable)
-						]
-					}
+				builtPaths: [],
+				results: [
+					remoteFailure(appQueryInstallable),
+					remoteFailure(libraryQueryInstallable)
 				],
-				reprobedBuildSet: [libraryQueryInstallable],
-				withdrawn: [
-					{
-						installable: floatingQueryInstallable,
-						storePath: floatingBuiltPath,
-						outcome: 'attachOnly'
-					}
-				],
-				captureBuildError: true
+				plannedBuildSet: [libraryQueryInstallable, floatingQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					dependencyBuilds: [
+						{
+							path: storePathSchema.parse(appPath),
+							installables: [derivedPath(appQueryInstallable)],
+							requiredBy: [
+								derivedPath(libraryQueryInstallable),
+								derivedPath(floatingQueryInstallable)
+							]
+						}
+					],
+					reprobedBuildSet: [libraryQueryInstallable],
+					withdrawn: [
+						{
+							installable: floatingQueryInstallable,
+							storePath: floatingBuiltPath,
+							outcome: 'attachOnly'
+						}
+					],
+					captureBuildError: true
+				}
 			}
 		);
 
@@ -10677,9 +10881,14 @@ if (args.includes('--help')) {
 					bestEffort: 'true',
 					store: 'ssh-ng://build@example.test'
 				},
-				[],
-				[remoteFailure(floatingQueryInstallable), remoteResult('substituted')],
-				[libraryQueryInstallable, floatingQueryInstallable]
+				{
+					builtPaths: [],
+					results: [
+						remoteFailure(floatingQueryInstallable),
+						remoteResult('substituted')
+					],
+					plannedBuildSet: [libraryQueryInstallable, floatingQueryInstallable]
+				}
 			)
 		).resolves.toBeDefined();
 
@@ -10766,22 +10975,24 @@ if (args.includes('--help')) {
 					bestEffort: 'true',
 					store: 'ssh-ng://build@example.test'
 				},
-				environment,
 				{
-					runCupboard: runCupboardMock,
-					runNixDerivationShow: vi.fn((installables: readonly string[]) =>
-						Promise.resolve(evaluatedDerivations(installables))
-					),
-					resolveLocalDerivationGraph: (derivations) =>
-						Promise.resolve({
-							closure: derivations,
-							floatingOutputs: [],
-							substitutableDerivations: [],
-							outputs: []
-						}),
-					runNixCopy: vi.fn(() => Promise.resolve()),
-					runNixBuildWithResults,
-					withLocalDerivationRoots: withoutLocalDerivationRoots
+					environment,
+					dependencies: {
+						runCupboard: runCupboardMock,
+						runNixDerivationShow: vi.fn((installables: readonly string[]) =>
+							Promise.resolve(evaluatedDerivations(installables))
+						),
+						resolveLocalDerivationGraph: (derivations) =>
+							Promise.resolve({
+								closure: derivations,
+								floatingOutputs: [],
+								substitutableDerivations: [],
+								outputs: []
+							}),
+						runNixCopy: vi.fn(() => Promise.resolve()),
+						runNixBuildWithResults,
+						withLocalDerivationRoots: withoutLocalDerivationRoots
+					}
 				}
 			)
 		).rejects.toBe(failure);
@@ -10856,10 +11067,12 @@ if (args.includes('--help')) {
 				publish: 'closure',
 				store: 'ssh-ng://build@example.test'
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			[libraryBuiltPath, referencePath]
+			{
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable],
+				publicationPaths: [libraryBuiltPath, referencePath]
+			}
 		);
 		const receiptFile = path.join(directory, 'cupboard-cohort-receipt.json');
 		const receipt: unknown = JSON.parse(await readFile(receiptFile, 'utf8'));
@@ -10931,18 +11144,19 @@ if (args.includes('--help')) {
 				cohortJson: remotelyQueryableCohortJson(),
 				publish: 'closure'
 			},
-			[],
-			[],
-			[],
-			undefined,
-			new Map(),
 			{
-				environment: { ACCESS_KEY: destinationAccessKey },
-				closureTargets: [appPath],
-				referencedClosure: [
-					storePathSchema.parse(appPath),
-					storePathSchema.parse(referencePath)
-				]
+				builtPaths: [],
+				results: [],
+				plannedBuildSet: [],
+				observedCopies: new Map(),
+				flowPlan: {
+					environment: { ACCESS_KEY: destinationAccessKey },
+					closureTargets: [appPath],
+					referencedClosure: [
+						storePathSchema.parse(appPath),
+						storePathSchema.parse(referencePath)
+					]
+				}
 			}
 		);
 		const receiptFile = path.join(directory, 'cupboard-cohort-receipt.json');
@@ -11041,17 +11255,18 @@ if (args.includes('--help')) {
 					publish: 'closure',
 					...options
 				},
-				[],
-				[],
-				[],
-				undefined,
-				new Map(),
 				{
-					...flow,
-					referencedClosure: [
-						storePathSchema.parse(appPath),
-						storePathSchema.parse(referencePath)
-					]
+					builtPaths: [],
+					results: [],
+					plannedBuildSet: [],
+					observedCopies: new Map(),
+					flowPlan: {
+						...flow,
+						referencedClosure: [
+							storePathSchema.parse(appPath),
+							storePathSchema.parse(referencePath)
+						]
+					}
 				}
 			);
 
@@ -11068,18 +11283,19 @@ if (args.includes('--help')) {
 				cohortJson: remotelyQueryableCohortJson(),
 				publish: 'closure'
 			},
-			[],
-			[],
-			[],
-			undefined,
-			new Map(),
 			{
-				closureTargets: [appPath],
-				referencedClosure: [
-					storePathSchema.parse(appPath),
-					storePathSchema.parse(referencePath)
-				],
-				referenceUploadRequired: true
+				builtPaths: [],
+				results: [],
+				plannedBuildSet: [],
+				observedCopies: new Map(),
+				flowPlan: {
+					closureTargets: [appPath],
+					referencedClosure: [
+						storePathSchema.parse(appPath),
+						storePathSchema.parse(referencePath)
+					],
+					referenceUploadRequired: true
+				}
 			}
 		);
 
@@ -11105,16 +11321,17 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				reuseView: 'release'
 			},
-			[],
-			[],
-			[],
-			undefined,
-			new Map(),
 			{
-				attachOnly: [],
-				publishByReference: [appPath],
-				referenceUploadRequired: true,
-				reprobedBuildSet: []
+				builtPaths: [],
+				results: [],
+				plannedBuildSet: [],
+				observedCopies: new Map(),
+				flowPlan: {
+					attachOnly: [],
+					publishByReference: [appPath],
+					referenceUploadRequired: true,
+					reprobedBuildSet: []
+				}
 			}
 		);
 
@@ -11140,16 +11357,17 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				reuseView: 'release'
 			},
-			[],
-			[],
-			[],
-			undefined,
-			new Map(),
 			{
-				attachOnly: [],
-				publishByReference: [appPath],
-				referenceUploaded: true,
-				reprobedBuildSet: []
+				builtPaths: [],
+				results: [],
+				plannedBuildSet: [],
+				observedCopies: new Map(),
+				flowPlan: {
+					attachOnly: [],
+					publishByReference: [appPath],
+					referenceUploaded: true,
+					reprobedBuildSet: []
+				}
 			}
 		);
 		const receiptFile = path.join(directory, 'cupboard-cohort-receipt.json');
@@ -11183,15 +11401,16 @@ if (args.includes('--help')) {
 				reuseView: 'release',
 				store: 'ssh-ng://build@example.test'
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				attachOnly: [],
-				publishByReference: [appPath],
-				referenceUploaded: true
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					attachOnly: [],
+					publishByReference: [appPath],
+					referenceUploaded: true
+				}
 			}
 		);
 		const receiptFile = path.join(directory, 'cupboard-cohort-receipt.json');
@@ -11231,21 +11450,22 @@ if (args.includes('--help')) {
 				store: 'ssh-ng://build@example.test',
 				reuseView: 'release'
 			},
-			[],
-			[],
-			[],
-			undefined,
-			new Map(),
 			{
-				environment: { VIEW_ACCESS_KEY: viewAccessKey },
-				attachOnly: [],
-				publishByReference: [appPath],
-				closureTargets: [appPath],
-				referencedClosure: [
-					storePathSchema.parse(appPath),
-					storePathSchema.parse(referencePath)
-				],
-				localStore: 'local'
+				builtPaths: [],
+				results: [],
+				plannedBuildSet: [],
+				observedCopies: new Map(),
+				flowPlan: {
+					environment: { VIEW_ACCESS_KEY: viewAccessKey },
+					attachOnly: [],
+					publishByReference: [appPath],
+					closureTargets: [appPath],
+					referencedClosure: [
+						storePathSchema.parse(appPath),
+						storePathSchema.parse(referencePath)
+					],
+					localStore: 'local'
+				}
 			}
 		);
 		const receipt: unknown = JSON.parse(
@@ -11311,9 +11531,11 @@ if (args.includes('--help')) {
 				build: 'rebuild',
 				store: 'ssh-ng://build@example.test'
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable]
+			{
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable]
+			}
 		);
 		const receiptFile = path.join(directory, 'cupboard-cohort-receipt.json');
 		const receipt: unknown = JSON.parse(await readFile(receiptFile, 'utf8'));
@@ -11350,13 +11572,14 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				store: 'ssh-ng://build@example.test'
 			},
-			[libraryBuiltPath],
-			[remoteResult('built')],
-			[libraryQueryInstallable],
-			undefined,
-			new Map([
-				[storePathSchema.parse(appPath), ['https://cache.example.test']]
-			])
+			{
+				builtPaths: [libraryBuiltPath],
+				results: [remoteResult('built')],
+				plannedBuildSet: [libraryQueryInstallable],
+				observedCopies: new Map([
+					[storePathSchema.parse(appPath), ['https://cache.example.test']]
+				])
+			}
 		);
 		const observed: unknown = JSON.parse(
 			await readFile(path.join(directory, 'observed-copies.json'), 'utf8')
@@ -11380,27 +11603,30 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				store: 'ssh-ng://build@example.test'
 			},
-			[floatingBuiltPath],
-			[remoteResult('built', floatingQueryInstallable, floatingBuiltPath)],
-			[libraryQueryInstallable, floatingQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				dependencyBuilds: [
-					{
-						path: storePathSchema.parse(appPath),
-						installables: [derivedPath(appQueryInstallable)],
-						requiredBy: [derivedPath(libraryQueryInstallable)]
-					}
+				builtPaths: [floatingBuiltPath],
+				results: [
+					remoteResult('built', floatingQueryInstallable, floatingBuiltPath)
 				],
-				dependencyCopies: [
-					{
-						path: storePathSchema.parse(referencePath),
-						requiredBy: [derivedPath(libraryQueryInstallable)]
-					}
-				],
-				reprobedBuildSet: [floatingQueryInstallable],
-				withdrawn: [withdrawal('attachOnly')]
+				plannedBuildSet: [libraryQueryInstallable, floatingQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					dependencyBuilds: [
+						{
+							path: storePathSchema.parse(appPath),
+							installables: [derivedPath(appQueryInstallable)],
+							requiredBy: [derivedPath(libraryQueryInstallable)]
+						}
+					],
+					dependencyCopies: [
+						{
+							path: storePathSchema.parse(referencePath),
+							requiredBy: [derivedPath(libraryQueryInstallable)]
+						}
+					],
+					reprobedBuildSet: [floatingQueryInstallable],
+					withdrawn: [withdrawal('attachOnly')]
+				}
 			}
 		);
 
@@ -11431,28 +11657,29 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				store: 'ssh-ng://build@example.test'
 			},
-			[appPath, floatingBuiltPath],
-			[
-				remoteResult('built', appQueryInstallable, appPath),
-				remoteResult('built', floatingQueryInstallable, floatingBuiltPath)
-			],
-			[floatingQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				dependencyBuilds: [
-					{
-						path: storePathSchema.parse(appPath),
-						installables: [derivedPath(appQueryInstallable)],
-						requiredBy: [derivedPath(floatingQueryInstallable)]
-					}
+				builtPaths: [appPath, floatingBuiltPath],
+				results: [
+					remoteResult('built', appQueryInstallable, appPath),
+					remoteResult('built', floatingQueryInstallable, floatingBuiltPath)
 				],
-				dependencyCopies: [
-					{
-						path: storePathSchema.parse(referencePath),
-						requiredBy: [derivedPath(floatingQueryInstallable)]
-					}
-				]
+				plannedBuildSet: [floatingQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					dependencyBuilds: [
+						{
+							path: storePathSchema.parse(appPath),
+							installables: [derivedPath(appQueryInstallable)],
+							requiredBy: [derivedPath(floatingQueryInstallable)]
+						}
+					],
+					dependencyCopies: [
+						{
+							path: storePathSchema.parse(referencePath),
+							requiredBy: [derivedPath(floatingQueryInstallable)]
+						}
+					]
+				}
 			}
 		);
 
@@ -11495,25 +11722,26 @@ if (args.includes('--help')) {
 				publish: 'outputs',
 				store: 'ssh-ng://build@example.test'
 			},
-			[appPath, floatingBuiltPath],
-			[
-				remoteResult('built', appQueryInstallable, appPath),
-				remoteResult('built', floatingQueryInstallable, floatingBuiltPath)
-			],
-			[floatingQueryInstallable],
-			undefined,
-			new Map(),
 			{
-				dependencyBuilds: [
-					{
-						path: storePathSchema.parse(appPath),
-						installables: [
-							derivedPath(appQueryInstallable),
-							derivedPath(`${alternativeDerivation}^out`)
-						],
-						requiredBy: [derivedPath(floatingQueryInstallable)]
-					}
-				]
+				builtPaths: [appPath, floatingBuiltPath],
+				results: [
+					remoteResult('built', appQueryInstallable, appPath),
+					remoteResult('built', floatingQueryInstallable, floatingBuiltPath)
+				],
+				plannedBuildSet: [floatingQueryInstallable],
+				observedCopies: new Map(),
+				flowPlan: {
+					dependencyBuilds: [
+						{
+							path: storePathSchema.parse(appPath),
+							installables: [
+								derivedPath(appQueryInstallable),
+								derivedPath(`${alternativeDerivation}^out`)
+							],
+							requiredBy: [derivedPath(floatingQueryInstallable)]
+						}
+					]
+				}
 			}
 		);
 
@@ -11574,7 +11802,7 @@ if (args.includes('--help')) {
 				[
 					['/nix/store/3123456789abcdfghijklmnpqrsvwxyz-lib.drv'],
 					'ssh-ng://build@example.test',
-					run.remoteConnection.signal
+					{ signal: run.remoteConnection.signal }
 				]
 			]
 		});
@@ -11766,8 +11994,10 @@ if (args.includes('--help')) {
 					publish: 'outputs',
 					store: 'ssh-ng://build@example.test'
 				},
-				[libraryBuiltPath, floatingBuiltPath],
-				[remoteResult(kind)]
+				{
+					builtPaths: [libraryBuiltPath, floatingBuiltPath],
+					results: [remoteResult(kind)]
+				}
 			);
 
 			expect({
@@ -11904,9 +12134,9 @@ describe('cohort job summary', () => {
 
 	async function summarise(
 		failedTargets: readonly string[],
-		shouldIncludeRootExpiry = false,
-		shouldIncludeLog = false,
 		options: {
+			readonly shouldIncludeRootExpiry?: boolean;
+			readonly shouldIncludeLog?: boolean;
 			readonly buildSummary?: ReporterResultEvent;
 			readonly divergenceSummary?: ReporterResultEvent;
 			readonly hasRootUploads?: boolean;
@@ -11919,6 +12149,8 @@ describe('cohort job summary', () => {
 		readonly log?: string;
 		readonly buildPushArguments?: readonly (readonly string[])[];
 	}> {
+		const shouldIncludeRootExpiry = options.shouldIncludeRootExpiry ?? false;
+		const shouldIncludeLog = options.shouldIncludeLog ?? false;
 		const buildPushArguments: (readonly string[])[] = [];
 		const builtPaths = [
 			...(failedTargets.includes(libraryQueryInstallable)
@@ -11954,10 +12186,10 @@ describe('cohort job summary', () => {
 
 				if (arguments_[1] !== 'build-push') {
 					return cupboardStub({
-						plan: planCohortSuccess(measuredCapacity, [
-							libraryQueryInstallable,
-							multiOutputQueryInstallable
-						]),
+						plan: planCohortSuccess({
+							capacity: measuredCapacity,
+							buildSet: [libraryQueryInstallable, multiOutputQueryInstallable]
+						}),
 						reprobe: planReprobeSuccess(
 							[],
 							[libraryQueryInstallable, multiOutputQueryInstallable]
@@ -12031,16 +12263,18 @@ describe('cohort job summary', () => {
 					failOnDivergence: 'true'
 				})
 			},
-			environment,
 			{
-				runCupboard: runCupboardMock,
-				runNixBuild,
-				reporter,
-				now: () => times.shift() ?? 755_000,
-				...(options.failOnDivergence !== undefined && {
-					inspectCommandOptions: () =>
-						Promise.resolve(options.failOnDivergence?.cliOptions ?? new Set())
-				})
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild,
+					reporter,
+					now: () => times.shift() ?? 755_000,
+					...(options.failOnDivergence !== undefined && {
+						inspectCommandOptions: () =>
+							Promise.resolve(options.failOnDivergence?.cliOptions ?? new Set())
+					})
+				}
 			}
 		);
 
@@ -12052,7 +12286,10 @@ describe('cohort job summary', () => {
 	}
 
 	it('groups the materialisation and drift evaluation of cohort targets', async () => {
-		const run = await summarise([], false, true);
+		const run = await summarise([], {
+			shouldIncludeRootExpiry: false,
+			shouldIncludeLog: true
+		});
 		expect(
 			run.log
 				?.split('\n')
@@ -12061,7 +12298,10 @@ describe('cohort job summary', () => {
 	});
 
 	it('warns once with the failed attribute, root and first failed builder', async () => {
-		const run = await summarise([libraryQueryInstallable], false, true);
+		const run = await summarise([libraryQueryInstallable], {
+			shouldIncludeRootExpiry: false,
+			shouldIncludeLog: true
+		});
 		expect(
 			run.log
 				?.split('\n')
@@ -12096,7 +12336,9 @@ describe('cohort job summary', () => {
 			}
 		};
 		expect(
-			await summarise([], true, false, {
+			await summarise([], {
+				shouldIncludeRootExpiry: true,
+				shouldIncludeLog: false,
 				buildSummary: summary,
 				hasRootUploads: false
 			})
@@ -12131,7 +12373,9 @@ describe('cohort job summary', () => {
 		}));
 
 		expect(
-			await summarise([], false, false, {
+			await summarise([], {
+				shouldIncludeRootExpiry: false,
+				shouldIncludeLog: false,
 				divergenceSummary: {
 					kind: 'divergence-summary',
 					data: { diverged: [...diverged, ...diverged] }
@@ -12159,7 +12403,9 @@ describe('cohort job summary', () => {
 	});
 
 	it('passes --fail-on-divergence to a CLI that supports it', async () => {
-		const run = await summarise([], false, false, {
+		const run = await summarise([], {
+			shouldIncludeRootExpiry: false,
+			shouldIncludeLog: false,
 			failOnDivergence: { cliOptions: new Set(['--fail-on-divergence']) }
 		});
 
@@ -12174,7 +12420,9 @@ describe('cohort job summary', () => {
 		let error: unknown;
 
 		try {
-			await summarise([], false, false, {
+			await summarise([], {
+				shouldIncludeRootExpiry: false,
+				shouldIncludeLog: false,
 				failOnDivergence: { cliOptions: new Set() }
 			});
 		} catch (error_) {
@@ -12192,7 +12440,9 @@ describe('cohort job summary', () => {
 	});
 
 	it('reports expiry returned by the root update', async () => {
-		expect(await summarise([], true)).toStrictEqual({
+		expect(
+			await summarise([], { shouldIncludeRootExpiry: true })
+		).toStrictEqual({
 			summary: [
 				{
 					path: jobSummaryFile,

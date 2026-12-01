@@ -48,7 +48,8 @@ export function warnDivergences(
 		.map((divergence) => StorePath.basename(divergence.storePath))
 		.join(', ');
 
-	reporter.warn('diverged', checksums, {
+	reporter.warn('diverged', {
+		value: checksums,
 		humanMessage:
 			reporter.presentation === 'debug'
 				? `${lead}: ${checksums}. Check the builds for reproducibility.`

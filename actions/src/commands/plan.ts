@@ -146,10 +146,12 @@ Runs a cupboard command and returns its output. `environment` contains the
 variables that the command needs in addition to the action's own.
 */
 export type EnsureRunner = (
-	command: string,
-	arguments_: readonly string[],
-	signal?: AbortSignal,
-	environment?: Environment
+	...runnerArguments: [
+		command: string,
+		arguments_: readonly string[],
+		signal?: AbortSignal,
+		environment?: Environment
+	]
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const maximumCapturedOutputBytes = 16 * 1024 * 1024;
@@ -161,7 +163,8 @@ class CapturedCommandError extends CommandFailedError {
 		public readonly stdout: string,
 		public readonly stderr: string
 	) {
-		super(command, result.status, result.error?.message, {
+		super(command, result.status, {
+			detail: result.error?.message,
 			...(result.error !== undefined && { cause: result.error }),
 			...(result.signal !== undefined && { signal: result.signal })
 		});
@@ -195,7 +198,7 @@ const defaultEnsureRunner: EnsureRunner = async (
 	signal,
 	environment = {}
 ) => {
-	const debugArguments = await cupboardDebugArguments(command, env, signal);
+	const debugArguments = await cupboardDebugArguments(command, env, { signal });
 	signal?.throwIfAborted();
 
 	const child = spawn(command, [...debugArguments, ...arguments_], {
@@ -465,8 +468,11 @@ export function registerPlanCommand(
 			'write the derivation closure of the planned cohorts to an archive for the cohort jobs: true or false'
 		)
 		.action((options: PlanOptions) =>
-			planAction(options, environment, undefined, {
-				...(signal !== undefined && { signal })
+			planAction(options, {
+				environment,
+				dependencies: {
+					...(signal !== undefined && { signal })
+				}
 			})
 		);
 }
@@ -709,10 +715,15 @@ function parseTargets(source: string | undefined): readonly PublishTarget[] {
 
 export async function planAction(
 	options: PlanOptions,
-	environment: Environment = env,
-	reporter: Reporter = createGithubReporter({ environment }),
-	dependencies: PlanDependencies = {}
+	injected: {
+		environment?: Environment;
+		reporter?: Reporter;
+		dependencies?: PlanDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const reporter = injected.reporter ?? createGithubReporter({ environment });
+	const dependencies = injected.dependencies ?? {};
 	dependencies.signal?.throwIfAborted();
 
 	const inputs = resolvePlanInputs(options, environment);
@@ -2458,7 +2469,7 @@ export function packingMeasurer(
 
 			reporter.warn(
 				'Packing measurement failed; using the cohorts from the manifest',
-				error instanceof Error ? error.message : String(error)
+				{ value: error instanceof Error ? error.message : String(error) }
 			);
 
 			return new Map();

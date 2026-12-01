@@ -833,11 +833,12 @@ export class UnreachableHostError extends CliError {
 }
 
 export class OwnerLoginRequiredError extends CliError {
-	constructor(
-		message = 'No cupboard session, or it has expired. Run `cupboard login`.',
-		options?: ErrorOptions
-	) {
-		super(message, options);
+	constructor(options: { readonly message?: string } & ErrorOptions = {}) {
+		super(
+			options.message ??
+				'No cupboard session, or it has expired. Run `cupboard login`.',
+			options
+		);
 		this.name = 'OwnerLoginRequiredError';
 	}
 
@@ -853,10 +854,11 @@ CLI's sessions, and also a copied token.
 */
 export class SessionEndedByReplayError extends OwnerLoginRequiredError {
 	constructor(options?: ErrorOptions) {
-		super(
-			'The server ended your cupboard session because one of its refresh tokens was used twice. That happens after a lost response or a restored backup of your sessions, and also when someone else has a copy. Run `cupboard login`. A tenant administrator should check `cupboard session list` for the ended session and run `cupboard session revoke <id>` if it may have been stolen.',
-			options
-		);
+		super({
+			...options,
+			message:
+				'The server ended your cupboard session because one of its refresh tokens was used twice. That happens after a lost response or a restored backup of your sessions, and also when someone else has a copy. Run `cupboard login`. A tenant administrator should check `cupboard session list` for the ended session and run `cupboard session revoke <id>` if it may have been stolen.'
+		});
 		this.name = 'SessionEndedByReplayError';
 	}
 }
@@ -920,10 +922,10 @@ export class SessionRenewalExpiredError extends OwnerLoginRequiredError {
 		public readonly windowMs: number,
 		cause?: Error
 	) {
-		super(
-			`The CLI could not confirm the session renewal with ${host} within ${windowSeconds(windowMs)} seconds of its first attempt, so it can no longer renew the session. Run \`cupboard login\`.`,
-			{ cause }
-		);
+		super({
+			message: `The CLI could not confirm the session renewal with ${host} within ${windowSeconds(windowMs)} seconds of its first attempt, so it can no longer renew the session. Run \`cupboard login\`.`,
+			cause
+		});
 		this.name = 'SessionRenewalExpiredError';
 	}
 }

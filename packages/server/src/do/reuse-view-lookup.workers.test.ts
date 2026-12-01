@@ -105,11 +105,13 @@ describe('reuse-view narinfo lookup', () => {
 
 		try {
 			const response = await readFetch('/reuse/reuse/api/v1/missing-paths', {
-				body: JSON.stringify({
-					storePathHashes: [present.storePathHash, ...missing]
-				}),
-				headers: { 'content-type': 'application/json' },
-				method: 'POST'
+				init: {
+					body: JSON.stringify({
+						storePathHashes: [present.storePathHash, ...missing]
+					}),
+					headers: { 'content-type': 'application/json' },
+					method: 'POST'
+				}
 			});
 			status = response.status;
 			cacheControl = response.headers.get('cache-control');
@@ -297,9 +299,11 @@ describe('reuse-view narinfo lookup', () => {
 			const availability = await readFetch(
 				'/reuse/reuse/api/v1/missing-paths',
 				{
-					body: JSON.stringify({ storePathHashes: [storePathHash] }),
-					headers: { 'content-type': 'application/json' },
-					method: 'POST'
+					init: {
+						body: JSON.stringify({ storePathHashes: [storePathHash] }),
+						headers: { 'content-type': 'application/json' },
+						method: 'POST'
+					}
 				}
 			);
 			const body = cacheAvailabilityResponseSchema.parse(
@@ -376,9 +380,11 @@ describe('reuse-view narinfo lookup', () => {
 		const response = await readFetch(lookupPath(path.storePathHash));
 		const narInfo = NarInfo.parse(await response.text());
 		const availability = await readFetch('/reuse/reuse/api/v1/missing-paths', {
-			body: JSON.stringify({ storePathHashes: [path.storePathHash] }),
-			headers: { 'content-type': 'application/json' },
-			method: 'POST'
+			init: {
+				body: JSON.stringify({ storePathHashes: [path.storePathHash] }),
+				headers: { 'content-type': 'application/json' },
+				method: 'POST'
+			}
 		});
 		const body = cacheAvailabilityResponseSchema.parse(
 			await availability.json()
@@ -659,22 +665,25 @@ describe('reuse-view narinfo lookup', () => {
 
 		const denied = await readFetch(lookupPath(path.storePathHash));
 		const served = await readFetch(lookupPath(path.storePathHash), {
-			headers: { authorization: fixtureReaderAuthorization }
+			init: {
+				headers: { authorization: fixtureReaderAuthorization }
+			}
 		});
 		const availabilityRequest = {
 			body: JSON.stringify({ storePathHashes: [path.storePathHash] }),
 			headers: { 'content-type': 'application/json' },
 			method: 'POST'
 		};
-		const bulkDenied = await readFetch(
-			'/reuse/reuse/api/v1/missing-paths',
-			availabilityRequest
-		);
+		const bulkDenied = await readFetch('/reuse/reuse/api/v1/missing-paths', {
+			init: availabilityRequest
+		});
 		const bulkServed = await readFetch('/reuse/reuse/api/v1/missing-paths', {
-			...availabilityRequest,
-			headers: {
-				...availabilityRequest.headers,
-				authorization: fixtureReaderAuthorization
+			init: {
+				...availabilityRequest,
+				headers: {
+					...availabilityRequest.headers,
+					authorization: fixtureReaderAuthorization
+				}
 			}
 		});
 

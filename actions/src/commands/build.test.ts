@@ -273,17 +273,19 @@ describe('buildAction', () => {
 			await expect(
 				buildAction(
 					{ installables: ['.#app'], publish: 'built', allowFailure },
-					{ RUNNER_TEMP: directory },
 					{
-						runNix,
-						protection: { directory, protect: () => Promise.resolve() },
-						createObservation: () =>
-							Promise.resolve({
-								environment: {},
-								events: [],
-								flush,
-								close
-							})
+						environment: { RUNNER_TEMP: directory },
+						dependencies: {
+							runNix,
+							protection: { directory, protect: () => Promise.resolve() },
+							createObservation: () =>
+								Promise.resolve({
+									environment: {},
+									events: [],
+									flush,
+									close
+								})
+						}
 					}
 				)
 			).rejects.toStrictEqual(new BuildObservationIncompleteError());
@@ -312,8 +314,7 @@ describe('buildAction', () => {
 		await expect(
 			buildAction(
 				{ installables: ['.#app'], publish: 'built' },
-				{ RUNNER_TEMP: directory },
-				{ runNix }
+				{ environment: { RUNNER_TEMP: directory }, dependencies: { runNix } }
 			)
 		).rejects.toThrow('CUPBOARD_PATH is required');
 		expect(runNix.mock.calls).toStrictEqual([]);
@@ -356,41 +357,43 @@ describe('buildAction', () => {
 					attempts: '1',
 					build: warm ? 'rebuild' : 'missing'
 				},
-				{ RUNNER_TEMP: directory },
 				{
-					nextAttemptId: () => 'selected-store-attempt',
-					nix: {
-						queryPathInfo: () => {
-							pathQueries += 1;
-							return !warm && pathQueries === 1
-								? Promise.reject(new NixStorePathNotFoundError(app))
-								: Promise.resolve(info);
-						}
-					},
-					runNix: async (invocation) => {
-						if (invocation.arguments.includes('--dry-run')) {
-							return {
-								status: 0,
-								stdout: JSON.stringify([
-									{ drvPath: derivation, outputs: { out: app } }
-								])
-							};
-						}
+					environment: { RUNNER_TEMP: directory },
+					dependencies: {
+						nextAttemptId: () => 'selected-store-attempt',
+						nix: {
+							queryPathInfo: () => {
+								pathQueries += 1;
+								return !warm && pathQueries === 1
+									? Promise.reject(new NixStorePathNotFoundError(app))
+									: Promise.resolve(info);
+							}
+						},
+						runNix: async (invocation) => {
+							if (invocation.arguments.includes('--dry-run')) {
+								return {
+									status: 0,
+									stdout: JSON.stringify([
+										{ drvPath: derivation, outputs: { out: app } }
+									])
+								};
+							}
 
-						const isCheck = invocation.arguments.includes('--rebuild');
-						executions.push(isCheck ? 'check' : 'normal');
-						const logFile =
-							invocation.arguments[
-								invocation.arguments.indexOf('json-log-path') + 1
-							];
-						if (logFile === undefined) {
-							throw new Error('missing json-log-path');
+							const isCheck = invocation.arguments.includes('--rebuild');
+							executions.push(isCheck ? 'check' : 'normal');
+							const logFile =
+								invocation.arguments[
+									invocation.arguments.indexOf('json-log-path') + 1
+								];
+							if (logFile === undefined) {
+								throw new Error('missing json-log-path');
+							}
+							await writeFile(
+								logFile,
+								!warm || isCheck ? `${buildStart(derivation)}\n` : ''
+							);
+							return { status: 0, stdout: isCheck ? '' : `${app}\n` };
 						}
-						await writeFile(
-							logFile,
-							!warm || isCheck ? `${buildStart(derivation)}\n` : ''
-						);
-						return { status: 0, stdout: isCheck ? '' : `${app}\n` };
 					}
 				}
 			);
@@ -468,47 +471,49 @@ describe('buildAction', () => {
 					publicationUrl: 'https://cupboard.example/t/acme'
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'github-output')
-				},
-				{
-					availabilitySettings,
-					nix: {
-						queryPathInfo: (storePath) =>
-							Promise.resolve({
-								...pathInfo(
-									storePathSchema.parse(storePath),
-									`${storePath}.drv`
-								),
-								ultimate: storePath === library
-							})
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'github-output')
 					},
-					availabilityNix: {
-						canSubstituteDerivation: () => Promise.resolve(true),
-						honoursSubstituterSettings: () =>
-							Promise.resolve({ isHonoured: true }),
-						resolveSubstitutableClosure: () =>
-							Promise.resolve({
-								kind: 'served',
-								pathCount: 1,
-								downloadSize: 1,
-								narSize: 1
-							})
-					},
-					runNix: async (invocation) => {
-						if (invocation.arguments.includes('--dry-run')) {
-							return { status: 0, stdout: '[]' };
-						}
+					dependencies: {
+						availabilitySettings,
+						nix: {
+							queryPathInfo: (storePath) =>
+								Promise.resolve({
+									...pathInfo(
+										storePathSchema.parse(storePath),
+										`${storePath}.drv`
+									),
+									ultimate: storePath === library
+								})
+						},
+						availabilityNix: {
+							canSubstituteDerivation: () => Promise.resolve(true),
+							honoursSubstituterSettings: () =>
+								Promise.resolve({ isHonoured: true }),
+							resolveSubstitutableClosure: () =>
+								Promise.resolve({
+									kind: 'served',
+									pathCount: 1,
+									downloadSize: 1,
+									narSize: 1
+								})
+						},
+						runNix: async (invocation) => {
+							if (invocation.arguments.includes('--dry-run')) {
+								return { status: 0, stdout: '[]' };
+							}
 
-						const logFile =
-							invocation.arguments[
-								invocation.arguments.indexOf('json-log-path') + 1
-							];
-						if (logFile !== undefined) {
-							await writeFile(logFile, '');
-						}
+							const logFile =
+								invocation.arguments[
+									invocation.arguments.indexOf('json-log-path') + 1
+								];
+							if (logFile !== undefined) {
+								await writeFile(logFile, '');
+							}
 
-						return { status: 0, stdout: `${paths.join('\n')}\n` };
+							return { status: 0, stdout: `${paths.join('\n')}\n` };
+						}
 					}
 				}
 			);
@@ -542,25 +547,27 @@ describe('buildAction', () => {
 			const output = path.join(directory, 'github-output');
 			await buildAction(
 				{ installables: ['.#app'], attempts: '1', inlinePaths },
-				{ RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
 				{
-					nix: {
-						queryPathInfo: (storePath) =>
-							Promise.resolve(
-								pathInfo(storePathSchema.parse(storePath), `${app}.drv`)
-							)
-					},
-					runNix: async (invocation) => {
-						if (invocation.arguments.includes('--dry-run')) {
-							return { status: 0, stdout: '[]' };
+					environment: { RUNNER_TEMP: directory, GITHUB_OUTPUT: output },
+					dependencies: {
+						nix: {
+							queryPathInfo: (storePath) =>
+								Promise.resolve(
+									pathInfo(storePathSchema.parse(storePath), `${app}.drv`)
+								)
+						},
+						runNix: async (invocation) => {
+							if (invocation.arguments.includes('--dry-run')) {
+								return { status: 0, stdout: '[]' };
+							}
+							await writeFile(
+								invocation.arguments[
+									invocation.arguments.indexOf('json-log-path') + 1
+								] ?? '',
+								''
+							);
+							return { status: 0, stdout: `${paths.join('\n')}\n` };
 						}
-						await writeFile(
-							invocation.arguments[
-								invocation.arguments.indexOf('json-log-path') + 1
-							] ?? '',
-							''
-						);
-						return { status: 0, stdout: `${paths.join('\n')}\n` };
 					}
 				}
 			);
@@ -628,76 +635,79 @@ describe('buildAction', () => {
 					publicationUrl: 'https://cupboard.example/t/acme'
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'github-output')
-				},
-				{
-					availabilitySettings: {
-						...availabilitySettings,
-						substitution: {
-							...availabilitySettings.substitution,
-							substituters: [configuredSubstituter]
-						}
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'github-output')
 					},
-					nix: {
-						queryPathInfo: () => Promise.resolve(pathInfo(app, `${app}.drv`))
-					},
-					availabilityNix: {
-						canSubstituteDerivation: () =>
-							Promise.resolve(verdict !== 'substitution-disabled'),
-						honoursSubstituterSettings: () =>
-							Promise.resolve(
-								verdict === 'untrusted-daemon'
-									? { isHonoured: false, trust: 'not-trusted' }
-									: { isHonoured: true }
-							),
-						resolveSubstitutableClosure: async (storePath, options) => {
-							availabilityQueries.push(storePath);
-							if (verdict === 'failed-query') {
-								throw new Error('substituter unavailable');
+					dependencies: {
+						availabilitySettings: {
+							...availabilitySettings,
+							substitution: {
+								...availabilitySettings.substitution,
+								substituters: [configuredSubstituter]
 							}
-							if (verdict === 'rejected-offer') {
-								const accepted = await options?.accepts?.({
-									source: 'substituter',
-									storePath: app,
-									references: [],
-									narHash: NixSha256Hash.fromDigest(Buffer.alloc(32, 0xaa)),
-									narSize: 1,
-									signatures: [],
-									fromTrustedSubstituter: false,
-									downloadSize: 1
-								});
-								return accepted
+						},
+						nix: {
+							queryPathInfo: () => Promise.resolve(pathInfo(app, `${app}.drv`))
+						},
+						availabilityNix: {
+							canSubstituteDerivation: () =>
+								Promise.resolve(verdict !== 'substitution-disabled'),
+							honoursSubstituterSettings: () =>
+								Promise.resolve(
+									verdict === 'untrusted-daemon'
+										? { isHonoured: false, trust: 'not-trusted' }
+										: { isHonoured: true }
+								),
+							resolveSubstitutableClosure: async (storePath, options) => {
+								availabilityQueries.push(storePath);
+								if (verdict === 'failed-query') {
+									throw new Error('substituter unavailable');
+								}
+								if (verdict === 'rejected-offer') {
+									const accepted = await options?.accepts?.({
+										source: 'substituter',
+										storePath: app,
+										references: [],
+										narHash: NixSha256Hash.fromDigest(Buffer.alloc(32, 0xaa)),
+										narSize: 1,
+										signatures: [],
+										fromTrustedSubstituter: false,
+										downloadSize: 1
+									});
+									return accepted
+										? {
+												kind: 'served',
+												pathCount: 1,
+												downloadSize: 1,
+												narSize: 1
+											}
+										: { kind: 'refused', storePath: app };
+								}
+
+								return verdict === 'served'
 									? {
 											kind: 'served',
 											pathCount: 1,
 											downloadSize: 1,
 											narSize: 1
 										}
-									: { kind: 'refused', storePath: app };
+									: { kind: 'not-served', storePath: app };
+							}
+						},
+						runNix: async ({ arguments: arguments_ }) => {
+							if (arguments_.includes('--dry-run')) {
+								return { status: 0, stdout: '[]' };
 							}
 
-							return verdict === 'served'
-								? {
-										kind: 'served',
-										pathCount: 1,
-										downloadSize: 1,
-										narSize: 1
-									}
-								: { kind: 'not-served', storePath: app };
+							const logFile =
+								arguments_[arguments_.indexOf('json-log-path') + 1];
+							if (logFile === undefined) {
+								throw new Error('missing json-log-path');
+							}
+							await writeFile(logFile, '');
+							return { status: 0, stdout: `${app}\n` };
 						}
-					},
-					runNix: async ({ arguments: arguments_ }) => {
-						if (arguments_.includes('--dry-run')) {
-							return { status: 0, stdout: '[]' };
-						}
-
-						const logFile = arguments_[arguments_.indexOf('json-log-path') + 1];
-						if (logFile === undefined) {
-							throw new Error('missing json-log-path');
-						}
-						await writeFile(logFile, '');
-						return { status: 0, stdout: `${app}\n` };
 					}
 				}
 			);
@@ -725,35 +735,37 @@ describe('buildAction', () => {
 		await buildAction(
 			{ installables: ['.#app'], attempts: '1' },
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'github-output')
-			},
-			{
-				nix: {
-					queryPathInfo: () => {
-						pathQueries += 1;
-						return pathQueries === 1
-							? Promise.reject(new Error('not present'))
-							: Promise.resolve(pathInfo(app, `${app}.drv`));
-					}
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'github-output')
 				},
-				runNix: async (invocation) => {
-					if (invocation.arguments.includes('--dry-run')) {
-						return {
-							status: 0,
-							stdout: `[ { "outputs": { "out": "${app}" } } ]`
-						};
-					}
+				dependencies: {
+					nix: {
+						queryPathInfo: () => {
+							pathQueries += 1;
+							return pathQueries === 1
+								? Promise.reject(new Error('not present'))
+								: Promise.resolve(pathInfo(app, `${app}.drv`));
+						}
+					},
+					runNix: async (invocation) => {
+						if (invocation.arguments.includes('--dry-run')) {
+							return {
+								status: 0,
+								stdout: `[ { "outputs": { "out": "${app}" } } ]`
+							};
+						}
 
-					const logFile =
-						invocation.arguments[
-							invocation.arguments.indexOf('json-log-path') + 1
-						];
-					if (logFile === undefined) {
-						throw new Error('missing json-log-path');
+						const logFile =
+							invocation.arguments[
+								invocation.arguments.indexOf('json-log-path') + 1
+							];
+						if (logFile === undefined) {
+							throw new Error('missing json-log-path');
+						}
+						await writeFile(logFile, '');
+						return { status: 0, stdout: `${app}\n` };
 					}
-					await writeFile(logFile, '');
-					return { status: 0, stdout: `${app}\n` };
 				}
 			}
 		);
@@ -790,22 +802,26 @@ describe('buildAction', () => {
 		const action = buildAction(
 			{ installables: ['.#app'], attempts: '2' },
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'github-output')
-			},
-			{
-				signal: controller.signal,
-				nix: { queryPathInfo: () => Promise.reject(new Error('not present')) },
-				runNix: () => {
-					invocation += 1;
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'github-output')
+				},
+				dependencies: {
+					signal: controller.signal,
+					nix: {
+						queryPathInfo: () => Promise.reject(new Error('not present'))
+					},
+					runNix: () => {
+						invocation += 1;
 
-					if (invocation === 1) {
-						return Promise.resolve({ status: 0, stdout: '[]' });
+						if (invocation === 1) {
+							return Promise.resolve({ status: 0, stdout: '[]' });
+						}
+
+						controller.abort(reason);
+
+						return Promise.resolve({ status: 1, stdout: '' });
 					}
-
-					controller.abort(reason);
-
-					return Promise.resolve({ status: 1, stdout: '' });
 				}
 			}
 		);
@@ -836,8 +852,7 @@ describe('buildAction', () => {
 			await expect(
 				buildAction(
 					{ installables: ['.#app'], substituter: 'leave', publicationUrl },
-					{},
-					{ runNix }
+					{ environment: {}, dependencies: { runNix } }
 				)
 			).rejects.toThrow(BuildPublicationUrlMissingError);
 			expect(runNix.mock.calls).toStrictEqual([]);
@@ -855,24 +870,28 @@ describe('buildAction', () => {
 		await buildAction(
 			{ installables: ['.#app'], allowFailure: 'true' },
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'github-output')
-			},
-			{
-				sleep: (delayMs) => {
-					retryDelays.push(delayMs);
-
-					return Promise.resolve();
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'github-output')
 				},
-				nix: { queryPathInfo: () => Promise.reject(new Error('not present')) },
-				runNix: (invocation) => {
-					if (invocation.arguments.includes('--dry-run')) {
-						return Promise.resolve({ status: 0, stdout: '[]' });
+				dependencies: {
+					sleep: (delayMs) => {
+						retryDelays.push(delayMs);
+
+						return Promise.resolve();
+					},
+					nix: {
+						queryPathInfo: () => Promise.reject(new Error('not present'))
+					},
+					runNix: (invocation) => {
+						if (invocation.arguments.includes('--dry-run')) {
+							return Promise.resolve({ status: 0, stdout: '[]' });
+						}
+
+						buildAttempts += 1;
+
+						return Promise.resolve({ status: 1, stdout: '' });
 					}
-
-					buildAttempts += 1;
-
-					return Promise.resolve({ status: 1, stdout: '' });
 				}
 			}
 		);
@@ -989,51 +1008,53 @@ process.stdin.on('end', () => {
 		await buildAction(
 			{ installables: ['.#app'], attempts: '2', keepGoing: 'true' },
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'github-output')
-			},
-			{
-				nextAttemptId: () => `attempt-${String(buildAttempt + 1)}`,
-				sleep: () => Promise.resolve(),
-				nix: {
-					queryPathInfo: () => {
-						pathQueries += 1;
-						if (pathQueries === 1) {
-							return Promise.reject(new Error('not present'));
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'github-output')
+				},
+				dependencies: {
+					nextAttemptId: () => `attempt-${String(buildAttempt + 1)}`,
+					sleep: () => Promise.resolve(),
+					nix: {
+						queryPathInfo: () => {
+							pathQueries += 1;
+							if (pathQueries === 1) {
+								return Promise.reject(new Error('not present'));
+							}
+
+							return Promise.resolve(pathInfo(app, appDerivation));
+						}
+					},
+					runNix: async (invocation) => {
+						invocations.push(invocation);
+						if (invocation.arguments.includes('--dry-run')) {
+							return {
+								status: 0,
+								stdout: `[{"drvPath":"${appDerivation}","outputs":{"out":"${app}","dev":null}}]`
+							};
+						}
+						if (invocation.arguments.includes('--rebuild')) {
+							return { status: 0, stdout: '' };
 						}
 
-						return Promise.resolve(pathInfo(app, appDerivation));
-					}
-				},
-				runNix: async (invocation) => {
-					invocations.push(invocation);
-					if (invocation.arguments.includes('--dry-run')) {
+						buildAttempt += 1;
+						const logFile =
+							invocation.arguments[
+								invocation.arguments.indexOf('json-log-path') + 1
+							];
+						if (logFile === undefined) {
+							throw new Error('missing json-log-path');
+						}
+						await writeFile(
+							logFile,
+							buildAttempt === 1 ? `${buildStart(appDerivation)}\n` : ''
+						);
+
 						return {
-							status: 0,
-							stdout: `[{"drvPath":"${appDerivation}","outputs":{"out":"${app}","dev":null}}]`
+							status: buildAttempt === 1 ? 1 : 0,
+							stdout: `${app}\n`
 						};
 					}
-					if (invocation.arguments.includes('--rebuild')) {
-						return { status: 0, stdout: '' };
-					}
-
-					buildAttempt += 1;
-					const logFile =
-						invocation.arguments[
-							invocation.arguments.indexOf('json-log-path') + 1
-						];
-					if (logFile === undefined) {
-						throw new Error('missing json-log-path');
-					}
-					await writeFile(
-						logFile,
-						buildAttempt === 1 ? `${buildStart(appDerivation)}\n` : ''
-					);
-
-					return {
-						status: buildAttempt === 1 ? 1 : 0,
-						stdout: `${app}\n`
-					};
 				}
 			}
 		);
@@ -1115,79 +1136,83 @@ process.stdin.on('end', () => {
 					keepGoing: 'true'
 				},
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'github-output')
-				},
-				{
-					nextAttemptId: () => `attempt-${String(attempt + 1)}`,
-					sleep: () => Promise.resolve(),
-					availabilitySettings,
-					availabilityNix: {
-						canSubstituteDerivation: () => Promise.resolve(true),
-						honoursSubstituterSettings: () =>
-							Promise.resolve({ isHonoured: true }),
-						resolveSubstitutableClosure: () =>
-							Promise.resolve({
-								kind: 'served',
-								pathCount: 1,
-								downloadSize: 1,
-								narSize: 1
-							})
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'github-output')
 					},
-					nix: {
-						queryPathInfo: (storePath) => {
-							if (attempt === 0 || (storePath === library && attempt === 1)) {
-								return Promise.reject(new NixStorePathNotFoundError(storePath));
-							}
-							if (storePath === library) {
+					dependencies: {
+						nextAttemptId: () => `attempt-${String(attempt + 1)}`,
+						sleep: () => Promise.resolve(),
+						availabilitySettings,
+						availabilityNix: {
+							canSubstituteDerivation: () => Promise.resolve(true),
+							honoursSubstituterSettings: () =>
+								Promise.resolve({ isHonoured: true }),
+							resolveSubstitutableClosure: () =>
+								Promise.resolve({
+									kind: 'served',
+									pathCount: 1,
+									downloadSize: 1,
+									narSize: 1
+								})
+						},
+						nix: {
+							queryPathInfo: (storePath) => {
+								if (attempt === 0 || (storePath === library && attempt === 1)) {
+									return Promise.reject(
+										new NixStorePathNotFoundError(storePath)
+									);
+								}
+								if (storePath === library) {
+									return Promise.resolve({
+										...pathInfo(library, libraryDerivation),
+										ultimate: true
+									});
+								}
+
 								return Promise.resolve({
-									...pathInfo(library, libraryDerivation),
-									ultimate: true
+									...pathInfo(
+										app,
+										changedDeriver && attempt === 2
+											? `${app}-changed.drv`
+											: derivation
+									),
+									ultimate: true,
+									narHash: NixSha256Hash.fromDigest(
+										Buffer.alloc(32, changedHash && attempt === 2 ? 0xbb : 0xaa)
+									)
 								});
 							}
-
-							return Promise.resolve({
-								...pathInfo(
-									app,
-									changedDeriver && attempt === 2
-										? `${app}-changed.drv`
-										: derivation
-								),
-								ultimate: true,
-								narHash: NixSha256Hash.fromDigest(
-									Buffer.alloc(32, changedHash && attempt === 2 ? 0xbb : 0xaa)
-								)
-							});
-						}
-					},
-					runNix: async (invocation) => {
-						if (invocation.arguments.includes('--dry-run')) {
+						},
+						runNix: async (invocation) => {
+							if (invocation.arguments.includes('--dry-run')) {
+								return {
+									status: 0,
+									stdout: JSON.stringify([
+										{ drvPath: derivation, outputs: { out: app } },
+										{ drvPath: libraryDerivation, outputs: { out: library } }
+									])
+								};
+							}
+							attempt += 1;
+							const logFile =
+								invocation.arguments[
+									invocation.arguments.indexOf('json-log-path') + 1
+								];
+							if (logFile === undefined) {
+								throw new Error('missing json-log-path');
+							}
+							await writeFile(
+								logFile,
+								attempt === 1
+									? `${buildStart(derivation, machine)}\n`
+									: `${buildStart(libraryDerivation)}\n`
+							);
 							return {
-								status: 0,
-								stdout: JSON.stringify([
-									{ drvPath: derivation, outputs: { out: app } },
-									{ drvPath: libraryDerivation, outputs: { out: library } }
-								])
+								status: attempt === 1 ? 1 : 0,
+								stdout: attempt === 1 ? '' : `${app}\n${library}\n`
 							};
 						}
-						attempt += 1;
-						const logFile =
-							invocation.arguments[
-								invocation.arguments.indexOf('json-log-path') + 1
-							];
-						if (logFile === undefined) {
-							throw new Error('missing json-log-path');
-						}
-						await writeFile(
-							logFile,
-							attempt === 1
-								? `${buildStart(derivation, machine)}\n`
-								: `${buildStart(libraryDerivation)}\n`
-						);
-						return {
-							status: attempt === 1 ? 1 : 0,
-							stdout: attempt === 1 ? '' : `${app}\n${library}\n`
-						};
 					}
 				}
 			);
@@ -1277,36 +1302,38 @@ process.stdin.on('end', () => {
 			await buildAction(
 				{ installables: ['.#app'], build: 'rebuild', attempts: '1' },
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'output')
-				},
-				{
-					nextAttemptId: () => 'missing-deriver',
-					nix: {
-						queryPathInfo: () =>
-							builds === 0 && !warm
-								? Promise.reject(new NixStorePathNotFoundError(app))
-								: Promise.resolve({ ...pathInfo(app), ultimate: true })
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'output')
 					},
-					runNix: async (invocation) => {
-						if (invocation.arguments.includes('--dry-run')) {
-							return {
-								status: 0,
-								stdout: JSON.stringify([
-									{ drvPath: derivation, outputs: { out: app } }
-								])
-							};
+					dependencies: {
+						nextAttemptId: () => 'missing-deriver',
+						nix: {
+							queryPathInfo: () =>
+								builds === 0 && !warm
+									? Promise.reject(new NixStorePathNotFoundError(app))
+									: Promise.resolve({ ...pathInfo(app), ultimate: true })
+						},
+						runNix: async (invocation) => {
+							if (invocation.arguments.includes('--dry-run')) {
+								return {
+									status: 0,
+									stdout: JSON.stringify([
+										{ drvPath: derivation, outputs: { out: app } }
+									])
+								};
+							}
+							builds += 1;
+							const log =
+								invocation.arguments[
+									invocation.arguments.indexOf('json-log-path') + 1
+								];
+							if (log === undefined) {
+								throw new Error('missing log');
+							}
+							await writeFile(log, `${buildStart(derivation)}\n`);
+							return { status: 0, stdout: `${app}\n` };
 						}
-						builds += 1;
-						const log =
-							invocation.arguments[
-								invocation.arguments.indexOf('json-log-path') + 1
-							];
-						if (log === undefined) {
-							throw new Error('missing log');
-						}
-						await writeFile(log, `${buildStart(derivation)}\n`);
-						return { status: 0, stdout: `${app}\n` };
 					}
 				}
 			);
@@ -1362,12 +1389,15 @@ process.stdin.on('end', () => {
 			await expect(
 				buildAction(
 					{ installables: ['.#app'], build: 'rebuild', allowFailure },
-					{ RUNNER_TEMP: directory },
 					{
-						sleep,
-						runNix,
-						nix: {
-							queryPathInfo: () => Promise.resolve(pathInfo(app, `${app}.drv`))
+						environment: { RUNNER_TEMP: directory },
+						dependencies: {
+							sleep,
+							runNix,
+							nix: {
+								queryPathInfo: () =>
+									Promise.resolve(pathInfo(app, `${app}.drv`))
+							}
 						}
 					}
 				)
@@ -1398,13 +1428,15 @@ process.stdin.on('end', () => {
 					build,
 					attempts: '1'
 				},
-				{ RUNNER_TEMP: directory },
 				{
-					runNix,
-					buildSettings: {
-						systems: ['x86_64-linux'],
-						features: [],
-						builders: 'ssh://builder'
+					environment: { RUNNER_TEMP: directory },
+					dependencies: {
+						runNix,
+						buildSettings: {
+							systems: ['x86_64-linux'],
+							features: [],
+							builders: 'ssh://builder'
+						}
 					}
 				}
 			);
@@ -1426,14 +1458,16 @@ process.stdin.on('end', () => {
 		await expect(
 			buildAction(
 				{ installables: ['.#app'], build: 'rebuild' },
-				{ RUNNER_TEMP: directory },
 				{
-					buildSettings: {
-						systems: ['x86_64-linux'],
-						features: [],
-						builders: 'ssh-ng://builder x86_64-linux'
-					},
-					runNix
+					environment: { RUNNER_TEMP: directory },
+					dependencies: {
+						buildSettings: {
+							systems: ['x86_64-linux'],
+							features: [],
+							builders: 'ssh-ng://builder x86_64-linux'
+						},
+						runNix
+					}
 				}
 			)
 		).rejects.toStrictEqual(new BuildRebuildRemoteDispatchError());
@@ -1459,35 +1493,47 @@ process.stdin.on('end', () => {
 				build: 'rebuild'
 			},
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'github-output')
-			},
-			{
-				nextAttemptId: () => 'current-run-rebuild',
-				nix: {
-					queryPathInfo: () => {
-						pathQueries += 1;
-						if (pathQueries === 1) {
-							return Promise.reject(
-								new Error('not present before substitution')
-							);
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'github-output')
+				},
+				dependencies: {
+					nextAttemptId: () => 'current-run-rebuild',
+					nix: {
+						queryPathInfo: () => {
+							pathQueries += 1;
+							if (pathQueries === 1) {
+								return Promise.reject(
+									new Error('not present before substitution')
+								);
+							}
+
+							return Promise.resolve({
+								...pathInfo(app, appDerivation),
+								ultimate: pathQueries > 2
+							});
+						}
+					},
+					runNix: async (invocation) => {
+						invocations.push(invocation);
+						if (invocation.arguments.includes('--dry-run')) {
+							return {
+								status: 0,
+								stdout: `[{"drvPath":"${appDerivation}","outputs":{"out":"${app}","dev":null}}]`
+							};
+						}
+						if (invocation.arguments.includes('--rebuild')) {
+							const logFile =
+								invocation.arguments[
+									invocation.arguments.indexOf('json-log-path') + 1
+								];
+							if (logFile === undefined) {
+								throw new Error('missing json-log-path');
+							}
+							await writeFile(logFile, `${buildStart(appDerivation)}\n`);
+							return { status: 0, stdout: '' };
 						}
 
-						return Promise.resolve({
-							...pathInfo(app, appDerivation),
-							ultimate: pathQueries > 2
-						});
-					}
-				},
-				runNix: async (invocation) => {
-					invocations.push(invocation);
-					if (invocation.arguments.includes('--dry-run')) {
-						return {
-							status: 0,
-							stdout: `[{"drvPath":"${appDerivation}","outputs":{"out":"${app}","dev":null}}]`
-						};
-					}
-					if (invocation.arguments.includes('--rebuild')) {
 						const logFile =
 							invocation.arguments[
 								invocation.arguments.indexOf('json-log-path') + 1
@@ -1495,20 +1541,10 @@ process.stdin.on('end', () => {
 						if (logFile === undefined) {
 							throw new Error('missing json-log-path');
 						}
-						await writeFile(logFile, `${buildStart(appDerivation)}\n`);
-						return { status: 0, stdout: '' };
-					}
+						await writeFile(logFile, '');
 
-					const logFile =
-						invocation.arguments[
-							invocation.arguments.indexOf('json-log-path') + 1
-						];
-					if (logFile === undefined) {
-						throw new Error('missing json-log-path');
+						return { status: 0, stdout: `${app}\n` };
 					}
-					await writeFile(logFile, '');
-
-					return { status: 0, stdout: `${app}\n` };
 				}
 			}
 		);
@@ -1587,36 +1623,38 @@ process.stdin.on('end', () => {
 		await buildAction(
 			{ installables: ['.#app'], attempts: '1', build: 'rebuild' },
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'github-output')
-			},
-			{
-				nextAttemptId: () => `attempt-${String(++attempt)}`,
-				nix: {
-					queryPathInfo: () =>
-						Promise.resolve({ ...pathInfo(app, derivation), ultimate: true })
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'github-output')
 				},
-				runNix: async ({ arguments: arguments_ }) => {
-					invocations.push([...arguments_]);
-					if (arguments_.includes('--dry-run')) {
+				dependencies: {
+					nextAttemptId: () => `attempt-${String(++attempt)}`,
+					nix: {
+						queryPathInfo: () =>
+							Promise.resolve({ ...pathInfo(app, derivation), ultimate: true })
+					},
+					runNix: async ({ arguments: arguments_ }) => {
+						invocations.push([...arguments_]);
+						if (arguments_.includes('--dry-run')) {
+							return {
+								status: 0,
+								stdout: `[{"outputs":{"out":"${app}"}}]`
+							};
+						}
+
+						const logFile = arguments_[arguments_.indexOf('json-log-path') + 1];
+						if (logFile === undefined) {
+							throw new Error('missing json-log-path');
+						}
+						await writeFile(logFile, '');
+						if (arguments_.includes('--rebuild')) {
+							await writeFile(logFile, `${buildStart(derivation)}\n`);
+						}
 						return {
 							status: 0,
-							stdout: `[{"outputs":{"out":"${app}"}}]`
+							stdout: arguments_.includes('--rebuild') ? '' : `${app}\n`
 						};
 					}
-
-					const logFile = arguments_[arguments_.indexOf('json-log-path') + 1];
-					if (logFile === undefined) {
-						throw new Error('missing json-log-path');
-					}
-					await writeFile(logFile, '');
-					if (arguments_.includes('--rebuild')) {
-						await writeFile(logFile, `${buildStart(derivation)}\n`);
-					}
-					return {
-						status: 0,
-						stdout: arguments_.includes('--rebuild') ? '' : `${app}\n`
-					};
 				}
 			}
 		);
@@ -1691,33 +1729,38 @@ process.stdin.on('end', () => {
 				buildAction(
 					{ installables: ['.#app'], attempts: '1', build: 'rebuild' },
 					{
-						RUNNER_TEMP: directory,
-						GITHUB_OUTPUT: path.join(directory, 'github-output')
-					},
-					{
-						nix: {
-							queryPathInfo: () => Promise.resolve(pathInfo(app, derivation))
+						environment: {
+							RUNNER_TEMP: directory,
+							GITHUB_OUTPUT: path.join(directory, 'github-output')
 						},
-						runNix: async ({ arguments: arguments_ }) => {
-							const logFile =
-								arguments_[arguments_.indexOf('json-log-path') + 1];
-							if (logFile !== undefined && !arguments_.includes('--dry-run')) {
-								const matchingPhase = arguments_.includes('--rebuild')
-									? 'check'
-									: 'realise';
-								await writeFile(
-									logFile,
-									matchingPhase === phase
-										? `${buildStart(derivation, 'ssh-ng://builder')}\n`
-										: ''
-								);
+						dependencies: {
+							nix: {
+								queryPathInfo: () => Promise.resolve(pathInfo(app, derivation))
+							},
+							runNix: async ({ arguments: arguments_ }) => {
+								const logFile =
+									arguments_[arguments_.indexOf('json-log-path') + 1];
+								if (
+									logFile !== undefined &&
+									!arguments_.includes('--dry-run')
+								) {
+									const matchingPhase = arguments_.includes('--rebuild')
+										? 'check'
+										: 'realise';
+									await writeFile(
+										logFile,
+										matchingPhase === phase
+											? `${buildStart(derivation, 'ssh-ng://builder')}\n`
+											: ''
+									);
+								}
+								return {
+									status: 0,
+									stdout: arguments_.includes('--dry-run')
+										? `[{"outputs":{"out":"${app}"}}]`
+										: `${app}\n`
+								};
 							}
-							return {
-								status: 0,
-								stdout: arguments_.includes('--dry-run')
-									? `[{"outputs":{"out":"${app}"}}]`
-									: `${app}\n`
-							};
 						}
 					}
 				)
@@ -1742,38 +1785,41 @@ process.stdin.on('end', () => {
 			await buildAction(
 				{ installables: ['.#app'], attempts: '1', build: 'rebuild' },
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'github-output')
-				},
-				{
-					nextAttemptId: () => 'fresh-local',
-					nix: {
-						queryPathInfo: () => {
-							pathQueries += 1;
-							return pathQueries === 1
-								? Promise.reject(new NixStorePathNotFoundError(app))
-								: Promise.resolve({
-										...pathInfo(app, derivation),
-										ultimate: true
-									});
-						}
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'github-output')
 					},
-					runNix: async ({ arguments: arguments_ }) => {
-						if (arguments_.includes('--dry-run')) {
-							invocations.push('dry-run');
-							return { status: 0, stdout: `[{"outputs":{"out":"${app}"}}]` };
+					dependencies: {
+						nextAttemptId: () => 'fresh-local',
+						nix: {
+							queryPathInfo: () => {
+								pathQueries += 1;
+								return pathQueries === 1
+									? Promise.reject(new NixStorePathNotFoundError(app))
+									: Promise.resolve({
+											...pathInfo(app, derivation),
+											ultimate: true
+										});
+							}
+						},
+						runNix: async ({ arguments: arguments_ }) => {
+							if (arguments_.includes('--dry-run')) {
+								invocations.push('dry-run');
+								return { status: 0, stdout: `[{"outputs":{"out":"${app}"}}]` };
+							}
+							invocations.push(
+								arguments_.includes('--rebuild') ? 'rebuild' : 'realise'
+							);
+							const logFile =
+								arguments_[arguments_.indexOf('json-log-path') + 1];
+							if (logFile === undefined) {
+								throw new Error('missing json-log-path');
+							}
+							if (hasActivityLog || arguments_.includes('--rebuild')) {
+								await writeFile(logFile, `${buildStart(derivation)}\n`);
+							}
+							return { status: 0, stdout: `${app}\n` };
 						}
-						invocations.push(
-							arguments_.includes('--rebuild') ? 'rebuild' : 'realise'
-						);
-						const logFile = arguments_[arguments_.indexOf('json-log-path') + 1];
-						if (logFile === undefined) {
-							throw new Error('missing json-log-path');
-						}
-						if (hasActivityLog || arguments_.includes('--rebuild')) {
-							await writeFile(logFile, `${buildStart(derivation)}\n`);
-						}
-						return { status: 0, stdout: `${app}\n` };
 					}
 				}
 			);
@@ -1826,42 +1872,45 @@ process.stdin.on('end', () => {
 		await buildAction(
 			{ installables: ['.#app'], attempts: '2', build: 'rebuild' },
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'github-output')
-			},
-			{
-				nextAttemptId: () => 'retry-check',
-				sleep: (delayMs) => {
-					retryDelays.push(delayMs);
-					return Promise.resolve();
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'github-output')
 				},
-				nix: {
-					queryPathInfo: () =>
-						Promise.resolve({ ...pathInfo(app, derivation), ultimate: true })
-				},
-				runNix: async ({ arguments: arguments_ }) => {
-					if (arguments_.includes('--dry-run')) {
-						invocations.push('dry-run');
-						return {
-							status: 0,
-							stdout: `[{"outputs":{"out":"${app}"}}]`
-						};
-					}
-					if (arguments_.includes('--rebuild')) {
-						checkCount += 1;
-						invocations.push('rebuild');
-						const logFile = arguments_[arguments_.indexOf('json-log-path') + 1];
-						if (logFile === undefined) {
-							throw new Error('missing json-log-path');
+				dependencies: {
+					nextAttemptId: () => 'retry-check',
+					sleep: (delayMs) => {
+						retryDelays.push(delayMs);
+						return Promise.resolve();
+					},
+					nix: {
+						queryPathInfo: () =>
+							Promise.resolve({ ...pathInfo(app, derivation), ultimate: true })
+					},
+					runNix: async ({ arguments: arguments_ }) => {
+						if (arguments_.includes('--dry-run')) {
+							invocations.push('dry-run');
+							return {
+								status: 0,
+								stdout: `[{"outputs":{"out":"${app}"}}]`
+							};
 						}
-						await writeFile(logFile, `${buildStart(derivation)}\n`);
-						return {
-							status: checkCount === 1 ? 1 : 0,
-							stdout: ''
-						};
+						if (arguments_.includes('--rebuild')) {
+							checkCount += 1;
+							invocations.push('rebuild');
+							const logFile =
+								arguments_[arguments_.indexOf('json-log-path') + 1];
+							if (logFile === undefined) {
+								throw new Error('missing json-log-path');
+							}
+							await writeFile(logFile, `${buildStart(derivation)}\n`);
+							return {
+								status: checkCount === 1 ? 1 : 0,
+								stdout: ''
+							};
+						}
+						invocations.push('realise');
+						return { status: 0, stdout: `${app}\n` };
 					}
-					invocations.push('realise');
-					return { status: 0, stdout: `${app}\n` };
 				}
 			}
 		);
@@ -1909,23 +1958,28 @@ process.stdin.on('end', () => {
 			buildAction(
 				{ installables: ['.#app'], attempts: '1', build: 'rebuild' },
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'github-output')
-				},
-				{
-					nix: {
-						queryPathInfo: () =>
-							Promise.resolve({ ...pathInfo(app, derivation), ultimate: true })
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'github-output')
 					},
-					runNix: ({ arguments: arguments_ }) =>
-						Promise.resolve({
-							status: 0,
-							stdout: arguments_.includes('--dry-run')
-								? `[{"drvPath":"${derivation}","outputs":{"out":"${app}"}}]`
-								: arguments_.includes('--rebuild')
-									? ''
-									: `${app}\n`
-						})
+					dependencies: {
+						nix: {
+							queryPathInfo: () =>
+								Promise.resolve({
+									...pathInfo(app, derivation),
+									ultimate: true
+								})
+						},
+						runNix: ({ arguments: arguments_ }) =>
+							Promise.resolve({
+								status: 0,
+								stdout: arguments_.includes('--dry-run')
+									? `[{"drvPath":"${derivation}","outputs":{"out":"${app}"}}]`
+									: arguments_.includes('--rebuild')
+										? ''
+										: `${app}\n`
+							})
+					}
 				}
 			)
 		).rejects.toMatchObject({
@@ -1945,20 +1999,22 @@ process.stdin.on('end', () => {
 			buildAction(
 				{ installables: ['.#app'], attempts: '1', build: 'rebuild' },
 				{
-					RUNNER_TEMP: directory,
-					GITHUB_OUTPUT: path.join(directory, 'github-output')
-				},
-				{
-					nix: {
-						queryPathInfo: () => Promise.resolve(pathInfo(app, derivation))
+					environment: {
+						RUNNER_TEMP: directory,
+						GITHUB_OUTPUT: path.join(directory, 'github-output')
 					},
-					runNix: ({ arguments: arguments_ }) =>
-						Promise.resolve({
-							status: arguments_.includes('--rebuild') ? 7 : 0,
-							stdout: arguments_.includes('--dry-run')
-								? `[{"outputs":{"out":"${app}"}}]`
-								: `${app}\n`
-						})
+					dependencies: {
+						nix: {
+							queryPathInfo: () => Promise.resolve(pathInfo(app, derivation))
+						},
+						runNix: ({ arguments: arguments_ }) =>
+							Promise.resolve({
+								status: arguments_.includes('--rebuild') ? 7 : 0,
+								stdout: arguments_.includes('--dry-run')
+									? `[{"outputs":{"out":"${app}"}}]`
+									: `${app}\n`
+							})
+					}
 				}
 			)
 		).rejects.toMatchObject({
@@ -1986,34 +2042,36 @@ process.stdin.on('end', () => {
 				publicationUrl: 'https://cupboard.example/t/acme'
 			},
 			{
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: path.join(directory, 'github-output')
-			},
-			{
-				nextAttemptId: () => 'remote-build',
-				nix: {
-					queryPathInfo: () => {
-						pathQueries += 1;
-						return pathQueries === 1
-							? Promise.reject(new Error('not present before build'))
-							: Promise.resolve(pathInfo(app, derivation));
-					}
+				environment: {
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: path.join(directory, 'github-output')
 				},
-				runNix: async ({ arguments: arguments_ }) => {
-					invocations.push([...arguments_]);
-					if (arguments_.includes('--dry-run')) {
-						return { status: 0, stdout: `[{"outputs":{"out":"${app}"}}]` };
-					}
+				dependencies: {
+					nextAttemptId: () => 'remote-build',
+					nix: {
+						queryPathInfo: () => {
+							pathQueries += 1;
+							return pathQueries === 1
+								? Promise.reject(new Error('not present before build'))
+								: Promise.resolve(pathInfo(app, derivation));
+						}
+					},
+					runNix: async ({ arguments: arguments_ }) => {
+						invocations.push([...arguments_]);
+						if (arguments_.includes('--dry-run')) {
+							return { status: 0, stdout: `[{"outputs":{"out":"${app}"}}]` };
+						}
 
-					const logFile = arguments_[arguments_.indexOf('json-log-path') + 1];
-					if (logFile === undefined) {
-						throw new Error('missing json-log-path');
+						const logFile = arguments_[arguments_.indexOf('json-log-path') + 1];
+						if (logFile === undefined) {
+							throw new Error('missing json-log-path');
+						}
+						await writeFile(
+							logFile,
+							`${buildStart(derivation, 'ssh://builder')}\n`
+						);
+						return { status: 0, stdout: `${app}\n` };
 					}
-					await writeFile(
-						logFile,
-						`${buildStart(derivation, 'ssh://builder')}\n`
-					);
-					return { status: 0, stdout: `${app}\n` };
 				}
 			}
 		);
@@ -2234,54 +2292,56 @@ describe('built publication observation', () => {
 					publish: 'built',
 					publicationUrl: 'https://cache.example/t/acme'
 				},
-				{ RUNNER_TEMP: directory },
 				{
-					nix: { queryPathInfo },
-					graphNix: {
-						readDerivation: (path) =>
-							Promise.resolve(
-								Derivation.parse(
-									path === `${app}.drv`
-										? `Derive([],[("${library}.drv",["out"])],[],"x86_64-linux","/bin/sh",[],[])`
-										: `Derive([("out","${library}","","")],[],[],"x86_64-linux","/bin/sh",[],[])`
+					environment: { RUNNER_TEMP: directory },
+					dependencies: {
+						nix: { queryPathInfo },
+						graphNix: {
+							readDerivation: (path) =>
+								Promise.resolve(
+									Derivation.parse(
+										path === `${app}.drv`
+											? `Derive([],[("${library}.drv",["out"])],[],"x86_64-linux","/bin/sh",[],[])`
+											: `Derive([("out","${library}","","")],[],[],"x86_64-linux","/bin/sh",[],[])`
+									)
 								)
+						},
+						protection: {
+							directory,
+							protect: (paths) => {
+								protectedPaths.push([...paths]);
+								return Promise.resolve();
+							}
+						},
+						createObservation: () =>
+							Promise.resolve({
+								environment: {},
+								events: [],
+								flush: () => Promise.resolve(),
+								close: () => Promise.resolve()
+							}),
+						runNix: ({ arguments: arguments_ }) =>
+							Promise.resolve({
+								status: 0,
+								stdout: arguments_.includes('--dry-run')
+									? JSON.stringify([
+											{
+												...(hasGraph && { drvPath: `${app}.drv` }),
+												outputs: { out: app }
+											}
+										])
+									: `${app}\n`
+							}),
+						tenantDependencyReferences: (paths) =>
+							Promise.resolve(
+								paths.map((storePath) => ({
+									storePath,
+									kind: 'intermediate' as const,
+									source: 'https://cache.example/t/acme/reuse/prs',
+									narinfo: `StorePath: ${storePath}\nURL: nar/file.nar.zst\nCompression: zstd\nFileHash: sha256:${'0'.repeat(52)}\nFileSize: 1\nNarHash: sha256:${'0'.repeat(52)}\nNarSize: 1\nReferences: \n`
+								}))
 							)
-					},
-					protection: {
-						directory,
-						protect: (paths) => {
-							protectedPaths.push([...paths]);
-							return Promise.resolve();
-						}
-					},
-					createObservation: () =>
-						Promise.resolve({
-							environment: {},
-							events: [],
-							flush: () => Promise.resolve(),
-							close: () => Promise.resolve()
-						}),
-					runNix: ({ arguments: arguments_ }) =>
-						Promise.resolve({
-							status: 0,
-							stdout: arguments_.includes('--dry-run')
-								? JSON.stringify([
-										{
-											...(hasGraph && { drvPath: `${app}.drv` }),
-											outputs: { out: app }
-										}
-									])
-								: `${app}\n`
-						}),
-					tenantDependencyReferences: (paths) =>
-						Promise.resolve(
-							paths.map((storePath) => ({
-								storePath,
-								kind: 'intermediate' as const,
-								source: 'https://cache.example/t/acme/reuse/prs',
-								narinfo: `StorePath: ${storePath}\nURL: nar/file.nar.zst\nCompression: zstd\nFileHash: sha256:${'0'.repeat(52)}\nFileSize: 1\nNarHash: sha256:${'0'.repeat(52)}\nNarSize: 1\nReferences: \n`
-							}))
-						)
+					}
 				}
 			);
 			const receiptContents = await readFile(
@@ -2340,49 +2400,51 @@ describe('built publication observation', () => {
 					keepGoing: 'true',
 					allowFailure: 'true'
 				},
-				environment,
 				{
-					protection: {
-						directory,
-						protect(paths) {
-							for (const storePath of paths) {
-								protectedPaths.add(storePath);
+					environment,
+					dependencies: {
+						protection: {
+							directory,
+							protect(paths) {
+								for (const storePath of paths) {
+									protectedPaths.add(storePath);
+								}
+								return Promise.resolve();
 							}
+						},
+						createObservation: () =>
+							Promise.resolve({
+								environment,
+								events: [],
+								flush: () => Promise.resolve(),
+								close: () => Promise.resolve()
+							}),
+						nix: {
+							queryPathInfo(storePath) {
+								if (storePath === library && (hasAttempted || isPreExisting)) {
+									return Promise.resolve(pathInfo(library, `${library}.drv`));
+								}
+								return Promise.reject(new NixStorePathNotFoundError(storePath));
+							}
+						},
+						runNix: ({ arguments: arguments_ }) => {
+							if (arguments_.includes('--dry-run')) {
+								return Promise.resolve({
+									status: 0,
+									stdout: JSON.stringify([
+										{ drvPath: `${app}.drv`, outputs: { out: app } },
+										{ drvPath: `${library}.drv`, outputs: { out: library } }
+									])
+								});
+							}
+							beforeBuild.push([...protectedPaths]);
+							hasAttempted = true;
+							return Promise.resolve({ status: 1, stdout: '' });
+						},
+						sleep: () => {
+							beforeBackoff.push([...protectedPaths]);
 							return Promise.resolve();
 						}
-					},
-					createObservation: () =>
-						Promise.resolve({
-							environment,
-							events: [],
-							flush: () => Promise.resolve(),
-							close: () => Promise.resolve()
-						}),
-					nix: {
-						queryPathInfo(storePath) {
-							if (storePath === library && (hasAttempted || isPreExisting)) {
-								return Promise.resolve(pathInfo(library, `${library}.drv`));
-							}
-							return Promise.reject(new NixStorePathNotFoundError(storePath));
-						}
-					},
-					runNix: ({ arguments: arguments_ }) => {
-						if (arguments_.includes('--dry-run')) {
-							return Promise.resolve({
-								status: 0,
-								stdout: JSON.stringify([
-									{ drvPath: `${app}.drv`, outputs: { out: app } },
-									{ drvPath: `${library}.drv`, outputs: { out: library } }
-								])
-							});
-						}
-						beforeBuild.push([...protectedPaths]);
-						hasAttempted = true;
-						return Promise.resolve({ status: 1, stdout: '' });
-					},
-					sleep: () => {
-						beforeBackoff.push([...protectedPaths]);
-						return Promise.resolve();
 					}
 				}
 			);
@@ -2409,36 +2471,38 @@ describe('built publication observation', () => {
 				attempts: '1',
 				allowFailure: 'true'
 			},
-			environment,
 			{
-				protection: { directory, protect: () => Promise.resolve() },
-				createObservation: () =>
-					Promise.resolve({
-						environment,
-						events: [],
-						flush: () => Promise.resolve(),
-						close
-					}),
-				nix: {
-					queryPathInfo(storePath) {
-						if (isInitialQuery) {
-							isInitialQuery = false;
-							return Promise.reject(new NixStorePathNotFoundError(storePath));
+				environment,
+				dependencies: {
+					protection: { directory, protect: () => Promise.resolve() },
+					createObservation: () =>
+						Promise.resolve({
+							environment,
+							events: [],
+							flush: () => Promise.resolve(),
+							close
+						}),
+					nix: {
+						queryPathInfo(storePath) {
+							if (isInitialQuery) {
+								isInitialQuery = false;
+								return Promise.reject(new NixStorePathNotFoundError(storePath));
+							}
+							return Promise.reject(failure);
 						}
-						return Promise.reject(failure);
-					}
-				},
-				runNix: ({ arguments: arguments_ }) =>
-					Promise.resolve(
-						arguments_.includes('--dry-run')
-							? {
-									status: 0,
-									stdout: JSON.stringify([
-										{ drvPath: `${app}.drv`, outputs: { out: app } }
-									])
-								}
-							: { status: 1, stdout: '' }
-					)
+					},
+					runNix: ({ arguments: arguments_ }) =>
+						Promise.resolve(
+							arguments_.includes('--dry-run')
+								? {
+										status: 0,
+										stdout: JSON.stringify([
+											{ drvPath: `${app}.drv`, outputs: { out: app } }
+										])
+									}
+								: { status: 1, stdout: '' }
+						)
+				}
 			}
 		);
 		await expect(result).rejects.toBe(failure);
@@ -2479,58 +2543,62 @@ describe('built publication observation', () => {
 					attempts: '1',
 					allowFailure: 'true'
 				},
-				environment,
 				{
-					nextAttemptId: () => 'attempt-1',
-					protection: {
-						directory,
-						protect(paths) {
-							protectedPaths.push(...paths);
-							return Promise.resolve();
-						}
-					},
-					createObservation: () =>
-						Promise.resolve({
-							environment,
-							get events() {
-								return isRealised ? events : [];
-							},
-							flush: () => Promise.resolve(),
-							close
-						}),
-					nix: {
-						queryPathInfo(storePath) {
-							if (!isRealised || (storePath === app && !target)) {
-								return Promise.reject(new NixStorePathNotFoundError(storePath));
+					environment,
+					dependencies: {
+						nextAttemptId: () => 'attempt-1',
+						protection: {
+							directory,
+							protect(paths) {
+								protectedPaths.push(...paths);
+								return Promise.resolve();
 							}
-							return Promise.resolve({
-								...pathInfo(
-									storePathSchema.parse(storePath),
-									`${storePath}.drv`
-								),
-								ultimate: true
-							});
+						},
+						createObservation: () =>
+							Promise.resolve({
+								environment,
+								get events() {
+									return isRealised ? events : [];
+								},
+								flush: () => Promise.resolve(),
+								close
+							}),
+						nix: {
+							queryPathInfo(storePath) {
+								if (!isRealised || (storePath === app && !target)) {
+									return Promise.reject(
+										new NixStorePathNotFoundError(storePath)
+									);
+								}
+								return Promise.resolve({
+									...pathInfo(
+										storePathSchema.parse(storePath),
+										`${storePath}.drv`
+									),
+									ultimate: true
+								});
+							}
+						},
+						runNix: async ({ arguments: arguments_ }) => {
+							if (arguments_.includes('--dry-run')) {
+								return {
+									status: 0,
+									stdout: JSON.stringify([
+										{ drvPath: `${app}.drv`, outputs: { out: app } }
+									])
+								};
+							}
+							isRealised = true;
+							const logIndex = arguments_.indexOf('json-log-path');
+							await writeFile(
+								arguments_[logIndex + 1] ?? '',
+								[
+									buildStart(`${library}.drv`, machine),
+									...(target ? [buildStart(`${app}.drv`)] : [])
+								].join('\n')
+							);
+							return { status, stdout: target ? `${app}\n` : '' };
 						}
-					},
-					runNix: async ({ arguments: arguments_ }) => {
-						if (arguments_.includes('--dry-run')) {
-							return {
-								status: 0,
-								stdout: JSON.stringify([
-									{ drvPath: `${app}.drv`, outputs: { out: app } }
-								])
-							};
-						}
-						isRealised = true;
-						const logIndex = arguments_.indexOf('json-log-path');
-						await writeFile(
-							arguments_[logIndex + 1] ?? '',
-							[
-								buildStart(`${library}.drv`, machine),
-								...(target ? [buildStart(`${app}.drv`)] : [])
-							].join('\n')
-						);
-						return { status, stdout: target ? `${app}\n` : '' };
 					}
 				}
 			);

@@ -705,7 +705,7 @@ describe('managed cache retirement', () => {
 	it('rechecks a changed cache when the interval allows its scan', async () => {
 		const token = await createManagedCache('managed-retirement-changed');
 		await runInDurableObject(currentServer(), (instance) => {
-			insertNarInfo(instance.context, keptPath, 1, managedCache);
+			insertNarInfo(instance.context, keptPath, 1, { scope: managedCache });
 			insertRoot(instance.context, {
 				name: 'permanent',
 				target: keptPath,
@@ -774,8 +774,8 @@ describe('managed cache retirement', () => {
 	it('defers the recheck of a cache whose scan ended with its inputs changed', async () => {
 		await createManagedCache('managed-retirement-scan-changed');
 		await runInDurableObject(currentServer(), (instance) => {
-			insertNarInfo(instance.context, keptPath, 1, managedCache);
-			insertNarInfo(instance.context, releasedPath, 2, managedCache);
+			insertNarInfo(instance.context, keptPath, 1, { scope: managedCache });
+			insertNarInfo(instance.context, releasedPath, 2, { scope: managedCache });
 			insertRoot(instance.context, {
 				name: 'permanent',
 				target: keptPath,
@@ -1135,7 +1135,7 @@ describe('managed cache retirement', () => {
 				fileSize: narBytes.byteLength,
 				name: 'late-root'
 			});
-			await pushPath(token, metadata, managedCache);
+			await pushPath(token, metadata, { cache: managedCache });
 			const rooted = await authorisedFetch('/cache/pr-1/roots/active', token, {
 				body: JSON.stringify({ targets: [metadata.storePath] }),
 				headers: { 'content-type': 'application/json' },

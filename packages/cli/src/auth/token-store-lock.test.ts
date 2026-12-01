@@ -130,7 +130,7 @@ describe('cached session lock', () => {
 				return Promise.resolve(release);
 			});
 
-			const locked = withCachedSessionLock(target, (signal) => {
+			const locked = withCachedSessionLock(target, ({ signal }) => {
 				actionSignal = signal;
 				actionStarted.resolve(undefined);
 
@@ -180,7 +180,7 @@ describe('cached session lock', () => {
 
 			const locked = withCachedSessionLock(
 				target,
-				(_signal, lock) => {
+				({ lock }) => {
 					lockState = lock;
 					actionStarted.resolve(undefined);
 

@@ -269,9 +269,7 @@ describe.skipIf(!existsSync(socketPath))('nix daemon end to end', () => {
 	// permitted substituters itself, which here are none.
 	it('refuses a closure whose root no permitted substituter offers', async (context) => {
 		const executable = knownPath.root;
-		const nix = Nix.openForAvailability(undefined, {
-			overrides: { substituters: '' }
-		});
+		const nix = Nix.openForAvailability({ overrides: { substituters: '' } });
 		const verdict = await skippingPermissionDenied(context, () =>
 			nix.resolveSubstitutableClosure(executable)
 		);

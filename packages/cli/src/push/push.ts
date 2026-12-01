@@ -882,13 +882,10 @@ async function runPushFlow(
 					stage: 'resolve',
 					cause: vanished
 				});
-				ctx.warn(
-					'vanished target',
-					`${StorePath.basename(storePath)}: ${failureReason(vanished)}`,
-					{
-						humanMessage: `${StorePath.basename(storePath)}: ${formatHumanError(vanished, { debug: reporter.presentation === 'debug' })}`
-					}
-				);
+				ctx.warn('vanished target', {
+					value: `${StorePath.basename(storePath)}: ${failureReason(vanished)}`,
+					humanMessage: `${StorePath.basename(storePath)}: ${formatHumanError(vanished, { debug: reporter.presentation === 'debug' })}`
+				});
 			}
 
 			const paths: ResolvedPushPath[] = [
@@ -1186,13 +1183,10 @@ async function runPushFlow(
 						stage: 'verify',
 						cause: refusal
 					});
-					bar.warn(
-						'verification failed',
-						`${StorePath.basename(refusal.storePath)}: ${failureReason(refusal)}`,
-						{
-							humanMessage: `${StorePath.basename(refusal.storePath)}: ${formatHumanError(refusal, { debug: reporter.presentation === 'debug' })}`
-						}
-					);
+					bar.warn('verification failed', {
+						value: `${StorePath.basename(refusal.storePath)}: ${failureReason(refusal)}`,
+						humanMessage: `${StorePath.basename(refusal.storePath)}: ${formatHumanError(refusal, { debug: reporter.presentation === 'debug' })}`
+					});
 				};
 				const recordCommitFailure = (
 					storePathHash: StorePathHash,
@@ -1205,13 +1199,10 @@ async function runPushFlow(
 						stage: 'commit',
 						cause: error
 					});
-					bar.warn(
-						'commit failed',
-						`${StorePath.basename(storePath)}: ${failureReason(error)}`,
-						{
-							humanMessage: `${StorePath.basename(storePath)}: path submission failed: ${formatHumanError(error, { debug: reporter.presentation === 'debug' })}`
-						}
-					);
+					bar.warn('commit failed', {
+						value: `${StorePath.basename(storePath)}: ${failureReason(error)}`,
+						humanMessage: `${StorePath.basename(storePath)}: path submission failed: ${formatHumanError(error, { debug: reporter.presentation === 'debug' })}`
+					});
 				};
 				const publishDecision = async (
 					initialDecision: UploadDecision,
@@ -1297,13 +1288,10 @@ async function runPushFlow(
 								stage: 'upload',
 								cause: error
 							});
-							bar.warn(
-								'upload failed',
-								`${StorePath.basename(storePath)}: ${failureReason(error)}`,
-								{
-									humanMessage: `${StorePath.basename(storePath)}: ${formatHumanError(error, { debug: reporter.presentation === 'debug' })}`
-								}
-							);
+							bar.warn('upload failed', {
+								value: `${StorePath.basename(storePath)}: ${failureReason(error)}`,
+								humanMessage: `${StorePath.basename(storePath)}: ${formatHumanError(error, { debug: reporter.presentation === 'debug' })}`
+							});
 							return;
 						}
 					}
@@ -1415,12 +1403,12 @@ async function runPushFlow(
 		const isIncomplete = failures.length > 0;
 
 		if (isIncomplete) {
-			reporter.warn(
-				'incomplete',
-				retention.kind === 'none'
-					? `${formatCount(failures.length)} path(s) could not be published.`
-					: `${formatCount(failures.length)} path(s) could not be published, so retention was not recorded.`
-			);
+			reporter.warn('incomplete', {
+				value:
+					retention.kind === 'none'
+						? `${formatCount(failures.length)} path(s) could not be published.`
+						: `${formatCount(failures.length)} path(s) could not be published, so retention was not recorded.`
+			});
 		}
 
 		const recordedRetention: RecordedRetention = isIncomplete
@@ -1476,13 +1464,10 @@ async function runPushFlow(
 							stage: 'verify',
 							cause: result.reason
 						});
-						bar.warn(
-							'verification failed',
-							`${StorePath.basename(storePath)}: ${reason}`,
-							{
-								humanMessage: `${StorePath.basename(storePath)}: ${formatHumanError(result.reason, { debug: reporter.presentation === 'debug' })}`
-							}
-						);
+						bar.warn('verification failed', {
+							value: `${StorePath.basename(storePath)}: ${reason}`,
+							humanMessage: `${StorePath.basename(storePath)}: ${formatHumanError(result.reason, { debug: reporter.presentation === 'debug' })}`
+						});
 					}
 				}
 			);
@@ -1973,14 +1958,11 @@ function unretainedUngracedWarning(
 	// A root that a roots file leaves unchanged can already list these paths.
 	// The push does not read existing roots, so it cannot say that none does.
 	if (retention.kind === 'roots') {
-		reporter.warn(
-			'unretained',
-			`${grace}; this push sets no retention root for these paths, so unless an existing root keeps them, the next collection can remove them`,
-			{
-				humanMessage:
-					'This push sets no retention root for these paths. Unless an existing root keeps them, the next cache cleanup may remove them.'
-			}
-		);
+		reporter.warn('unretained', {
+			value: `${grace}; this push sets no retention root for these paths, so unless an existing root keeps them, the next collection can remove them`,
+			humanMessage:
+				'This push sets no retention root for these paths. Unless an existing root keeps them, the next cache cleanup may remove them.'
+		});
 		return;
 	}
 
@@ -1988,14 +1970,11 @@ function unretainedUngracedWarning(
 		? 'no retention root or grace deadline'
 		: 'no retention root and no reported grace deadline';
 
-	reporter.warn(
-		'unretained',
-		`${grace}; these paths have ${deadline}, so the next collection can remove them`,
-		{
-			humanMessage:
-				'These paths are not retained and may be removed during the next cache cleanup.'
-		}
-	);
+	reporter.warn('unretained', {
+		value: `${grace}; these paths have ${deadline}, so the next collection can remove them`,
+		humanMessage:
+			'These paths are not retained and may be removed during the next cache cleanup.'
+	});
 }
 
 // An empty grace fact means that the cache has no grace. A missing fact comes
@@ -2234,13 +2213,10 @@ async function attachPushedAttestations(
 		const deferred = prepared.length - ready.length;
 
 		if (deferred > 0) {
-			log.warn(
-				'pending verification',
-				`${formatCount(deferred)} attestation bundle(s) describe path(s) still awaiting server-side verification; the push did not attach them`,
-				{
-					humanMessage: `${formatCount(deferred)} attestation bundle(s) were not attached because their paths are still waiting for verification.`
-				}
-			);
+			log.warn('pending verification', {
+				value: `${formatCount(deferred)} attestation bundle(s) describe path(s) still awaiting server-side verification; the push did not attach them`,
+				humanMessage: `${formatCount(deferred)} attestation bundle(s) were not attached because their paths are still waiting for verification.`
+			});
 		}
 
 		if (ready.length === 0) {

@@ -384,11 +384,6 @@ describe('maintenance eligibility projection', () => {
 			const service = new MaintenanceEligibilityService(instance.context);
 			const realD1 = instance.context.d1;
 			type Table = typeof d1Schema.tenantMaintenanceEligibility;
-			type Insert = ReturnType<typeof realD1.insert<Table>>;
-			type Values = Parameters<Insert['values']>[0];
-			type Conflict = Parameters<
-				ReturnType<Insert['values']>['onConflictDoUpdate']
-			>[0];
 			const publishing = Promise.withResolvers<undefined>();
 			const release = Promise.withResolvers<undefined>();
 			let isHeld = false;
@@ -397,6 +392,11 @@ describe('maintenance eligibility projection', () => {
 				value: {
 					update: realD1.update.bind(realD1),
 					insert: (insertTable: Table) => {
+						type Insert = ReturnType<typeof realD1.insert<Table>>;
+						type Values = Parameters<Insert['values']>[0];
+						type Conflict = Parameters<
+							ReturnType<Insert['values']>['onConflictDoUpdate']
+						>[0];
 						const insert = realD1.insert(insertTable);
 
 						if (isHeld) {

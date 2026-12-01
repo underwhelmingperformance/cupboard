@@ -64,7 +64,7 @@ export function registerAttestCheckCommand(
 		)
 		.option('--cache <name>', 'Named destination cache.')
 		.action((options: AttestCheckOptions) =>
-			attestCheckAction(options, environment)
+			attestCheckAction(options, { environment })
 		);
 }
 
@@ -103,10 +103,15 @@ outside it.
 */
 export async function attestCheckAction(
 	options: AttestCheckOptions,
-	environment: Environment = env,
-	reporter: Reporter = createGithubReporter(),
-	dependencies: AttestationDestinationDependencies = {}
+	injected: {
+		environment?: Environment;
+		reporter?: Reporter;
+		dependencies?: AttestationDestinationDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const reporter = injected.reporter ?? createGithubReporter();
+	const dependencies = injected.dependencies ?? {};
 	const inputs = resolveAttestCheckInputs(options, environment);
 	const receipt = buildReceiptSchema.parse(
 		JSON.parse(await readFile(inputs.receiptFile, 'utf8'))

@@ -570,7 +570,8 @@ describe('CommandFailedError', () => {
 
 	it('uses the spawn failure as its cause', () => {
 		const cause = new Error('spawn cupboard ENOENT');
-		const error = new CommandFailedError('cupboard', 1, cause.message, {
+		const error = new CommandFailedError('cupboard', 1, {
+			detail: cause.message,
 			cause
 		});
 

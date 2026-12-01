@@ -783,7 +783,7 @@ describe('blob reaper', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 		const own = uploadMetadata({ ...shared, storePathHash: 'b'.repeat(32) });
-		await pushPathToTenant(acme, acmeToken, shared, nar);
+		await pushPathToTenant(acme, acmeToken, shared, { nar });
 		const interleaving = interleaveBeforeInsert('blob_ref_storage', () =>
 			narObjectVersionChanges.demoted(nar.narHash)
 		);

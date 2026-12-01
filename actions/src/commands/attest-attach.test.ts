@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { StorePath } from '@cupboard/nix-store/store-path';
 import { buildOriginPredicateType } from '@cupboard/protocol/build-origin';
-import type { Reporter } from '@cupboard/reporter';
+import type { Reporter, WarnOptions } from '@cupboard/reporter';
 import { describe, expect, it } from 'vitest';
 
 import { destinationAccessKey } from '../access-key.test-support.ts';
@@ -220,8 +220,10 @@ async function writeMixedReceipt(): Promise<ReceiptFixture> {
 }
 
 function recordingReporter(warnings: string[]): Reporter {
-	const recordWarn = (label: string, value?: string): void => {
-		warnings.push(value === undefined ? label : `${label}: ${value}`);
+	const recordWarn = (label: string, options?: WarnOptions): void => {
+		warnings.push(
+			options?.value === undefined ? label : `${label}: ${options.value}`
+		);
 	};
 
 	return {
@@ -493,27 +495,29 @@ describe('attestAttachAction', () => {
 							bundle: [],
 							bundlesFile: manifest.bundlesFile
 						}),
-						{ CUPBOARD_ACCESS_KEY: destinationAccessKey },
-						recordingReporter([]),
 						{
-							inspectCommandOptions: () =>
-								Promise.resolve(
-									new Set(['--paths-file', '--attestations-file'])
-								),
-							inspectVersion: () => Promise.resolve(version),
-							runCupboard: async (_binaryPath, arguments_, environment) => {
-								calls.push({
-									arguments_: arguments_.map((argument, index) =>
-										arguments_[index - 1] === '--paths-file' ||
-										arguments_[index - 1] === '--attestations-file'
-											? '<file>'
-											: argument
+							environment: { CUPBOARD_ACCESS_KEY: destinationAccessKey },
+							reporter: recordingReporter([]),
+							dependencies: {
+								inspectCommandOptions: () =>
+									Promise.resolve(
+										new Set(['--paths-file', '--attestations-file'])
 									),
-									accessKey: environment.CUPBOARD_ACCESS_KEY
-								});
-								return attachedResults(
-									await pathsFromAttachArguments(arguments_)
-								);
+								inspectVersion: () => Promise.resolve(version),
+								runCupboard: async (_binaryPath, arguments_, environment) => {
+									calls.push({
+										arguments_: arguments_.map((argument, index) =>
+											arguments_[index - 1] === '--paths-file' ||
+											arguments_[index - 1] === '--attestations-file'
+												? '<file>'
+												: argument
+										),
+										accessKey: environment.CUPBOARD_ACCESS_KEY
+									});
+									return attachedResults(
+										await pathsFromAttachArguments(arguments_)
+									);
+								}
 							}
 						}
 					);
@@ -570,18 +574,20 @@ describe('attestAttachAction', () => {
 
 			await attestAttachAction(
 				options({ ...fixture, bundle: [], bundlesFile: manifest.bundlesFile }),
-				{},
-				recordingReporter([]),
 				{
-					inspectCommandOptions: () =>
-						Promise.resolve(new Set(['--paths-file', '--attestations-file'])),
-					runCupboard: async (_binaryPath, arguments_) => {
-						const paths = await pathsFromAttachArguments(arguments_);
-						calls.push({
-							paths,
-							bundles: await bundlesFromAttachArguments(arguments_)
-						});
-						return attachedResults(paths);
+					environment: {},
+					reporter: recordingReporter([]),
+					dependencies: {
+						inspectCommandOptions: () =>
+							Promise.resolve(new Set(['--paths-file', '--attestations-file'])),
+						runCupboard: async (_binaryPath, arguments_) => {
+							const paths = await pathsFromAttachArguments(arguments_);
+							calls.push({
+								paths,
+								bundles: await bundlesFromAttachArguments(arguments_)
+							});
+							return attachedResults(paths);
+						}
 					}
 				}
 			);
@@ -612,15 +618,19 @@ describe('attestAttachAction', () => {
 						bundle: [],
 						bundlesFile: manifest.bundlesFile
 					}),
-					{},
-					recordingReporter([]),
 					{
-						inspectCommandOptions: () =>
-							Promise.resolve(new Set(['--paths-file', '--attestations-file'])),
-						runCupboard: async (_binaryPath, arguments_) => {
-							const paths = await pathsFromAttachArguments(arguments_);
-							calls.push(paths);
-							return attachedResults([appPath]);
+						environment: {},
+						reporter: recordingReporter([]),
+						dependencies: {
+							inspectCommandOptions: () =>
+								Promise.resolve(
+									new Set(['--paths-file', '--attestations-file'])
+								),
+							runCupboard: async (_binaryPath, arguments_) => {
+								const paths = await pathsFromAttachArguments(arguments_);
+								calls.push(paths);
+								return attachedResults([appPath]);
+							}
 						}
 					}
 				)
@@ -655,15 +665,19 @@ describe('attestAttachAction', () => {
 						bundle: [],
 						bundlesFile: manifest.bundlesFile
 					}),
-					{},
-					recordingReporter([]),
 					{
-						inspectCommandOptions: () =>
-							Promise.resolve(new Set(['--paths-file', '--attestations-file'])),
-						runCupboard: async (_binaryPath, arguments_) => {
-							const paths = await pathsFromAttachArguments(arguments_);
-							calls.push(paths);
-							return attachedResults([appPath]);
+						environment: {},
+						reporter: recordingReporter([]),
+						dependencies: {
+							inspectCommandOptions: () =>
+								Promise.resolve(
+									new Set(['--paths-file', '--attestations-file'])
+								),
+							runCupboard: async (_binaryPath, arguments_) => {
+								const paths = await pathsFromAttachArguments(arguments_);
+								calls.push(paths);
+								return attachedResults([appPath]);
+							}
 						}
 					}
 				)
@@ -698,25 +712,27 @@ describe('attestAttachAction', () => {
 					cache: 'pr-1',
 					audience: 'https://audience.test'
 				}),
-				{},
-				recordingReporter([]),
 				{
-					inspectCommandOptions: () =>
-						Promise.resolve(
-							new Set(['--paths-file', '--attestations-file', '--cache'])
-						),
-					runCupboard: async (_binaryPath, arguments_) => {
-						const paths = await pathsFromAttachArguments(arguments_);
-						calls.push({
-							arguments: arguments_.filter(
-								(_argument, index) =>
-									!['--paths-file', '--attestations-file'].includes(
-										arguments_[index - 1] ?? ''
-									)
+					environment: {},
+					reporter: recordingReporter([]),
+					dependencies: {
+						inspectCommandOptions: () =>
+							Promise.resolve(
+								new Set(['--paths-file', '--attestations-file', '--cache'])
 							),
-							paths
-						});
-						return attachedResults(paths);
+						runCupboard: async (_binaryPath, arguments_) => {
+							const paths = await pathsFromAttachArguments(arguments_);
+							calls.push({
+								arguments: arguments_.filter(
+									(_argument, index) =>
+										!['--paths-file', '--attestations-file'].includes(
+											arguments_[index - 1] ?? ''
+										)
+								),
+								paths
+							});
+							return attachedResults(paths);
+						}
 					}
 				}
 			);
@@ -790,19 +806,21 @@ describe('attestAttachAction', () => {
 
 			await attestAttachAction(
 				options({ receiptFile, checksumsFile, bundle: [], bundlesFile }),
-				{},
-				recordingReporter([]),
 				{
-					inspectCommandOptions: () =>
-						Promise.resolve(new Set(['--paths-file', '--attestations-file'])),
-					runCupboard: async (_binaryPath, arguments_) => {
-						const selectedPaths = await pathsFromAttachArguments(arguments_);
-						calls.push({
-							argumentCount: arguments_.length,
-							bundles: await bundlesFromAttachArguments(arguments_),
-							paths: selectedPaths
-						});
-						return attachedResults(selectedPaths);
+					environment: {},
+					reporter: recordingReporter([]),
+					dependencies: {
+						inspectCommandOptions: () =>
+							Promise.resolve(new Set(['--paths-file', '--attestations-file'])),
+						runCupboard: async (_binaryPath, arguments_) => {
+							const selectedPaths = await pathsFromAttachArguments(arguments_);
+							calls.push({
+								argumentCount: arguments_.length,
+								bundles: await bundlesFromAttachArguments(arguments_),
+								paths: selectedPaths
+							});
+							return attachedResults(selectedPaths);
+						}
 					}
 				}
 			);
@@ -831,21 +849,23 @@ describe('attestAttachAction', () => {
 
 			await attestAttachAction(
 				options({ ...fixture, bundle: [], bundlesFile }),
-				{},
-				recordingReporter([]),
 				{
-					inspectCommandOptions: () =>
-						Promise.resolve(new Set(['--paths-file', '--attestations-file'])),
-					runCupboard: async (_binaryPath, arguments_) => {
-						const file = arguments_[arguments_.indexOf('--paths-file') + 1];
-						if (file === undefined) {
-							throw new Error('Expected a path file');
+					environment: {},
+					reporter: recordingReporter([]),
+					dependencies: {
+						inspectCommandOptions: () =>
+							Promise.resolve(new Set(['--paths-file', '--attestations-file'])),
+						runCupboard: async (_binaryPath, arguments_) => {
+							const file = arguments_[arguments_.indexOf('--paths-file') + 1];
+							if (file === undefined) {
+								throw new Error('Expected a path file');
+							}
+							const contents = await readFile(file, 'utf8');
+							const paths = contents.trim().split('\n');
+							const files = await bundlesFromAttachArguments(arguments_);
+							batches.push({ bundles: files, paths });
+							return attachedResults(paths);
 						}
-						const contents = await readFile(file, 'utf8');
-						const paths = contents.trim().split('\n');
-						const files = await bundlesFromAttachArguments(arguments_);
-						batches.push({ bundles: files, paths });
-						return attachedResults(paths);
 					}
 				}
 			);
@@ -902,15 +922,17 @@ describe('attestAttachAction', () => {
 								bundlesFile: bundleList.bundlesFile
 							})
 						}),
-						{},
-						recordingReporter([]),
 						{
-							inspectCommandOptions: () =>
-								Promise.resolve(new Set(['--paths-file'])),
-							runCupboard: () => {
-								throw new Error(
-									'An older CLI must not attach several subjects'
-								);
+							environment: {},
+							reporter: recordingReporter([]),
+							dependencies: {
+								inspectCommandOptions: () =>
+									Promise.resolve(new Set(['--paths-file'])),
+								runCupboard: () => {
+									throw new Error(
+										'An older CLI must not attach several subjects'
+									);
+								}
 							}
 						}
 					)
@@ -930,11 +952,10 @@ describe('attestAttachAction', () => {
 		const fixture = await writeReceipt([appPath]);
 		const calls: unknown[] = [];
 
-		await attestAttachAction(
-			options({ ...fixture, cache: 'pr-1' }),
-			{},
-			recordingReporter([]),
-			{
+		await attestAttachAction(options({ ...fixture, cache: 'pr-1' }), {
+			environment: {},
+			reporter: recordingReporter([]),
+			dependencies: {
 				inspectCommandOptions: () => {
 					throw new Error('Legacy attachment must not require file options');
 				},
@@ -947,7 +968,7 @@ describe('attestAttachAction', () => {
 					return Promise.resolve(attachedResults([appPath]));
 				}
 			}
-		);
+		});
 
 		expect(calls).toStrictEqual([
 			{ probe: ['/opt/cupboard/cupboard', ['attest', 'attach']] },
@@ -981,11 +1002,10 @@ describe('attestAttachAction', () => {
 			dependencies: { readonly signal?: AbortSignal } | undefined;
 		}[] = [];
 
-		await attestAttachAction(
-			options(fixture),
-			{ ACCESS_KEY: destinationAccessKey },
-			recordingReporter([]),
-			{
+		await attestAttachAction(options(fixture), {
+			environment: { ACCESS_KEY: destinationAccessKey },
+			reporter: recordingReporter([]),
+			dependencies: {
 				inspectCommandOptions: fileCapableCommandOptions,
 				inspectVersion: () => Promise.resolve('v0.0.56'),
 				runCupboard: async (
@@ -1005,7 +1025,7 @@ describe('attestAttachAction', () => {
 				},
 				signal: controller.signal
 			}
-		);
+		});
 
 		expect(invocations).toStrictEqual([
 			{
@@ -1067,11 +1087,10 @@ describe('attestAttachAction', () => {
 		);
 		const invocations: string[][] = [];
 
-		await attestAttachAction(
-			options({ receiptFile, checksumsFile }),
-			{},
-			recordingReporter([]),
-			{
+		await attestAttachAction(options({ receiptFile, checksumsFile }), {
+			environment: {},
+			reporter: recordingReporter([]),
+			dependencies: {
 				inspectCommandOptions: fileCapableCommandOptions,
 				runCupboard: async (_binaryPath, arguments_) => {
 					invocations.push([
@@ -1081,7 +1100,7 @@ describe('attestAttachAction', () => {
 					return attachedResults([appPath, runtimePath]);
 				}
 			}
-		);
+		});
 
 		expect(invocations).toStrictEqual([
 			[
@@ -1102,14 +1121,18 @@ describe('attestAttachAction', () => {
 		const fixture = await writeMixedReceipt();
 		const invocations: string[][] = [];
 
-		await attestAttachAction(options(fixture), {}, recordingReporter([]), {
-			inspectCommandOptions: fileCapableCommandOptions,
-			runCupboard: async (_binaryPath, arguments_) => {
-				invocations.push([
-					...(await expandAttachManifestArguments(arguments_))
-				]);
+		await attestAttachAction(options(fixture), {
+			environment: {},
+			reporter: recordingReporter([]),
+			dependencies: {
+				inspectCommandOptions: fileCapableCommandOptions,
+				runCupboard: async (_binaryPath, arguments_) => {
+					invocations.push([
+						...(await expandAttachManifestArguments(arguments_))
+					]);
 
-				return attachedResults([appPath, runtimePath]);
+					return attachedResults([appPath, runtimePath]);
+				}
 			}
 		});
 
@@ -1136,11 +1159,15 @@ describe('attestAttachAction', () => {
 			`${'1'.repeat(64)}  ${path.basename(appPath)}\n`
 		);
 
-		await attestAttachAction(options(fixture), {}, recordingReporter([]), {
-			runCupboard: (_binaryPath, arguments_) => {
-				invocations.push([...arguments_]);
+		await attestAttachAction(options(fixture), {
+			environment: {},
+			reporter: recordingReporter([]),
+			dependencies: {
+				runCupboard: (_binaryPath, arguments_) => {
+					invocations.push([...arguments_]);
 
-				return Promise.resolve(attachedResults([appPath]));
+					return Promise.resolve(attachedResults([appPath]));
+				}
 			}
 		});
 
@@ -1169,13 +1196,17 @@ describe('attestAttachAction', () => {
 			`${'3'.repeat(64)}  ${path.basename(heldPath)}\n${'4'.repeat(64)}  ${path.basename(republishedPath)}\n`
 		);
 
-		await attestAttachAction(options(fixture), {}, recordingReporter([]), {
-			inspectCommandOptions: fileCapableCommandOptions,
-			runCupboard: async (_binaryPath, arguments_) => {
-				invocations.push([
-					...(await expandAttachManifestArguments(arguments_))
-				]);
-				return attachedResults([heldPath, republishedPath]);
+		await attestAttachAction(options(fixture), {
+			environment: {},
+			reporter: recordingReporter([]),
+			dependencies: {
+				inspectCommandOptions: fileCapableCommandOptions,
+				runCupboard: async (_binaryPath, arguments_) => {
+					invocations.push([
+						...(await expandAttachManifestArguments(arguments_))
+					]);
+					return attachedResults([heldPath, republishedPath]);
+				}
 			}
 		});
 
@@ -1213,7 +1244,10 @@ describe('attestAttachAction', () => {
 		await writeFile(fixture.checksumsFile, checksums);
 
 		await expect(
-			attestAttachAction(options(fixture), {}, recordingReporter([]))
+			attestAttachAction(options(fixture), {
+				environment: {},
+				reporter: recordingReporter([])
+			})
 		).rejects.toStrictEqual(
 			expect.objectContaining({
 				name: 'AttestationChecksumsMismatchError',
@@ -1230,9 +1264,13 @@ describe('attestAttachAction', () => {
 		);
 
 		await expect(
-			attestAttachAction(options(fixture), {}, recordingReporter([]), {
-				runCupboard: () => {
-					throw new Error('must not attach a partial subject set');
+			attestAttachAction(options(fixture), {
+				environment: {},
+				reporter: recordingReporter([]),
+				dependencies: {
+					runCupboard: () => {
+						throw new Error('must not attach a partial subject set');
+					}
 				}
 			})
 		).rejects.toStrictEqual(
@@ -1251,7 +1289,10 @@ describe('attestAttachAction', () => {
 		);
 
 		await expect(
-			attestAttachAction(options(fixture), {}, recordingReporter([]))
+			attestAttachAction(options(fixture), {
+				environment: {},
+				reporter: recordingReporter([])
+			})
 		).rejects.toBeInstanceOf(AttestationChecksumsMismatchError);
 	});
 
@@ -1263,7 +1304,10 @@ describe('attestAttachAction', () => {
 		);
 
 		await expect(
-			attestAttachAction(options(fixture), {}, recordingReporter([]))
+			attestAttachAction(options(fixture), {
+				environment: {},
+				reporter: recordingReporter([])
+			})
 		).rejects.toStrictEqual(
 			expect.objectContaining({
 				name: 'AttestationChecksumsMismatchError',
@@ -1277,18 +1321,17 @@ describe('attestAttachAction', () => {
 		const warnings: string[] = [];
 		const invocations: unknown[] = [];
 
-		await attestAttachAction(
-			options(fixture),
-			{},
-			recordingReporter(warnings),
-			{
+		await attestAttachAction(options(fixture), {
+			environment: {},
+			reporter: recordingReporter(warnings),
+			dependencies: {
 				runCupboard: (binaryPath, arguments_) => {
 					invocations.push({ binaryPath, arguments: arguments_ });
 
 					return Promise.resolve([]);
 				}
 			}
-		);
+		});
 
 		expect({ invocations, warnings }).toStrictEqual({
 			invocations: [],
@@ -1302,32 +1345,36 @@ describe('attestAttachAction', () => {
 		const fixture = await writeReceipt([appPath, runtimePath]);
 
 		await expect(
-			attestAttachAction(options(fixture), {}, recordingReporter([]), {
-				inspectCommandOptions: fileCapableCommandOptions,
-				runCupboard: () =>
-					Promise.resolve([
-						{
-							kind: 'attestation-attach-summary',
-							data: {
-								attached: 1,
-								reused: 0,
-								unservable: 1,
-								uploadedBytes: 1,
-								paths: [
-									{
-										storePathHash: StorePath.hash(appPath),
-										storePath: appPath,
-										outcome: 'attached'
-									},
-									{
-										storePathHash: StorePath.hash(runtimePath),
-										storePath: runtimePath,
-										outcome: 'unservable'
-									}
-								]
+			attestAttachAction(options(fixture), {
+				environment: {},
+				reporter: recordingReporter([]),
+				dependencies: {
+					inspectCommandOptions: fileCapableCommandOptions,
+					runCupboard: () =>
+						Promise.resolve([
+							{
+								kind: 'attestation-attach-summary',
+								data: {
+									attached: 1,
+									reused: 0,
+									unservable: 1,
+									uploadedBytes: 1,
+									paths: [
+										{
+											storePathHash: StorePath.hash(appPath),
+											storePath: appPath,
+											outcome: 'attached'
+										},
+										{
+											storePathHash: StorePath.hash(runtimePath),
+											storePath: runtimePath,
+											outcome: 'unservable'
+										}
+									]
+								}
 							}
-						}
-					])
+						])
+				}
 			})
 		).rejects.toThrow(
 			`Attestation attachment was incomplete for: ${runtimePath}`
@@ -1338,8 +1385,12 @@ describe('attestAttachAction', () => {
 		const fixture = await writeReceipt([appPath]);
 
 		await expect(
-			attestAttachAction(options(fixture), {}, recordingReporter([]), {
-				runCupboard: () => Promise.resolve([])
+			attestAttachAction(options(fixture), {
+				environment: {},
+				reporter: recordingReporter([]),
+				dependencies: {
+					runCupboard: () => Promise.resolve([])
+				}
 			})
 		).rejects.toThrow(
 			'The installed cupboard emitted no attestation attachment result'

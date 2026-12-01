@@ -115,7 +115,7 @@ describe('cache teardown', () => {
 		const paths = [first, buildMetadata('b'), buildMetadata('c')];
 
 		for (const metadata of paths) {
-			await pushPath(token, metadata, buildsCache);
+			await pushPath(token, metadata, { cache: buildsCache });
 		}
 
 		// Observe the object and marker immediately after runCacheTeardown
@@ -175,7 +175,7 @@ describe('cache teardown', () => {
 		const paths = [buildMetadata('a'), buildMetadata('b'), buildMetadata('c')];
 
 		for (const metadata of paths) {
-			await pushPath(token, metadata, buildsCache);
+			await pushPath(token, metadata, { cache: buildsCache });
 		}
 
 		await currentServer().runCacheTeardown(buildsCache, origin);
@@ -208,7 +208,7 @@ describe('cache teardown', () => {
 		const paths = [first, buildMetadata('b'), buildMetadata('c')];
 
 		for (const metadata of paths) {
-			await pushPath(token, metadata, buildsCache);
+			await pushPath(token, metadata, { cache: buildsCache });
 		}
 
 		// The three paths share one NAR, so one read covers the cache.
@@ -390,12 +390,12 @@ describe('cache teardown', () => {
 		// drain chunks, so the first chunk's clear must remove only the generation
 		// it retired; wiping the path's other row would drop the second
 		// generation's edge retirement and credits on the floor.
-		await pushPath(token, path, buildsCache);
+		await pushPath(token, path, { cache: buildsCache });
 		await queueUnflushedNarInfoDeletion({
 			storePathHash: path.storePathHash,
 			cache: buildsCache
 		});
-		await pushPath(token, path, buildsCache);
+		await pushPath(token, path, { cache: buildsCache });
 
 		await currentServer().runCacheTeardown(buildsCache, origin);
 
@@ -436,8 +436,8 @@ describe('cache teardown', () => {
 		const torn = buildMetadata('a');
 		const kept = buildMetadata('b');
 
-		await pushPath(token, torn, buildsCache);
-		await pushPath(token, kept, otherCache);
+		await pushPath(token, torn, { cache: buildsCache });
+		await pushPath(token, kept, { cache: otherCache });
 
 		const response = await authorisedFetch('/caches/builds?force=true', token, {
 			method: 'DELETE'
@@ -483,7 +483,7 @@ describe('cache teardown', () => {
 		});
 		const path = buildMetadata('a');
 
-		await pushPath(token, path, buildsCache);
+		await pushPath(token, path, { cache: buildsCache });
 
 		// The residue of a teardown chunk that crashed after removing the path's
 		// attestation references but before re-rendering its list object. The
@@ -560,7 +560,7 @@ describe('cache teardown', () => {
 		});
 		const metadata = buildMetadata('a');
 
-		await pushPath(token, metadata, buildsCache);
+		await pushPath(token, metadata, { cache: buildsCache });
 		await currentServer().runCacheTeardown(buildsCache, origin);
 		await runInDurableObject(currentServer(), async (instance, state) => {
 			const cache = instance.context.cacheRepository.lastDeleted(buildsCache);

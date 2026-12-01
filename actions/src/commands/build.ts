@@ -607,17 +607,24 @@ export function registerBuildCommand(
 			'write the current-run build receipt to this file'
 		)
 		.action((options: BuildOptions) =>
-			buildAction(options, environment, {
-				...(signal !== undefined && { signal })
+			buildAction(options, {
+				environment,
+				dependencies: {
+					...(signal !== undefined && { signal })
+				}
 			})
 		);
 }
 
 export async function buildAction(
 	options: BuildOptions,
-	environment: Environment = env,
-	dependencies: BuildDependencies = {}
+	injected: {
+		environment?: Environment;
+		dependencies?: BuildDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const dependencies = injected.dependencies ?? {};
 	dependencies.signal?.throwIfAborted();
 	const publish = providedChoice(
 		'publish',

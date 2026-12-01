@@ -336,8 +336,11 @@ export function registerSetupCommand(
 			'source checkout to build for a source acquisition'
 		)
 		.action((options: SetupOptions) =>
-			setupAction(options, environment, undefined, {
-				...(signal !== undefined && { signal })
+			setupAction(options, {
+				environment,
+				dependencies: {
+					...(signal !== undefined && { signal })
+				}
 			})
 		);
 
@@ -346,8 +349,11 @@ export function registerSetupCommand(
 		.description('Configure Nix during an owned read session.')
 		.requiredOption('--input-file <path>')
 		.action((options: { readonly inputFile: string }) =>
-			setupConfigureAction(options.inputFile, environment, undefined, {
-				...(signal !== undefined && { signal })
+			setupConfigureAction(options.inputFile, {
+				environment,
+				dependencies: {
+					...(signal !== undefined && { signal })
+				}
 			})
 		);
 }
@@ -692,10 +698,15 @@ function maskCacheCredentials(
 
 export async function setupAction(
 	options: SetupOptions,
-	environment: Environment = env,
-	reporter: Reporter = createGithubReporter(),
-	dependencies: SetupActionDependencies = {}
+	injected: {
+		environment?: Environment;
+		reporter?: Reporter;
+		dependencies?: SetupActionDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const reporter = injected.reporter ?? createGithubReporter();
+	const dependencies = injected.dependencies ?? {};
 	dependencies.signal?.throwIfAborted();
 
 	const inputs = resolveSetupInputs(options, environment);
@@ -1122,12 +1133,10 @@ async function performSetupConfiguration(
 			return fact.state.kind === 'existing' ? fact.state.access : undefined;
 		}
 
-		return probeCacheAccess(
-			cacheUrlFor(cacheUrl, cache),
-			dependencies,
-			true,
+		return probeCacheAccess(cacheUrlFor(cacheUrl, cache), dependencies, {
+			isAbsentAllowed: true,
 			credential
-		);
+		});
 	};
 
 	const viewFact = facts.find(
@@ -1176,8 +1185,7 @@ async function performSetupConfiguration(
 			(await probeCacheAccess(
 				cacheUrlFor(cacheUrl, { kind: 'default' }),
 				dependencies,
-				false,
-				accessKeyBasicCredential
+				{ isAbsentAllowed: false, credential: accessKeyBasicCredential }
 			));
 		if (viewAccess !== undefined && requestedAccess !== viewAccess) {
 			throw new ProvisionCacheResultError(
@@ -1262,8 +1270,7 @@ async function performSetupConfiguration(
 				(await probeCacheAccess(
 					cacheUrlFor(cacheUrl, { kind: 'default' }),
 					dependencies,
-					false,
-					accessKeyBasicCredential
+					{ isAbsentAllowed: false, credential: accessKeyBasicCredential }
 				));
 
 			if (
@@ -1360,10 +1367,15 @@ const configureNixPayloadSchema = z.object({
 
 export async function setupConfigureAction(
 	inputFile: string,
-	environment: Environment = env,
-	reporter: Reporter = createGithubReporter(),
-	dependencies: SetupActionDependencies = {}
+	injected: {
+		environment?: Environment;
+		reporter?: Reporter;
+		dependencies?: SetupActionDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const reporter = injected.reporter ?? createGithubReporter();
+	const dependencies = injected.dependencies ?? {};
 	const contents = await readFile(inputFile, 'utf8');
 	const payload: unknown = JSON.parse(contents);
 	const parsed = configureNixPayloadSchema.parse(payload);
@@ -1440,7 +1452,7 @@ async function configureWithReadAccess(
 		const debugArguments = await cupboardDebugArguments(
 			binaryPath,
 			inputs.environment,
-			signal
+			{ signal }
 		);
 		const child = spawn(
 			binaryPath,
@@ -1486,32 +1498,38 @@ async function probeReuseViewAccess(
 		return undefined;
 	}
 
-	return probeCacheAccess(
-		reuseViewUrlFor(cacheUrl, reuseView),
-		dependencies,
-		false,
+	return probeCacheAccess(reuseViewUrlFor(cacheUrl, reuseView), dependencies, {
+		isAbsentAllowed: false,
 		credential
-	);
+	});
 }
 
 function probeCacheAccess(
 	cacheUrl: URL,
 	dependencies: CacheInfoFetchDependencies,
-	isAbsentAllowed?: false,
-	credential?: BasicCredential
+	options?: {
+		isAbsentAllowed?: false;
+		credential?: BasicCredential;
+	}
 ): Promise<'public' | 'private'>;
 function probeCacheAccess(
 	cacheUrl: URL,
 	dependencies: CacheInfoFetchDependencies,
-	isAbsentAllowed: true,
-	credential?: BasicCredential
+	options: {
+		isAbsentAllowed: true;
+		credential?: BasicCredential;
+	}
 ): Promise<'public' | 'private' | undefined>;
 async function probeCacheAccess(
 	cacheUrl: URL,
 	dependencies: CacheInfoFetchDependencies,
-	isAbsentAllowed = false,
-	credential?: BasicCredential
+	options: {
+		isAbsentAllowed?: boolean;
+		credential?: BasicCredential;
+	} = {}
 ): Promise<'public' | 'private' | undefined> {
+	const isAbsentAllowed = options.isAbsentAllowed ?? false;
+	const credential = options.credential;
 	const access = await probeCacheAccessState(
 		cacheUrl,
 		dependencies,

@@ -536,7 +536,7 @@ describe('retention grace deadlines in garbage collection', () => {
 			name: 'torn-down'
 		});
 
-		await pushPath(token, path, buildsCache);
+		await pushPath(token, path, { cache: buildsCache });
 		await seedGraceDeadline(buildsCache, path.storePathHash, liveDeadline);
 		await markGraceManaged(buildsCache);
 
@@ -1387,7 +1387,7 @@ describe('retention grace at publication', () => {
 			env,
 			new NarReadBufferPool(),
 			currentServerTenant(),
-			10
+			{ batchSize: 10 }
 		);
 
 		expect({
@@ -1549,7 +1549,7 @@ describe('retention grace at publication', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 
-		await pushPath(token, seed, defaultCache(), nar);
+		await pushPath(token, seed, { cache: defaultCache(), nar });
 
 		const reused = uploadMetadata({
 			storePathHash: repeated('i'),
@@ -1736,7 +1736,7 @@ describe('retention grace at publication', () => {
 		// Commit the winning generation before exercising a losing reservation for
 		// the same store path. This branch does not read the loser's pending row, so
 		// the test can use a synthetic upload ID.
-		await pushPath(token, metadata, defaultCache(), nar);
+		await pushPath(token, metadata, { cache: defaultCache(), nar });
 
 		const outcome = await runInDurableObject(
 			currentServer(),
@@ -1943,7 +1943,7 @@ describe('retention grace at publication', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 
-		await pushPath(token, metadata, defaultCache(), nar);
+		await pushPath(token, metadata, { cache: defaultCache(), nar });
 
 		const hash = storePathHashSchema.parse(metadata.storePathHash);
 		const result = await runInDurableObject(
@@ -2021,7 +2021,7 @@ describe('retention grace at publication', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 
-		await pushPath(token, metadata, defaultCache(), nar);
+		await pushPath(token, metadata, { cache: defaultCache(), nar });
 
 		const hash = storePathHashSchema.parse(metadata.storePathHash);
 		const result = await runInDurableObject(
@@ -2301,7 +2301,7 @@ describe('retention grace at publication', () => {
 			fileHash: nar.fileHash,
 			fileSize: nar.narBytes.byteLength
 		});
-		await pushPath(token, metadata, defaultCache(), nar);
+		await pushPath(token, metadata, { cache: defaultCache(), nar });
 		const stagingKey = await currentNarObjectKey(metadata.narHash);
 
 		const outcome = await runInDurableObject(currentServer(), (instance) =>
@@ -2360,8 +2360,7 @@ describe('retention grace at publication', () => {
 			await pushPath(
 				token,
 				uploadMetadata({ ...narFields, storePathHash: repeated('3') }),
-				defaultCache(),
-				nar
+				{ cache: defaultCache(), nar }
 			);
 			const metadata = uploadMetadata({
 				...narFields,
@@ -3288,7 +3287,7 @@ describe('retention grace facts reported to clients', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 
-		await pushPath(token, seed, defaultCache(), nar);
+		await pushPath(token, seed, { cache: defaultCache(), nar });
 
 		const settledFrameFor = async (
 			storePathHash: string,
@@ -3581,7 +3580,7 @@ describe('retention grace facts reported to clients', () => {
 			fileSize: seed.narBytes.byteLength
 		});
 
-		await pushPath(token, seeded, defaultCache(), seed);
+		await pushPath(token, seeded, { cache: defaultCache(), nar: seed });
 
 		const contested = uploadMetadata({
 			storePathHash: repeated('5'),
@@ -4042,7 +4041,7 @@ async function pushOwnNarPaths(
 			storePathHash: syntheticStorePathHash(index),
 			name: `repair-${String(index)}`
 		});
-		await pushPath(token, path, defaultCache(), nar);
+		await pushPath(token, path, { cache: defaultCache(), nar });
 		paths.push(path);
 	}
 	return paths;

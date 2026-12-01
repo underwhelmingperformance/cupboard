@@ -171,7 +171,6 @@ async function reportSessions(
 				: String(failure.cause);
 		reporter.warn(
 			`Could not read cached Cupboard session file ${failure.file}: ${detail}. Check that the file is readable and retry.`,
-			undefined,
 			{
 				humanMessage: `Could not read the saved sign-in at ${failure.file}. Check that the file is readable and retry.`
 			}

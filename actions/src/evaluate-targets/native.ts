@@ -53,9 +53,13 @@ Publishes the complete worker result after the optional read wrapper closes.
 */
 export async function nativeEvaluationMain(
 	environment: Environment,
-	signal?: AbortSignal,
-	dependencies: NativeEvaluationDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		dependencies?: NativeEvaluationDependencies;
+	} = {}
 ): Promise<void> {
+	const signal = options.signal;
+	const dependencies = options.dependencies ?? {};
 	evaluationInputs(environment);
 	const worker: readonly [string, string] = [
 		process.execPath,
@@ -75,7 +79,7 @@ export async function nativeEvaluationMain(
 		const view = environment['INPUT_READ-SESSION-VIEW'] ?? '';
 		command = [
 			cupboard,
-			...(await cupboardDebugArguments(cupboard, environment, signal)),
+			...(await cupboardDebugArguments(cupboard, environment, { signal })),
 			'run',
 			target,
 			'--github-oidc',
@@ -108,9 +112,13 @@ Evaluates every target within the worker's inherited read-token session.
 */
 export async function nativeEvaluationWorker(
 	environment: Environment,
-	signal: AbortSignal,
-	dependencies: NativeEvaluationDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		dependencies?: NativeEvaluationDependencies;
+	} = {}
 ): Promise<void> {
+	const signal = options.signal;
+	const dependencies = options.dependencies ?? {};
 	const diagnostic =
 		environment.RUNNER_DEBUG === '1'
 			? (event: unknown): void => {
@@ -133,7 +141,7 @@ export async function nativeEvaluationWorker(
 			}),
 		signal
 	);
-	signal.throwIfAborted();
+	signal?.throwIfAborted();
 	process.stdout.write(`${manifest}\n`);
 }
 
@@ -141,7 +149,10 @@ export async function nativeEvaluationWorker(
 Joins the operation before reporting a failure or external interruption.
 */
 export async function runNativeEvaluation(
-	operation: (environment: Environment, signal: AbortSignal) => Promise<void>
+	operation: (
+		environment: Environment,
+		options?: { signal?: AbortSignal }
+	) => Promise<void>
 ): Promise<void> {
 	return withActionLogging(
 		'cupboard.action.evaluation',
@@ -152,7 +163,10 @@ export async function runNativeEvaluation(
 }
 
 async function executeNativeEvaluation(
-	operation: (environment: Environment, signal: AbortSignal) => Promise<void>
+	operation: (
+		environment: Environment,
+		options?: { signal?: AbortSignal }
+	) => Promise<void>
 ): Promise<void> {
 	// The worker writes the manifest to stdout, and the main process parses
 	// all of stdout as JSON.
@@ -166,7 +180,7 @@ async function executeNativeEvaluation(
 	process.once('SIGINT', interrupt);
 	process.once('SIGTERM', terminate);
 	try {
-		await operation(process.env, controller.signal);
+		await operation(process.env, { signal: controller.signal });
 	} catch (error) {
 		process.stderr.write(`${formatErrorWithCauses(error)}\n`);
 		process.exitCode = error instanceof CodedError ? error.exitCode : 1;

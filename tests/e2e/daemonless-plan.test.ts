@@ -151,35 +151,33 @@ condition under test.
 function openStore(overrides: Readonly<Record<string, string>> = {}): Nix {
 	const prepared = store();
 
-	return Nix.openForAvailability(
-		{
-			env: {
-				NIX_STORE_DIR: prepared.storeDirectory,
-				NIX_STATE_DIR: prepared.stateDirectory,
-				NIX_CONFIG: `substituters = ${prepared.substituter.url}`
-			},
-			readFile: noConfigFile,
-			homeDirectory: noConfigFile,
-			workingDirectory: () => process.cwd(),
-			currentSystem: () => nixSystem(),
-			// This store's configuration is the environment above; what the
-			// machine running the test offers a build has no bearing on it.
-			probes: {
-				canReadWrite: () => false,
-				isFilePresent: () => false,
-				hasHardwareVirtualisation: () => false,
-				isWsl1: () => false,
-				microarchitectureLevels: () => []
-			},
-			canWriteStateDirectory: () => true,
-			socketExists: () => false,
-			directoryExists: () => true,
-			isSuperuser: () => false,
-			createDirectory: () => true,
-			realpath: (value) => value
+	return Nix.openForAvailability({
+		env: {
+			NIX_STORE_DIR: prepared.storeDirectory,
+			NIX_STATE_DIR: prepared.stateDirectory,
+			NIX_CONFIG: `substituters = ${prepared.substituter.url}`
 		},
-		{ overrides }
-	);
+		readFile: noConfigFile,
+		homeDirectory: noConfigFile,
+		workingDirectory: () => process.cwd(),
+		currentSystem: () => nixSystem(),
+		// This store's configuration is the environment above; what the
+		// machine running the test offers a build has no bearing on it.
+		probes: {
+			canReadWrite: () => false,
+			isFilePresent: () => false,
+			hasHardwareVirtualisation: () => false,
+			isWsl1: () => false,
+			microarchitectureLevels: () => []
+		},
+		canWriteStateDirectory: () => true,
+		socketExists: () => false,
+		directoryExists: () => true,
+		isSuperuser: () => false,
+		createDirectory: () => true,
+		realpath: (value) => value,
+		overrides
+	});
 }
 
 describe('planning against a store with no daemon', () => {
@@ -380,29 +378,27 @@ function nixEnvironment(cacheHome: string): Record<string, string> {
 }
 
 function openPlanningStore(queries: LocalStoreQueries, cacheHome: string): Nix {
-	return Nix.openForAvailability(
-		{
-			env: nixEnvironment(cacheHome),
-			readFile: noConfigFile,
-			homeDirectory: noConfigFile,
-			workingDirectory: () => process.cwd(),
-			currentSystem: () => nixSystem(),
-			probes: {
-				canReadWrite: () => false,
-				isFilePresent: () => false,
-				hasHardwareVirtualisation: () => false,
-				isWsl1: () => false,
-				microarchitectureLevels: () => []
-			},
-			canWriteStateDirectory: () => true,
-			socketExists: () => false,
-			directoryExists: () => true,
-			isSuperuser: () => false,
-			createDirectory: () => true,
-			realpath: (value) => value
+	return Nix.openForAvailability({
+		env: nixEnvironment(cacheHome),
+		readFile: noConfigFile,
+		homeDirectory: noConfigFile,
+		workingDirectory: () => process.cwd(),
+		currentSystem: () => nixSystem(),
+		probes: {
+			canReadWrite: () => false,
+			isFilePresent: () => false,
+			hasHardwareVirtualisation: () => false,
+			isWsl1: () => false,
+			microarchitectureLevels: () => []
 		},
-		{ localStoreQueries: queries }
-	);
+		canWriteStateDirectory: () => true,
+		socketExists: () => false,
+		directoryExists: () => true,
+		isSuperuser: () => false,
+		createDirectory: () => true,
+		realpath: (value) => value,
+		localStoreQueries: queries
+	});
 }
 
 describe('planning through a scoped daemon', () => {

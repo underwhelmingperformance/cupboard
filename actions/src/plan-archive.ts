@@ -244,7 +244,7 @@ export async function exportEncryptedDerivations(
 	try {
 		const result = await (
 			dependencies.exportClosure ?? exportDerivationClosure
-		)(derivations, plaintext, signal);
+		)(derivations, plaintext, { signal });
 		const start = now();
 		await transformArchive(result.archive, archive, cipher, signal);
 		const encryptMs = now() - start;
@@ -302,7 +302,7 @@ export async function importEncryptedDerivations(
 		await rm(archive);
 		const result = await (
 			dependencies.importClosure ?? importDerivationClosure
-		)(plaintext, derivations, path.join(staging, 'unpacked'), signal);
+		)(plaintext, derivations, path.join(staging, 'unpacked'), { signal });
 		return { ...result, decryptMs };
 	} finally {
 		await rm(staging, { recursive: true, force: true });

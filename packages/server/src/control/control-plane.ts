@@ -723,7 +723,9 @@ export async function controlMembershipRebuild(
 		return { tenants: await refreshTenantMembership(env) };
 	}
 
-	const page = await refreshTenantMembershipPage(env, input.page.after);
+	const page = await refreshTenantMembershipPage(env, {
+		after: input.page.after
+	});
 
 	return {
 		tenants: page.written,

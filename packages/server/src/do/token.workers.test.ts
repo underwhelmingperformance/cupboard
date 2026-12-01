@@ -1728,10 +1728,13 @@ describe('server-resolved read acquisition', () => {
 			);
 			const token = await issueServerSignedToken(
 				[{ type: 'cupboard_cache', cache, actions: ['cache:content-read'] }],
-				'legacy-session',
-				auditRule === undefined
-					? {}
-					: { ruleId: trustRuleIdSchema.parse(auditRule) }
+				{
+					subject: 'legacy-session',
+					lineage:
+						auditRule === undefined
+							? {}
+							: { ruleId: trustRuleIdSchema.parse(auditRule) }
+				}
 			);
 			const claims = decodeJwt(token);
 			const isAuthorised = await currentServer().authoriseCacheContentRead(
@@ -5294,17 +5297,21 @@ describe('token revocation', () => {
 		const refreshToken = exchanged.refresh_token ?? '';
 		await suspendTenant(fixtureTenant);
 		const response = await handlerFetch(`/t/${fixtureTenant}/revoke`, {
-			method: 'POST',
-			headers: { 'content-type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({ token: refreshToken }).toString()
+			init: {
+				method: 'POST',
+				headers: { 'content-type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams({ token: refreshToken }).toString()
+			}
 		});
 		const renewal = await handlerFetch(`/t/${fixtureTenant}/token`, {
-			method: 'POST',
-			headers: { 'content-type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({
-				grant_type: refreshTokenGrantType,
-				refresh_token: refreshToken
-			}).toString()
+			init: {
+				method: 'POST',
+				headers: { 'content-type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams({
+					grant_type: refreshTokenGrantType,
+					refresh_token: refreshToken
+				}).toString()
+			}
 		});
 
 		expect({

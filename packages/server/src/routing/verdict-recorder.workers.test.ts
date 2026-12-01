@@ -552,10 +552,12 @@ async function verifyWith(faulty: FaultyTenant): Promise<unknown> {
 			faulty.env,
 			new NarReadBufferPool(),
 			currentServerTenant(),
-			verifyClaimBatchSize,
-			verifyClaimMaxNarBytes,
-			verificationConsumerBudgetMs,
-			immediateRetries
+			{
+				batchSize: verifyClaimBatchSize,
+				maxNarBytes: verifyClaimMaxNarBytes,
+				budgetMs: verificationConsumerBudgetMs,
+				recordRetry: immediateRetries
+			}
 		);
 
 		return 'verified';

@@ -99,10 +99,6 @@ import {
 	jobWorkflowReferenceClaim as jobWorkflowReferenceClaim
 } from './oidc-trust/rule-builder.ts';
 
-type OidcTrustListResult = readonly (
-	OidcTrustSummary | (UnreadableOidcTrustRule & { readonly unreadable: true })
-)[];
-
 interface GithubWorkflowOptions {
 	readonly jobWorkflowRef?: string;
 	readonly allowBranchWorkflow?: boolean;
@@ -1317,6 +1313,10 @@ export async function runOidcTrustList(
 		'Listing OIDC trust rules',
 		() => client.list()
 	);
+	type OidcTrustListResult = readonly (
+		OidcTrustSummary | (UnreadableOidcTrustRule & { readonly unreadable: true })
+	)[];
+
 	const data: OidcTrustListResult = [
 		...rules,
 		...unreadable.map((rule) => ({ ...rule, unreadable: true as const }))
@@ -1338,40 +1338,31 @@ export async function runOidcTrustList(
 		}
 
 		if (plane === 'tenant' && rule.id === 'owner') {
-			reporter.warn(
-				'The owner rule does not pin a GitHub repository',
-				'The owner rule cannot be removed. Do not rename or delete the repository in its subject or the account that owns it. To stop trusting it, ask the operator to remove the tenant.',
-				{ humanMessage: unpinnedGithubOwnerRuleWarning }
-			);
+			reporter.warn('The owner rule does not pin a GitHub repository', {
+				value:
+					'The owner rule cannot be removed. Do not rename or delete the repository in its subject or the account that owns it. To stop trusting it, ask the operator to remove the tenant.',
+				humanMessage: unpinnedGithubOwnerRuleWarning
+			});
 			continue;
 		}
 
 		const removal = `cupboard ${plane === 'control' ? 'control-oidc-trust' : 'oidc-trust'} remove ${target} ${rule.id}`;
 
 		if (plane === 'control' && rule.id === adminControlRuleId) {
-			reporter.warn(
-				`Trust rule ${rule.id} does not pin a GitHub repository`,
-				`This is the admin's rule. First add a control trust rule with the same issuer, audience and sub claim, the repository's exact repository_id and repository_owner_id, and the wildcard grant. Then run ${removal}`,
-				{
-					humanMessage: unpinnedGithubAdminRuleWarning(
-						`Trust rule ${rule.id}`,
-						removal
-					)
-				}
-			);
-			continue;
-		}
-
-		reporter.warn(
-			`Trust rule ${rule.id} does not pin a GitHub repository`,
-			`Add a rule that requires an exact repository_id or repository_owner_id, then run ${removal}`,
-			{
-				humanMessage: unpinnedGithubRuleWarning(
+			reporter.warn(`Trust rule ${rule.id} does not pin a GitHub repository`, {
+				value: `This is the admin's rule. First add a control trust rule with the same issuer, audience and sub claim, the repository's exact repository_id and repository_owner_id, and the wildcard grant. Then run ${removal}`,
+				humanMessage: unpinnedGithubAdminRuleWarning(
 					`Trust rule ${rule.id}`,
 					removal
 				)
-			}
-		);
+			});
+			continue;
+		}
+
+		reporter.warn(`Trust rule ${rule.id} does not pin a GitHub repository`, {
+			value: `Add a rule that requires an exact repository_id or repository_owner_id, then run ${removal}`,
+			humanMessage: unpinnedGithubRuleWarning(`Trust rule ${rule.id}`, removal)
+		});
 	}
 
 	for (const { id, disabled: isDisabled } of unreadable) {
@@ -1382,16 +1373,13 @@ export async function runOidcTrustList(
 			continue;
 		}
 
-		reporter.warn(
-			`The server cannot read trust rule ${id}, which is enabled`,
-			'ID token exchanges fail until you remove the rule',
-			{
-				humanMessage:
-					plane === 'control'
-						? `Operator sign-ins are blocked by unreadable trust rule ${id}. Repair or remove it with \`cupboard control-oidc-trust remove ${target} ${id}\`.`
-						: `Trust rule ${id} cannot authorise new sign-ins. Repair or remove the rule. Other readable rules can still authorise access.`
-			}
-		);
+		reporter.warn(`The server cannot read trust rule ${id}, which is enabled`, {
+			value: 'ID token exchanges fail until you remove the rule',
+			humanMessage:
+				plane === 'control'
+					? `Operator sign-ins are blocked by unreadable trust rule ${id}. Repair or remove it with \`cupboard control-oidc-trust remove ${target} ${id}\`.`
+					: `Trust rule ${id} cannot authorise new sign-ins. Repair or remove the rule. Other readable rules can still authorise access.`
+		});
 	}
 }
 

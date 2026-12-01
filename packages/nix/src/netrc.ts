@@ -26,6 +26,10 @@ export function netrcCredentialFor(
 ): NetrcCredential | undefined {
 	const wanted = withoutBrackets(host).toLowerCase();
 	const reader = new NetrcReader(withoutCommentLines(source));
+	type LookupState = 'nothing' | 'host-found' | 'host-valid' | 'macdef';
+
+	type Keyword = 'none' | 'login' | 'password';
+
 	let state: LookupState = 'nothing';
 	let keyword: Keyword = 'none';
 	let entry: PartialCredential = {};
@@ -112,10 +116,6 @@ function finish(entry: PartialCredential): NetrcCredential | undefined {
 
 	return { login: entry.login ?? '', password: entry.password ?? '' };
 }
-
-type LookupState = 'nothing' | 'host-found' | 'host-valid' | 'macdef';
-
-type Keyword = 'none' | 'login' | 'password';
 
 function isKeyword(token: string, keyword: string): boolean {
 	return token.toLowerCase() === keyword;

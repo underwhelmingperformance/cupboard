@@ -41,7 +41,11 @@ import {
 	canonicalTarget
 } from '../auth/bound-sign-in.ts';
 import { type AccessCredential, CupboardClient } from '../client/client.ts';
-import { listingLimits, tenantPages } from '../client/listings.ts';
+import {
+	listingLimits,
+	procedureLister,
+	tenantPages
+} from '../client/listings.ts';
 import { controlRpc, tenantRpc } from '../client/orpc.ts';
 import { isRpcNotFoundError } from '../client/rpc-errors.ts';
 import { parseWorkerUrl } from '../client/transport.ts';
@@ -343,7 +347,7 @@ export async function onboardDeployment(
 	const cacheSession =
 		options.cacheSession ??
 		((session: TokenResponse, target: URL) =>
-			cacheLoginSession(session, target, options.signal));
+			cacheLoginSession(session, target, { signal: options.signal }));
 	const sessionCredential =
 		options.sessionCredential ??
 		((target: URL) => cachedOwnerProvider(target, { signal: options.signal }));
@@ -790,7 +794,11 @@ function onboardClientFor(
 		getInstance: (credential) => control(credential).instance.get(),
 		listTenants: async (credential) =>
 			collectProgressively(
-				await tenantPages(control(credential).tenants),
+				await tenantPages(
+					procedureLister((input, options) =>
+						control(credential).tenants.list(input, options)
+					)
+				),
 				listingLimits('The tenant listing')
 			),
 		createTenant: (credential, body) =>
@@ -1520,8 +1528,7 @@ async function cacheTenantSession(dependencies: {
 				dependencies.client.tokenExchange(
 					token.idToken,
 					subjectTokenTypeIdToken,
-					undefined,
-					token.binding
+					{ binding: token.binding }
 				)
 		);
 

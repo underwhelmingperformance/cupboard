@@ -113,15 +113,19 @@ export class NarArchive implements AsyncIterable<Uint8Array>, NarSource {
 	) {}
 
 	[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
-		return narFromPath(this.path, 0, this.settings)[Symbol.asyncIterator]();
+		return narFromPath(this.path, { offset: 0, settings: this.settings })[
+			Symbol.asyncIterator
+		]();
 	}
 
 	open(offset: number): AsyncIterable<Uint8Array> {
-		return narFromPath(this.path, offset, this.settings);
+		return narFromPath(this.path, { offset, settings: this.settings });
 	}
 
 	stream(): ReadableStream<Uint8Array> {
-		return byteStream(narFromPath(this.path, 0, this.settings));
+		return byteStream(
+			narFromPath(this.path, { offset: 0, settings: this.settings })
+		);
 	}
 
 	hash(): Promise<NarDigest> {
@@ -134,9 +138,13 @@ Serialises the tree at `path` as a NAR and yields its bytes from `offset`.
 */
 export async function* narFromPath(
 	path: string,
-	offset = 0,
-	settings: NixArchiveSettings = discoverNixArchiveSettings()
+	options: {
+		readonly offset?: number;
+		readonly settings?: NixArchiveSettings;
+	} = {}
 ): AsyncIterable<Uint8Array> {
+	const offset = options.offset ?? 0;
+	const settings = options.settings ?? discoverNixArchiveSettings();
 	const writer = new NarWriter(offset);
 	const turns = new EventLoopTurns();
 	const directories: OpenDirectory[] = [];
@@ -175,8 +183,9 @@ export async function hashNar(
 ): Promise<NarDigest> {
 	const hash = createHash('sha256');
 	let size = 0;
+	const nar = narFromPath(path, { offset: 0, settings });
 
-	for await (const chunk of narFromPath(path, 0, settings)) {
+	for await (const chunk of nar) {
 		hash.update(chunk);
 		size += chunk.byteLength;
 	}

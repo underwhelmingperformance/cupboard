@@ -515,7 +515,7 @@ describe('garbage collection cost', () => {
 					instance.context,
 					syntheticStorePathHash(10_000),
 					10_000,
-					namedCache('alpha')
+					{ scope: namedCache('alpha') }
 				);
 			});
 
@@ -587,8 +587,11 @@ describe('garbage collection cost', () => {
 
 			await initialise();
 			await runInDurableObject(currentServer(), (instance) => {
-				insertNarInfo(instance.context, target, 20_000, defaultCache(), {
-					buildInputs: present
+				insertNarInfo(instance.context, target, 20_000, {
+					scope: defaultCache(),
+					edges: {
+						buildInputs: present
+					}
 				});
 				insertRoot(instance.context, { name: 'channel', target });
 
@@ -647,8 +650,11 @@ describe('garbage collection cost', () => {
 
 			await initialise();
 			await runInDurableObject(currentServer(), (instance) => {
-				insertNarInfo(instance.context, target, 40_000, defaultCache(), {
-					buildInputs: absent
+				insertNarInfo(instance.context, target, 40_000, {
+					scope: defaultCache(),
+					edges: {
+						buildInputs: absent
+					}
 				});
 				insertRoot(instance.context, { name: 'channel', target });
 			});
@@ -697,7 +703,9 @@ describe('garbage collection cost', () => {
 			await cronSweepCost();
 
 			await runInDurableObject(currentServer(), (instance) => {
-				insertNarInfo(instance.context, added, 10_000, namedCache('alpha'));
+				insertNarInfo(instance.context, added, 10_000, {
+					scope: namedCache('alpha')
+				});
 			});
 			vi.setSystemTime(secondSweepAt);
 			const cost = await cronSweepCost();

@@ -10,7 +10,10 @@ import {
 	removeSecretFile,
 	writeSecretFile
 } from '../auth/secret-file.ts';
-import { withSecretFileLock } from '../auth/secret-lock.ts';
+import {
+	type SecretFileLockAction,
+	withSecretFileLock
+} from '../auth/secret-lock.ts';
 
 import type { CloudflareGrant } from './cloudflare-oauth.ts';
 
@@ -22,7 +25,7 @@ function grantFilePath(): string {
 Serialises Cloudflare grant renewal and replacement across CLI processes.
 */
 export function withCachedGrantLock<T>(
-	action: (signal?: AbortSignal) => Promise<T>,
+	action: SecretFileLockAction<T>,
 	signal?: AbortSignal
 ): Promise<T> {
 	return withSecretFileLock(grantFilePath(), action, signal);
@@ -87,7 +90,9 @@ export async function writeCachedGrant(
 		...(grant.subject !== undefined && { subject: grant.subject })
 	};
 
-	await writeSecretFile(grantFilePath(), `${JSON.stringify(stored)}\n`, signal);
+	await writeSecretFile(grantFilePath(), `${JSON.stringify(stored)}\n`, {
+		signal
+	});
 }
 
 /**

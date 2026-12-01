@@ -45,7 +45,11 @@ import { cacheTargetFromUrl, cacheTargetWithName } from '../cache-target.ts';
 import { commandUi, type ProgramOptions } from '../cli.ts';
 import { type CacheScopedClient, callInCache } from '../client/cache-scoped.ts';
 import { cacheLabel, CupboardClient } from '../client/client.ts';
-import { cachePages, listingLimits } from '../client/listings.ts';
+import {
+	cachePages,
+	listingLimits,
+	procedureLister
+} from '../client/listings.ts';
 import { type CallOptions, tenantRpc } from '../client/orpc.ts';
 import {
 	isRpcCacheAlreadyExistsError,
@@ -107,10 +111,7 @@ interface CacheRemoveOptions {
 }
 
 export interface CacheClient {
-	list(
-		input?: CacheListInput,
-		options?: CallOptions
-	): Promise<CacheListResponse>;
+	list(options?: CacheListInput & CallOptions): Promise<CacheListResponse>;
 	get: CacheScopedClient<object, CacheSummary>;
 	put: CacheScopedClient<CachePutBody, CacheSummary>;
 	update: CacheScopedClient<CacheUpdateBody, CacheSummary>;
@@ -171,7 +172,10 @@ export function registerCacheCommands(
 			const reporter = commandUi(program, programOptions).reporter();
 			const rpc = cacheRpc(tenantUrl, programOptions);
 
-			await runCacheList(reporter, rpc.caches);
+			await runCacheList(
+				reporter,
+				procedureLister((input, options) => rpc.caches.list(input, options))
+			);
 		});
 
 	cache

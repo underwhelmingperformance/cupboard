@@ -570,9 +570,12 @@ export class CupboardClient {
 	async tokenExchange(
 		subjectToken: string,
 		subjectTokenType: string,
-		authorizationDetails?: AuthorizationDetails,
-		binding?: SubjectTokenBinding
+		options: {
+			readonly authorizationDetails?: AuthorizationDetails;
+			readonly binding?: SubjectTokenBinding;
+		} = {}
 	): Promise<TokenResponse> {
+		const { authorizationDetails, binding } = options;
 		const response = await this.postTokenForm(
 			{
 				grant_type: tokenExchangeGrantType,
@@ -599,11 +602,9 @@ export class CupboardClient {
 		currentToken: string,
 		authorizationDetails: AuthorizationDetails
 	): Promise<TokenResponse> {
-		return this.tokenExchange(
-			currentToken,
-			issuedAccessTokenType,
+		return this.tokenExchange(currentToken, issuedAccessTokenType, {
 			authorizationDetails
-		);
+		});
 	}
 
 	/**

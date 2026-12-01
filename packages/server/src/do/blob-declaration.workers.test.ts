@@ -1521,9 +1521,11 @@ describe('logging each promotion', () => {
 					env,
 					new NarReadBufferPool(),
 					currentServerTenant(),
-					verifyClaimBatchSize,
-					verifyClaimMaxNarBytes,
-					3000
+					{
+						batchSize: verifyClaimBatchSize,
+						maxNarBytes: verifyClaimMaxNarBytes,
+						budgetMs: 3000
+					}
 				)
 			);
 			// The pass rejects as soon as its budget ends. The verification of the

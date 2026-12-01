@@ -252,9 +252,13 @@ function scriptedUi(script: UiScript = {}): ScriptedUi {
 							uiCalls.push({ method: 'fact' });
 							facts.push(`${label} ${String(value)}`);
 						},
-						warn: (label, value) => {
+						warn: (label, options) => {
 							uiCalls.push({ method: 'reporter.warn' });
-							warnings.push(value === undefined ? label : `${label}: ${value}`);
+							warnings.push(
+								options?.value === undefined
+									? label
+									: `${label}: ${options.value}`
+							);
 						},
 						result: () => {
 							unscriptedInteractiveCalls.push({ method: 'result' });
@@ -271,9 +275,13 @@ function scriptedUi(script: UiScript = {}): ScriptedUi {
 						uiCalls.push({ method: 'reporter.progress.fact' });
 						facts.push(`${label} ${String(value)}`);
 					},
-					warn: (label, value) => {
+					warn: (label, options) => {
 						uiCalls.push({ method: 'reporter.warn' });
-						warnings.push(value === undefined ? label : `${label}: ${value}`);
+						warnings.push(
+							options?.value === undefined
+								? label
+								: `${label}: ${options.value}`
+						);
 					}
 				};
 
@@ -296,9 +304,13 @@ function scriptedUi(script: UiScript = {}): ScriptedUi {
 							uiCalls.push({ method: 'reporter.steps.group.error' });
 						}
 					}),
-					warn: (label, value) => {
+					warn: (label, options) => {
 						uiCalls.push({ method: 'reporter.warn' });
-						warnings.push(value === undefined ? label : `${label}: ${value}`);
+						warnings.push(
+							options?.value === undefined
+								? label
+								: `${label}: ${options.value}`
+						);
 					}
 				};
 
@@ -829,12 +841,14 @@ function scriptedClient(script: ClientScript): ScriptedClient {
 					cacheAccessTokens.push(await tokenOf(credential));
 					return script.cacheAccess ?? 'public';
 				},
-				tokenExchange: (subjectToken, _type, _details, binding) => {
+				tokenExchange: (subjectToken, _type, options) => {
 					events.push(`tokenExchange:${url}`);
 					tenantExchanges.push({
 						url,
 						subjectToken,
-						...(binding !== undefined && { targets: binding.targets })
+						...(options?.binding !== undefined && {
+							targets: options.binding.targets
+						})
 					});
 					return Promise.resolve(tenantSession);
 				},

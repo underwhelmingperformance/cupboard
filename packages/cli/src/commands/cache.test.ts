@@ -222,10 +222,15 @@ describe('runCacheList', () => {
 		});
 
 		await runCacheList(reporter(results), {
-			list: (input) => {
-				calls.push(input);
+			list: (options) => {
+				calls.push({
+					...(options?.namePrefix !== undefined && {
+						namePrefix: options.namePrefix
+					}),
+					...(options?.cursor !== undefined && { cursor: options.cursor })
+				});
 				return Promise.resolve(
-					input?.cursor === undefined
+					options?.cursor === undefined
 						? { caches: [first], cursor: '1' }
 						: { caches: [second] }
 				);

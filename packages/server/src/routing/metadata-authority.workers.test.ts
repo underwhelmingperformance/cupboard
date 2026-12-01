@@ -123,7 +123,9 @@ async function readDuringMutation(
 		});
 		try {
 			return {
-				response: await readFetch(`${prefix}/api/v1/path-info`, request),
+				response: await readFetch(`${prefix}/api/v1/path-info`, {
+					init: request
+				}),
 				mutations
 			};
 		} finally {

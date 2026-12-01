@@ -70,22 +70,23 @@ function postSignup(
 	envOverride: Readonly<Record<string, string>> = claimEnv
 ): Promise<Response> {
 	const body = new URLSearchParams(withBinding(form));
-	return controlFetch(
-		'/signup',
-		{
+	return controlFetch('/signup', {
+		init: {
 			method: 'POST',
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
 			body: body.toString()
 		},
 		envOverride
-	);
+	});
 }
 
 function postToken(form: Record<string, string>): Promise<Response> {
 	return controlFetch('/token', {
-		method: 'POST',
-		headers: { 'content-type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams(withBinding(form)).toString()
+		init: {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams(withBinding(form)).toString()
+		}
 	});
 }
 

@@ -71,7 +71,7 @@ describe('cb_roots enforcement at PUT /roots', () => {
 					root: 'github:owner/main/'
 				}
 			]),
-			'ci'
+			{ subject: 'ci' }
 		);
 		const response = await authorisedFetch('/roots', token);
 		expect({
@@ -107,7 +107,10 @@ describe('cb_roots enforcement at PUT /roots', () => {
 		const admin = await initialise();
 		// Activation gates on servability, so the target must be committed first.
 		await pushPath(admin, targetMetadata);
-		const token = await issueServerSignedToken(cacheWriteGrants(cbRoots), 'ci');
+		const token = await issueServerSignedToken(
+			cacheWriteGrants({ roots: cbRoots }),
+			{ subject: 'ci' }
+		);
 
 		const response = await putRoot(token, root);
 
@@ -143,8 +146,8 @@ describe('cb_roots enforcement at PUT /roots', () => {
 	])('refuses a write token $name', async ({ cbRoots, root }) => {
 		await initialise();
 		const token = await issueServerSignedToken(
-			cacheWriteGrants(cbRoots ?? []),
-			'ci'
+			cacheWriteGrants({ roots: cbRoots ?? [] }),
+			{ subject: 'ci' }
 		);
 
 		const response = await putRoot(token, root);
@@ -167,7 +170,9 @@ describe('cb_roots enforcement at PUT /roots', () => {
 	it('lets an admin token set any root', async () => {
 		const admin = await initialise();
 		await pushPath(admin, targetMetadata);
-		const token = await issueServerSignedToken(adminGrants(), 'owner');
+		const token = await issueServerSignedToken(adminGrants(), {
+			subject: 'owner'
+		});
 
 		const response = await putRoot(token, 'github:anything/at-all');
 
@@ -178,8 +183,8 @@ describe('cb_roots enforcement at PUT /roots', () => {
 		const admin = await initialise();
 		await pushPath(admin, targetMetadata);
 		const token = await issueServerSignedToken(
-			cacheWriteGrants(['github:owner/repo']),
-			'ci'
+			cacheWriteGrants({ roots: ['github:owner/repo'] }),
+			{ subject: 'ci' }
 		);
 
 		const permitted = await ensureRoot(token, 'github:owner/repo');

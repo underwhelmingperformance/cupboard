@@ -98,9 +98,11 @@ function check(files: Workspace, fetcher: typeof fetch): Promise<void> {
 			checksumsFile: files.checksumsFile,
 			url: tenantUrl
 		},
-		{ GITHUB_OUTPUT: files.outputFile },
-		createGithubReporter(),
-		{ fetch: fetcher }
+		{
+			environment: { GITHUB_OUTPUT: files.outputFile },
+			reporter: createGithubReporter(),
+			dependencies: { fetch: fetcher }
+		}
 	);
 }
 

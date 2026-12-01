@@ -4740,7 +4740,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 							claimed = batch;
 						}
 					),
-				'verification.claim'
+				{ subrequest: 'verification.claim' }
 			);
 
 			return { kind: 'claimed', batch };
@@ -4960,7 +4960,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 
 					return this.recordVerificationsOperation(owner, results);
 				},
-				'verification.record'
+				{ subrequest: 'verification.record' }
 			);
 
 			return { kind: 'recorded', applied };

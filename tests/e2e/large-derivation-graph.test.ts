@@ -131,8 +131,10 @@ describe.skipIf(!isNixPresent)(
 		it('is materialised in full, because nothing reads the graph output', async () => {
 			const prepared = fixture();
 
-			await materialiseDerivationGraph([prepared.installable], undefined, {
-				evalStore: prepared.storeUri
+			await materialiseDerivationGraph([prepared.installable], {
+				dependencies: {
+					evalStore: prepared.storeUri
+				}
 			});
 		});
 
@@ -142,8 +144,11 @@ describe.skipIf(!isNixPresent)(
 			const prepared = fixture();
 
 			await expect(
-				runNixDerivationShow([prepared.installable], undefined, true, {
-					evalStore: prepared.storeUri
+				runNixDerivationShow([prepared.installable], {
+					isRecursive: true,
+					dependencies: {
+						evalStore: prepared.storeUri
+					}
 				})
 			).rejects.toMatchObject({ name: 'CommandOutputTooLargeError' });
 		});

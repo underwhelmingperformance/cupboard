@@ -155,6 +155,20 @@ class MissingOptionError extends UsageError {
 }
 
 async function main(): Promise<void> {
+	try {
+		await runMain();
+	} catch (error: unknown) {
+		if (error instanceof CodedError) {
+			console.error(error.message);
+			process.exitCode = error.exitCode;
+		} else {
+			console.error(error);
+			process.exitCode = genericExitCode;
+		}
+	}
+}
+
+async function runMain(): Promise<void> {
 	const options = parseOptions(process.argv.slice(2));
 	const assetName = releaseAssetNameFor(platform, arch);
 
@@ -353,15 +367,5 @@ if (
 	process.argv[1] !== undefined &&
 	import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-	try {
-		await main();
-	} catch (error: unknown) {
-		if (error instanceof CodedError) {
-			console.error(error.message);
-			process.exitCode = error.exitCode;
-		} else {
-			console.error(error);
-			process.exitCode = genericExitCode;
-		}
-	}
+	await main();
 }

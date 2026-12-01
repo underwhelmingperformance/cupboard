@@ -104,6 +104,32 @@ export function storeKindOf(backend: StoreBackend): NixStoreKind {
 const unixScheme = 'unix://';
 
 /**
+Resolves the merged options of the store-client creators into the
+environment and configuration they act on. Environment fields fall back to
+the defaults one by one; the configuration defaults to the discovered
+configuration for the resolved environment.
+*/
+export function resolveStoreClientOptions(
+	options: Partial<StoreClientEnvironment> & {
+		readonly config?: NixStoreConfig;
+	}
+): {
+	readonly dependencies: StoreClientEnvironment;
+	readonly config: NixStoreConfig;
+} {
+	const { config: providedConfig, ...providedDependencies } = options;
+	const dependencies: StoreClientEnvironment = {
+		...defaultStoreClientEnvironment,
+		...providedDependencies
+	};
+
+	return {
+		dependencies,
+		config: providedConfig ?? discoverNixStoreConfig(dependencies)
+	};
+}
+
+/**
 Creates a client for the store selected by the running configuration. A
 `daemon` or `unix://` reference uses the local daemon, `local` uses the local
 store, and `ssh-ng` uses the remote daemon. For `auto`, Nix first uses the
@@ -112,9 +138,11 @@ daemon socket, then an eligible per-user store on Linux, and otherwise the
 configured local store.
 */
 export function createNixStoreClient(
-	dependencies: StoreClientEnvironment = defaultStoreClientEnvironment,
-	config: NixStoreConfig = discoverNixStoreConfig(dependencies)
+	options: Partial<StoreClientEnvironment> & {
+		readonly config?: NixStoreConfig;
+	} = {}
 ): NixStoreClient {
+	const { dependencies, config } = resolveStoreClientOptions(options);
 	const backend = resolveStoreBackend(config, dependencies);
 	const directories = storeDirectoriesOf(backend, config);
 
@@ -407,10 +435,11 @@ A missing local socket throws {@link NixDaemonUnavailableError} with the path
 that was probed.
 */
 export function createNixDaemonStoreClient(
-	dependencies: StoreClientEnvironment = defaultStoreClientEnvironment,
-	config: NixStoreConfig = discoverNixStoreConfig(dependencies),
-	options: NixDaemonClientOptions = {}
+	options: Partial<StoreClientEnvironment> & {
+		readonly config?: NixStoreConfig;
+	} & NixDaemonClientOptions = {}
 ): NixDaemonStoreClient {
+	const { dependencies, config } = resolveStoreClientOptions(options);
 	const storeUri = options.storeUri ?? config.storeUri;
 	// An `ssh-ng` store has no local socket to probe. SSH starts the remote daemon,
 	// and any failure to do so is reported when the client connects.
@@ -425,7 +454,7 @@ export function createNixDaemonStoreClient(
 		return new NixDaemonStoreClient({
 			connect:
 				options.connect ??
-				createSshNixDaemonConnector(sshRemote, undefined, {
+				createSshNixDaemonConnector(sshRemote, {
 					...(options.disableRemoteBuilders === true && {
 						disableRemoteBuilders: true
 					})
@@ -494,10 +523,11 @@ A selected local daemon without a socket throws
 {@link UnsupportedNixStoreError}.
 */
 export function createAvailabilityStoreClient(
-	dependencies: StoreClientEnvironment = defaultStoreClientEnvironment,
-	config: NixStoreConfig = discoverNixStoreConfig(dependencies),
-	options: NixDaemonClientOptions = {}
+	options: Partial<StoreClientEnvironment> & {
+		readonly config?: NixStoreConfig;
+	} & NixDaemonClientOptions = {}
 ): AvailabilityStore {
+	const { dependencies, config } = resolveStoreClientOptions(options);
 	const storeUri = canonicalStoreReference(
 		options.storeUri ?? config.storeUri,
 		dependencies.workingDirectory()
@@ -529,7 +559,11 @@ export function createAvailabilityStoreClient(
 
 	if (route.kind === 'ssh-ng') {
 		return {
-			client: createNixDaemonStoreClient(dependencies, config, options),
+			client: createNixDaemonStoreClient({
+				...dependencies,
+				config,
+				...options
+			}),
 			kind: 'ssh-ng',
 			...located
 		};
@@ -541,7 +575,11 @@ export function createAvailabilityStoreClient(
 		}
 
 		return {
-			client: createNixDaemonStoreClient(dependencies, config, options),
+			client: createNixDaemonStoreClient({
+				...dependencies,
+				config,
+				...options
+			}),
 			kind: 'daemon',
 			...located
 		};

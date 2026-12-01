@@ -24,7 +24,7 @@ import {
 	githubOidcExchangeFailure
 } from './github-oidc.ts';
 import { hasOAuthErrorCode, oauthErrorProblem } from './oauth-error.ts';
-import { type SecretFileLockState } from './secret-lock.ts';
+import { type SecretFileLockAction } from './secret-lock.ts';
 import {
 	type CachedSession,
 	readCachedSession,
@@ -50,7 +50,7 @@ export interface OwnerSessionDependencies {
 	) => Promise<void>;
 	readonly withSessionLock?: <T>(
 		target: URL,
-		action: (signal?: AbortSignal, lock?: SecretFileLockState) => Promise<T>,
+		action: SecretFileLockAction<T>,
 		signal?: AbortSignal
 	) => Promise<T>;
 	readonly now?: () => number;
@@ -88,7 +88,7 @@ export function cachedOwnerProvider(
 	const renew = (observed: CachedSession | undefined): Promise<string> =>
 		withSessionLock(
 			target,
-			async (lockSignal, lock) => {
+			async ({ signal: lockSignal, lock }) => {
 				const signal = lockSignal ?? dependencies.signal;
 				const client =
 					dependencies.client ??
@@ -363,7 +363,7 @@ class GithubOidcTokenProvider implements TokenProvider {
 			response = await this.client.tokenExchange(
 				subjectToken,
 				subjectTokenTypeIdToken,
-				this.authorizationDetails
+				{ authorizationDetails: this.authorizationDetails }
 			);
 		} catch (error) {
 			throw githubOidcExchangeFailure(

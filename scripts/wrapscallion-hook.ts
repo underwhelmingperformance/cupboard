@@ -374,7 +374,7 @@ function run(
 	});
 }
 
-async function main(commandArguments: readonly string[]): Promise<number> {
+async function runMain(commandArguments: readonly string[]): Promise<number> {
 	const [messagePath, ...rest] = commandArguments;
 
 	if (messagePath === undefined || rest.length > 0) {
@@ -400,15 +400,19 @@ async function main(commandArguments: readonly string[]): Promise<number> {
 	);
 }
 
-if (
-	process.argv[1] !== undefined &&
-	import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+async function main(): Promise<void> {
 	try {
-		process.exitCode = await main(process.argv.slice(2));
+		process.exitCode = await runMain(process.argv.slice(2));
 	} catch (error: unknown) {
 		console.error(`wrapscallion hook: ${formatErrorWithCauses(error)}`);
 		process.exitCode =
 			error instanceof CodedError ? error.exitCode : genericExitCode;
 	}
+}
+
+if (
+	process.argv[1] !== undefined &&
+	import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+	await main();
 }

@@ -29,7 +29,8 @@ import {
 	type Reporter,
 	type ResultPayload,
 	type ResultRow,
-	type StepLog
+	type StepLog,
+	type WarnOptions
 } from '@cupboard/reporter';
 import { ORPCError } from '@orpc/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -253,8 +254,8 @@ function reporter(
 	payloads: ResultPayload[] = [],
 	steps: { label: string; message: string }[] = []
 ): Reporter {
-	const recordWarn = (label: string, value?: string): void => {
-		warnings.push({ label, value });
+	const recordWarn = (label: string, options?: WarnOptions): void => {
+		warnings.push({ label, value: options?.value });
 	};
 	const recordResult = (payload: ResultPayload): void => {
 		results.push([...payload.rows]);

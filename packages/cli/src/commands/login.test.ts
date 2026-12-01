@@ -503,11 +503,14 @@ describe('login session cache', () => {
 				accessToken: sessionToken('renewal'),
 				refreshToken: 'refresh-renewal'
 			};
-			const renewal = withCachedSessionLock(sessionTarget, async (signal) => {
-				renewalEntered.resolve(undefined);
-				await releaseRenewal.promise;
-				await writeCachedSession(renewed, sessionTarget, signal);
-			});
+			const renewal = withCachedSessionLock(
+				sessionTarget,
+				async ({ signal }) => {
+					renewalEntered.resolve(undefined);
+					await releaseRenewal.promise;
+					await writeCachedSession(renewed, sessionTarget, signal);
+				}
+			);
 
 			await renewalEntered.promise;
 			const blocked = Promise.withResolvers<'blocked'>();
@@ -583,8 +586,8 @@ describe('login session cache', () => {
 			const login = cacheLoginSession(
 				tokenResponse('cancelled-login'),
 				sessionTarget,
-				controller.signal,
 				{
+					signal: controller.signal,
 					withSessionLock: withCachedSessionLock,
 					writeSession: async (session, target, signal) => {
 						writeStarted.resolve(signal);

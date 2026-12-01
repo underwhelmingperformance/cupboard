@@ -159,12 +159,10 @@ describe.skipIf(!isNixPresent)('cohort job store isolation', () => {
 		const installable = `path:${prepared.source}#packages.${system()}.default^out`;
 
 		replaceProcessEnvironment(prepared.planEnvironment);
-		const planned = await runNixDerivationShow(
-			[installable],
-			undefined,
-			false,
-			{ evalStore: `local?root=${prepared.planStoreRoot}` }
-		);
+		const planned = await runNixDerivationShow([installable], {
+			isRecursive: false,
+			dependencies: { evalStore: `local?root=${prepared.planStoreRoot}` }
+		});
 		const [reportedDerivation] = planned;
 
 		if (reportedDerivation === undefined || planned.length !== 1) {
@@ -230,23 +228,31 @@ describe.skipIf(!isNixPresent)('cohort job store isolation', () => {
 				cupboardPath: '/opt/cupboard/cupboard'
 			},
 			{
-				RUNNER_TEMP: runnerTemporary,
-				GITHUB_OUTPUT: path.join(runnerTemporary, 'github-output')
-			},
-			{
-				runCupboard: runCupboardMock,
-				runNixDerivationShow: (installables, signal, isRecursive) =>
-					runNixDerivationShow(installables, signal, isRecursive, {
-						evalStore: `local?root=${prepared.cohortStoreRoot}`
-					}),
-				materialiseDerivationGraph: (installables, signal) =>
-					materialiseDerivationGraph(installables, signal, {
-						evalStore: `local?root=${prepared.cohortStoreRoot}`
-					}),
-				// The default derivation-root store opens the host's Nix daemon.
-				// This test must not touch the host store, so it does not
-				// register roots.
-				withLocalDerivationRoots: (_derivations, use) => use()
+				environment: {
+					RUNNER_TEMP: runnerTemporary,
+					GITHUB_OUTPUT: path.join(runnerTemporary, 'github-output')
+				},
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixDerivationShow: (installables, options) =>
+						runNixDerivationShow(installables, {
+							...options,
+							dependencies: {
+								evalStore: `local?root=${prepared.cohortStoreRoot}`
+							}
+						}),
+					materialiseDerivationGraph: (installables, options) =>
+						materialiseDerivationGraph(installables, {
+							...options,
+							dependencies: {
+								evalStore: `local?root=${prepared.cohortStoreRoot}`
+							}
+						}),
+					// The default derivation-root store opens the host's Nix daemon.
+					// This test must not touch the host store, so it does not
+					// register roots.
+					withLocalDerivationRoots: (_derivations, use) => use()
+				}
 			}
 		);
 

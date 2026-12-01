@@ -185,7 +185,7 @@ export function registerAttestCommand(
 			"Tenant URL of the destination. The destination cache's access selects the signing defaults."
 		)
 		.option('--cache <name>', 'Named destination cache.')
-		.action((options: AttestOptions) => attestAction(options, environment));
+		.action((options: AttestOptions) => attestAction(options, { environment }));
 }
 
 export function resolveAttestInputs(
@@ -237,10 +237,15 @@ function resolveAttestation(receipt: BuildReceipt): AttestationSubjects {
 
 export async function attestAction(
 	options: AttestOptions,
-	environment: Environment = env,
-	reporter: Reporter = createGithubReporter(),
-	dependencies: AttestDependencies = {}
+	injected: {
+		environment?: Environment;
+		reporter?: Reporter;
+		dependencies?: AttestDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const reporter = injected.reporter ?? createGithubReporter();
+	const dependencies = injected.dependencies ?? {};
 	const inputs = resolveAttestInputs(options, environment);
 	const receipt = buildReceiptSchema.parse(
 		JSON.parse(await readFile(inputs.receiptFile, 'utf8'))

@@ -293,6 +293,10 @@ export async function openSubstituters(
 	uris: readonly string[],
 	dependencies: SubstituterEnvironment = {}
 ): Promise<OpenedSubstituters> {
+	type OpenOutcome =
+		| { readonly opened: true; readonly substituter: Substituter }
+		| { readonly opened: false; readonly unreachable: UnreachableSubstituter };
+
 	const opened = await mapWithConcurrency(
 		[...new Set(uris)],
 		requestConcurrency(dependencies),
@@ -360,10 +364,6 @@ export async function openSubstituters(
 		unreachable
 	};
 }
-
-type OpenOutcome =
-	| { readonly opened: true; readonly substituter: Substituter }
-	| { readonly opened: false; readonly unreachable: UnreachableSubstituter };
 
 export type SubstituterSource =
 	readonly Substituter[] | (() => Promise<OpenedSubstituters>);

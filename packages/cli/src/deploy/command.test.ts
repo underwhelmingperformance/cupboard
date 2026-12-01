@@ -349,8 +349,12 @@ function scriptedUi(script: ReviewScript): DeployUi {
 						fact: (label, value) => {
 							facts.push(`${label} ${String(value)}`);
 						},
-						warn: (label, value) => {
-							warnings.push(value === undefined ? label : `${label}: ${value}`);
+						warn: (label, options) => {
+							warnings.push(
+								options?.value === undefined
+									? label
+									: `${label}: ${options.value}`
+							);
 						},
 						result: () => {
 							facts.push('result');
@@ -366,8 +370,12 @@ function scriptedUi(script: ReviewScript): DeployUi {
 						fact: (label, value) => {
 							facts.push(`${label} ${String(value)}`);
 						},
-						warn: (label, value) => {
-							warnings.push(value === undefined ? label : `${label}: ${value}`);
+						warn: (label, options) => {
+							warnings.push(
+								options?.value === undefined
+									? label
+									: `${label}: ${options.value}`
+							);
 						}
 					})
 				),
@@ -377,8 +385,12 @@ function scriptedUi(script: ReviewScript): DeployUi {
 						message: () => {
 							return;
 						},
-						warn: (label, value) => {
-							warnings.push(value === undefined ? label : `${label}: ${value}`);
+						warn: (label, options) => {
+							warnings.push(
+								options?.value === undefined
+									? label
+									: `${label}: ${options.value}`
+							);
 						},
 						group: () => ({
 							message: () => {

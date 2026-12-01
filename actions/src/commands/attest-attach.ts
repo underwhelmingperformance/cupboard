@@ -119,8 +119,11 @@ export function registerAttestAttachCommand(
 			'Read bundle paths from this file, one per line'
 		)
 		.action((options: AttestAttachOptions) =>
-			attestAttachAction(options, environment, undefined, {
-				...(signal !== undefined && { signal })
+			attestAttachAction(options, {
+				environment,
+				dependencies: {
+					...(signal !== undefined && { signal })
+				}
 			})
 		);
 }
@@ -257,10 +260,15 @@ function requireSettledAttachment(
 
 export async function attestAttachAction(
 	options: AttestAttachOptions,
-	environment: Environment = env,
-	reporter: Reporter = createGithubReporter(),
-	dependencies: AttestAttachDependencies = {}
+	injected: {
+		environment?: Environment;
+		reporter?: Reporter;
+		dependencies?: AttestAttachDependencies;
+	} = {}
 ): Promise<void> {
+	const environment = injected.environment ?? env;
+	const reporter = injected.reporter ?? createGithubReporter();
+	const dependencies = injected.dependencies ?? {};
 	dependencies.signal?.throwIfAborted();
 
 	const inputs = resolveAttestAttachInputs(options, environment);

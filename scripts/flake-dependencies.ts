@@ -355,10 +355,7 @@ function buildProgram(): Command {
 	return program;
 }
 
-if (
-	process.argv[1] !== undefined &&
-	import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+async function main(): Promise<void> {
 	try {
 		await buildProgram().parseAsync();
 	} catch (error: unknown) {
@@ -366,4 +363,11 @@ if (
 		process.exitCode =
 			error instanceof CodedError ? error.exitCode : genericExitCode;
 	}
+}
+
+if (
+	process.argv[1] !== undefined &&
+	import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+	await main();
 }

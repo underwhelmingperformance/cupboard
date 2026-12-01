@@ -740,16 +740,12 @@ describe('confirm command', () => {
 		);
 		const resultFile = path.join(directory, 'results.jsonl');
 		const program = new Command().exitOverride().option('--result-file <path>');
-		registerConfirmCommand(
-			program,
-			{},
-			{
-				authenticate: (client) => {
-					authenticated.push(client.cache);
-					return Promise.resolve(token);
-				}
+		registerConfirmCommand(program, {
+			authenticate: (client) => {
+				authenticated.push(client.cache);
+				return Promise.resolve(token);
 			}
-		);
+		});
 		server.listen({ onUnhandledFrame: 'error' });
 		try {
 			await writeFile(manifest, `\n ${runtimePath} \r\n\n`);
@@ -830,11 +826,9 @@ describe('confirm command', () => {
 		);
 		const resultFile = path.join(directory, 'results.jsonl');
 		const program = new Command().exitOverride().option('--result-file <path>');
-		registerConfirmCommand(
-			program,
-			{},
-			{ authenticate: () => Promise.resolve(token) }
-		);
+		registerConfirmCommand(program, {
+			authenticate: () => Promise.resolve(token)
+		});
 		server.listen({ onUnhandledFrame: 'error' });
 		try {
 			await program.parseAsync(
@@ -883,16 +877,12 @@ describe('confirm command', () => {
 					return;
 				}
 			});
-			registerConfirmCommand(
-				program,
-				{},
-				{
-					authenticate: (client) => {
-						authenticated.push(client.cache);
-						return Promise.reject(new Error('authentication must not start'));
-					}
+			registerConfirmCommand(program, {
+				authenticate: (client) => {
+					authenticated.push(client.cache);
+					return Promise.reject(new Error('authentication must not start'));
 				}
-			);
+			});
 			try {
 				await writeFile(manifest, contents);
 				const pending = program.parseAsync(
@@ -940,17 +930,13 @@ describe('confirm command', () => {
 				return;
 			}
 		});
-		registerConfirmCommand(
-			program,
-			{},
-			{
-				authenticate: (client) => {
-					tokenProviderRequests.push(client.cache);
+		registerConfirmCommand(program, {
+			authenticate: (client) => {
+				tokenProviderRequests.push(client.cache);
 
-					return Promise.resolve(fixedToken);
-				}
+				return Promise.resolve(fixedToken);
 			}
-		);
+		});
 
 		let result: unknown;
 		try {

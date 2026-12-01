@@ -137,7 +137,7 @@ async function publishPath(): Promise<StorePathHash> {
 	const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
 
 	for (const cache of [defaultCache(), privateCache]) {
-		await pushPath(token, metadata, cache);
+		await pushPath(token, metadata, { cache });
 	}
 
 	await provisionFixtureTenant();

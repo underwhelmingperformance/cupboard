@@ -549,8 +549,7 @@ describe('attestSignAction', () => {
 
 		await attestSignAction(
 			options(files, { predicateFile: '', predicateType: '' }),
-			createGithubReporter(),
-			signing.dependencies
+			{ reporter: createGithubReporter(), dependencies: signing.dependencies }
 		);
 
 		expect(mocks.setOutput.mock.calls).toStrictEqual([
@@ -571,10 +570,9 @@ describe('attestSignAction', () => {
 			throw new Error('The recorded signing has no signer');
 		}
 
-		await attestSignAction(
-			options(files, { githubToken: undefined }),
-			createGithubReporter(),
-			{
+		await attestSignAction(options(files, { githubToken: undefined }), {
+			reporter: createGithubReporter(),
+			dependencies: {
 				...signing.dependencies,
 				environment: { GH_TOKEN: 'environment-token' },
 				signerFor: (signerOptions, dependencies) => {
@@ -582,7 +580,7 @@ describe('attestSignAction', () => {
 					return signerFor(signerOptions, dependencies);
 				}
 			}
-		);
+		});
 
 		expect(tokens).toStrictEqual(['environment-token', 'environment-token']);
 	});
@@ -597,11 +595,10 @@ describe('attestSignAction', () => {
 			'build-origin.sigstore.json'
 		);
 
-		await attestSignAction(
-			options(files),
-			createGithubReporter(),
-			signing.dependencies
-		);
+		await attestSignAction(options(files), {
+			reporter: createGithubReporter(),
+			dependencies: signing.dependencies
+		});
 
 		expect({
 			records,
@@ -683,8 +680,7 @@ describe('attestSignAction', () => {
 
 			await attestSignAction(
 				options(files, { predicateType: scaiPredicateType }),
-				createGithubReporter(),
-				signing.dependencies
+				{ reporter: createGithubReporter(), dependencies: signing.dependencies }
 			);
 
 			expect({
@@ -756,8 +752,7 @@ describe('attestSignAction', () => {
 				predicateType: '',
 				destinationAccess: 'private'
 			}),
-			createGithubReporter(),
-			signing.dependencies
+			{ reporter: createGithubReporter(), dependencies: signing.dependencies }
 		);
 
 		const provenance = {
@@ -839,8 +834,7 @@ describe('attestSignAction', () => {
 					predicateType: scaiPredicateType,
 					subjectGrouping: 'individual'
 				}),
-				createGithubReporter(),
-				signing.dependencies
+				{ reporter: createGithubReporter(), dependencies: signing.dependencies }
 			)
 		).rejects.toBeInstanceOf(PredicateGroupingUnsupportedError);
 		expect(records).toStrictEqual([]);
@@ -879,8 +873,7 @@ describe('attestSignAction', () => {
 				predicateFile: '',
 				predicateType: ''
 			}),
-			recordingReporter([]),
-			signing.dependencies
+			{ reporter: recordingReporter([]), dependencies: signing.dependencies }
 		);
 
 		const groups = [subjects.slice(0, 1024), subjects.slice(1024)];
@@ -937,8 +930,7 @@ describe('attestSignAction', () => {
 
 		await attestSignAction(
 			options(files, { predicateType: scaiPredicateType }),
-			recordingReporter([]),
-			signing.dependencies
+			{ reporter: recordingReporter([]), dependencies: signing.dependencies }
 		);
 
 		expect(records).toStrictEqual(
@@ -965,22 +957,26 @@ describe('attestSignAction', () => {
 
 		await attestSignAction(
 			options(files, { predicateType: scaiPredicateType }),
-			recordingReporter([]),
 			{
-				...signing.dependencies,
-				signerFor:
-					({ subjects, policy }) =>
-					(statement) => {
-						records.push({ subjects, policy, statement });
-						const report = scaiAttributeReportSchema.parse(statement.predicate);
-						return Promise.resolve({
-							bundle:
-								report.attributes.length > 1
-									? 'x'.repeat(maxAttestationBundleBytes + 1)
-									: JSON.stringify(statement),
-							evidence: signedEvidence(policy)
-						});
-					}
+				reporter: recordingReporter([]),
+				dependencies: {
+					...signing.dependencies,
+					signerFor:
+						({ subjects, policy }) =>
+						(statement) => {
+							records.push({ subjects, policy, statement });
+							const report = scaiAttributeReportSchema.parse(
+								statement.predicate
+							);
+							return Promise.resolve({
+								bundle:
+									report.attributes.length > 1
+										? 'x'.repeat(maxAttestationBundleBytes + 1)
+										: JSON.stringify(statement),
+								evidence: signedEvidence(policy)
+							});
+						}
+				}
 			}
 		);
 
@@ -1016,8 +1012,7 @@ describe('attestSignAction', () => {
 
 		await attestSignAction(
 			options(files, { predicateFile: '', predicateType: '' }),
-			createGithubReporter(),
-			signing.dependencies
+			{ reporter: createGithubReporter(), dependencies: signing.dependencies }
 		);
 
 		expect({
@@ -1051,11 +1046,10 @@ describe('attestSignAction', () => {
 		const signing = recordedSigning(files, records);
 		files.textFiles.set(files.builtChecksumsFile, '');
 
-		await attestSignAction(
-			options(files),
-			createGithubReporter(),
-			signing.dependencies
-		);
+		await attestSignAction(options(files), {
+			reporter: createGithubReporter(),
+			dependencies: signing.dependencies
+		});
 
 		expect({
 			predicateTypes: records.map((record) => record.statement.predicateType),
@@ -1098,11 +1092,10 @@ describe('attestSignAction', () => {
 
 		files.textFiles.set(files.checksumsFile, checksums);
 		files.textFiles.set(files.builtChecksumsFile, checksums);
-		await attestSignAction(
-			options(files),
-			createGithubReporter(),
-			signing.dependencies
-		);
+		await attestSignAction(options(files), {
+			reporter: createGithubReporter(),
+			dependencies: signing.dependencies
+		});
 
 		expect({
 			batches: records.map((record) => ({
@@ -1184,11 +1177,10 @@ describe('attestSignAction', () => {
 				files.predicateFile,
 				`${JSON.stringify(runOriginPredicate)}\n`
 			);
-			await attestSignAction(
-				options(files, given),
-				recordingReporter(reported),
-				recordedSigning(files, []).dependencies
-			);
+			await attestSignAction(options(files, given), {
+				reporter: recordingReporter(reported),
+				dependencies: recordedSigning(files, []).dependencies
+			});
 			expect(reported).toStrictEqual([]);
 		}
 	);
@@ -1205,11 +1197,10 @@ describe('attestSignAction', () => {
 			`${JSON.stringify(runOriginPredicate)}\n`
 		);
 
-		await attestSignAction(
-			options(files, { destinationAccess: 'private' }),
-			createGithubReporter(),
-			signing.dependencies
-		);
+		await attestSignAction(options(files, { destinationAccess: 'private' }), {
+			reporter: createGithubReporter(),
+			dependencies: signing.dependencies
+		});
 
 		expect({
 			signed: records.map((record) => ({
@@ -1279,11 +1270,10 @@ describe('attestSignAction', () => {
 			})}\n`
 		);
 
-		await attestSignAction(
-			options(files, { destinationAccess: 'private' }),
-			createGithubReporter(),
-			signing.dependencies
-		);
+		await attestSignAction(options(files, { destinationAccess: 'private' }), {
+			reporter: createGithubReporter(),
+			dependencies: signing.dependencies
+		});
 
 		expect(
 			records.map((record) => ({
@@ -1313,8 +1303,7 @@ describe('attestSignAction', () => {
 					destinationAccess: 'private',
 					predicateType: 'https://spdx.dev/Document'
 				}),
-				createGithubReporter(),
-				signing.dependencies
+				{ reporter: createGithubReporter(), dependencies: signing.dependencies }
 			)
 		).rejects.toBeInstanceOf(PredicateGroupingUnsupportedError);
 
@@ -1332,11 +1321,10 @@ describe('attestSignAction', () => {
 		);
 
 		await expect(
-			attestSignAction(
-				options(files, { destinationAccess: 'private' }),
-				createGithubReporter(),
-				signing.dependencies
-			)
+			attestSignAction(options(files, { destinationAccess: 'private' }), {
+				reporter: createGithubReporter(),
+				dependencies: signing.dependencies
+			})
 		).rejects.toBeInstanceOf(BuildOriginSubjectMissingError);
 
 		expect(records).toStrictEqual([]);
@@ -1347,11 +1335,10 @@ describe('attestSignAction', () => {
 		files.textFiles.set(files.checksumsFile, '');
 
 		await expect(
-			attestSignAction(
-				options(files),
-				createGithubReporter(),
-				recordedSigning(files, []).dependencies
-			)
+			attestSignAction(options(files), {
+				reporter: createGithubReporter(),
+				dependencies: recordedSigning(files, []).dependencies
+			})
 		).rejects.toBeInstanceOf(AttestationSubjectsMissingError);
 	});
 
@@ -1362,11 +1349,10 @@ describe('attestSignAction', () => {
 		files.textFiles.set(files.predicateFile, '["not an object"]\n');
 
 		await expect(
-			attestSignAction(
-				options(files),
-				createGithubReporter(),
-				signing.dependencies
-			)
+			attestSignAction(options(files), {
+				reporter: createGithubReporter(),
+				dependencies: signing.dependencies
+			})
 		).rejects.toBeInstanceOf(AttestationPredicateFileError);
 
 		expect(records).toStrictEqual([]);
@@ -1380,11 +1366,10 @@ describe('attestSignAction', () => {
 		]);
 
 		await expect(
-			attestSignAction(
-				options(files),
-				createGithubReporter(),
-				signing.dependencies
-			)
+			attestSignAction(options(files), {
+				reporter: createGithubReporter(),
+				dependencies: signing.dependencies
+			})
 		).rejects.toBeInstanceOf(AttestationSigningError);
 
 		expect({
@@ -1407,8 +1392,7 @@ describe('attestSignAction', () => {
 				predicateType: '',
 				bundlesFile
 			}),
-			createGithubReporter(),
-			signing.dependencies
+			{ reporter: createGithubReporter(), dependencies: signing.dependencies }
 		);
 
 		expect({
@@ -1466,8 +1450,7 @@ describe('attestSignAction', () => {
 					inlineBundles,
 					...(explicitManifest && { bundlesFile })
 				}),
-				createGithubReporter(),
-				signing.dependencies
+				{ reporter: createGithubReporter(), dependencies: signing.dependencies }
 			);
 
 			expect({
@@ -1500,8 +1483,10 @@ describe('attestSignAction', () => {
 
 		await attestSignAction(
 			options(files, { predicateFile: '', predicateType: '', bundlesFile }),
-			recordingReporter(reported),
-			signing.dependencies
+			{
+				reporter: recordingReporter(reported),
+				dependencies: signing.dependencies
+			}
 		);
 
 		expect({
@@ -1539,39 +1524,41 @@ describe('attestSignAction', () => {
 		await attestSignAction(
 			options(files, { predicateFile: '', predicateType: '' }),
 			{
-				...recordingReporter([]),
-				progress: (_label, _options, body) =>
-					Promise.resolve(
-						body({
-							advance: (count = 1) => {
-								advanced.push(count);
-							},
-							fact: ignore,
-							warn: ignore
-						})
-					)
-			},
-			{
-				io: memoryIo(files),
-				setOutput: ignore,
-				provenanceStatement: () =>
-					Promise.resolve({
-						predicateType: 'https://slsa.dev/provenance/v1',
-						predicate: {}
-					}),
-				signerFor:
-					({ subjects }) =>
-					() => {
-						batches.push(subjects.map((subject) => subject.name));
-						return Promise.resolve({
-							bundle: JSON.stringify({
-								padding: 'x'.repeat(
-									subjects.length === 1 ? 1024 : maxAttestationBundleBytes + 1
-								)
-							}),
-							evidence: { tlogEntryCount: 1, timestampCount: 0 }
-						});
-					}
+				reporter: {
+					...recordingReporter([]),
+					progress: (_label, _options, body) =>
+						Promise.resolve(
+							body({
+								advance: (count = 1) => {
+									advanced.push(count);
+								},
+								fact: ignore,
+								warn: ignore
+							})
+						)
+				},
+				dependencies: {
+					io: memoryIo(files),
+					setOutput: ignore,
+					provenanceStatement: () =>
+						Promise.resolve({
+							predicateType: 'https://slsa.dev/provenance/v1',
+							predicate: {}
+						}),
+					signerFor:
+						({ subjects }) =>
+						() => {
+							batches.push(subjects.map((subject) => subject.name));
+							return Promise.resolve({
+								bundle: JSON.stringify({
+									padding: 'x'.repeat(
+										subjects.length === 1 ? 1024 : maxAttestationBundleBytes + 1
+									)
+								}),
+								evidence: { tlogEntryCount: 1, timestampCount: 0 }
+							});
+						}
+				}
 			}
 		);
 
@@ -1588,16 +1575,18 @@ describe('attestSignAction', () => {
 		await expect(
 			attestSignAction(
 				options(files, { predicateFile: '', predicateType: '' }),
-				createGithubReporter(),
 				{
-					io: memoryIo(files),
-					setOutput: ignore,
-					provenanceStatement: () =>
-						Promise.resolve({
-							predicateType: 'https://slsa.dev/provenance/v1',
-							predicate: {}
-						}),
-					signerFor: oversizedSigner
+					reporter: createGithubReporter(),
+					dependencies: {
+						io: memoryIo(files),
+						setOutput: ignore,
+						provenanceStatement: () =>
+							Promise.resolve({
+								predicateType: 'https://slsa.dev/provenance/v1',
+								predicate: {}
+							}),
+						signerFor: oversizedSigner
+					}
 				}
 			)
 		).rejects.toStrictEqual(
@@ -1620,11 +1609,10 @@ describe('attestSignAction', () => {
 		);
 
 		await expect(
-			attestSignAction(
-				options(files),
-				createGithubReporter(),
-				signing.dependencies
-			)
+			attestSignAction(options(files), {
+				reporter: createGithubReporter(),
+				dependencies: signing.dependencies
+			})
 		).rejects.toBeInstanceOf(AttestationSubjectNotAcceptedError);
 
 		expect(records).toStrictEqual([]);
@@ -1641,8 +1629,7 @@ describe('attestSignAction', () => {
 				predicateType: '',
 				verifiedChecksumsFile: files.builtChecksumsFile
 			}),
-			recordingReporter([]),
-			signing.dependencies
+			{ reporter: recordingReporter([]), dependencies: signing.dependencies }
 		);
 
 		expect(records).toStrictEqual([
@@ -1691,8 +1678,10 @@ describe('attestSignAction', () => {
 			await expect(
 				attestSignAction(
 					options(files, { ...overrides, verifiedChecksumsFile }),
-					recordingReporter([]),
-					signing.dependencies
+					{
+						reporter: recordingReporter([]),
+						dependencies: signing.dependencies
+					}
 				)
 			).rejects.toStrictEqual(
 				new AttestationSubjectUnverifiedError(unverified)
@@ -1737,8 +1726,7 @@ describe('attestSignAction', () => {
 
 		await attestSignAction(
 			options(files, { receiptFile, predicateFile: '', predicateType: '' }),
-			recordingReporter([]),
-			signing.dependencies
+			{ reporter: recordingReporter([]), dependencies: signing.dependencies }
 		);
 
 		expect({

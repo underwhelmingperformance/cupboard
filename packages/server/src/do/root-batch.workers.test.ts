@@ -390,7 +390,7 @@ describe('batched root requests', () => {
 			const adminToken = await initialise();
 			await putTestCache(adminToken, cache);
 			const token = await issueServerSignedToken(
-				cacheWriteGrants(['main/'], cache)
+				cacheWriteGrants({ roots: ['main/'], cache })
 			);
 
 			const response = await batchRequest(

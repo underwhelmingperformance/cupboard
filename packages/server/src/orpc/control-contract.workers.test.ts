@@ -150,33 +150,30 @@ describe('control contract round trip', () => {
 	it('restricts temporary secret authentication to copied-key validation', async () => {
 		const secret = 'temporary-deploy-validation-secret';
 		const configuration = { CONTROL_DATABASE_VALIDATION_SECRET: secret };
-		const validate = await controlFetch(
-			'/control/database/validate',
-			{
+		const validate = await controlFetch('/control/database/validate', {
+			init: {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ secret })
 			},
-			configuration
-		);
-		const wrong = await controlFetch(
-			'/control/database/validate',
-			{
+			envOverride: configuration
+		});
+		const wrong = await controlFetch('/control/database/validate', {
+			init: {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ secret: 'incorrect' })
 			},
-			configuration
-		);
-		const rotate = await controlFetch(
-			'/control/keys/rotate',
-			{
+			envOverride: configuration
+		});
+		const rotate = await controlFetch('/control/keys/rotate', {
+			init: {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ secret })
 			},
-			configuration
-		);
+			envOverride: configuration
+		});
 
 		expect({
 			validate: { status: validate.status, body: await validate.json() },
@@ -191,15 +188,14 @@ describe('control contract round trip', () => {
 
 	it('bounds the validation body before temporary secret authentication', async () => {
 		const secret = 'temporary-deploy-validation-secret';
-		const response = await controlFetch(
-			'/control/database/validate',
-			{
+		const response = await controlFetch('/control/database/validate', {
+			init: {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: `${' '.repeat(512)}${JSON.stringify({ secret })}`
 			},
-			{ CONTROL_DATABASE_VALIDATION_SECRET: secret }
-		);
+			envOverride: { CONTROL_DATABASE_VALIDATION_SECRET: secret }
+		});
 
 		expect(response.status).toBe(StatusCodes.REQUEST_TOO_LONG);
 	});
@@ -702,7 +698,9 @@ describe('control contract round trip', () => {
 	it('answers a request without a limit with every tenant and no cursor', async () => {
 		await insertBulkTenants(250);
 		const response = await controlFetch('/control/tenants', {
-			headers: { authorization: `Bearer ${await issueControlAdminToken()}` }
+			init: {
+				headers: { authorization: `Bearer ${await issueControlAdminToken()}` }
+			}
 		});
 		// A loose object keeps unknown keys, so a `cursor` in the response would
 		// show in `keys`.

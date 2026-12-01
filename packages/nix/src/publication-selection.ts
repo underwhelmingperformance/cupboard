@@ -81,7 +81,7 @@ export async function selectPublicationPaths(
 	try {
 		store =
 			options.store ??
-			Nix.openForAvailability(undefined, {
+			Nix.openForAvailability({
 				requirePublicNar: true,
 				...(options.storeUri !== undefined && { storeUri: options.storeUri }),
 				...(options.signal !== undefined && { signal: options.signal }),

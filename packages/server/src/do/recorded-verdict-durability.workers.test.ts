@@ -476,10 +476,13 @@ describe('recorded verdict durability', () => {
 							.spyOn(state.storage, 'put')
 							.mockImplementation(
 								async (
-									key: string | Record<string, unknown>,
-									value?: unknown,
-									options?: DurableObjectPutOptions
+									...putArguments: [
+										key: string | Record<string, unknown>,
+										value?: unknown,
+										options?: DurableObjectPutOptions
+									]
 								) => {
+									const [key, value, options] = putArguments;
 									if (
 										key === recordedVerdictCursorKey &&
 										boundary === 'cursor write'

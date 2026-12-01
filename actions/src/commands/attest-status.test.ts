@@ -159,7 +159,9 @@ describe('publication attestation coverage', () => {
 		]);
 		let result: { exitCode: number; message: string } | undefined;
 		try {
-			await buildProgram({ RUNNER_TEMP: files.directory }).parseAsync([
+			await buildProgram({
+				environment: { RUNNER_TEMP: files.directory }
+			}).parseAsync([
 				'node',
 				'action',
 				'attest-status',
@@ -226,7 +228,7 @@ describe('publication attestation coverage', () => {
 			let error: unknown;
 
 			try {
-				await buildProgram(environment).parseAsync([
+				await buildProgram({ environment }).parseAsync([
 					'node',
 					'action',
 					'attest-status',
@@ -311,7 +313,9 @@ describe('publication attestation coverage', () => {
 					];
 				}
 			);
-			const program = buildProgram({ RUNNER_TEMP: files.directory });
+			const program = buildProgram({
+				environment: { RUNNER_TEMP: files.directory }
+			});
 			await program.parseAsync([
 				'node',
 				'action',
@@ -432,7 +436,9 @@ describe('publication attestation coverage', () => {
 				}
 			);
 			await expect(
-				buildProgram({ RUNNER_TEMP: files.directory }).parseAsync([
+				buildProgram({
+					environment: { RUNNER_TEMP: files.directory }
+				}).parseAsync([
 					'node',
 					'action',
 					'attest-status',

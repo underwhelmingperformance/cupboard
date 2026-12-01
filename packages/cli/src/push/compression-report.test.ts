@@ -139,8 +139,8 @@ describe('uploadObserver', () => {
 				info: (message, presentation) => {
 					messages.push({ info: message, presentation });
 				},
-				warn: (label, value) => {
-					messages.push({ warn: label, value });
+				warn: (label, options) => {
+					messages.push({ warn: label, value: options?.value });
 				}
 			},
 			'app',

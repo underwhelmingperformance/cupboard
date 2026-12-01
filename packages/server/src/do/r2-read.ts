@@ -117,7 +117,7 @@ export function getR2Object(
 							r2GetBudgetMs,
 							cancelLateBody
 						),
-					'r2.get'
+					{ subrequest: 'r2.get' }
 				);
 				const disposition =
 					result === null

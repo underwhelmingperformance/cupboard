@@ -271,8 +271,6 @@ const actionSchema = z.looseObject({
 type Workflow = z.output<typeof workflowSchema>;
 type WorkflowJob = z.output<typeof jobSchema>;
 type WorkflowStep = z.output<typeof stepSchema>;
-type LocalAction = z.output<typeof actionSchema>;
-
 function yamlFile<T>(
 	content: string,
 	path: string,
@@ -756,12 +754,10 @@ function conditionedTriggers(
 				? `refs/heads/${branch}`
 				: undefined;
 		const outcomes = conditions.map((condition) =>
-			jobConditionOutcome(
-				condition,
-				trigger.event,
-				'repository',
-				reference === undefined ? undefined : { ref: reference }
-			)
+			jobConditionOutcome(condition, trigger.event, {
+				source: 'repository',
+				activity: reference === undefined ? undefined : { ref: reference }
+			})
 		);
 
 		if (outcomes.includes(false)) {
@@ -772,7 +768,8 @@ function conditionedTriggers(
 			trigger.event === 'pull_request' &&
 			conditions.some(
 				(condition) =>
-					jobConditionOutcome(condition, trigger.event, 'fork') === false
+					jobConditionOutcome(condition, trigger.event, { source: 'fork' }) ===
+					false
 			);
 		const conditioned = {
 			...trigger,
@@ -857,6 +854,8 @@ export async function discoverPublishingJobs(
 	const unverified: UnverifiedPublishingJob[] = [];
 	const files = await source.list(repository, revision);
 	const workflows = new Map<string, Promise<Workflow>>();
+	type LocalAction = z.output<typeof actionSchema>;
+
 	const actions = new Map<string, Promise<LocalAction>>();
 	const workflowReferences = new Map<string, Promise<string | undefined>>();
 

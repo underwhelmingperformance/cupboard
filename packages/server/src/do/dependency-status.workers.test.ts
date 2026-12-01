@@ -88,7 +88,7 @@ interface FixtureRow {
 
 function grantsWith(extra: readonly object[]): AuthorizationDetails {
 	return authorizationDetailsSchema.parse([
-		...cacheWriteGrants([], destination),
+		...cacheWriteGrants({ roots: [], cache: destination }),
 		...extra
 	]);
 }
@@ -543,7 +543,7 @@ describe('dependency status', () => {
 			}
 			await insertRows([{ cache: holder, storePathHash: path }]);
 			const grants = authorizationDetailsSchema.parse([
-				...cacheWriteGrants([], target),
+				...cacheWriteGrants({ roots: [], cache: target }),
 				contentReadOnGrantedSource
 			]);
 
@@ -564,7 +564,11 @@ describe('dependency status', () => {
 		await insertRows([{ cache: publicSource, storePathHash: path }]);
 
 		expect(
-			await status(cacheWriteGrants([], newCache), [path], newCache)
+			await status(
+				cacheWriteGrants({ roots: [], cache: newCache }),
+				[path],
+				newCache
+			)
 		).toStrictEqual({
 			paths: [{ storePathHash: path, state: 'absent', source: publicSource }]
 		});
@@ -579,7 +583,7 @@ describe('dependency status', () => {
 		);
 
 		expect(
-			await status(cacheWriteGrants([], cache), page, cache)
+			await status(cacheWriteGrants({ roots: [], cache }), page, cache)
 		).toStrictEqual({
 			paths: page.map((storePathHash) => ({ storePathHash, state: 'absent' }))
 		});

@@ -75,7 +75,7 @@ async function publishCommittedPaths(server: string): Promise<void> {
 		const { token } = await bootstrap({ caches: [{ scope: buildsCache }] });
 
 		for (let index = 0; index < committedPaths; index += 1) {
-			await pushPath(token, indexedMetadata(index), buildsCache);
+			await pushPath(token, indexedMetadata(index), { cache: buildsCache });
 		}
 	});
 	await drainAttestationInheritance();
@@ -252,7 +252,7 @@ async function driveReconcileWithFault(
 	);
 
 	for (const metadata of paths) {
-		await pushPath(token, metadata, buildsCache);
+		await pushPath(token, metadata, { cache: buildsCache });
 	}
 
 	const publication = vi.spyOn(

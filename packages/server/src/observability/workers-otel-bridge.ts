@@ -449,10 +449,9 @@ function created(native: NativeSpan, options: SpanOptions, noop: Span): Span {
 }
 
 function startSpan(
-	name: string,
-	options: SpanOptions = {},
-	parent?: Context
+	...spanArguments: [name: string, options?: SpanOptions, parent?: Context]
 ): Span {
+	const [name, options = {}, parent] = spanArguments;
 	const isImplicit = parent === undefined;
 	const effectiveParent = parent ?? context.active();
 	const noop = nonRecording(options, effectiveParent);

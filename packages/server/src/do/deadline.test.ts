@@ -256,11 +256,9 @@ describe('boundedSubrequest', () => {
 
 		try {
 			const operation = Promise.withResolvers<string>();
-			const pending = withDeadlineBudget(
-				50,
-				() => operation.promise,
-				'verification.record'
-			);
+			const pending = withDeadlineBudget(50, () => operation.promise, {
+				subrequest: 'verification.record'
+			});
 			const rejects = expect(pending).rejects.toMatchObject({
 				name: 'SubrequestTimeoutError',
 				subrequest: 'verification.record'
@@ -405,14 +403,11 @@ describe('withDeadlineBudget', () => {
 		const remainingMs = await withDeadlineBudget(
 			100,
 			() =>
-				withDeadlineBudget(
-					50,
-					() => Promise.resolve(remainingDeadlineMs()),
-					'inner',
-					inner.clock
-				),
-			'outer',
-			outer.clock
+				withDeadlineBudget(50, () => Promise.resolve(remainingDeadlineMs()), {
+					subrequest: 'inner',
+					clock: inner.clock
+				}),
+			{ subrequest: 'outer', clock: outer.clock }
 		);
 
 		expect({

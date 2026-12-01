@@ -515,60 +515,64 @@ describe('OIDC read acquisition and real Nix substitution', () => {
 							cacheAccessMode: 'public',
 							trustedPublicKey: context.key
 						},
-						environment,
-						createGithubReporter(),
 						{
-							installRelease: () =>
-								Promise.resolve({
-									binaryPath: '/unused/cupboard',
-									version: 'v1.2.3',
-									sourceCommit: 'a'.repeat(40)
-								}),
-							configureWithReadAccess: async (
-								_binaryPath,
-								inputs,
-								target,
-								selectedView
-							) => {
-								const payload = path.join(
-									context.directory,
-									'setup-payload.json'
-								);
-
-								await writeFile(
-									payload,
-									JSON.stringify({
-										...inputs,
-										cacheUrl: inputs.cacheUrl.href,
-										privateSubstituters: []
+							environment,
+							reporter: createGithubReporter(),
+							dependencies: {
+								installRelease: () =>
+									Promise.resolve({
+										binaryPath: '/unused/cupboard',
+										version: 'v1.2.3',
+										sourceCommit: 'a'.repeat(40)
 									}),
-									{ mode: 0o600 }
-								);
-								await runWithReadAccess(
-									parseTenantCacheUrl(target),
-									[
-										process.execPath,
-										'--experimental-transform-types',
-										'--disable-warning=ExperimentalWarning',
-										path.resolve(
-											import.meta.dirname,
-											'../../actions/src/main.ts'
-										),
-										'setup-configure',
-										'--input-file',
-										payload
-									],
-									{
-										githubOidc: true,
-										audience: audienceSchema.parse(ciAudience(context.server)),
-										reuseView: reuseViewNameSchema.parse(selectedView)
-									},
-									{
-										environment,
-										storeConfig: discoverNixStoreConfig(),
-										readFile: () => Promise.resolve('')
-									}
-								);
+								configureWithReadAccess: async (
+									_binaryPath,
+									inputs,
+									target,
+									selectedView
+								) => {
+									const payload = path.join(
+										context.directory,
+										'setup-payload.json'
+									);
+
+									await writeFile(
+										payload,
+										JSON.stringify({
+											...inputs,
+											cacheUrl: inputs.cacheUrl.href,
+											privateSubstituters: []
+										}),
+										{ mode: 0o600 }
+									);
+									await runWithReadAccess(
+										parseTenantCacheUrl(target),
+										[
+											process.execPath,
+											'--experimental-transform-types',
+											'--disable-warning=ExperimentalWarning',
+											path.resolve(
+												import.meta.dirname,
+												'../../actions/src/main.ts'
+											),
+											'setup-configure',
+											'--input-file',
+											payload
+										],
+										{
+											githubOidc: true,
+											audience: audienceSchema.parse(
+												ciAudience(context.server)
+											),
+											reuseView: reuseViewNameSchema.parse(selectedView)
+										},
+										{
+											environment,
+											storeConfig: discoverNixStoreConfig(),
+											readFile: () => Promise.resolve('')
+										}
+									);
+								}
 							}
 						}
 					);
@@ -866,20 +870,22 @@ describe('OIDC read acquisition and real Nix substitution', () => {
 						trustedPublicKey: context.key
 					},
 					{
-						RUNNER_TEMP: context.directory,
-						GITHUB_ENV: path.join(context.directory, 'anonymous-env'),
-						GITHUB_OUTPUT: output
-					},
-					createGithubReporter(),
-					{
-						installRelease: () =>
-							Promise.resolve({
-								binaryPath: '/unused/cupboard',
-								version: 'v1.2.3',
-								sourceCommit: 'a'.repeat(40)
-							}),
-						configureWithReadAccess: () => {
-							throw new Error('Public setup must not acquire OIDC access');
+						environment: {
+							RUNNER_TEMP: context.directory,
+							GITHUB_ENV: path.join(context.directory, 'anonymous-env'),
+							GITHUB_OUTPUT: output
+						},
+						reporter: createGithubReporter(),
+						dependencies: {
+							installRelease: () =>
+								Promise.resolve({
+									binaryPath: '/unused/cupboard',
+									version: 'v1.2.3',
+									sourceCommit: 'a'.repeat(40)
+								}),
+							configureWithReadAccess: () => {
+								throw new Error('Public setup must not acquire OIDC access');
+							}
 						}
 					}
 				);

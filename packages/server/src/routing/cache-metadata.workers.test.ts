@@ -204,8 +204,10 @@ describe('cache metadata probe', () => {
 			const orderedPaths = [found.storePath, missing].toSorted(byCodeUnit);
 			const fingerprint = await sha256Hex(JSON.stringify(orderedPaths));
 			const response = await readFetch('/api/v1/path-info?token=secret', {
-				...init,
-				headers
+				init: {
+					...init,
+					headers
+				}
 			});
 			const result = cacheMetadataResponseSchema.parse(await response.json());
 			expect({
@@ -253,10 +255,9 @@ describe('cache metadata probe', () => {
 				{ access }
 			);
 			probeSpans.length = 0;
-			const response = await readFetch(
-				'/api/v1/path-info',
-				probe([path.storePath], true)
-			);
+			const response = await readFetch('/api/v1/path-info', {
+				init: probe([path.storePath], true)
+			});
 			await response.text();
 			expect({
 				status: response.status,
@@ -296,10 +297,12 @@ describe('cache metadata probe', () => {
 			probeSpans.length = 0;
 			const hash = outcome === 'found' ? path.storePathHash : '9'.repeat(32);
 			const response = await readFetch(`/${hash}.narinfo?token=secret`, {
-				headers: {
-					traceparent:
-						'00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
-					cookie: 'secret=value'
+				init: {
+					headers: {
+						traceparent:
+							'00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+						cookie: 'secret=value'
+					}
 				}
 			});
 			const status =
@@ -433,10 +436,9 @@ describe('cache metadata probe', () => {
 		'reads found paths of a %s page together when missing paths separate them',
 		async (access) => {
 			const { paths, foundIndexes } = await committedSpreadPaths(access);
-			const baselineResponse = await readFetch(
-				'/api/v1/path-info',
-				probe(paths, true)
-			);
+			const baselineResponse = await readFetch('/api/v1/path-info', {
+				init: probe(paths, true)
+			});
 			const baseline = cacheMetadataResponseSchema.parse(
 				await baselineResponse.json()
 			);
@@ -496,14 +498,13 @@ describe('cache metadata probe', () => {
 					throw new Error('unexpected tenant connection');
 				}
 			};
-			const response = await readFetch(
-				'/api/v1/path-info',
-				probe(paths, true),
-				{
+			const response = await readFetch('/api/v1/path-info', {
+				init: probe(paths, true),
+				envOverride: {
 					BLOBS: bucket,
 					CUPBOARD_TENANT: tenant
 				}
-			);
+			});
 			const body = cacheMetadataResponseSchema.parse(await response.json());
 			expect({
 				status: response.status,
@@ -626,14 +627,13 @@ describe('cache metadata probe', () => {
 			}
 		});
 		const logged = await loggedAtWarning(async () => {
-			const response = await readFetch(
-				'/api/v1/path-info',
-				probe(
+			const response = await readFetch('/api/v1/path-info', {
+				init: probe(
 					paths.map((path) => path.storePath),
 					true
 				),
-				{ BLOBS: bucket }
-			);
+				envOverride: { BLOBS: bucket }
+			});
 			expect(response.status).toBe(StatusCodes.SERVICE_UNAVAILABLE);
 		});
 
@@ -681,13 +681,14 @@ describe('cache metadata probe', () => {
 						? '/cache/builds'
 						: '/reuse/reuse';
 			const get = await readFetch(`${prefix}/${path.storePathHash}.narinfo`, {
-				headers: probe([], true).headers
+				init: {
+					headers: probe([], true).headers
+				}
 			});
 			const expected = await get.text();
-			const response = await readFetch(
-				`${prefix}/api/v1/path-info`,
-				probe([path.storePath], true)
-			);
+			const response = await readFetch(`${prefix}/api/v1/path-info`, {
+				init: probe([path.storePath], true)
+			});
 			const body: unknown = response.ok
 				? await response.json()
 				: await response.text();
@@ -719,9 +720,13 @@ describe('cache metadata probe', () => {
 			const missing = '0'.repeat(32);
 			const prefix = kind === 'default' ? '' : '/cache/builds';
 			const response = await readFetch(`${prefix}/api/v1/attestation-info`, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ storePathHashes: [missing, path.storePathHash] })
+				init: {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						storePathHashes: [missing, path.storePathHash]
+					})
+				}
 			});
 			expect({
 				status: response.status,
@@ -753,10 +758,9 @@ describe('cache metadata probe', () => {
 			defaultCache(),
 			{ access: 'private' }
 		);
-		const response = await readFetch(
-			'/api/v1/path-info',
-			probe([path.storePath])
-		);
+		const response = await readFetch('/api/v1/path-info', {
+			init: probe([path.storePath])
+		});
 		expect({
 			status: response.status,
 			cacheControl: response.headers.get('cache-control')
@@ -1181,10 +1185,9 @@ describe('cache metadata probe', () => {
 			);
 		});
 		try {
-			const response = await readFetch(
-				'/reuse/reuse/api/v1/path-info',
-				probe([path.storePath])
-			);
+			const response = await readFetch('/reuse/reuse/api/v1/path-info', {
+				init: probe([path.storePath])
+			});
 			const body: unknown = await response.json();
 			expect({
 				status: response.status,
@@ -1219,22 +1222,30 @@ describe('cache metadata probe', () => {
 		const scopeVersion = 'cache:1:1:private:true';
 		const prefix = `/cache/${cache.name}/api/v1`;
 		const missing = await readFetch(`${prefix}/missing-paths`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify({ storePathHashes: [StorePath.hash(path)] })
+			init: {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({ storePathHashes: [StorePath.hash(path)] })
+			}
 		});
-		const unauthorised = await readFetch(`${prefix}/path-info`, probe([path]));
+		const unauthorised = await readFetch(`${prefix}/path-info`, {
+			init: probe([path])
+		});
 		const page = await readFetch(`${prefix}/path-info`, {
-			...probe([path]),
-			headers
+			init: {
+				...probe([path]),
+				headers
+			}
 		});
 		const repeated = await readFetch(`${prefix}/path-info`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify({
-				storePaths: [path],
-				expectedScopeVersion: scopeVersion
-			})
+			init: {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({
+					storePaths: [path],
+					expectedScopeVersion: scopeVersion
+				})
+			}
 		});
 
 		expect({
@@ -1271,12 +1282,14 @@ describe('cache metadata probe', () => {
 
 		await putWorkerTestCache(admin, cache);
 		const created = await readFetch(`${prefix}/path-info`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify({
-				storePaths: [path],
-				expectedScopeVersion: scopeVersion
-			})
+			init: {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({
+					storePaths: [path],
+					expectedScopeVersion: scopeVersion
+				})
+			}
 		});
 
 		expect({
@@ -1294,10 +1307,16 @@ describe('cache metadata probe', () => {
 	it('reports missing paths and rejects duplicate input and suspended tenants', async () => {
 		await initialiseViaWorker();
 		const path = `/nix/store/${'9'.repeat(32)}-missing`;
-		const missing = await readFetch('/api/v1/path-info', probe([path]));
-		const duplicate = await readFetch('/api/v1/path-info', probe([path, path]));
+		const missing = await readFetch('/api/v1/path-info', {
+			init: probe([path])
+		});
+		const duplicate = await readFetch('/api/v1/path-info', {
+			init: probe([path, path])
+		});
 		await suspendTenant(fixtureTenant);
-		const suspended = await readFetch('/api/v1/path-info', probe([path]));
+		const suspended = await readFetch('/api/v1/path-info', {
+			init: probe([path])
+		});
 		const body: unknown = await missing.json();
 		expect({
 			missing: { status: missing.status, body },

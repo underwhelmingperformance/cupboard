@@ -879,7 +879,7 @@ describe('narinfo deletion queue', () => {
 					if (decision.action !== 'commit') {
 						throw new Error('the destination must reuse the source NAR');
 					}
-					await commitUpload(token, decision.uploadId, destination);
+					await commitUpload(token, decision.uploadId, { cache: destination });
 				}
 
 				const queued = await runInDurableObject(

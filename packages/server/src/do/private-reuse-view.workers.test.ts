@@ -174,24 +174,21 @@ describe('private reuse-view access', () => {
 		};
 		const narinfo = await readFetch(
 			`${privateViewPath}/${storePathHash}.narinfo`,
-			basic(credential)
+			{ init: basic(credential) }
 		);
 		const narUrl = NarInfo.parse(await narinfo.text()).url;
-		const nar = await readFetch(
-			`${privateViewPath}/${narUrl}`,
-			basic(credential)
-		);
-		const cacheInfo = await readFetch(
-			`${privateViewPath}/nix-cache-info`,
-			basic(credential)
-		);
-		const otherView = await readFetch(
-			'/reuse/other/nix-cache-info',
-			basic(credential)
-		);
+		const nar = await readFetch(`${privateViewPath}/${narUrl}`, {
+			init: basic(credential)
+		});
+		const cacheInfo = await readFetch(`${privateViewPath}/nix-cache-info`, {
+			init: basic(credential)
+		});
+		const otherView = await readFetch('/reuse/other/nix-cache-info', {
+			init: basic(credential)
+		});
 		const sourceCache = await readFetch(
 			`/cache/builds/${storePathHash}.narinfo`,
-			basic(credential)
+			{ init: basic(credential) }
 		);
 
 		expect({
@@ -217,7 +214,7 @@ describe('private reuse-view access', () => {
 		const storePathHash = await publishThroughPrivateView();
 		const narInfoResponse = await readFetch(
 			`${privateViewPath}/${storePathHash}.narinfo`,
-			basic(reader)
+			{ init: basic(reader) }
 		);
 		const narUrl = NarInfo.parse(await narInfoResponse.text()).url;
 		const routes: readonly {
@@ -251,8 +248,10 @@ describe('private reuse-view access', () => {
 
 		const observed = await Promise.all(
 			routes.map(async (route) => {
-				const refused = await readFetch(route.path, route.init ?? {});
-				const served = await readFetch(route.path, withCredential(route.init));
+				const refused = await readFetch(route.path, { init: route.init ?? {} });
+				const served = await readFetch(route.path, {
+					init: withCredential(route.init)
+				});
 
 				return {
 					name: route.name,
@@ -282,8 +281,8 @@ describe('private reuse-view access', () => {
 		async (path) => {
 			await publishThroughPrivateView();
 
-			const anonymous = await readFetch(path, {});
-			const authenticated = await readFetch(path, basic(reader));
+			const anonymous = await readFetch(path, { init: {} });
+			const authenticated = await readFetch(path, { init: basic(reader) });
 
 			expect({
 				anonymous: anonymous.status,
@@ -301,9 +300,11 @@ describe('private reuse-view access', () => {
 		const storePathHash = await publishThroughPrivateView();
 		const path = `${privateViewPath}/${storePathHash}.narinfo`;
 
-		const refused = await readFetch(path, { method: 'HEAD' });
-		const served = await readFetch(path, withCredential({ method: 'HEAD' }));
-		const full = await readFetch(path, basic(reader));
+		const refused = await readFetch(path, { init: { method: 'HEAD' } });
+		const served = await readFetch(path, {
+			init: withCredential({ method: 'HEAD' })
+		});
+		const full = await readFetch(path, { init: basic(reader) });
 		const fullBody = await full.text();
 
 		expect({
@@ -348,19 +349,18 @@ describe('private reuse-view access', () => {
 		const viewPath = `${privateViewPath}/${storePathHash}.narinfo`;
 		const cachePath = `/cache/${builds}/${storePathHash}.narinfo`;
 
-		const viewWithViewKey = await readFetch(viewPath, keyBasic(viewKey.secret));
-		const viewWithCacheKey = await readFetch(
-			viewPath,
-			keyBasic(cacheKey.secret)
-		);
-		const cacheWithViewKey = await readFetch(
-			cachePath,
-			keyBasic(viewKey.secret)
-		);
-		const cacheWithCacheKey = await readFetch(
-			cachePath,
-			keyBasic(cacheKey.secret)
-		);
+		const viewWithViewKey = await readFetch(viewPath, {
+			init: keyBasic(viewKey.secret)
+		});
+		const viewWithCacheKey = await readFetch(viewPath, {
+			init: keyBasic(cacheKey.secret)
+		});
+		const cacheWithViewKey = await readFetch(cachePath, {
+			init: keyBasic(viewKey.secret)
+		});
+		const cacheWithCacheKey = await readFetch(cachePath, {
+			init: keyBasic(cacheKey.secret)
+		});
 
 		expect({
 			viewWithViewKey: viewWithViewKey.status,
@@ -381,10 +381,12 @@ describe('private reuse-view access', () => {
 
 		const response = await readFetch(
 			`${privateViewPath}/${storePathHash}.narinfo`,
-			basic({
-				user: 'cupboard',
-				password: `cupboard_ak_00000000-0000-4000-8000-0000000000ee_${'e'.repeat(64)}`
-			})
+			{
+				init: basic({
+					user: 'cupboard',
+					password: `cupboard_ak_00000000-0000-4000-8000-0000000000ee_${'e'.repeat(64)}`
+				})
+			}
 		);
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
@@ -433,11 +435,11 @@ describe('private reuse-view access', () => {
 
 			const privateRead = await readFetch(
 				`${privateViewPath}/${privateHash}.narinfo`,
-				basic(reader)
+				{ init: basic(reader) }
 			);
 			const publicRead = await readFetch(
 				`${privateViewPath}/${publicHash}.narinfo`,
-				basic(reader)
+				{ init: basic(reader) }
 			);
 
 			expect({
@@ -470,10 +472,9 @@ describe('private reuse-view access', () => {
 
 		const privateRead = await readFetch(`/reuse/reuse/${privateHash}.narinfo`);
 		const publicRead = await readFetch(`/reuse/reuse/${publicHash}.narinfo`);
-		const availability = await readFetch(
-			'/reuse/reuse/api/v1/missing-paths',
-			availabilityPost(privateHash)
-		);
+		const availability = await readFetch('/reuse/reuse/api/v1/missing-paths', {
+			init: availabilityPost(privateHash)
+		});
 		const body = cacheAvailabilityResponseSchema.parse(
 			await availability.json()
 		);
@@ -523,7 +524,7 @@ describe('private reuse-view access', () => {
 		const privateView = await readFetch('/reuse/private/nix-cache-info');
 		const privateAuthenticated = await readFetch(
 			'/reuse/private/nix-cache-info',
-			basic(reader)
+			{ init: basic(reader) }
 		);
 		const publicView = await readFetch('/reuse/public/nix-cache-info');
 		expect({
@@ -551,11 +552,13 @@ describe('private reuse-view access', () => {
 		const narHash = nixSha256HashSchema.parse(committed.narHash);
 		const narUrl = narObjectKey(narHash, await blobIncarnation(narHash));
 
-		const narInfoResponse = await handlerFetch(narInfoPath, basic(reader));
+		const narInfoResponse = await handlerFetch(narInfoPath, {
+			init: basic(reader)
+		});
 		const narInfo = NarInfo.parse(await narInfoResponse.text());
 		const narPath = new URL(narInfo.url, `https://cupboard.test${narInfoPath}`)
 			.pathname;
-		const served = await handlerFetch(narPath, basic(reader));
+		const served = await handlerFetch(narPath, { init: basic(reader) });
 		const narBytes = await served.arrayBuffer();
 		const refused = await handlerFetch(narPath);
 		const publicRoute = await handlerFetch(`/t/${tenant}/${narUrl}`);
@@ -592,7 +595,7 @@ describe('private reuse-view access', () => {
 		);
 		const authenticated = await readFetch(
 			`${privateViewPath}/${storePathHash}.narinfo`,
-			basic(reader)
+			{ init: basic(reader) }
 		);
 
 		expect({
@@ -623,7 +626,7 @@ describe('private reuse-view access', () => {
 		);
 		const served = await readFetch(
 			`${privateViewPath}/${storePathHash}.narinfo`,
-			basic(reader)
+			{ init: basic(reader) }
 		);
 
 		expect({ ...stored, served: served.status }).toStrictEqual({
@@ -641,11 +644,11 @@ describe('private reuse-view access', () => {
 		const publicServed = await readFetch(`/reuse/reuse/${publicHash}.narinfo`);
 		const privateRefused = await readFetch(
 			`${privateViewPath}/${privateHash}.narinfo`,
-			{}
+			{ init: {} }
 		);
 		const privateServed = await readFetch(
 			`${privateViewPath}/${privateHash}.narinfo`,
-			basic(reader)
+			{ init: basic(reader) }
 		);
 
 		expect({

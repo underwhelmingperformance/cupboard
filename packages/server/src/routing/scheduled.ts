@@ -1427,13 +1427,6 @@ async function releaseUnrecordedClaims(
 	}
 }
 
-type FreshVerificationOutcome =
-	| 'verified'
-	| Extract<DeclaredNarVerification, { readonly ok: false }>['reason']
-	| 'missing'
-	| 'abandoned'
-	| 'aborted';
-
 /**
 Asks the tenant's Durable Object to reserve the canonical incarnation for a
 declared upload. `undefined` means that the consumer verifies the upload
@@ -1541,6 +1534,12 @@ async function verifyFreshClaim(
 	pass: FreshVerificationPass,
 	fresh: FreshClaim
 ): Promise<void> {
+	type FreshVerificationOutcome =
+		| 'verified'
+		| Extract<DeclaredNarVerification, { readonly ok: false }>['reason']
+		| 'missing'
+		| 'abandoned'
+		| 'aborted';
 	const { logger, buffers, reserveCanonicalWrite, recorder, signal } = pass;
 	const { claim, firstGet, canonicalPut } = fresh;
 	const progress = narVerifyProgress();
@@ -1688,11 +1687,19 @@ export async function verifyTenant(
 	env: Env,
 	buffers: NarReadBufferPool,
 	id: TenantId,
-	batchSize: number = verifyClaimBatchSize,
-	maxNarBytes: number = verifyClaimMaxNarBytes,
-	budgetMs: number = verificationConsumerBudgetMs,
-	recordRetry: RecordRetrySchedule = recordRetrySchedule
+	options: {
+		readonly batchSize?: number;
+		readonly maxNarBytes?: number;
+		readonly budgetMs?: number;
+		readonly recordRetry?: RecordRetrySchedule;
+	} = {}
 ): Promise<void> {
+	const {
+		batchSize = verifyClaimBatchSize,
+		maxNarBytes = verifyClaimMaxNarBytes,
+		budgetMs = verificationConsumerBudgetMs,
+		recordRetry = recordRetrySchedule
+	} = options;
 	const deadline = new VerificationPassDeadline(budgetMs);
 
 	try {

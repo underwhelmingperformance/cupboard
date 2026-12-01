@@ -113,7 +113,7 @@ describe('multi-tenant writes', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 
-		await pushPathToTenant(tenant, token, metadata, nar);
+		await pushPathToTenant(tenant, token, metadata, { nar });
 
 		const served = await handlerFetch(
 			`/t/${tenant}/${metadata.storePathHash}.narinfo`
@@ -169,8 +169,8 @@ describe('multi-tenant writes', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 
-		await pushPath(fixtureToken, metadata, undefined, nar);
-		await pushPathToTenant(tenant, tenantToken, metadata, nar);
+		await pushPath(fixtureToken, metadata, { nar });
+		await pushPathToTenant(tenant, tenantToken, metadata, { nar });
 
 		const presence = await tenantBlobRows();
 		const edges = await blobReferenceRows();
@@ -216,8 +216,8 @@ describe('multi-tenant writes', () => {
 			fileSize: acmeNar.narBytes.byteLength
 		});
 
-		await pushPath(fixtureToken, fixtureMetadata, undefined, fixtureNar);
-		await pushPathToTenant(tenant, tenantToken, acmeMetadata, acmeNar);
+		await pushPath(fixtureToken, fixtureMetadata, { nar: fixtureNar });
+		await pushPathToTenant(tenant, tenantToken, acmeMetadata, { nar: acmeNar });
 
 		await expectStats(fixtureToken, {
 			storePaths: 1,

@@ -99,7 +99,9 @@ async function insertRows(
 ): Promise<void> {
 	await runInDurableObject(currentServer(), (instance) => {
 		for (const [index, storePathHash] of storePathHashes.entries()) {
-			insertNarInfo(instance.context, storePathHash, index + 1, cache);
+			insertNarInfo(instance.context, storePathHash, index + 1, {
+				scope: cache
+			});
 		}
 		for (const storePathHash of withBuildInputs) {
 			instance.context.db
@@ -266,8 +268,10 @@ describe('clearing build inputs', () => {
 			const token = await initialise();
 			await useMinScanInterval(0);
 			await runInDurableObject(currentServer(), (instance) => {
-				insertNarInfo(instance.context, target, 1, undefined, {
-					buildInputs: [input]
+				insertNarInfo(instance.context, target, 1, {
+					edges: {
+						buildInputs: [input]
+					}
 				});
 				insertNarInfo(instance.context, input, 2);
 				insertRoot(instance.context, { name: 'channel', target });

@@ -478,7 +478,7 @@ export function registerPlanCommands(
 						signal: programOptions.signal
 					})
 				};
-				const nix = Nix.openForAvailability(undefined, {
+				const nix = Nix.openForAvailability({
 					...storeSelection,
 					localStoreQueries: 'scoped-daemon'
 				});
@@ -490,7 +490,7 @@ export function registerPlanCommands(
 				// Confirm upstream availability through a separate store. Its override
 				// includes only externally usable, non-tenant substituters and disables
 				// positive narinfo caching, so each check uses their current offer.
-				const permittedStore = Nix.openForAvailability(undefined, {
+				const permittedStore = Nix.openForAvailability({
 					...storeSelection,
 					requirePublicNar: true,
 					overrides: upstreamConfirmationOverrides(
@@ -560,7 +560,7 @@ export function registerPlanCommands(
 							requeryUnknownWith(
 								nix,
 								() =>
-									Nix.openForAvailability(undefined, {
+									Nix.openForAvailability({
 										...storeSelection,
 										overrides: negativeNarinfoCacheBypass
 									}),

@@ -250,8 +250,12 @@ describe('tenant routing', () => {
 		);
 		const claims = decodeClaims(token);
 
-		const atAcme = await handlerFetch('/t/acme/keys/auth', bearer(token));
-		const atBeta = await handlerFetch('/t/beta/keys/auth', bearer(token));
+		const atAcme = await handlerFetch('/t/acme/keys/auth', {
+			init: bearer(token)
+		});
+		const atBeta = await handlerFetch('/t/beta/keys/auth', {
+			init: bearer(token)
+		});
 
 		expect({
 			iss: claims.iss,
@@ -311,7 +315,9 @@ describe('tenant routing', () => {
 	it('dispatches a named tenant write to its Durable Object to authorise', async () => {
 		await provisionNamedTenant('acme');
 
-		const response = await handlerFetch('/t/acme/uploads', writeRequest());
+		const response = await handlerFetch('/t/acme/uploads', {
+			init: writeRequest()
+		});
 
 		expect(response.status).toBe(StatusCodes.UNAUTHORIZED);
 	});
@@ -339,19 +345,17 @@ describe('tenant routing', () => {
 	it('stops writes to a suspended fixture tenant on the authoritative D1 status', async () => {
 		await suspendTenant(fixtureTenant);
 
-		const response = await handlerFetch(
-			`/t/${fixtureTenant}/uploads`,
-			writeRequest()
-		);
+		const response = await handlerFetch(`/t/${fixtureTenant}/uploads`, {
+			init: writeRequest()
+		});
 
 		expect(response.status).toBe(StatusCodes.FORBIDDEN);
 	});
 
 	it('routes a revocation request to the tenant object', async () => {
-		const response = await handlerFetch(
-			`/t/${fixtureTenant}/revoke`,
-			tokenRequest({ token: 'not-a-token' })
-		);
+		const response = await handlerFetch(`/t/${fixtureTenant}/revoke`, {
+			init: tokenRequest({ token: 'not-a-token' })
+		});
 
 		expect({
 			status: response.status,
@@ -372,21 +376,19 @@ describe('tenant routing', () => {
 
 		await suspendTenant(fixtureTenant);
 
-		const exchanged = await handlerFetch(
-			`/t/${fixtureTenant}/token`,
-			tokenRequest({
+		const exchanged = await handlerFetch(`/t/${fixtureTenant}/token`, {
+			init: tokenRequest({
 				grant_type: tokenExchangeGrantType,
 				subject_token: accessToken,
 				subject_token_type: issuedAccessTokenType
 			})
-		);
-		const rotated = await handlerFetch(
-			`/t/${fixtureTenant}/token`,
-			tokenRequest({
+		});
+		const rotated = await handlerFetch(`/t/${fixtureTenant}/token`, {
+			init: tokenRequest({
 				grant_type: refreshTokenGrantType,
 				refresh_token: refresh.token
 			})
-		);
+		});
 
 		expect({
 			exchangeStatus: exchanged.status,

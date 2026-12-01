@@ -65,9 +65,12 @@ export function insertNarInfo(
 	context: ServerContext,
 	storePathHash: StorePathHash,
 	index: number,
-	scope: CacheScope = defaultCache(),
-	edges: NarInfoEdges = {}
+	options: {
+		readonly scope?: CacheScope;
+		readonly edges?: NarInfoEdges;
+	} = {}
 ): void {
+	const { scope = defaultCache(), edges = {} } = options;
 	context.db
 		.insert(schema.narInfos)
 		.values({

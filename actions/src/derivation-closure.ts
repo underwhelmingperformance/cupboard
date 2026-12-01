@@ -114,9 +114,13 @@ job fails on it.
 export async function exportDerivationClosure(
 	derivations: readonly StorePathString[],
 	directory: string,
-	signal?: AbortSignal,
-	dependencies: DerivationClosureDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		dependencies?: DerivationClosureDependencies;
+	} = {}
 ): Promise<DerivationClosureExport> {
+	const signal = options.signal;
+	const dependencies = options.dependencies ?? {};
 	const now = dependencies.now ?? (() => Date.now());
 	const start = dependencies.startTar ?? startLoggedTar;
 	const cache = path.join(directory, 'cache');
@@ -124,7 +128,10 @@ export async function exportDerivationClosure(
 	const checkStartedAt = now();
 
 	try {
-		await verifyNixPaths({ paths: derivations }, signal, dependencies.verify);
+		await verifyNixPaths(
+			{ paths: derivations },
+			{ signal, dependencies: dependencies.verify }
+		);
 	} catch (error) {
 		signal?.throwIfAborted();
 
@@ -140,8 +147,7 @@ export async function exportDerivationClosure(
 			to: `${pathToFileURL(cache).href}?compression=zstd`,
 			quiet: true
 		},
-		signal,
-		dependencies.copy
+		{ signal, dependencies: dependencies.copy }
 	);
 	const packStartedAt = now();
 	await runTar(['-cf', archive, '-C', cache, '.'], signal, start);
@@ -180,9 +186,13 @@ export async function importDerivationClosure(
 	archive: string,
 	derivations: readonly StorePathString[],
 	directory: string,
-	signal?: AbortSignal,
-	dependencies: DerivationClosureDependencies = {}
+	options: {
+		signal?: AbortSignal;
+		dependencies?: DerivationClosureDependencies;
+	} = {}
 ): Promise<DerivationClosureImport> {
+	const signal = options.signal;
+	const dependencies = options.dependencies ?? {};
 	const now = dependencies.now ?? (() => Date.now());
 	const start = dependencies.startTar ?? startLoggedTar;
 	const cache = path.join(directory, 'cache');
@@ -197,14 +207,12 @@ export async function importDerivationClosure(
 		const verifyStartedAt = now();
 		await verifyNixPaths(
 			{ paths: derivations, store: cacheUrl },
-			signal,
-			dependencies.verify
+			{ signal, dependencies: dependencies.verify }
 		);
 		const copyStartedAt = now();
 		await copyNixPaths(
 			{ paths: derivations, from: cacheUrl, to: 'auto', quiet: true },
-			signal,
-			dependencies.copy
+			{ signal, dependencies: dependencies.copy }
 		);
 		const copiedAt = now();
 

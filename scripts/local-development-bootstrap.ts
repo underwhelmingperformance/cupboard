@@ -178,6 +178,15 @@ export async function setupLocalDatabases(persistTo?: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
+	try {
+		await runMain();
+	} catch (error: unknown) {
+		console.error(error instanceof Error ? error.message : error);
+		process.exitCode = 1;
+	}
+}
+
+async function runMain(): Promise<void> {
 	if (process.argv.length > 2) {
 		throw new Error(
 			'Local setup does not accept arguments. Run pnpm dev:setup.'
@@ -193,10 +202,5 @@ if (
 	process.argv[1] !== undefined &&
 	import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-	try {
-		await main();
-	} catch (error: unknown) {
-		console.error(error instanceof Error ? error.message : error);
-		process.exitCode = 1;
-	}
+	await main();
 }

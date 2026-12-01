@@ -84,7 +84,9 @@ describe('reuse-view nix-cache-info', () => {
 		const fullResponse = await readFetch('/reuse/reuse/nix-cache-info');
 		const fullBody = await fullResponse.text();
 		const head = await readFetch('/reuse/reuse/nix-cache-info', {
-			method: 'HEAD'
+			init: {
+				method: 'HEAD'
+			}
 		});
 		const headBody = await head.text();
 
@@ -126,11 +128,12 @@ describe('reuse-view nix-cache-info', () => {
 		await setView(50, 'private');
 		await provisionReader();
 
-		const unauthorised = await readFetch('/reuse/reuse/nix-cache-info', {});
-		const authorisedResponse = await readFetch(
-			'/reuse/reuse/nix-cache-info',
-			authorised()
-		);
+		const unauthorised = await readFetch('/reuse/reuse/nix-cache-info', {
+			init: {}
+		});
+		const authorisedResponse = await readFetch('/reuse/reuse/nix-cache-info', {
+			init: authorised()
+		});
 
 		expect({
 			unauthorisedStatus: unauthorised.status,
@@ -148,10 +151,9 @@ describe('reuse-view nix-cache-info', () => {
 		await provisionReader();
 
 		const anonymous = await readFetch('/reuse/reuse/anything');
-		const authenticated = await readFetch(
-			'/reuse/reuse/anything',
-			authorised()
-		);
+		const authenticated = await readFetch('/reuse/reuse/anything', {
+			init: authorised()
+		});
 
 		expect({
 			anonymous: anonymous.status,
@@ -191,16 +193,18 @@ describe('reuse-view nix-cache-info', () => {
 		await provisionNamedTenant('mallory');
 
 		const put = await handlerFetch('/t/acme/reuse-views/reuse', {
-			body: JSON.stringify({
-				access: 'public',
-				selectors: [{ kind: 'all' }],
-				priority: 55
-			}),
-			headers: {
-				authorization: `Bearer ${ownerToken}`,
-				'content-type': 'application/json'
-			},
-			method: 'PUT'
+			init: {
+				body: JSON.stringify({
+					access: 'public',
+					selectors: [{ kind: 'all' }],
+					priority: 55
+				}),
+				headers: {
+					authorization: `Bearer ${ownerToken}`,
+					'content-type': 'application/json'
+				},
+				method: 'PUT'
+			}
 		});
 		expect(put.status).toBe(StatusCodes.OK);
 

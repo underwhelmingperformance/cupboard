@@ -259,10 +259,9 @@ export async function runPlanDependencies(
 	const results = outcome.kind === 'recorded' ? outcome.results : [];
 
 	if (attach.missing.size > 0) {
-		reporter.warn(
-			'cannot attach every dependency output',
-			`The run root does not keep ${String(attach.missing.size)} path(s), because the cache did not return their narinfo or could not confirm them. The pass attached the present paths below them instead.`
-		);
+		reporter.warn('cannot attach every dependency output', {
+			value: `The run root does not keep ${String(attach.missing.size)} path(s), because the cache did not return their narinfo or could not confirm them. The pass attached the present paths below them instead.`
+		});
 	}
 
 	return reportSummary(reporter, {
@@ -473,10 +472,9 @@ async function recordOutcome(
 			return { kind: 'refused' };
 		}
 
-		reporter.warn(
-			'cannot record build inputs',
-			`${error instanceof Error ? error.message : String(error)}. The run root keeps the paths whose build inputs are not recorded, and the next run records them.`
-		);
+		reporter.warn('cannot record build inputs', {
+			value: `${error instanceof Error ? error.message : String(error)}. The run root keeps the paths whose build inputs are not recorded, and the next run records them.`
+		});
 
 		return { kind: 'failed' };
 	}
@@ -664,10 +662,9 @@ export async function dependencyPassService(
 			}
 
 			// The pass resolves each source once, so the warning appears once.
-			reporter.warn(
-				'cannot read a dependency source',
-				`${canonicalHref(url)} did not answer its access probe: ${error instanceof Error ? error.message : String(error)}. The pass does not copy the paths that it offers.`
-			);
+			reporter.warn('cannot read a dependency source', {
+				value: `${canonicalHref(url)} did not answer its access probe: ${error instanceof Error ? error.message : String(error)}. The pass does not copy the paths that it offers.`
+			});
 
 			return undefined;
 		}
@@ -710,10 +707,9 @@ export async function dependencyPassService(
 				}
 
 				// The caller treats the paths of a failed lookup as not found.
-				reporter.warn(
-					'cannot read dependency metadata',
-					`${canonicalHref(lookup.source.url)}: ${error instanceof Error ? error.message : String(error)}. The pass leaves ${String(lookup.paths.length)} path(s) from this source as they are.`
-				);
+				reporter.warn('cannot read dependency metadata', {
+					value: `${canonicalHref(lookup.source.url)}: ${error instanceof Error ? error.message : String(error)}. The pass leaves ${String(lookup.paths.length)} path(s) from this source as they are.`
+				});
 			}
 		}
 
@@ -763,10 +759,9 @@ export async function dependencyPassService(
 			const unread = copies.length - found.length;
 
 			if (unread > 0) {
-				reporter.warn(
-					'cannot read every dependency output to copy',
-					`${String(unread)} path(s) that other caches should have could not be read from them, so the pass does not copy them. The pass does not record the paths above them, and attaches to the run root the present paths that no recorded build inputs keep.`
-				);
+				reporter.warn('cannot read every dependency output to copy', {
+					value: `${String(unread)} path(s) that other caches should have could not be read from them, so the pass does not copy them. The pass does not record the paths above them, and attaches to the run root the present paths that no recorded build inputs keep.`
+				});
 			}
 
 			if (found.length === 0) {
@@ -791,10 +786,9 @@ export async function dependencyPassService(
 					}
 				}
 
-				reporter.warn(
-					'cannot copy every dependency output',
-					`${String(error.failedPaths.length)} path(s) could not be copied from other caches. The pass does not record the paths above them, and attaches to the run root the present paths that no recorded build inputs keep.`
-				);
+				reporter.warn('cannot copy every dependency output', {
+					value: `${String(error.failedPaths.length)} path(s) could not be copied from other caches. The pass does not record the paths above them, and attaches to the run root the present paths that no recorded build inputs keep.`
+				});
 			}
 
 			return copied;

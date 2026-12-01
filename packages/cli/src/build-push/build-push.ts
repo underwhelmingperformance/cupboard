@@ -606,7 +606,8 @@ async function runProtectedStreamedBuildPush(
 						? error.cause.message
 						: error.message;
 
-				reporter.warn(label, reason, {
+				reporter.warn(label, {
+					value: reason,
 					humanMessage:
 						error instanceof BuildEventHandlingError
 							? `Completed outputs could not be kept in the local store: ${formatHumanError(error.cause, { debug: reporter.presentation === 'debug' })}`

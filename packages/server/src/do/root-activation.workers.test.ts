@@ -125,7 +125,10 @@ describe('root activation gating', () => {
 		await putNarBytes(upload.r2Key);
 		// The deferred commit has reserved the narinfo row, but verification has
 		// not made the target servable yet.
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 
 		const reserved = await setRoot(token, {
 			name: 'main',
@@ -156,7 +159,10 @@ describe('root activation gating', () => {
 			metadata
 		);
 		await putNarBytes(upload.r2Key);
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 		await setRoot(token, { name: 'main', targets: [metadata.storePath] });
 
 		// The root protects the reserved row while verification is still using its
@@ -194,7 +200,10 @@ describe('root activation gating', () => {
 			metadata
 		);
 		await putNarBytes(upload.r2Key, wrong);
-		await commitUpload(token, upload.uploadId, defaultCache(), { wait: false });
+		await commitUpload(token, upload.uploadId, {
+			cache: defaultCache(),
+			wait: false
+		});
 		await setRoot(token, { name: 'main', targets: [metadata.storePath] });
 
 		await verifyCurrentTenant();
@@ -252,7 +261,8 @@ describe('root activation gating', () => {
 				metadata
 			);
 			await putNarBytes(upload.r2Key);
-			await commitUpload(token, upload.uploadId, defaultCache(), {
+			await commitUpload(token, upload.uploadId, {
+				cache: defaultCache(),
 				wait: false
 			});
 			await setRoot(token, { name: 'main', targets: [metadata.storePath] });

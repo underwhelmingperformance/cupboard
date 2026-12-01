@@ -5,10 +5,10 @@ import {
 	sharedAccessReportSchema
 } from '@cupboard/protocol/reports';
 import type {
-	MessagePresentation,
 	Reporter,
 	ResultPayload,
-	ResultRow
+	ResultRow,
+	WarnOptions
 } from '@cupboard/reporter';
 import { probeDeadlineMs } from '@cupboard/shared/timeout';
 import { describe, expect, it, vi } from 'vitest';
@@ -32,14 +32,10 @@ interface Captured {
 }
 
 function reporter(captured: Captured): Reporter {
-	const recordWarn = (
-		label: string,
-		value?: string,
-		presentation?: MessagePresentation
-	): void => {
+	const recordWarn = (label: string, options?: WarnOptions): void => {
 		captured.warnings.push({
-			label: presentation?.humanMessage ?? label,
-			value: presentation?.humanMessage === undefined ? value : undefined
+			label: options?.humanMessage ?? label,
+			value: options?.humanMessage === undefined ? options?.value : undefined
 		});
 	};
 

@@ -17,8 +17,12 @@ function recordingReporter(): {
 	return {
 		warnings,
 		reporter: {
-			warn: (label, value) => {
-				warnings.push(value === undefined ? { label } : { label, value });
+			warn: (label, options) => {
+				warnings.push(
+					options?.value === undefined
+						? { label }
+						: { label, value: options.value }
+				);
 			}
 		}
 	};

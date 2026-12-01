@@ -196,12 +196,12 @@ function setupClient(stored: Stored): {
 				inDefaultCache: () =>
 					Promise.resolve({ access: stored.defaultCacheAccess ?? 'public' })
 			},
-			list: (input) =>
+			list: (options) =>
 				Promise.resolve({
 					caches: (stored.caches ?? []).filter(
 						(cache) =>
 							cache.scope.kind === 'named' &&
-							cache.scope.name.startsWith(input?.namePrefix ?? '')
+							cache.scope.name.startsWith(options?.namePrefix ?? '')
 					)
 				})
 		},
@@ -2225,22 +2225,18 @@ describe('registerGithubCommands', () => {
 		const inspected: unknown[] = [];
 		const repaired: unknown[] = [];
 		const program = new Command();
-		registerGithubCommands(
-			program,
-			{},
-			{
-				inspectDiscoveredGithubCheck: (_url, options) => {
-					inspected.push(options);
+		registerGithubCommands(program, {
+			inspectDiscoveredGithubCheck: (_url, options) => {
+				inspected.push(options);
 
-					return Promise.resolve(result);
-				},
-				runDiscoveredGithubRepair: (_url, options) => {
-					repaired.push(options);
+				return Promise.resolve(result);
+			},
+			runDiscoveredGithubRepair: (_url, options) => {
+				repaired.push(options);
 
-					return Promise.resolve();
-				}
+				return Promise.resolve();
 			}
-		);
+		});
 
 		await program.parseAsync(
 			[

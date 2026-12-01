@@ -1107,7 +1107,7 @@ export class NarInfoObjectsService {
 							cacheControl: narInfoCacheControl
 						}
 					}),
-				'r2.put'
+				{ subrequest: 'r2.put' }
 			)
 		);
 	}

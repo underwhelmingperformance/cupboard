@@ -1621,8 +1621,7 @@ describe('adminLogin', () => {
 						return await client.tokenExchange(
 							token.idToken,
 							'urn:ietf:params:oauth:token-type:id_token',
-							undefined,
-							token.binding
+							{ binding: token.binding }
 						);
 					} catch (error) {
 						exchangeError = error;

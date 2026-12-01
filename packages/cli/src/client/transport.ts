@@ -56,6 +56,7 @@ export function tokenEndpointFetcher(
 }
 
 interface CacheReadOptions {
+	readonly fetcher?: typeof fetch;
 	readonly netrcFile?: string;
 	readonly trustedOrigin?: string;
 	readonly random?: RandomSource;
@@ -63,9 +64,9 @@ interface CacheReadOptions {
 
 export function cacheReadFetcher(
 	tenantUrl: URL,
-	fetcher?: typeof fetch,
 	options: CacheReadOptions = {}
 ): typeof fetch {
+	const fetcher = options.fetcher;
 	const authenticated = withReadAuthentication(fetcher ?? keepAliveFetch, {
 		tenantUrl,
 		netrcFile: options.netrcFile

@@ -108,16 +108,18 @@ describe('cache availability query', () => {
 				caches: cache.kind === 'named' ? [{ scope: cache }] : []
 			});
 			const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-			await pushPath(init.token, metadata, cache);
+			await pushPath(init.token, metadata, { cache });
 
 			const response = await handlerFetch(
 				`/t/${fixtureTenant}${path}/api/v1/missing-paths`,
 				{
-					body: JSON.stringify({
-						storePathHashes: [metadata.storePathHash, missingStorePathHash]
-					}),
-					headers: { 'content-type': 'application/json' },
-					method: 'POST'
+					init: {
+						body: JSON.stringify({
+							storePathHashes: [metadata.storePathHash, missingStorePathHash]
+						}),
+						headers: { 'content-type': 'application/json' },
+						method: 'POST'
+					}
 				}
 			);
 			const body = cacheAvailabilityResponseSchema.parse(await response.json());
@@ -137,7 +139,7 @@ describe('cache availability query', () => {
 	it('reports a published path as missing when its NAR object is gone', async () => {
 		const { token } = await bootstrap();
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-		await pushPath(token, metadata, defaultCache());
+		await pushPath(token, metadata, { cache: defaultCache() });
 		const published = await readFetch(`/${metadata.storePathHash}.narinfo`);
 		const key = await currentNarObjectKey(metadata.narHash);
 		await env.BLOBS.delete(key);
@@ -153,9 +155,11 @@ describe('cache availability query', () => {
 			const response = await handlerFetch(
 				`/t/${fixtureTenant}/api/v1/missing-paths`,
 				{
-					body: JSON.stringify({ storePathHashes: [metadata.storePathHash] }),
-					headers: { 'content-type': 'application/json' },
-					method: 'POST'
+					init: {
+						body: JSON.stringify({ storePathHashes: [metadata.storePathHash] }),
+						headers: { 'content-type': 'application/json' },
+						method: 'POST'
+					}
 				}
 			);
 			const narInfo = await readFetch(`/${metadata.storePathHash}.narinfo`);
@@ -185,7 +189,7 @@ describe('cache availability query', () => {
 	it('reports a path as present when its blob has no registry row', async () => {
 		const { token } = await bootstrap();
 		const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-		await pushPath(token, metadata, defaultCache());
+		await pushPath(token, metadata, { cache: defaultCache() });
 		await drizzleD1(env.CUPBOARD_DB, { schema: d1Schema })
 			.delete(d1Schema.objectIncarnation)
 			.where(eq(d1Schema.objectIncarnation.objectId, metadata.narHash));
@@ -193,9 +197,11 @@ describe('cache availability query', () => {
 		const response = await handlerFetch(
 			`/t/${fixtureTenant}/api/v1/missing-paths`,
 			{
-				body: JSON.stringify({ storePathHashes: [metadata.storePathHash] }),
-				headers: { 'content-type': 'application/json' },
-				method: 'POST'
+				init: {
+					body: JSON.stringify({ storePathHashes: [metadata.storePathHash] }),
+					headers: { 'content-type': 'application/json' },
+					method: 'POST'
+				}
 			}
 		);
 
@@ -212,7 +218,7 @@ describe('cache availability query', () => {
 		{
 			repair: 'a later publication',
 			repairPath: async (token: string, metadata: UploadPathMetadata) => {
-				await pushPath(token, metadata, sharedCache);
+				await pushPath(token, metadata, { cache: sharedCache });
 				// The negotiation queues reconciliation, which the alarm runs.
 				await runInDurableObject(currentServer(), (instance) =>
 					instance.alarm()
@@ -235,8 +241,8 @@ describe('cache availability query', () => {
 		async ({ repairPath }) => {
 			const { token } = await bootstrap({ caches: [{ scope: sharedCache }] });
 			const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
-			await pushPath(token, metadata, defaultCache());
-			await pushPath(token, metadata, sharedCache);
+			await pushPath(token, metadata, { cache: defaultCache() });
+			await pushPath(token, metadata, { cache: sharedCache });
 			const oldKey = await currentNarObjectKey(metadata.narHash);
 			await env.BLOBS.delete(oldKey);
 			const stagingKey = r2ObjectKeySchema.parse(
@@ -254,11 +260,13 @@ describe('cache availability query', () => {
 				const response = await handlerFetch(
 					`/t/${fixtureTenant}/cache/${sharedCache.name}/api/v1/missing-paths`,
 					{
-						body: JSON.stringify({
-							storePathHashes: [metadata.storePathHash]
-						}),
-						headers: { 'content-type': 'application/json' },
-						method: 'POST'
+						init: {
+							body: JSON.stringify({
+								storePathHashes: [metadata.storePathHash]
+							}),
+							headers: { 'content-type': 'application/json' },
+							method: 'POST'
+						}
 					}
 				);
 
@@ -339,12 +347,14 @@ describe('cache availability query', () => {
 			const response = await handlerFetch(
 				`/t/${fixtureTenant}/api/v1/missing-paths`,
 				{
-					body: JSON.stringify({ storePathHashes: [metadata.storePathHash] }),
-					headers: {
-						'content-type': 'application/json',
-						authorization: fixtureReaderAuthorization
-					},
-					method: 'POST'
+					init: {
+						body: JSON.stringify({ storePathHashes: [metadata.storePathHash] }),
+						headers: {
+							'content-type': 'application/json',
+							authorization: fixtureReaderAuthorization
+						},
+						method: 'POST'
+					}
 				}
 			);
 
@@ -376,15 +386,17 @@ describe('cache availability query', () => {
 
 		const unauthorised = await handlerFetch(
 			`/t/${fixtureTenant}/api/v1/missing-paths`,
-			request
+			{ init: request }
 		);
 		const authorised = await handlerFetch(
 			`/t/${fixtureTenant}/api/v1/missing-paths`,
 			{
-				...request,
-				headers: {
-					...request.headers,
-					authorization: fixtureReaderAuthorization
+				init: {
+					...request,
+					headers: {
+						...request.headers,
+						authorization: fixtureReaderAuthorization
+					}
 				}
 			}
 		);
@@ -414,11 +426,13 @@ describe('cache availability query', () => {
 				const response = await handlerFetch(
 					`/t/${fixtureTenant}/api/v1/missing-paths`,
 					{
-						body: JSON.stringify({
-							storePathHashes: [metadata.storePathHash, ...missing]
-						}),
-						headers: { 'content-type': 'application/json' },
-						method: 'POST'
+						init: {
+							body: JSON.stringify({
+								storePathHashes: [metadata.storePathHash, ...missing]
+							}),
+							headers: { 'content-type': 'application/json' },
+							method: 'POST'
+						}
 					}
 				);
 
@@ -447,14 +461,16 @@ describe('cache availability query', () => {
 			name: 'the Worker for a cache',
 			path: '/api/v1/missing-paths',
 			maximumBytes: cacheAvailabilityMaxRequestBytes,
-			send: (path, init) => handlerFetch(`/t/${fixtureTenant}${path}`, init),
+			send: (path, init) =>
+				handlerFetch(`/t/${fixtureTenant}${path}`, { init }),
 			objectRequests: 0
 		},
 		{
 			name: 'the Worker for a reuse view',
 			path: '/reuse/reuse/api/v1/missing-paths',
 			maximumBytes: reuseViewAvailabilityMaxRequestBytes,
-			send: (path, init) => handlerFetch(`/t/${fixtureTenant}${path}`, init),
+			send: (path, init) =>
+				handlerFetch(`/t/${fixtureTenant}${path}`, { init }),
 			objectRequests: 0
 		},
 		{

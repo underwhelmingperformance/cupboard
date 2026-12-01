@@ -174,7 +174,10 @@ describe('a read probe whose R2 body stalls', () => {
 			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 
 			try {
-				const responding = readFetch(probe.path, init, { BLOBS: blobs });
+				const responding = readFetch(probe.path, {
+					init,
+					envOverride: { BLOBS: blobs }
+				});
 				await stalled;
 				await vi.advanceTimersByTimeAsync(readRequestBudgetMs);
 				const response = await responding;
@@ -585,11 +588,10 @@ async function stalledAdmissionResponse(
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 
 	try {
-		const responding = readFetch(
-			`${prefix}${read.path}`,
-			read.init(admission.authorization),
-			bindings
-		);
+		const responding = readFetch(`${prefix}${read.path}`, {
+			init: read.init(admission.authorization),
+			envOverride: bindings
+		});
 		await reached.promise;
 		await vi.advanceTimersByTimeAsync(readRequestBudgetMs);
 
@@ -614,17 +616,20 @@ async function slowAdmissionResponse(read: BoundedRequest): Promise<unknown> {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 
 	try {
-		const responding = readFetch(read.path, read.init('Bearer token'), {
-			TENANT_CACHE: delayingKv(
-				tenantMemberKey(fixtureTenant),
-				slowAdmissionMs,
-				() => {
-					markerReached.resolve(undefined);
-				}
-			),
-			CUPBOARD_DO: stallingTenantObjects('authoriseCacheContentRead', () => {
-				tokenCheckReached.resolve(undefined);
-			})
+		const responding = readFetch(read.path, {
+			init: read.init('Bearer token'),
+			envOverride: {
+				TENANT_CACHE: delayingKv(
+					tenantMemberKey(fixtureTenant),
+					slowAdmissionMs,
+					() => {
+						markerReached.resolve(undefined);
+					}
+				),
+				CUPBOARD_DO: stallingTenantObjects('authoriseCacheContentRead', () => {
+					tokenCheckReached.resolve(undefined);
+				})
+			}
 		});
 		await markerReached.promise;
 		await vi.advanceTimersByTimeAsync(slowAdmissionMs);

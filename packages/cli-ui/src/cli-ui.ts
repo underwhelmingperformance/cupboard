@@ -824,13 +824,13 @@ function clackReporter(
 						);
 						indicator.message(renderFacts(label, facts, colours));
 					},
-					warn: (label, value, display) => {
-						if (!shouldDisplay(presentation, display?.level)) {
+					warn: (label, options) => {
+						if (!shouldDisplay(presentation, options?.level)) {
 							return;
 						}
 						notes.warn(
-							display?.humanMessage ?? label,
-							display?.humanMessage === undefined ? value : undefined
+							options?.humanMessage ?? label,
+							options?.humanMessage === undefined ? options?.value : undefined
 						);
 					},
 					result(payload) {
@@ -886,13 +886,13 @@ function clackReporter(
 						);
 						bar.message(renderFacts(label, facts, colours));
 					},
-					warn: (label, value, display) => {
-						if (!shouldDisplay(presentation, display?.level)) {
+					warn: (label, options) => {
+						if (!shouldDisplay(presentation, options?.level)) {
 							return;
 						}
 						notes.warn(
-							display?.humanMessage ?? label,
-							display?.humanMessage === undefined ? value : undefined
+							options?.humanMessage ?? label,
+							options?.humanMessage === undefined ? options?.value : undefined
 						);
 					}
 				});
@@ -954,13 +954,13 @@ function clackReporter(
 							}
 						};
 					},
-					warn: (label, value, display) => {
-						if (!shouldDisplay(presentation, display?.level)) {
+					warn: (label, options) => {
+						if (!shouldDisplay(presentation, options?.level)) {
 							return;
 						}
 						notes.warn(
-							display?.humanMessage ?? label,
-							display?.humanMessage === undefined ? value : undefined
+							options?.humanMessage ?? label,
+							options?.humanMessage === undefined ? options?.value : undefined
 						);
 					}
 				});
@@ -987,11 +987,13 @@ function clackReporter(
 			out.write(`${text}\n`);
 		},
 
-		warn(label, value, display) {
-			if (!shouldDisplay(presentation, display?.level)) {
+		warn(label, options) {
+			if (!shouldDisplay(presentation, options?.level)) {
 				return;
 			}
-			log.warn(display?.humanMessage ?? warnText(label, value), { output });
+			log.warn(options?.humanMessage ?? warnText(label, options?.value), {
+				output
+			});
 		},
 
 		info(message, display) {

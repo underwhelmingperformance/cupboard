@@ -480,9 +480,12 @@ admission format needs every marker reasserted. The cron uses
 */
 export async function refreshTenantMembershipPage(
 	env: Env,
-	after?: TenantId,
-	retry: FilterWriteRetry = systemFilterWriteRetry
+	options: {
+		readonly after?: TenantId;
+		readonly retry?: FilterWriteRetry;
+	} = {}
 ): Promise<MembershipRefreshPage> {
+	const { after, retry = systemFilterWriteRetry } = options;
 	const database = drizzleD1(env.CUPBOARD_DB, { schema: d1Schema });
 	const size = membershipMarkersPerPage;
 	const rows = await liveTenantSlugs(database, { after, limit: size + 1 });
@@ -682,9 +685,12 @@ and the queued chain runs the others.
 */
 export async function reconcileTenantMembership(
 	env: Env,
-	position: MembershipReconcilePosition = {},
-	retry: FilterWriteRetry = systemFilterWriteRetry
+	options: {
+		readonly position?: MembershipReconcilePosition;
+		readonly retry?: FilterWriteRetry;
+	} = {}
 ): Promise<MembershipReconcileStep> {
+	const { position = {}, retry = systemFilterWriteRetry } = options;
 	const database = drizzleD1(env.CUPBOARD_DB, { schema: d1Schema });
 	const { after, listCursor } = position;
 	const isFirstStep = after === undefined && listCursor === undefined;
@@ -789,7 +795,7 @@ export async function continueTenantMembershipRefresh(
 	message: MembershipRefreshMessage,
 	queue: MembershipRefreshQueue = env.MAINTENANCE_QUEUE
 ): Promise<void> {
-	const step = await reconcileTenantMembership(env, message);
+	const step = await reconcileTenantMembership(env, { position: message });
 
 	if (step.next !== undefined) {
 		await queue.sendBatch([{ body: membershipRefreshMessage(step.next) }]);

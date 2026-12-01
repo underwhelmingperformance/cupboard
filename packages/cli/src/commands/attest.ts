@@ -249,10 +249,9 @@ async function readAttachmentBundles(
 
 export function registerAttestCommands(
 	program: Command,
-	programOptions: ProgramOptions = {},
-	dependencies: AttestCommandDependencies = {}
+	programOptions: ProgramOptions & AttestCommandDependencies = {}
 ): void {
-	const authenticate = dependencies.authenticate ?? authenticateForPush;
+	const authenticate = programOptions.authenticate ?? authenticateForPush;
 	const attest = program
 		.command('attest')
 		.description(

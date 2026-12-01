@@ -479,57 +479,53 @@ describe('resolveStoreBackend', () => {
 describe('createNixStoreClient', () => {
 	it('creates a daemon client for a daemon store', () => {
 		expect(
-			createNixStoreClient(environment({ NIX_REMOTE: 'daemon' }))
+			createNixStoreClient({ ...environment({ NIX_REMOTE: 'daemon' }) })
 		).toBeInstanceOf(NixDaemonStoreClient);
 	});
 
 	it('creates a local client for a local store', () => {
 		expect(
-			createNixStoreClient(environment({ NIX_REMOTE: 'local' }))
+			createNixStoreClient({ ...environment({ NIX_REMOTE: 'local' }) })
 		).toBeInstanceOf(NixLocalStoreClient);
 	});
 
 	it('creates a daemon client for an ssh-ng store', () => {
 		expect(
-			createNixStoreClient(
-				environment({ NIX_REMOTE: 'ssh-ng://build@example.test' })
-			)
+			createNixStoreClient({
+				...environment({ NIX_REMOTE: 'ssh-ng://build@example.test' })
+			})
 		).toBeInstanceOf(NixDaemonStoreClient);
 	});
 });
 
 describe('createAvailabilityStoreClient', () => {
 	it('keeps an explicitly local store local when the daemon socket exists', () => {
-		const store = createAvailabilityStoreClient(
-			daemonEnvironment({ canWrite: true, socket: true }),
-			baseConfig,
-			{ storeUri: 'local' }
-		);
+		const store = createAvailabilityStoreClient({
+			...daemonEnvironment({ canWrite: true, socket: true }),
+			config: baseConfig,
+			storeUri: 'local'
+		});
 
 		expect(store.kind).toBe('local-filesystem');
 	});
 
 	it('returns the logical store directory from a local URI', () => {
-		const store = createAvailabilityStoreClient(
-			daemonEnvironment({ canWrite: true, socket: false }),
-			baseConfig,
-			{
-				storeUri: 'local?store=/named/store&state=/named/state&real=/named/real'
-			}
-		);
+		const store = createAvailabilityStoreClient({
+			...daemonEnvironment({ canWrite: true, socket: false }),
+			config: baseConfig,
+			storeUri: 'local?store=/named/store&state=/named/state&real=/named/real'
+		});
 
 		expect(store.storeDirectory).toBe('/named/store');
 	});
 
 	it('returns the logical directory from an ssh-ng remote-store', () => {
-		const store = createAvailabilityStoreClient(
-			daemonEnvironment({ canWrite: true, socket: false }),
-			baseConfig,
-			{
-				storeUri:
-					'ssh-ng://build@example.test?remote-store=local%3Fstore%3D%2Fremote%2Fstore'
-			}
-		);
+		const store = createAvailabilityStoreClient({
+			...daemonEnvironment({ canWrite: true, socket: false }),
+			config: baseConfig,
+			storeUri:
+				'ssh-ng://build@example.test?remote-store=local%3Fstore%3D%2Fremote%2Fstore'
+		});
 
 		expect(store.storeDirectory).toBe('/remote/store');
 	});
@@ -573,11 +569,10 @@ describe('createAvailabilityStoreClient', () => {
 function openForAvailability(
 	options: NixDaemonClientOptions
 ): AvailabilityStore {
-	return createAvailabilityStoreClient(
-		daemonEnvironment({ canWrite: true, socket: false }),
-		undefined,
-		options
-	);
+	return createAvailabilityStoreClient({
+		...daemonEnvironment({ canWrite: true, socket: false }),
+		...options
+	});
 }
 
 describe('availabilityRoute', () => {
@@ -705,32 +700,30 @@ describe('availabilityRoute', () => {
 		const storePath = storePathSchema.parse(
 			'/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app'
 		);
-		const store = createAvailabilityStoreClient(
-			daemonEnvironment({ canWrite: true, socket: false }),
+		const store = createAvailabilityStoreClient({
+			...daemonEnvironment({ canWrite: true, socket: false }),
 			config,
-			{
-				localStoreQueries: 'scoped-daemon',
-				connect: () =>
-					Promise.resolve(
-						new FakeDaemonTransport(
-							{
-								[storePath]: {
-									hash: '11'.repeat(32),
-									narSize: 123,
-									references: [],
-									signatures: []
-								}
-							},
-							{
-								expectedOverrides: {
-									'narinfo-cache-positive-ttl': '0',
-									'narinfo-cache-negative-ttl': '0'
-								}
+			localStoreQueries: 'scoped-daemon',
+			connect: () =>
+				Promise.resolve(
+					new FakeDaemonTransport(
+						{
+							[storePath]: {
+								hash: '11'.repeat(32),
+								narSize: 123,
+								references: [],
+								signatures: []
 							}
-						)
+						},
+						{
+							expectedOverrides: {
+								'narinfo-cache-positive-ttl': '0',
+								'narinfo-cache-negative-ttl': '0'
+							}
+						}
 					)
-			}
-		);
+				)
+		});
 
 		expect({
 			kind: store.kind,
@@ -819,11 +812,10 @@ describe('overriddenSubstitution', () => {
 });
 
 function localWithSubstitute(value: string): NixStoreClient {
-	return createAvailabilityStoreClient(
-		daemonEnvironment({ canWrite: true, socket: false }),
-		undefined,
-		{ overrides: { substitute: value } }
-	).client;
+	return createAvailabilityStoreClient({
+		...daemonEnvironment({ canWrite: true, socket: false }),
+		overrides: { substitute: value }
+	}).client;
 }
 
 function daemonEnvironment(probes: Probes): StoreClientEnvironment {
@@ -843,18 +835,16 @@ describe('createNixDaemonStoreClient', () => {
 		async ({ storeUri, socket }) => {
 			const reason = new Error('stop opening the store');
 			let connections = 0;
-			const client = createNixDaemonStoreClient(
-				daemonEnvironment({ socket }),
-				baseConfig,
-				{
-					storeUri,
-					signal: AbortSignal.abort(reason),
-					connect: () => {
-						connections += 1;
-						return Promise.resolve(new FakeDaemonTransport({}));
-					}
+			const client = createNixDaemonStoreClient({
+				...daemonEnvironment({ socket }),
+				config: baseConfig,
+				storeUri,
+				signal: AbortSignal.abort(reason),
+				connect: () => {
+					connections += 1;
+					return Promise.resolve(new FakeDaemonTransport({}));
 				}
-			);
+			});
 
 			await expect(client.queryValidPaths([])).rejects.toBe(reason);
 			expect(connections).toBe(0);
@@ -866,7 +856,9 @@ describe('createNixDaemonStoreClient', () => {
 		{ name: 'a read-only state directory', canWrite: false }
 	])('opens the daemon when its socket exists with $name', ({ canWrite }) => {
 		expect(
-			createNixDaemonStoreClient(daemonEnvironment({ canWrite, socket: true }))
+			createNixDaemonStoreClient({
+				...daemonEnvironment({ canWrite, socket: true })
+			})
 		).toBeInstanceOf(NixDaemonStoreClient);
 	});
 
@@ -878,9 +870,9 @@ describe('createNixDaemonStoreClient', () => {
 			| { value: NixDaemonStoreClient }
 			| { error: { name: string; socketPath: string } };
 		try {
-			const value = createNixDaemonStoreClient(
-				daemonEnvironment({ canWrite, socket: false })
-			);
+			const value = createNixDaemonStoreClient({
+				...daemonEnvironment({ canWrite, socket: false })
+			});
 			outcome = { value };
 		} catch (error_: unknown) {
 			expect(error_).toBeInstanceOf(NixDaemonUnavailableError);
@@ -906,10 +898,10 @@ describe('createNixDaemonStoreClient', () => {
 		let outcome:
 			{ value: NixDaemonStoreClient } | { error: { socketPath: string } };
 		try {
-			const value = createNixDaemonStoreClient(
-				daemonEnvironment({ canWrite: true, socket: false }),
-				{ ...baseConfig, storeUri: 'unix:///run/nix.sock' }
-			);
+			const value = createNixDaemonStoreClient({
+				...daemonEnvironment({ canWrite: true, socket: false }),
+				config: { ...baseConfig, storeUri: 'unix:///run/nix.sock' }
+			});
 			outcome = { value };
 		} catch (error_: unknown) {
 			if (!(error_ instanceof NixDaemonUnavailableError)) {
@@ -928,26 +920,24 @@ describe('createNixDaemonStoreClient', () => {
 		const storePath = storePathSchema.parse(
 			'/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app'
 		);
-		const client = createNixDaemonStoreClient(
-			daemonEnvironment({ socket: false }),
-			{ ...baseConfig, storeUri: 'ssh-ng://build@example.test' },
-			{
-				connect: () =>
-					Promise.resolve(
-						new FakeDaemonTransport(
-							{
-								[storePath]: {
-									hash: '11'.repeat(32),
-									narSize: 123,
-									references: [],
-									signatures: []
-								}
-							},
-							{ expectSetOptions: false }
-						)
+		const client = createNixDaemonStoreClient({
+			...daemonEnvironment({ socket: false }),
+			config: { ...baseConfig, storeUri: 'ssh-ng://build@example.test' },
+			connect: () =>
+				Promise.resolve(
+					new FakeDaemonTransport(
+						{
+							[storePath]: {
+								hash: '11'.repeat(32),
+								narSize: 123,
+								references: [],
+								signatures: []
+							}
+						},
+						{ expectSetOptions: false }
 					)
-			}
-		);
+				)
+		});
 
 		await expect(client.queryValidPaths([storePath])).resolves.toStrictEqual([
 			storePath
@@ -959,27 +949,25 @@ describe('createNixDaemonStoreClient', () => {
 		const storePath = storePathSchema.parse(
 			'/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app'
 		);
-		const client = createNixDaemonStoreClient(
-			daemonEnvironment({ socket: false }),
-			baseConfig,
-			{
-				storeUri: 'ssh-ng://build@example.test',
-				connect: () =>
-					Promise.resolve(
-						new FakeDaemonTransport(
-							{
-								[storePath]: {
-									hash: '11'.repeat(32),
-									narSize: 123,
-									references: [],
-									signatures: []
-								}
-							},
-							{ expectSetOptions: false }
-						)
+		const client = createNixDaemonStoreClient({
+			...daemonEnvironment({ socket: false }),
+			config: baseConfig,
+			storeUri: 'ssh-ng://build@example.test',
+			connect: () =>
+				Promise.resolve(
+					new FakeDaemonTransport(
+						{
+							[storePath]: {
+								hash: '11'.repeat(32),
+								narSize: 123,
+								references: [],
+								signatures: []
+							}
+						},
+						{ expectSetOptions: false }
 					)
-			}
-		);
+				)
+		});
 
 		await expect(client.queryValidPaths([storePath])).resolves.toStrictEqual([
 			storePath
@@ -997,43 +985,41 @@ describe('createNixDaemonStoreClient', () => {
 		const realisation = JSON.stringify({
 			outPath: output.slice('/remote/store/'.length)
 		});
-		const client = createNixDaemonStoreClient(
-			daemonEnvironment({ socket: false }),
-			baseConfig,
-			{
-				storeUri:
-					'ssh-ng://build@example.test?remote-store=local%3Fstore%3D%2Fremote%2Fstore',
-				connect: () =>
-					Promise.resolve(
-						new FakeDaemonTransport(
-							{},
-							{
-								expectSetOptions: false,
-								builds: {
-									expectedTargets: [`${derivation}!out`],
-									results: [
-										{
-											target: `${derivation}!out`,
-											status: 13,
-											errorMessage: '',
-											timesBuilt: 0,
-											nonDeterministic: false,
-											startTime: 0,
-											stopTime: 0,
-											builtOutputs: [
-												{
-													id: `sha256:${'aa'.repeat(32)}!out`,
-													realisation
-												}
-											]
-										}
-									]
-								}
+		const client = createNixDaemonStoreClient({
+			...daemonEnvironment({ socket: false }),
+			config: baseConfig,
+			storeUri:
+				'ssh-ng://build@example.test?remote-store=local%3Fstore%3D%2Fremote%2Fstore',
+			connect: () =>
+				Promise.resolve(
+					new FakeDaemonTransport(
+						{},
+						{
+							expectSetOptions: false,
+							builds: {
+								expectedTargets: [`${derivation}!out`],
+								results: [
+									{
+										target: `${derivation}!out`,
+										status: 13,
+										errorMessage: '',
+										timesBuilt: 0,
+										nonDeterministic: false,
+										startTime: 0,
+										stopTime: 0,
+										builtOutputs: [
+											{
+												id: `sha256:${'aa'.repeat(32)}!out`,
+												realisation
+											}
+										]
+									}
+								]
 							}
-						)
+						}
 					)
-			}
-		);
+				)
+		});
 
 		await expect(client.buildPathsWithResults([target])).resolves.toStrictEqual(
 			[
@@ -1064,42 +1050,40 @@ describe('createNixDaemonStoreClient', () => {
 				'download-attempts': '2'
 			}
 		};
-		const client = createNixDaemonStoreClient(
-			daemonEnvironment({ socket: true }),
+		const client = createNixDaemonStoreClient({
+			...daemonEnvironment({ socket: true }),
 			config,
-			{
-				setOptions: { maxBuildJobs: 4 },
-				overrides: { 'netrc-file': '/caller/netrc' },
-				connect: () =>
-					Promise.resolve(
-						new FakeDaemonTransport(
-							{
-								[storePath]: {
-									hash: '11'.repeat(32),
-									narSize: 123,
-									references: [],
-									signatures: []
-								}
-							},
-							{
-								expectedSetOptions: {
-									keepFailed: false,
-									keepGoing: true,
-									tryFallback: false,
-									maxBuildJobs: 4,
-									maxSilentTime: 0,
-									buildCores: 0,
-									useSubstitutes: true
-								},
-								expectedOverrides: {
-									'netrc-file': '/caller/netrc',
-									'download-attempts': '2'
-								}
+			setOptions: { maxBuildJobs: 4 },
+			overrides: { 'netrc-file': '/caller/netrc' },
+			connect: () =>
+				Promise.resolve(
+					new FakeDaemonTransport(
+						{
+							[storePath]: {
+								hash: '11'.repeat(32),
+								narSize: 123,
+								references: [],
+								signatures: []
 							}
-						)
+						},
+						{
+							expectedSetOptions: {
+								keepFailed: false,
+								keepGoing: true,
+								tryFallback: false,
+								maxBuildJobs: 4,
+								maxSilentTime: 0,
+								buildCores: 0,
+								useSubstitutes: true
+							},
+							expectedOverrides: {
+								'netrc-file': '/caller/netrc',
+								'download-attempts': '2'
+							}
+						}
 					)
-			}
-		);
+				)
+		});
 
 		await expect(client.queryValidPaths([storePath])).resolves.toStrictEqual([
 			storePath

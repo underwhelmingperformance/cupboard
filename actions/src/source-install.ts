@@ -153,15 +153,11 @@ const defaultSourceCommandRunner: SourceCommandRunner = async (
 	);
 
 	if (result.error !== undefined || result.status !== 0) {
-		throw new CommandFailedError(
-			command,
-			result.status,
-			result.error?.message,
-			{
-				...(result.error !== undefined && { cause: result.error }),
-				...(result.signal !== undefined && { signal: result.signal })
-			}
-		);
+		throw new CommandFailedError(command, result.status, {
+			detail: result.error?.message,
+			...(result.error !== undefined && { cause: result.error }),
+			...(result.signal !== undefined && { signal: result.signal })
+		});
 	}
 
 	return { stdout: Buffer.concat(chunks).toString('utf8') };

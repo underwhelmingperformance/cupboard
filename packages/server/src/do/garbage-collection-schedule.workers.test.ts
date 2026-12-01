@@ -361,7 +361,7 @@ describe('garbage collection schedule', () => {
 
 			await putTestCache(token, closedCache);
 			await runInDurableObject(currentServer(), (instance) => {
-				insertNarInfo(instance.context, kept, 1, closedCache);
+				insertNarInfo(instance.context, kept, 1, { scope: closedCache });
 				insertRoot(instance.context, {
 					name: 'channel',
 					target: kept,
@@ -624,8 +624,8 @@ describe('garbage collection schedule', () => {
 					}
 
 					state.storage.sql.exec(retentionEpochUpdate, eventCount, cacheId);
-					insertNarInfo(instance.context, kept, 1, otherCache);
-					insertNarInfo(instance.context, released, 2, otherCache);
+					insertNarInfo(instance.context, kept, 1, { scope: otherCache });
+					insertNarInfo(instance.context, released, 2, { scope: otherCache });
 					insertRoot(instance.context, {
 						name: 'live',
 						target: kept,
@@ -776,7 +776,9 @@ describe('garbage collection schedule', () => {
 
 						switch (leftover) {
 							case 'narinfo': {
-								insertNarInfo(instance.context, released, 2, closedCache);
+								insertNarInfo(instance.context, released, 2, {
+									scope: closedCache
+								});
 								break;
 							}
 							case 'close': {

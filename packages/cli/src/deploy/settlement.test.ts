@@ -111,8 +111,8 @@ function recordingReporter(lines: string[]): Reporter {
 						lines.push(message);
 					},
 					group: () => ({ message: ignore, success: ignore, error: ignore }),
-					warn: (label, value = '') => {
-						lines.push(`${label}: ${value}`);
+					warn: (label, options) => {
+						lines.push(`${label}: ${options?.value ?? ''}`);
 					}
 				})
 			)

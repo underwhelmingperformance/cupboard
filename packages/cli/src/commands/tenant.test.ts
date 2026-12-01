@@ -476,8 +476,13 @@ describe('runTenantList', () => {
 		];
 
 		await runTenantList(reporter(rows), {
-			list: (input) => {
-				requested.push(input);
+			list: (options) => {
+				requested.push({
+					...(options?.cursor !== undefined && {
+						cursor: options.cursor
+					}),
+					...(options?.limit !== undefined && { limit: options.limit })
+				});
 
 				return Promise.resolve(pages[requested.length - 1] ?? { tenants: [] });
 			}

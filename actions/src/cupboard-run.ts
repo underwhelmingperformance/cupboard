@@ -233,12 +233,10 @@ export async function inspectCupboardVersion(
 	);
 
 	if (result.error !== undefined) {
-		throw new CommandFailedError(
-			binaryPath,
-			result.status,
-			result.error.message,
-			{ cause: result.error }
-		);
+		throw new CommandFailedError(binaryPath, result.status, {
+			detail: result.error.message,
+			cause: result.error
+		});
 	}
 
 	if (result.status !== 0) {
@@ -299,11 +297,9 @@ export async function runCupboardWithProtocol(
 	protocol: CupboardResultProtocol,
 	dependencies: CupboardRunDependencies = {}
 ): Promise<CupboardRunResult> {
-	const debugArguments = await cupboardDebugArguments(
-		binaryPath,
-		environment,
-		dependencies.signal
-	);
+	const debugArguments = await cupboardDebugArguments(binaryPath, environment, {
+		signal: dependencies.signal
+	});
 
 	if (protocol === 'legacy-stderr') {
 		return runLegacyCupboard(
@@ -373,9 +369,13 @@ not accept `--debug`, so the option goes only to a CLI whose help lists it.
 export async function cupboardDebugArguments(
 	binaryPath: string,
 	environment: Environment,
-	signal?: AbortSignal,
-	host: { readonly platform?: string; readonly architecture?: string } = {}
+	injected: {
+		signal?: AbortSignal;
+		host?: { readonly platform?: string; readonly architecture?: string };
+	} = {}
 ): Promise<readonly string[]> {
+	const signal = injected.signal;
+	const host = injected.host ?? {};
 	assertReleasePlatformSupported(host.platform, host.architecture);
 
 	const logFile = subprocessLogFile(environment);
@@ -443,11 +443,9 @@ async function inspectGlobalOptions(
 	const help = await readCommandOutput(binaryPath, ['--help'], signal);
 
 	if (help.status !== 0 || !help.output.startsWith('Usage: cupboard ')) {
-		throw new CommandFailedError(
-			binaryPath,
-			help.status,
-			'unexpected command help'
-		);
+		throw new CommandFailedError(binaryPath, help.status, {
+			detail: 'unexpected command help'
+		});
 	}
 
 	return commandOptionsFromHelp(help.output);
@@ -565,11 +563,9 @@ export async function inspectCommandOptions(
 		help.status !== 0 ||
 		!help.output.startsWith(`Usage: cupboard ${command.join(' ')} `)
 	) {
-		throw new CommandFailedError(
-			binaryPath,
-			help.status,
-			'unexpected command help'
-		);
+		throw new CommandFailedError(binaryPath, help.status, {
+			detail: 'unexpected command help'
+		});
 	}
 
 	return commandOptionsFromHelp(help.output);
@@ -591,11 +587,9 @@ export async function inspectDocumentVersions(
 	);
 
 	if (printed.status !== 0) {
-		throw new CommandFailedError(
-			binaryPath,
-			printed.status,
-			'unexpected document versions'
-		);
+		throw new CommandFailedError(binaryPath, printed.status, {
+			detail: 'unexpected document versions'
+		});
 	}
 
 	return documentVersionsSchema.parse(JSON.parse(printed.output));
@@ -819,7 +813,8 @@ function spawnFailure(
 		return errorForRejection(signal.reason);
 	}
 
-	return new CommandFailedError(binaryPath, status, error.message, {
+	return new CommandFailedError(binaryPath, status, {
+		detail: error.message,
 		cause: error
 	});
 }

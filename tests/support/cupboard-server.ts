@@ -80,10 +80,6 @@ export const r2Credentials = {
 	bucketName: 'cupboard-blobs'
 } as const;
 
-type MiniflareRequestInit = NonNullable<
-	Parameters<Miniflare['dispatchFetch']>[1]
->;
-
 /**
 What the commit sessions of a run did, as counted at the socket the worker
 answered on. A test that needs to prove a publication waited on the socket it
@@ -897,6 +893,9 @@ async function forwardToWorker(
 	response: ServerResponse
 ): Promise<void> {
 	try {
+		type MiniflareRequestInit = NonNullable<
+			Parameters<Miniflare['dispatchFetch']>[1]
+		>;
 		const body = await requestBody(request);
 		const init: MiniflareRequestInit = {
 			headers: requestHeaders(request),

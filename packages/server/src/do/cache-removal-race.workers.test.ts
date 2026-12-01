@@ -263,14 +263,14 @@ describe('cache removal races', () => {
 		const path = uploadMetadata({ fileSize: 1, storePathHash: 'a'.repeat(32) });
 		await putTestCache(token, builds);
 		const removed = await liveBuilds();
-		await pushPath(token, path, builds);
+		await pushPath(token, path, { cache: builds });
 
 		const removal = await authorisedFetch('/caches/builds?force=true', token, {
 			method: 'DELETE'
 		});
 		await putTestCache(token, builds);
 		const recreated = await liveBuilds();
-		await pushPath(token, path, builds);
+		await pushPath(token, path, { cache: builds });
 		await drainTeardown(removed.id);
 
 		const usage = await tenantUsageRow();

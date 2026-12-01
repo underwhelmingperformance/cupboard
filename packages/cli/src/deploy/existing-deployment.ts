@@ -55,8 +55,6 @@ export type ExistingDeploymentApi = Pick<
 	| 'listCustomDomains'
 >;
 
-type Rename = readonly [defaultName: string, liveName: string];
-
 const r2Binding = z.looseObject({
 	type: z.literal('r2_bucket'),
 	name: z.string(),
@@ -139,6 +137,8 @@ export async function readExistingConfig(
 	// with the new name, and the plan uses the default resource name. Renaming
 	// a binding therefore needs a migration step.
 	const liveBuckets = bindingsOf(r2Binding, live.bindings);
+	type Rename = readonly [defaultName: string, liveName: string];
+
 	const bucketRenames = control.r2Buckets.flatMap((bucket): Rename[] => {
 		const bound = liveBuckets.find((entry) => entry.name === bucket.binding);
 

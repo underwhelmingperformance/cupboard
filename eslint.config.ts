@@ -67,11 +67,9 @@ const nodeBuiltInImports = [
 ];
 
 // Building this configuration reads .gitignore and maps static lists.
-// Unicorn treats those calls as side effects in the default export.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/issues/3895
 // https://eslint.org/docs/latest/use/configure/ignore#including-gitignore-files
 // https://tc39.es/ecma262/multipage/indexed-collections.html#sec-array.prototype.map
-// eslint-disable-next-line unicorn/no-top-level-side-effects
 export default defineConfig(
 	includeIgnoreFile(gitignorePath),
 	eslint.configs.recommended,

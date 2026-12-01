@@ -169,11 +169,11 @@ describe('read forwards to the cache-owning tenant Worker', () => {
 			narSize: nar.narSize,
 			fileHash: nar.fileHash
 		});
-		await pushPath(init.token, previous, namedCache('builds'));
+		await pushPath(init.token, previous, { cache: namedCache('builds') });
 		await authorisedFetch('/caches/builds?force=true', init.token, {
 			method: 'DELETE'
 		});
-		await pushPath(init.token, current, namedCache('builds'), nar);
+		await pushPath(init.token, current, { cache: namedCache('builds'), nar });
 		const forwarded: Request[] = [];
 		const ctx = createExecutionContext();
 		const request = new Request<unknown, IncomingRequestCfProperties>(

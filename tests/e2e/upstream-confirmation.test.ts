@@ -145,7 +145,7 @@ describe.skipIf(!existsSync(socketPath))('left-upstream confirmation', () => {
 				// answers for what this machine holds, and the permitted
 				// substituters are asked for each path's narinfo by this
 				// process, which keeps no memory of one.
-				store: Nix.openForAvailability(undefined, {
+				store: Nix.openForAvailability({
 					overrides: upstreamConfirmationOverrides(substitution, tenantUrl, {
 						isReachable: isReachableOrFixture
 					})

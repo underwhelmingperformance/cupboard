@@ -1308,9 +1308,12 @@ A CI-style write grant set: upload and attestation on one cache, plus
 so tests can prove an admin-only route refuses it.
 */
 export function cacheWriteGrants(
-	roots: readonly string[] = [],
-	cache: CacheScope = defaultCache()
+	options: {
+		readonly roots?: readonly string[];
+		readonly cache?: CacheScope;
+	} = {}
 ): AuthorizationDetails {
+	const { roots = [], cache = defaultCache() } = options;
 	return authorizationDetailsSchema.parse([
 		{ type: 'cupboard_cache', actions: cacheWriteActions, cache },
 		...roots.map((root) => ({
@@ -1330,9 +1333,12 @@ the server issues with, so a token stays valid across a rotation.
 */
 export function issueServerSignedToken(
 	grants: AuthorizationDetails,
-	subject = 'grant-test',
-	lineage: TestTokenLineage = {}
+	options: {
+		readonly subject?: string;
+		readonly lineage?: TestTokenLineage;
+	} = {}
 ): Promise<string> {
+	const { subject = 'grant-test', lineage = {} } = options;
 	return issueServerSignedTokenFor(harness.server, grants, subject, lineage);
 }
 
@@ -1667,11 +1673,14 @@ export type ControlFetchHandler = Pick<typeof worker, 'fetch'>;
 
 export function readFetch(
 	pathname: string,
-	init?: RequestInit,
-	envOverride?: Partial<Env>,
-	handler?: ControlFetchHandler
+	options: {
+		readonly init?: RequestInit;
+		readonly envOverride?: Partial<Env>;
+		readonly handler?: ControlFetchHandler;
+	} = {}
 ): Promise<Response> {
-	return handlerFetch(tenantReadPath(pathname), init, envOverride, handler);
+	const { init, envOverride, handler } = options;
+	return handlerFetch(tenantReadPath(pathname), { init, envOverride, handler });
 }
 
 // Drives the real Worker handler for an exact path (no tenant prefix added), so a
@@ -1681,10 +1690,13 @@ export function readFetch(
 // bindings.
 export async function handlerFetch(
 	pathname: string,
-	init?: RequestInit,
-	envOverride: Partial<Env> = {},
-	handler: ControlFetchHandler = worker
+	options: {
+		readonly init?: RequestInit;
+		readonly envOverride?: Partial<Env>;
+		readonly handler?: ControlFetchHandler;
+	} = {}
 ): Promise<Response> {
+	const { init, envOverride = {}, handler = worker } = options;
 	const ctx = createExecutionContext();
 	const request = new Request<unknown, IncomingRequestCfProperties>(
 		new URL(pathname, harness.origin),
@@ -2081,9 +2093,12 @@ export function flakyR2(inner: R2Bucket, plan: FlakyR2Plan): R2Bucket {
 // tenant prefix). A per-call env copy lets a test vary the control configuration.
 export async function controlFetch(
 	pathname: string,
-	init?: RequestInit,
-	envOverride: Readonly<Record<string, string>> = {}
+	options: {
+		readonly init?: RequestInit;
+		readonly envOverride?: Readonly<Record<string, string>>;
+	} = {}
 ): Promise<Response> {
+	const { init, envOverride = {} } = options;
 	const ctx = createExecutionContext();
 	const request = new Request<unknown, IncomingRequestCfProperties>(
 		new URL(pathname, harness.origin),
@@ -3339,9 +3354,12 @@ Pushes one path without making assertions against the upload expiry clock.
 export async function pushPath(
 	token: string,
 	metadata: UploadPathMetadata,
-	cache: CacheScope = defaultCache(),
-	nar?: VerifiableNar
+	options: {
+		readonly cache?: CacheScope;
+		readonly nar?: VerifiableNar;
+	} = {}
 ): Promise<void> {
+	const { cache = defaultCache(), nar } = options;
 	const decision = singleDecision(
 		await negotiateUploads(token, [metadata], cache)
 	);
@@ -3354,7 +3372,7 @@ export async function pushPath(
 		await putNarBytes(decision.r2Key, nar);
 	}
 
-	await commitUpload(token, decision.uploadId, cache);
+	await commitUpload(token, decision.uploadId, { cache });
 }
 
 /**
@@ -3406,9 +3424,12 @@ export async function pushPathToTenant(
 	tenant: TenantId,
 	token: string,
 	metadata: UploadPathMetadata,
-	nar?: VerifiableNar,
-	cache: CacheScope = defaultCache()
+	options: {
+		readonly nar?: VerifiableNar;
+		readonly cache?: CacheScope;
+	} = {}
 ): Promise<void> {
+	const { nar, cache = defaultCache() } = options;
 	const pushId = await testPushIdFor(tenant);
 	const negotiated = await tenantWorkerFetch(
 		tenant,
@@ -3544,7 +3565,7 @@ function tenantWorkerFetch(
 	const headers = new Headers(init.headers);
 	headers.set('authorization', `Bearer ${token}`);
 
-	return handlerFetch(`/t/${tenant}${path}`, { ...init, headers });
+	return handlerFetch(`/t/${tenant}${path}`, { init: { ...init, headers } });
 }
 
 /**
@@ -3973,16 +3994,19 @@ the error frame carried; a non-servable verdict throws
 export async function commitUpload(
 	token: string,
 	uploadId: UploadId,
-	cache: CacheScope = defaultCache(),
-	options: { readonly wait?: boolean } = {}
+	options: {
+		readonly cache?: CacheScope;
+		readonly wait?: boolean;
+	} = {}
 ): Promise<CommitResponseInput> {
+	const { cache = defaultCache(), wait } = options;
 	const conversation = await openCommitSession(token, cache);
 
 	return completeCommitSession(
 		conversation,
 		uploadId,
 		() => verifyUploadPass(currentServerTenant(), uploadId),
-		options
+		{ wait }
 	);
 }
 
@@ -3995,16 +4019,19 @@ without running verification.
 export async function commitUploadRejection(
 	token: string,
 	uploadId: UploadId,
-	cache: CacheScope = defaultCache(),
-	options: { readonly wait?: boolean } = {}
+	options: {
+		readonly cache?: CacheScope;
+		readonly wait?: boolean;
+	} = {}
 ): Promise<unknown> {
+	const { cache = defaultCache(), wait } = options;
 	let result:
 		| { kind: 'committed'; response: Awaited<ReturnType<typeof commitUpload>> }
 		| { kind: 'rejected'; error: unknown };
 	try {
 		result = {
 			kind: 'committed',
-			response: await commitUpload(token, uploadId, cache, options)
+			response: await commitUpload(token, uploadId, { cache, wait })
 		};
 	} catch (error: unknown) {
 		result = { kind: 'rejected', error };
@@ -4299,7 +4326,7 @@ export async function expectNarResponse(
 ): Promise<void> {
 	const narHash = nixSha256HashSchema.parse(decodeURIComponent(hash));
 	const response = await readFetch(`/${await currentNarObjectKey(narHash)}`, {
-		method
+		init: { method }
 	});
 	const etag = response.headers.get('etag');
 

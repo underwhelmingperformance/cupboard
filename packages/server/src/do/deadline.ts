@@ -58,9 +58,12 @@ system clock.
 export async function withDeadlineBudget<T>(
 	budgetMs: number,
 	body: () => Promise<T>,
-	subrequest = 'deadline.scope',
-	clock?: DeadlineClock
+	options: {
+		readonly subrequest?: string;
+		readonly clock?: DeadlineClock;
+	} = {}
 ): Promise<T> {
+	const { subrequest = 'deadline.scope', clock } = options;
 	const outer = deadlineScope.getStore();
 	const scopeClock = outer?.clock ?? clock ?? systemClock;
 	const proposed = scopeClock.now() + budgetMs;
@@ -151,7 +154,7 @@ export class SharedDeadline {
 	deadline that ends sooner.
 	*/
 	run<T>(body: () => Promise<T>, subrequest?: string): Promise<T> {
-		return withDeadlineBudget(this.remainingMs(), body, subrequest);
+		return withDeadlineBudget(this.remainingMs(), body, { subrequest });
 	}
 
 	remainingMs(): number {
