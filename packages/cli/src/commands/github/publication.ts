@@ -536,19 +536,22 @@ function flakeRoots(rootPrefix: string): FlakeRoots | undefined {
 }
 
 /**
-The publication requests of one flake workflow run. The workflow creates
-and closes or reopens the cache only for a pull request under the preset.
+The publication requests of one flake workflow run. The workflow creates and
+reopens the cache only for a pull request under the preset. Only a pinned
+release with the `close-cache` job also closes the cache.
 */
 export function flakeRequests(
 	cache: CacheScope,
 	{ target, run }: FlakeRoots,
-	shouldCreateCache: boolean
+	lifecycle: { readonly shouldCreate: boolean; readonly shouldClose: boolean }
 ): AuthorizationDetails[] {
 	return [
-		...(shouldCreateCache
+		...(lifecycle.shouldCreate
 			? [
 					cacheCreateAuthorizationDetails({ cache }),
-					cacheLifecycleAuthorizationDetails({ cache, action: 'close' }),
+					...(lifecycle.shouldClose
+						? [cacheLifecycleAuthorizationDetails({ cache, action: 'close' })]
+						: []),
 					cacheLifecycleAuthorizationDetails({ cache, action: 'reopen' })
 				]
 			: []),
@@ -1242,7 +1245,10 @@ export function modelPublishingJob(
 
 			const requests = isRunReadOnly
 				? []
-				: flakeRequests(publicationCache, roots, isPreset && isPullRequest);
+				: flakeRequests(publicationCache, roots, {
+						shouldCreate: isPreset && isPullRequest,
+						shouldClose: job.doesClosePullRequestCache === true
+					});
 
 			const hasReuseView = !isPreset && reuseView !== '';
 			const referenceCaches: readonly CacheScope[] =
@@ -1331,7 +1337,6 @@ export function modelPublishingJob(
 
 			const closed = pullRequestLifecycleOutcome(job, 'closed', identity);
 			const merged = pullRequestLifecycleOutcome(job, 'merged-close', identity);
-			const reopened = pullRequestLifecycleOutcome(job, 'reopened', identity);
 			const closeRequests = publication.requests.filter((request) =>
 				request.some(
 					(detail) =>
@@ -1369,11 +1374,9 @@ export function modelPublishingJob(
 						request.every(
 							(detail) =>
 								!(
+									closed === false &&
 									detail.type === 'cupboard_cache' &&
-									((closed === false &&
-										detail.actions.includes('cache:close')) ||
-										(reopened === false &&
-											detail.actions.includes('cache:reopen')))
+									detail.actions.includes('cache:close')
 								)
 						)
 				)

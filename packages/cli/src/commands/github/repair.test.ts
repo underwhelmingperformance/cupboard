@@ -17,6 +17,7 @@ import { cacheListResponseSchema } from '@cupboard/protocol/caches';
 import {
 	type OidcTrustAddBodyInput,
 	oidcTrustListResponseSchema,
+	oidcTrustRemoveResponseSchema,
 	type OidcTrustSummary,
 	oidcTrustSummarySchema
 } from '@cupboard/protocol/oidc';
@@ -102,6 +103,8 @@ const legacyPublishingWorkflow =
 	'on: workflow_call\njobs:\n  publish:\n    steps:\n      - uses: $/actions/push\n';
 const recordingFlakeWorkflow =
 	'on: workflow_call\njobs:\n  build:\n    steps:\n      - uses: $/actions/build-cohort\n        with:\n          record-build-inputs: true\n';
+const closingFlakeWorkflow =
+	'on: workflow_call\njobs:\n  close-cache:\n    steps:\n      - run: cupboard cache close\n';
 const unmergedBranchContent = content.replace(
 	'branches: [main]',
 	'branches: [feature/publish]'
@@ -128,6 +131,22 @@ function mainBranchRule(cache?: string): OidcTrustAddBodyInput {
 	});
 }
 
+// The flake preset requests no `cache:close`, so the repair writes the
+// pull-request rule without it.
+function withoutCacheClose(body: OidcTrustAddBodyInput): OidcTrustAddBodyInput {
+	return {
+		...body,
+		permittedGrants: body.permittedGrants.map((grant) =>
+			grant.type === 'cupboard_cache'
+				? {
+						...grant,
+						actions: grant.actions.filter((action) => action !== 'cache:close')
+					}
+				: grant
+		)
+	};
+}
+
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
 	try {
 		await promise;
@@ -148,6 +167,7 @@ async function fixture(
 		readonly views?: readonly ReuseViewSummary[];
 		readonly cacheAccess?: CacheAccessMode;
 		readonly publishingWorkflow?: string;
+		readonly flakeWorkflow?: string;
 		readonly workflowFiles?: Readonly<Record<string, string>>;
 		readonly fetchCacheAccess?: (target: URL) => Promise<CacheAccessMode>;
 		readonly isEarlierServer?: boolean;
@@ -165,6 +185,7 @@ async function fixture(
 		permittedGrants: OidcTrustAddBodyInput['permittedGrants'];
 	}[] = [];
 	const verified: string[] = [];
+	const removed: string[] = [];
 	const rules: unknown[] = [...(options.rules ?? [])];
 	let revision = 'a'.repeat(40);
 	const source = {
@@ -181,7 +202,7 @@ async function fixture(
 			Promise.resolve(
 				selectedRepository === 'underwhelmingperformance/cupboard'
 					? selectedPath === '.github/workflows/cupboard-flake-publish.yml'
-						? recordingFlakeWorkflow
+						? (options.flakeWorkflow ?? recordingFlakeWorkflow)
 						: (options.publishingWorkflow ?? legacyPublishingWorkflow)
 					: (options.workflowFiles?.[selectedPath] ?? workflowContent)
 			)
@@ -258,7 +279,19 @@ async function fixture(
 				rules[index] = summary;
 				return Promise.resolve(summary);
 			},
-			remove: () => Promise.reject(new Error('unexpected rule removal'))
+			remove: (input: { id: string }) => {
+				removed.push(input.id);
+				const index = rules.findIndex(
+					(rule) => oidcTrustSummarySchema.parse(rule).id === input.id
+				);
+				rules[index] = oidcTrustSummarySchema.parse({
+					...oidcTrustSummarySchema.parse(rules[index]),
+					disabled: true
+				});
+				return Promise.resolve(
+					oidcTrustRemoveResponseSchema.parse({ id: input.id, removed: true })
+				);
+			}
 		}
 	};
 	const dependencies = {
@@ -304,6 +337,7 @@ async function fixture(
 		captured,
 		added,
 		extended,
+		removed,
 		verified,
 		client,
 		dependencies,
@@ -4043,7 +4077,8 @@ it('includes the expected rule and additive grants in a JSON repair preview', as
 			}
 		],
 		retainedRuleIds: [],
-		reuseViews: []
+		reuseViews: [],
+		removedRuleIds: []
 	});
 });
 
@@ -4418,7 +4453,7 @@ it.each([
 	{ label: 'close', separatesReopen: false },
 	{ label: 'close and reopen', separatesReopen: true }
 ])(
-	'limits split PR rules to their modelled $label authority',
+	'limits split PR rules at a release with close-cache to their modelled $label authority',
 	async ({ separatesReopen }) => {
 		const workflowContent = `
 on:
@@ -4450,7 +4485,8 @@ ${
 }`;
 		const { ui, added, client, dependencies, check } = await fixture({
 			workflowContent,
-			views: [audienceView]
+			views: [audienceView],
+			flakeWorkflow: closingFlakeWorkflow
 		});
 		await runDiscoveredGithubRepair(
 			url,
@@ -4472,14 +4508,7 @@ ${
 		const publisherGrant = buildCacheGrant({
 			cacheTemplate: 'gh-{repository_id}-pr-{pr}',
 			rootTemplate: 'github:iainlane/dotfiles/pr-{pr}/',
-			allow: [
-				'push',
-				'root',
-				'attach',
-				'create',
-				...(separatesReopen ? [] : ['reopen']),
-				'attest'
-			],
+			allow: ['push', 'root', 'attach', 'create', 'reopen', 'attest'],
 			substitutions
 		});
 		expect(added).toStrictEqual([
@@ -4663,11 +4692,13 @@ const audienceRepairCases = [
 			'on:\n  pull_request:\n    types: [opened, synchronize, reopened, closed]',
 		inputs: '      preset: pull-request-and-branch',
 		access: 'public' as const,
-		body: githubPrAddBody(url, customAudienceIdentity, {
-			repo: repository,
-			jobWorkflowRef: flakeAudienceReference,
-			audience: audienceSchema.parse(customAudience)
-		})
+		body: withoutCacheClose(
+			githubPrAddBody(url, customAudienceIdentity, {
+				repo: repository,
+				jobWorkflowRef: flakeAudienceReference,
+				audience: audienceSchema.parse(customAudience)
+			})
+		)
 	},
 	{
 		label: 'installable private read',
@@ -4731,23 +4762,7 @@ ${inputs}
 			results: captured.results.map((result) => result.kind)
 		}).toStrictEqual({
 			initial: ['failed'],
-			added: [
-				body,
-				...(body.claims.event_name === 'pull_request' &&
-				body.permittedGrants.some(
-					(grant) =>
-						grant.type === 'cupboard_cache' &&
-						grant.actions.includes('cache:close')
-				)
-					? [
-							githubPrCloseAddBody(url, customAudienceIdentity, {
-								repo: repository,
-								jobWorkflowRef: flakeAudienceReference,
-								audience: audienceSchema.parse(customAudience)
-							})
-						]
-					: [])
-			],
+			added: [body],
 			results: ['github-check-discovered', 'github-check-verified']
 		});
 	}
@@ -4904,10 +4919,12 @@ const extraReadRepairCases = [
 		trigger:
 			'on:\n  pull_request:\n    types: [opened, synchronize, reopened, closed]',
 		inputs: '      preset: pull-request-and-branch',
-		body: githubPrAddBody(url, customAudienceIdentity, {
-			repo: repository,
-			jobWorkflowRef: flakeAudienceReference
-		})
+		body: withoutCacheClose(
+			githubPrAddBody(url, customAudienceIdentity, {
+				repo: repository,
+				jobWorkflowRef: flakeAudienceReference
+			})
+		)
 	},
 	{
 		label: 'preset branch',
@@ -4983,20 +5000,7 @@ ${inputs}
 						...body.permittedGrants,
 						buildCacheContentReadGrant({ cache: 'falcon' })
 					]
-				},
-				...(body.claims.event_name === 'pull_request' &&
-				body.permittedGrants.some(
-					(grant) =>
-						grant.type === 'cupboard_cache' &&
-						grant.actions.includes('cache:close')
-				)
-					? [
-							githubPrCloseAddBody(url, customAudienceIdentity, {
-								repo: repository,
-								jobWorkflowRef: flakeAudienceReference
-							})
-						]
-					: [])
+				}
 			],
 			results: ['github-check-discovered', 'github-check-verified']
 		});
@@ -5204,7 +5208,9 @@ jobs:
 		jobWorkflowRef:
 			'underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@refs/tags/v0.0.35'
 	};
-	const publication = githubPrAddBody(url, identity, options);
+	const publication = withoutCacheClose(
+		githubPrAddBody(url, identity, options)
+	);
 	expect(added).toStrictEqual([
 		{
 			...publication,
@@ -5212,8 +5218,7 @@ jobs:
 				...publication.permittedGrants,
 				buildCacheContentReadGrant({})
 			]
-		},
-		githubPrCloseAddBody(url, identity, options)
+		}
 	]);
 });
 
@@ -5363,3 +5368,82 @@ it.each([
 		).toStrictEqual(literal);
 	}
 );
+
+const mergedCloseBody = githubPrCloseAddBody(
+	url,
+	{
+		repositoryId: 1234,
+		repositoryOwnerId: 5678,
+		fullName: repository,
+		defaultBranch: 'main'
+	},
+	{
+		repo: repository,
+		jobWorkflowRef:
+			'underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@refs/tags/v0.0.35'
+	}
+);
+
+it('removes a merged-close rule for the default branch that no discovered job needs', async () => {
+	const mergedCloseRule = oidcTrustSummarySchema.parse({
+		...mergedCloseBody,
+		claims: { ...mergedCloseBody.claims, ref: 'refs/heads/main' },
+		id: 'merged-close',
+		disabled: false
+	});
+	const { ui, captured, added, removed, client, dependencies, check } =
+		await fixture({ rules: [mergedCloseRule] });
+
+	await runDiscoveredGithubRepair(
+		url,
+		{ trustScope: 'exact' },
+		ui,
+		client,
+		dependencies,
+		check
+	);
+
+	expect({
+		unused: check.unusedMergedCloseRules.map(({ id }) => id),
+		added: added.length,
+		removed,
+		success: captured.successes
+	}).toStrictEqual({
+		unused: ['merged-close'],
+		added: 1,
+		removed: ['merged-close'],
+		success: [
+			'Applied 2 tenant configuration change(s). The repaired publishing jobs now pass.'
+		]
+	});
+});
+
+it('keeps a merged-close rule that pull requests into other branches can use', async () => {
+	const mergedCloseRule = oidcTrustSummarySchema.parse({
+		...mergedCloseBody,
+		id: 'merged-close',
+		disabled: false
+	});
+	const { ui, removed, client, dependencies, check } = await fixture({
+		rules: [mergedCloseRule]
+	});
+
+	await runDiscoveredGithubRepair(
+		url,
+		{ trustScope: 'exact' },
+		ui,
+		client,
+		dependencies,
+		check
+	);
+
+	expect({
+		unused: check.unusedMergedCloseRules.map(({ id }) => id),
+		retained: check.retainedMergedCloseRules.map(({ id }) => id),
+		removed
+	}).toStrictEqual({
+		unused: [],
+		retained: ['merged-close'],
+		removed: []
+	});
+});

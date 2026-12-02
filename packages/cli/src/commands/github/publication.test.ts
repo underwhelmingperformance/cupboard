@@ -979,10 +979,6 @@ describe('modelPublishingJob', () => {
 						cacheCreateAuthorizationDetails({ cache: prCache }),
 						cacheLifecycleAuthorizationDetails({
 							cache: prCache,
-							action: 'close'
-						}),
-						cacheLifecycleAuthorizationDetails({
-							cache: prCache,
 							action: 'reopen'
 						}),
 						pushAuthorizationDetails({
@@ -1702,8 +1698,21 @@ describe('modelPublishingJob push coverage', () => {
 	});
 });
 
-it('models merged-close claims separately without publication or reads', () => {
+it('models no merged-close case for a preset job without close-cache', () => {
 	const model = modelPublishingJob(job, identity, tenant, 'main');
+
+	expect(withMergedCloseCases(model.cases, identity)).toStrictEqual(
+		model.cases
+	);
+});
+
+it('models merged-close claims separately without publication or reads', () => {
+	const model = modelPublishingJob(
+		{ ...job, doesClosePullRequestCache: true },
+		identity,
+		tenant,
+		'main'
+	);
 	const merged = withMergedCloseCases(model.cases, identity).filter(
 		(entry) => entry.lifecycle === 'merged-close'
 	);
@@ -1770,6 +1779,14 @@ it('keeps claim-bound templates for the managed PR merged-close case', () => {
 
 it.each([
 	{
+		name: 'missing reopened activity',
+		activityTypes: ['opened', 'closed'],
+		condition: undefined,
+		close: true,
+		reopen: true,
+		merged: true
+	},
+	{
 		name: 'missing closed activity',
 		activityTypes: ['opened', 'reopened'],
 		condition: undefined,
@@ -1802,11 +1819,12 @@ it.each([
 		merged: true
 	}
 ])(
-	'omits lifecycle authority for $name',
+	'models closure authority at a release with close-cache for $name',
 	({ activityTypes, condition, close, reopen, merged }) => {
 		const model = modelPublishingJob(
 			{
 				...job,
+				doesClosePullRequestCache: true,
 				triggers: [
 					{
 						event: 'pull_request',

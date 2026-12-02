@@ -120,18 +120,42 @@ models the selected cache read without publication or cache lifecycle grants. A
 pull-request run with the flake preset reads from the tenant's default cache. A
 public read needs no trust grant. A private read needs the exact cache
 content-read grant unless the workflow supplies an `access_key` secret. When
-publication is enabled, the check models cache creation, closure and reopening
-alongside publication for the flake preset's pull-request runs, and checks the
-corresponding grants. See [Closing and reopening caches][cache-closure].
+publication is enabled, the check models cache creation and reopening alongside
+publication for the flake preset's pull-request runs, and checks the
+corresponding grants. The `setup` action reopens a closed cache in any
+publishing run, so the check requires the reopening grant even when the caller
+excludes `reopened` runs. See [Closing and reopening caches][cache-closure].
 
 For lifecycle-managed pull-request caches, the check also verifies that the
-caller can run closure and reopening. This applies to the flake preset and to an
-installable job with `manage-pr-cache: true`, while publication is enabled.
-GitHub's default `pull_request` activities include `reopened` but omit `closed`.
-Include `types: [opened, synchronize, reopened, closed]` to enable both
-operations. The check reports a missing activity or a job condition that blocks
-the activity as a failure. It checks merged closure separately because the
-merged run uses the base branch's ref.
+caller handles the pull request's lifecycle events while publication is enabled.
+An installable job with `manage-pr-cache: true` closes its cache in `closed`
+runs and reopens it in `reopened` runs. GitHub's default `pull_request`
+activities include `reopened` but omit `closed`, so such a caller needs
+`types: [opened, synchronize, reopened, closed]`. The check reports a missing
+activity or a job condition that blocks the activity as a failure. It checks
+merged closure separately because the merged run uses the base branch's ref.
+
+The flake preset doesn't close the pull request's cache in a workflow run. The
+GitHub webhook that `cupboard github setup` configures closes it, and the
+cache's idle lifetime closes it if the webhook doesn't. For a preset job the
+check therefore requires only `reopened`, which GitHub's default activities
+include. A preset run for a closed pull request publishes nothing, so the check
+reports `closed` in a preset job's `pull_request.types` as a finding with the
+status `warning`. A warning doesn't fail the job, and the job's row marks the
+finding with `warning:`. A job whose pinned flake workflow still has the
+`close-cache` job keeps the closure requirements of an installable job.
+
+When the check reads the repository's default branch and can model every
+discovered job, it lists each merged-close rule of the repository that no job's
+merged close run would use. GitHub runs a merged pull request's `closed` run
+from the workflows of its base branch, and the check reads only the default
+branch. A rule that accepts only the default branch's ref is reported as unused,
+and `--fix` offers to remove it. A rule that also accepts other branches, such
+as the rule that `cupboard oidc-trust add-github-pr-close` writes, is reported
+as kept, because a pull request into another branch could still use it. Remove
+such a rule with `cupboard oidc-trust remove` once no branch needs it. The check
+reports neither kind when it reads another branch, because a workflow on the
+default branch could still need the rules.
 
 The check combines lifecycle coverage from jobs in the same caller when their
 cache inputs prove that they manage the same cache. Separate close and publish
@@ -333,14 +357,15 @@ The repair fixes three kinds of failure: a missing trust rule, a matching rule
 without a required grant, and a missing `pull-requests-<repository-id>` view for
 the flake preset. When every failure of a job is one of these, an interactive
 check offers the repair after reporting failures. `--fix` starts it directly.
+The repair also removes the merged-close rules that the check reports as unused.
 
-The preview lists new rules, additional grants for existing rules, and view
-changes before you confirm them. The repair changes tenant settings only for
-jobs in which it can fix every failure. Any other failed or unverified job still
-makes the command exit unsuccessfully. After writing, the repair runs the check
-again and reports it under a separate `github-check-verified` result kind. If a
-repaired job is still failed or unverified, the command exits with an error that
-lists the changes already applied.
+The preview lists new rules, additional grants for existing rules, view changes
+and rule removals before you confirm them. The repair changes tenant settings
+only for jobs in which it can fix every failure. Any other failed or unverified
+job still makes the command exit unsuccessfully. After writing, the repair runs
+the check again and reports it under a separate `github-check-verified` result
+kind. If a repaired job is still failed or unverified, the command exits with an
+error that lists the changes already applied.
 
 The repair does not create a trust rule from one modelled ref when the workflow
 can publish on other refs that the check cannot verify. An unfiltered push or a

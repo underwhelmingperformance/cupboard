@@ -27,10 +27,7 @@ import { type Reporter, type ResultRow } from '@cupboard/reporter';
 import { filterProgressively } from '@cupboard/shared/collections';
 
 import { isAbortError } from '../../abort.ts';
-import {
-	cacheLifecycleAuthorizationDetails,
-	contentReadAuthorizationDetails
-} from '../../auth/attenuate.ts';
+import { contentReadAuthorizationDetails } from '../../auth/attenuate.ts';
 import { cacheLabel } from '../../client/client.ts';
 import { cachePages, listingLimits } from '../../client/listings.ts';
 import {
@@ -46,11 +43,7 @@ import {
 import { type ReuseViewClient } from '../reuse-view.ts';
 
 import { warnUnboundAudienceRules } from './audience-binding.ts';
-import {
-	githubBranchClaims,
-	githubMergedPullRequestClaims,
-	githubPullRequestClaims
-} from './claims.ts';
+import { githubBranchClaims, githubPullRequestClaims } from './claims.ts';
 import {
 	parseExactWorkflowReference,
 	publicationWorkflowReference,
@@ -416,7 +409,7 @@ export async function runGithubCheck(
 	const pullRequestRequests = flakeRequests(
 		pullRequestCacheScope,
 		{ target: pullRequestRoot, run: pullRequestRunRoot },
-		true
+		{ shouldCreate: true, shouldClose: false }
 	);
 	if (defaultAccess === 'private') {
 		pullRequestRequests.push(
@@ -426,7 +419,7 @@ export async function runGithubCheck(
 	const branchRequests = flakeRequests(
 		branchCacheScope,
 		{ target: branchRoot, run: branchRunRoot },
-		false
+		{ shouldCreate: false, shouldClose: false }
 	);
 	if (isTrustedReuse && defaultAccess === 'private') {
 		branchRequests.push(
@@ -463,23 +456,7 @@ export async function runGithubCheck(
 			),
 			new TrustedContributorReuseFinding(isTrustedReuse),
 			await checkPullRequestCacheAccess(identity, client, defaultAccess),
-			checkRootPrefix(options, identity),
-			checkTrustRule(
-				'merged pull-request closure trust rule',
-				rules,
-				githubMergedPullRequestClaims(url, identity, {
-					baseBranch: identity.defaultBranch,
-					workflowReference: publicationWorkflowReference(
-						workflowReference.reference
-					)
-				}),
-				[
-					cacheLifecycleAuthorizationDetails({
-						cache: pullRequestCacheScope,
-						action: 'close'
-					})
-				]
-			)
+			checkRootPrefix(options, identity)
 		]
 	);
 

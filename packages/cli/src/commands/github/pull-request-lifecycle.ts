@@ -71,6 +71,15 @@ export function isPullRequestCacheManaged(
 		: job.inputs['manage-pr-cache'] === true;
 }
 
+/**
+Whether the job's workflow closes the pull request's cache in `closed` runs.
+An installable job with `manage-pr-cache` does. A preset flake job does only
+at a pinned release that still has the `close-cache` job.
+*/
+function isPullRequestCacheClosedByJob(job: DiscoveredPublishingJob): boolean {
+	return job.kind === 'installable' || job.doesClosePullRequestCache === true;
+}
+
 function managementOutcome(
 	job: DiscoveredPublishingJob,
 	identity: RepositoryIdentity
@@ -296,9 +305,19 @@ export function pullRequestLifecycleFindings(
 				cacheIdentity(candidate) === selected)
 	);
 
-	return lifecycleEvents.flatMap((lifecycle) => {
+	const required = isPullRequestCacheClosedByJob(job)
+		? lifecycleEvents
+		: lifecycleEvents.filter((lifecycle) => lifecycle === 'reopened');
+
+	return required.flatMap((lifecycle) => {
 		const outcomes = new Set(
 			candidates.map((candidate) => {
+				if (
+					lifecycle !== 'reopened' &&
+					!isPullRequestCacheClosedByJob(candidate)
+				) {
+					return false;
+				}
 				const outcome = pullRequestLifecycleOutcome(
 					candidate,
 					lifecycle,
@@ -330,4 +349,46 @@ export function pullRequestLifecycleFindings(
 					: new PullRequestLifecycleMissingFinding(lifecycle)
 		};
 	});
+}
+
+export class PullRequestClosedTriggerFinding extends CheckFinding {
+	readonly status = 'warning' as const;
+	constructor() {
+		super('pull-request lifecycle');
+	}
+
+	detail(): string {
+		return "the preset publishes nothing for a closed pull request and does not close its cache; remove 'closed' from pull_request.types";
+	}
+}
+
+/**
+Reports `closed` in the `pull_request` activity types of a preset flake job
+whose workflow does not close the pull request's cache. Such a run starts the
+workflow and publishes nothing.
+*/
+export function pullRequestClosedTriggerFindings(
+	job: DiscoveredPublishingJob
+): {
+	readonly trigger: 'pull_request';
+	readonly finding: CheckFinding;
+}[] {
+	const types = job.triggers.find(
+		(trigger) => trigger.event === 'pull_request'
+	)?.activityTypes;
+
+	if (
+		types === undefined ||
+		types === 'unknown' ||
+		job.kind !== 'flake' ||
+		job.inputs.preset !== 'pull-request-and-branch' ||
+		!types.includes('closed') ||
+		isPullRequestCacheClosedByJob(job)
+	) {
+		return [];
+	}
+
+	return [
+		{ trigger: 'pull_request', finding: new PullRequestClosedTriggerFinding() }
+	];
 }

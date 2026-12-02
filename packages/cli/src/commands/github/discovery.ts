@@ -97,6 +97,13 @@ export interface DiscoveredPublishingJob {
 	job's runs request `build-inputs:record`.
 	*/
 	readonly buildInputsRecordingUnverified?: string;
+	/**
+	Set for a flake job that manages a pull-request cache under the preset, when
+	the check can read the flake workflow at its pinned reference. It is true
+	when that workflow has the `close-cache` job of earlier releases, which
+	closes the pull request's cache in `closed` runs.
+	*/
+	readonly doesClosePullRequestCache?: boolean;
 	readonly workflowRef: string;
 	readonly workflowRefInput?: string;
 	readonly inputs: WorkflowInputs;
@@ -893,28 +900,57 @@ export async function discoverPublishingJobs(
 		return workflow;
 	}
 
-	async function flakeWorkflowRecording(
+	async function readPinnedWorkflow(
 		workflowReference: string
-	): Promise<'records' | 'does-not-record' | { readonly unreadable: string }> {
+	): Promise<
+		| { readonly kind: 'read'; readonly workflow: Workflow }
+		| { readonly kind: 'unreadable'; readonly reason: string }
+	> {
 		const selected = parseExactWorkflowReference(workflowReference);
-		let flakeWorkflow: Workflow;
 
 		try {
-			flakeWorkflow = await readWorkflow(
-				selected.path,
-				selected.pin.value,
-				`${selected.owner}/${selected.repo}`
-			);
+			return {
+				kind: 'read',
+				workflow: await readWorkflow(
+					selected.path,
+					selected.pin.value,
+					`${selected.owner}/${selected.repo}`
+				)
+			};
 		} catch (error) {
 			if (
 				error instanceof WorkflowDiscoveryError ||
 				error instanceof GithubPermissionError
 			) {
-				return { unreadable: error.message };
+				return { kind: 'unreadable', reason: error.message };
 			}
 
 			throw error;
 		}
+	}
+
+	async function flakeWorkflowClosesPullRequestCache(
+		workflowReference: string
+	): Promise<boolean | undefined> {
+		const pinned = await readPinnedWorkflow(workflowReference);
+
+		if (pinned.kind === 'unreadable') {
+			return undefined;
+		}
+
+		return Object.hasOwn(pinned.workflow.jobs ?? {}, 'close-cache');
+	}
+
+	async function flakeWorkflowRecording(
+		workflowReference: string
+	): Promise<'records' | 'does-not-record' | { readonly unreadable: string }> {
+		const pinned = await readPinnedWorkflow(workflowReference);
+
+		if (pinned.kind === 'unreadable') {
+			return { unreadable: pinned.reason };
+		}
+
+		const flakeWorkflow = pinned.workflow;
 
 		// A literal false turns recording off. An expression, such as the
 		// workflow's check of the event name, can turn it on.
@@ -1351,6 +1387,11 @@ export async function discoverPublishingJobs(
 					? await flakeWorkflowRecording(workflowReference)
 					: 'does-not-record';
 
+			const doesClosePullRequestCache =
+				kind === 'flake' && isPullRequestCacheManaged
+					? await flakeWorkflowClosesPullRequestCache(workflowReference)
+					: undefined;
+
 			const keys = secretKeys(job.secrets, context.secretKeys);
 			const readSecrets = accessKeyWiring(keys);
 
@@ -1366,6 +1407,9 @@ export async function discoverPublishingJobs(
 				...(recording === 'records' && { recordsBuildInputs: true as const }),
 				...(typeof recording === 'object' && {
 					buildInputsRecordingUnverified: recording.unreadable
+				}),
+				...(doesClosePullRequestCache !== undefined && {
+					doesClosePullRequestCache
 				}),
 				workflowRef: workflowReference,
 				...(!pin.startsWith('refs/') &&

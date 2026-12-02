@@ -50,7 +50,8 @@ import { classifyFailures } from '../../exit-code.ts';
 import {
 	githubBranchAddBody,
 	githubPrAddBody,
-	githubPrCloseAddBody
+	githubPrCloseAddBody,
+	type OidcTrustClient
 } from '../oidc-trust.ts';
 import { trustGrantRows } from '../oidc-trust/format.ts';
 import { lookupRepository } from '../oidc-trust/github.ts';
@@ -99,6 +100,7 @@ import {
 	type BuildInputsGrantCause,
 	buildInputsGrantCause,
 	type CheckStatus,
+	isPassingStatus,
 	ReadAuthenticationUnverifiedFinding,
 	ReuseViewMissingFinding
 } from './finding.ts';
@@ -302,6 +304,7 @@ export interface GithubRepairClient extends GithubCheckClient {
 		extend(
 			input: OidcTrustExtendBodyInput & { readonly id: string }
 		): Promise<OidcTrustSummary>;
+		remove: OidcTrustClient['remove'];
 	};
 }
 
@@ -1343,7 +1346,9 @@ export async function runDiscoveredGithubRepair(
 		(job) => !skippedJobs.includes(job)
 	);
 
-	if (repairableJobs.length === 0) {
+	const removals = result.unusedMergedCloseRules;
+
+	if (repairableJobs.length === 0 && removals.length === 0) {
 		finishDiscoveredGithubCheck(result);
 		return;
 	}
@@ -1840,6 +1845,10 @@ export async function runDiscoveredGithubRepair(
 		...missingViews.map(({ input }) => ({
 			label: 'Create reuse view',
 			value: `${input.name}: ${input.access} view over caches with prefix ${pullRequestCachePrefix(result.identity.repositoryId)}, priority ${String(input.priority)}`
+		})),
+		...removals.map((rule) => ({
+			label: 'Remove unused rule',
+			value: `${rule.id}: closes pull-request caches after a merge for workflow ${claimSummary(rule.claims.job_workflow_ref)}; no discovered job needs it`
 		}))
 	];
 
@@ -1909,7 +1918,8 @@ export async function runDiscoveredGithubRepair(
 					permittedGrants
 				})),
 				retainedRuleIds: [...retainedGrantMissingRules],
-				reuseViews: missingViews.map((view) => view.input)
+				reuseViews: missingViews.map((view) => view.input),
+				removedRuleIds: removals.map((rule) => rule.id)
 			},
 			rows
 		});
@@ -2082,6 +2092,27 @@ export async function runDiscoveredGithubRepair(
 		applied.push(`trust rule ${added.id}`);
 	}
 
+	for (const rule of removals) {
+		try {
+			await client.oidcTrust.remove({ id: rule.id });
+		} catch (error) {
+			const isUnconfirmed = !isValidatedWriteRefusal(error);
+
+			if (!isUnconfirmed && applied.length === 0) {
+				throw error;
+			}
+
+			throw new GithubRepairPartialError(
+				`remove trust rule ${rule.id}`,
+				applied,
+				error,
+				isUnconfirmed
+			);
+		}
+
+		applied.push(`removed trust rule ${rule.id}`);
+	}
+
 	let verified: DiscoveredGithubCheckResult;
 
 	try {
@@ -2117,7 +2148,7 @@ export async function runDiscoveredGithubRepair(
 			repaired.has(jobLabel(job)) &&
 			job.findings.some(
 				({ finding }) =>
-					finding.status !== 'ok' &&
+					!isPassingStatus(finding.status) &&
 					!(finding instanceof ReadAuthenticationUnverifiedFinding)
 			)
 	);
@@ -2143,7 +2174,7 @@ export async function runDiscoveredGithubRepair(
 			)
 	);
 	ui.success(
-		`Applied ${String(additions.length + extensions.length + missingViews.length)} tenant configuration change(s). ${isStaticReadUnverified ? 'The publication grants now pass, but the workflow read secrets remain unverified.' : 'The repaired publishing jobs now pass.'}`
+		`Applied ${String(additions.length + extensions.length + missingViews.length + removals.length)} tenant configuration change(s). ${isStaticReadUnverified ? 'The publication grants now pass, but the workflow read secrets remain unverified.' : 'The repaired publishing jobs now pass.'}`
 	);
 	finishDiscoveredGithubCheck(verified);
 }

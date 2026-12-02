@@ -77,6 +77,10 @@ import {
 	ReferenceFilterExcludesFinding,
 	TagPatternCoverageFinding
 } from './publication.ts';
+import {
+	PullRequestClosedTriggerFinding,
+	PullRequestLifecycleMissingFinding
+} from './pull-request-lifecycle.ts';
 import { publicationReadAuthority } from './read-authority.ts';
 import { RepositoryTrustRuleMissingFinding } from './trust-selection.ts';
 
@@ -475,7 +479,7 @@ jobs:
 	]);
 });
 
-it('verifies split preset publication and close jobs with only their required authority', async () => {
+it('verifies split preset publication and close jobs at a release with close-cache', async () => {
 	const identity = {
 		repositoryId: 1234,
 		repositoryOwnerId: 5678,
@@ -535,10 +539,8 @@ it('verifies split preset publication and close jobs with only their required au
 			{ ...close, id: 'merged-close', disabled: false }
 		],
 		dependencies: {
-			source: {
-				...source,
-				read: () =>
-					Promise.resolve(`
+			source: presetSource(
+				`
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -555,8 +557,9 @@ jobs:
     with:
       url: https://cupboard.supply/t/laney
       preset: pull-request-and-branch
-`)
-			}
+`,
+				true
+			)
 		}
 	});
 	const result = await inspectDiscoveredGithubCheck(
@@ -627,14 +630,12 @@ it.each([
 		status: undefined
 	}
 ])(
-	'checks lifecycle dependency gates for $name',
+	'checks lifecycle dependency gates at a release with close-cache for $name',
 	async ({ needs, condition, status }) => {
 		const { client, dependencies } = fixture({
 			dependencies: {
-				source: {
-					...source,
-					read: () =>
-						Promise.resolve(`
+				source: presetSource(
+					`
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -657,8 +658,9 @@ ${Array.from({ length: 40 }, (_, index) => `  chain${String(index)}:\n    needs:
     with:
       url: https://cupboard.supply/t/laney
       preset: pull-request-and-branch
-`)
-				}
+`,
+					true
+				)
 			}
 		});
 		const result = await inspectDiscoveredGithubCheck(
@@ -692,14 +694,12 @@ it.each(
 		[false, true].map((declared) => ({ id, declared }))
 	)
 )(
-	'treats $id as a lifecycle dependency only when declared ($declared)',
+	'treats $id as a lifecycle dependency at a release with close-cache only when declared ($declared)',
 	async ({ id, declared }) => {
 		const { client, dependencies } = fixture({
 			dependencies: {
-				source: {
-					...source,
-					read: () =>
-						Promise.resolve(`
+				source: presetSource(
+					`
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -718,8 +718,9 @@ ${declared ? `  ${id}:\n    steps:\n      - run: echo dependency\n` : ''}
     with:
       url: https://cupboard.supply/t/laney
       preset: pull-request-and-branch
-`)
-				}
+`,
+					true
+				)
 			}
 		});
 		const result = await inspectDiscoveredGithubCheck(
@@ -1315,27 +1316,7 @@ jobs:
       preset: pull-request-and-branch
 ${scenario.input}`;
 		const { client, dependencies } = fixture({
-			rules: [
-				rule,
-				oidcTrustSummarySchema.parse({
-					...githubPrCloseAddBody(
-						tenant,
-						{
-							repositoryId: 1234,
-							repositoryOwnerId: 5678,
-							fullName: repository,
-							defaultBranch: 'main'
-						},
-						{
-							repo: repository,
-							jobWorkflowRef:
-								'underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@refs/tags/v0.0.35'
-						}
-					),
-					id: 'pr-close',
-					disabled: false
-				})
-			],
+			rules: [rule],
 			views: [view],
 			caches: [cache],
 			dependencies: {
@@ -4107,5 +4088,275 @@ jobs:
 				]
 			}
 		]);
+	}
+);
+
+const closingFlakeWorkflow =
+	'on: workflow_call\njobs:\n  close-cache:\n    steps:\n      - run: cupboard cache close\n';
+
+function presetCaller(types: string): string {
+	return `
+on:
+  pull_request:${types}
+jobs:
+  publish:
+    if: github.event.pull_request.head.repo.id == github.repository_id
+    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@v0.0.35
+    with:
+      url: https://cupboard.supply/t/laney
+      preset: pull-request-and-branch
+`;
+}
+
+function presetSource(
+	caller: string,
+	doesClosePullRequestCache: boolean
+): WorkflowSource {
+	return {
+		...source,
+		read: (_repository, selectedPath) =>
+			Promise.resolve(
+				doesClosePullRequestCache &&
+					selectedPath === '.github/workflows/cupboard-flake-publish.yml'
+					? closingFlakeWorkflow
+					: caller
+			)
+	};
+}
+
+it.each([
+	{
+		name: 'default activity types',
+		types: '',
+		doesClosePullRequestCache: false,
+		expected: []
+	},
+	{
+		name: 'no reopened activity',
+		types: '\n    types: [opened, synchronize]',
+		doesClosePullRequestCache: false,
+		expected: [
+			{
+				trigger: 'reopened',
+				finding: new PullRequestLifecycleMissingFinding('reopened')
+			}
+		]
+	},
+	{
+		name: 'a closed activity',
+		types: '\n    types: [opened, synchronize, reopened, closed]',
+		doesClosePullRequestCache: false,
+		expected: [
+			{
+				trigger: 'pull_request',
+				finding: new PullRequestClosedTriggerFinding()
+			}
+		]
+	},
+	{
+		name: 'default activity types at a release with close-cache',
+		types: '',
+		doesClosePullRequestCache: true,
+		expected: [
+			{
+				trigger: 'closed',
+				finding: new PullRequestLifecycleMissingFinding('closed')
+			},
+			{
+				trigger: 'merged-close',
+				finding: new PullRequestLifecycleMissingFinding('merged-close')
+			}
+		]
+	},
+	{
+		name: 'a closed activity at a release with close-cache',
+		types: '\n    types: [opened, synchronize, reopened, closed]',
+		doesClosePullRequestCache: true,
+		expected: []
+	}
+])(
+	'checks preset lifecycle coverage for $name',
+	async ({ types, doesClosePullRequestCache, expected }) => {
+		const { client, dependencies } = fixture({
+			dependencies: {
+				source: presetSource(presetCaller(types), doesClosePullRequestCache)
+			}
+		});
+		const result = await inspectDiscoveredGithubCheck(
+			tenant,
+			{ repo: repository },
+			capturingReporter([]),
+			client,
+			dependencies
+		);
+
+		expect(
+			result.jobs.flatMap((job) =>
+				job.findings.filter(
+					({ finding }) => finding.check === 'pull-request lifecycle'
+				)
+			)
+		).toStrictEqual(expected);
+	}
+);
+
+it('reports a closed activity of a preset job with the warning status', async () => {
+	const results: ResultRow[][] = [];
+	const { client, dependencies } = fixture({
+		dependencies: {
+			source: presetSource(
+				presetCaller('\n    types: [opened, synchronize, reopened, closed]'),
+				false
+			)
+		}
+	});
+	const result = await inspectDiscoveredGithubCheck(
+		tenant,
+		{ repo: repository },
+		capturingReporter(results),
+		client,
+		dependencies
+	);
+
+	expect({
+		findings: result.jobs.flatMap((job) =>
+			job.findings
+				.filter(({ finding }) => finding.check === 'pull-request lifecycle')
+				.map(({ finding }) => finding.toJSON())
+		),
+		jobRows: results
+			.flat()
+			.filter((row) => row.label.startsWith('.github/workflows/'))
+	}).toStrictEqual({
+		findings: [
+			{
+				check: 'pull-request lifecycle',
+				status: 'warning',
+				detail:
+					"the preset publishes nothing for a closed pull request and does not close its cache; remove 'closed' from pull_request.types"
+			}
+		],
+		jobRows: [
+			{
+				label: '.github/workflows/publish.yml, publish',
+				value:
+					"failed: pull_request: the job condition limits the job to pull requests from this repository; the check does not model pull requests from forks; warning: pull_request: the preset publishes nothing for a closed pull request and does not close its cache; remove 'closed' from pull_request.types; pull_request: no rule pins this repository"
+			}
+		]
+	});
+});
+
+function mergedCloseRule(
+	workflow: string,
+	cacheTemplate?: string,
+	reference?: string
+): unknown {
+	const body = githubPrCloseAddBody(
+		tenant,
+		{
+			repositoryId: 1234,
+			repositoryOwnerId: 5678,
+			fullName: repository,
+			defaultBranch: 'main'
+		},
+		{
+			repo: repository,
+			jobWorkflowRef: `underwhelmingperformance/cupboard/.github/workflows/${workflow}@refs/tags/v0.0.35`,
+			...(cacheTemplate !== undefined && { cacheTemplate })
+		}
+	);
+
+	return {
+		...body,
+		claims: {
+			...body.claims,
+			...(reference !== undefined && { ref: reference })
+		},
+		id: 'merged-close',
+		disabled: false
+	};
+}
+
+const managedInstallableCaller = `
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+jobs:
+  publish:
+    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35
+    with:
+      url: https://cupboard.supply/t/laney
+      cache: pr-cache
+      manage-pr-cache: true
+`;
+
+it.each([
+	{
+		name: 'a preset job and a rule for every branch',
+		caller: presetCaller(''),
+		doesClosePullRequestCache: false,
+		rule: mergedCloseRule('cupboard-flake-publish.yml'),
+		branch: 'main',
+		expected: { unused: [], retained: ['merged-close'] }
+	},
+	{
+		name: 'a preset job and a rule for the default branch',
+		caller: presetCaller(''),
+		doesClosePullRequestCache: false,
+		rule: mergedCloseRule(
+			'cupboard-flake-publish.yml',
+			undefined,
+			'refs/heads/main'
+		),
+		branch: 'main',
+		expected: { unused: ['merged-close'], retained: [] }
+	},
+	{
+		name: 'a preset job at a release with close-cache',
+		caller: presetCaller(
+			'\n    types: [opened, synchronize, reopened, closed]'
+		),
+		doesClosePullRequestCache: true,
+		rule: mergedCloseRule('cupboard-flake-publish.yml'),
+		branch: 'main',
+		expected: { unused: [], retained: [] }
+	},
+	{
+		name: 'a managed installable job',
+		caller: managedInstallableCaller,
+		doesClosePullRequestCache: false,
+		rule: mergedCloseRule('cupboard-publish.yml', 'pr-cache'),
+		branch: 'main',
+		expected: { unused: [], retained: [] }
+	},
+	{
+		name: 'a preset job on a branch other than the default branch',
+		caller: presetCaller(''),
+		doesClosePullRequestCache: false,
+		rule: mergedCloseRule('cupboard-flake-publish.yml'),
+		branch: 'feature',
+		expected: { unused: [], retained: [] }
+	}
+])(
+	'reports unused merged-close rules for $name',
+	async ({ caller, doesClosePullRequestCache, rule, branch, expected }) => {
+		const { client, dependencies } = fixture({
+			rules: [rule],
+			dependencies: {
+				source: presetSource(caller, doesClosePullRequestCache)
+			}
+		});
+		const result = await inspectDiscoveredGithubCheck(
+			tenant,
+			{ repo: repository, branch },
+			capturingReporter([]),
+			client,
+			dependencies
+		);
+
+		expect({
+			unused: result.unusedMergedCloseRules.map(({ id }) => id),
+			retained: result.retainedMergedCloseRules.map(({ id }) => id)
+		}).toStrictEqual(expected);
 	}
 );
