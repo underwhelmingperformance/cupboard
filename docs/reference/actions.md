@@ -442,4 +442,4 @@ uses: underwhelmingperformance/cupboard/actions/attest-status@<commit> # vX.Y.Z
 
 ## Internal actions
 
-`actions/install-nix`, `actions/evaluate-targets`, `actions/plan`, `actions/build-cohort`, `actions/prepare`, `actions/prepare-builders`, `actions/resolve-cupboard`, `actions/publication-settings` are building blocks of the reusable workflows. Their inputs can change in any release, so don't call them directly. Use the reusable workflows instead.
+`actions/install-nix`, `actions/evaluate-targets`, `actions/plan`, `actions/build-cohort`, `actions/closure-check`, `actions/prepare`, `actions/prepare-builders`, `actions/resolve-cupboard`, `actions/publication-settings` are building blocks of the reusable workflows. Their inputs can change in any release, so don't call them directly. Use the reusable workflows instead.

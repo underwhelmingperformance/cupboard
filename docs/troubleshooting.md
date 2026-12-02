@@ -278,6 +278,41 @@ Each of these must be true. Check them in order:
    same path with different contents, the view can't choose between them, so it
    reports that it doesn't have the path.
 
+### The closure check reports paths in no cache
+
+The `Check the published closures` job reports each path that neither the
+destination cache nor an upstream substituter serves. Its summary links the
+closure check report, an artifact that lists every such path with the roots
+whose closures need it. [Checking the published closures][closure-check]
+describes which paths the check skips.
+
+1. Read the cohort job logs. A cohort warns about each dependency output that
+   the destination doesn't have and that it can't copy from the run's declared
+   sources, and counts them as "Absent without a usable source". Add the cache
+   that has those outputs to `read-caches`, or use it as the reference source.
+2. If another cache of the tenant has a path, such as a pull request's cache,
+   publish the path into the destination by reference. List the paths in a file,
+   one per line, and keep them under a root of their own until a later branch
+   run publishes them:
+
+   ```sh
+   cupboard push https://cupboard.example.workers.dev/t/acme \
+     --reference-paths-file paths.txt \
+     --reference-source https://cupboard.example.workers.dev/t/acme/cache/gh-123-pr-45 \
+     --root maintenance:closure-repair --ttl 30d
+   ```
+
+3. If the job warns that an upstream substituter answered HTTP 401, the
+   substituter requires credentials. The check doesn't send the runner's
+   credentials to upstream substituters, so it counted those paths as not served
+   by that substituter. Consumers without those credentials can't fetch the
+   paths from it either, so publish the paths in no cache into the destination.
+   The report also lists, for each upstream substituter, the paths that it
+   answered with 403 or 410. An S3 bucket without public listing answers 403 for
+   a path that it doesn't have, so those counts alone don't indicate a problem.
+
+[closure-check]: ./ci/flake-publish.md#checking-the-published-closures
+
 ### The plan refuses a manifest
 
 The plan job checks the target manifest before anything is built. These are the

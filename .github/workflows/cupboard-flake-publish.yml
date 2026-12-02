@@ -875,6 +875,216 @@ jobs:
           path: ${{ runner.temp }}/cupboard-result-*.jsonl
           if-no-files-found: ignore
 
+  # The closure check needs the evaluated derivations, which the check job's
+  # runner does not have. Reading them takes minutes for a large manifest, so
+  # this job evaluates the manifest again beside the cohort jobs, outside the
+  # plan job that every cohort waits for.
+  closure-record:
+    name: Record the closure of each root
+    needs: [configure, plan]
+    if:
+      ${{ inputs.preset != '' && (needs.configure.outputs.publish == 'built' ||
+      needs.configure.outputs.publish == 'closure') }}
+    continue-on-error: ${{ needs.configure.outputs.permanent != 'true' }}
+    runs-on: ${{ inputs.plan-runner }}
+    timeout-minutes: 30
+    permissions:
+      attestations: read # verify a selected cupboard release
+      contents: read # check out the flake source
+      id-token: write # OIDC token for reading the tenant's caches
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/actions/prepare
+        with:
+          ssh-key: ${{ secrets.input_ssh_key }}
+          input-known-hosts: ${{ inputs.input-known-hosts }}
+          nix-config: ${{ inputs.nix-config }}
+          flake-input-cache: ${{ inputs.flake-input-cache }}
+          remote: ${{ inputs.builders != '' && inputs.store == '' }}
+          store: ${{ inputs.store }}
+          builders: ${{ inputs.store == '' && inputs.builders || '' }}
+          builder-ssh-key:
+            ${{ inputs.builders != '' && inputs.store == '' &&
+            secrets.builder_ssh_key || '' }}
+          builder-ssh-config:
+            ${{ inputs.builders != '' && inputs.store == '' &&
+            secrets.builder_ssh_config || '' }}
+          builder-known-hosts:
+            ${{ inputs.builders != '' && inputs.store == '' &&
+            inputs.builder-known-hosts || '' }}
+          store-ssh-key:
+            ${{ inputs.store != '' && secrets.store_ssh_key || '' }}
+          store-ssh-config:
+            ${{ inputs.store != '' && secrets.store_ssh_config || '' }}
+          store-known-hosts:
+            ${{ inputs.store != '' && inputs.store-known-hosts || '' }}
+          store-ambient-identity:
+            ${{ inputs.store != '' && inputs.store-ambient-identity || false }}
+
+      - name: Reserve the cupboard workflow checkout
+        if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
+        env:
+          CUPBOARD_WORKFLOW_CHECKOUT: ${{ github.workspace }}/.cupboard-workflow
+        run: |
+          set -euo pipefail
+          if [ -e "${CUPBOARD_WORKFLOW_CHECKOUT}" ] || [ -L "${CUPBOARD_WORKFLOW_CHECKOUT}" ]; then
+            echo '::error::The caller checkout already contains .cupboard-workflow; refusing to replace caller content'
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .cupboard-workflow
+          persist-credentials: false
+
+      - uses: $/actions/setup
+        id: setup
+        with:
+          cache-url: ${{ inputs.url }}
+          read-caches: ${{ inputs.read-caches }}
+          reference-source: ${{ needs.configure.outputs.reference-source }}
+          audience: ${{ inputs.audience }}
+          cache: ${{ needs.configure.outputs.cache }}
+          cupboard: ${{ needs.configure.outputs.cupboard }}
+          cache-access-mode: ${{ needs.configure.outputs.cache-access-mode }}
+          trusted-public-key: ${{ inputs.trusted-public-key }}
+          access-key: ${{ secrets.access_key }}
+          private-substituters: ${{ secrets.private_substituters }}
+          reuse-view: ${{ needs.configure.outputs.reuse-view }}
+          checkout-dir: ${{ github.workspace }}/.cupboard-workflow
+
+      - name: Evaluate target manifest
+        uses: $/actions/evaluate-targets
+        id: targets
+        with:
+          targets: ${{ inputs.targets }}
+          publish: ${{ needs.configure.outputs.publish }}
+          cupboard-path: ${{ steps.setup.outputs.cupboard-path }}
+          read-session-target: ${{ steps.setup.outputs.read-session-target }}
+          audience: ${{ steps.setup.outputs.read-session-audience }}
+          read-session-caches: ${{ steps.setup.outputs.read-session-caches }}
+          read-session-view: ${{ steps.setup.outputs.read-session-view }}
+
+      - uses: $/actions/closure-check
+        id: record
+        with:
+          mode: record
+          url: ${{ inputs.url }}
+          targets: ${{ steps.targets.outputs.manifest }}
+          root-prefix: ${{ needs.configure.outputs.root-prefix }}
+
+      # The check job downloads the record by the ID that only this job can
+      # output, so an artifact with the same name cannot replace it.
+      - name: Upload the closure record
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.record.outputs.artifact-name }}
+          path: ${{ steps.record.outputs.record-file }}
+          retention-days: 1
+          if-no-files-found: error
+
+  # Check the closures only after every cohort has published, because a path
+  # in one root's closure can come from another cohort. The cohort job is
+  # skipped when the plan retained every root, and the check still covers
+  # those roots.
+  closure-check:
+    name: Check the published closures
+    needs: [configure, cohort, closure-record]
+    if:
+      ${{ !cancelled() && needs.closure-record.result == 'success' &&
+      needs.closure-record.outputs.artifact-id != '' && (needs.cohort.result ==
+      'success' || needs.cohort.result == 'skipped') }}
+    # A pull-request run reports gaps as warnings, and an error in the check
+    # must not fail it either.
+    continue-on-error: ${{ needs.configure.outputs.permanent != 'true' }}
+    runs-on: ${{ inputs.plan-runner }}
+    timeout-minutes: 30
+    permissions:
+      attestations: read # verify a selected cupboard release
+      contents: read # check out the workflow code that installs cupboard
+      id-token: write # OIDC token for reading a private destination cache
+    steps:
+      - uses: $/actions/prepare
+        if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
+
+      - name: Reserve the cupboard workflow checkout
+        if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
+        env:
+          CUPBOARD_WORKFLOW_CHECKOUT: ${{ github.workspace }}/.cupboard-workflow
+        run: |
+          set -euo pipefail
+          if [ -e "${CUPBOARD_WORKFLOW_CHECKOUT}" ] || [ -L "${CUPBOARD_WORKFLOW_CHECKOUT}" ]; then
+            echo '::error::The caller checkout already contains .cupboard-workflow; refusing to replace caller content'
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .cupboard-workflow
+          persist-credentials: false
+
+      - uses: $/actions/setup
+        id: setup
+        with:
+          cache-url: ${{ inputs.url }}
+          audience: ${{ inputs.audience }}
+          cache: ${{ needs.configure.outputs.cache }}
+          cupboard: ${{ needs.configure.outputs.cupboard }}
+          access-key: ${{ secrets.access_key }}
+          checkout-dir: ${{ github.workspace }}/.cupboard-workflow
+
+      - name: Download the closure record
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.closure-record.outputs.artifact-id }}
+          path: ${{ runner.temp }}/closure
+
+      - uses: $/actions/closure-check
+        id: check
+        with:
+          mode: check
+          url: ${{ inputs.url }}
+          cache: ${{ needs.configure.outputs.cache }}
+          record-file: ${{ runner.temp }}/closure/cupboard-closure-record.json
+          enforce: ${{ needs.configure.outputs.permanent == 'true' }}
+          cupboard-path: ${{ steps.setup.outputs.cupboard-path }}
+          read-session-target: ${{ steps.setup.outputs.read-session-target }}
+          read-session-view: ${{ steps.setup.outputs.read-session-view }}
+          read-session-caches: ${{ steps.setup.outputs.read-session-caches }}
+          audience: ${{ steps.setup.outputs.read-session-audience }}
+          access-key: ${{ secrets.access_key }}
+
+      # A run can call this workflow more than once, so the check names the
+      # artifact uniquely.
+      - name: Upload the closure check report
+        id: report
+        if: ${{ !cancelled() && steps.check.outputs.result-file != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.check.outputs.artifact-name }}
+          path: ${{ steps.check.outputs.result-file }}
+          retention-days: 5
+          if-no-files-found: error
+
+      - name: Link the closure check report
+        if: ${{ !cancelled() && steps.report.outputs.artifact-url != '' }}
+        env:
+          ARTIFACT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: |
+          echo "[Download the closure check report](${ARTIFACT_URL})" >> "${GITHUB_STEP_SUMMARY}"
+
   close-cache:
     name: Close the pull request's cache
     needs: configure

@@ -47,6 +47,7 @@ const internalActions = [
 	'evaluate-targets',
 	'plan',
 	'build-cohort',
+	'closure-check',
 	'prepare',
 	'prepare-builders',
 	'resolve-cupboard',
