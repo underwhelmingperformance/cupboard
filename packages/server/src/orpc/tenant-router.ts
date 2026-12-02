@@ -232,18 +232,27 @@ export const tenantRouter = os.router({
 		)
 	},
 	accessKeys: {
-		create: os.accessKeys.create.handler(async ({ input, context }) =>
-			context.services.accessKeys.create(
-				await openAccessKeyCreator(
-					requireAuthenticated(context.principal),
-					context.services.accessIdentityKeys()
-				),
-				input
-			)
-		),
+		create: os.accessKeys.create.handler(async ({ input, context }) => {
+			const creator = await openAccessKeyCreator(
+				requireAuthenticated(context.principal),
+				context.services.accessIdentityKeys()
+			);
+
+			if (input.kind === 'webhook') {
+				return context.services.accessKeys.createWebhook(
+					creator,
+					principalGrants(context.principal),
+					input,
+					context.services.webhookKeyStates(context.logger)
+				);
+			}
+
+			return context.services.accessKeys.create(creator, input);
+		}),
 		list: os.accessKeys.list.handler(({ input, context }) =>
 			context.services.accessKeys.list(
 				principalGrants(context.principal),
+				context.services.webhookKeyStates(context.logger),
 				input
 			)
 		),

@@ -160,7 +160,10 @@ domain grant. A cache or view grant covers the keys whose grants select that
 cache or view. A domain grant covers only the keys whose grants are all domain
 grants, so it doesn't cover a key that reads a cache or a view. You can list or
 delete a key only when your grants include `access-key:list` or
-`access-key:delete` for every resource in the key's grants.
+`access-key:delete` for every resource in the key's grants. A webhook key's
+grants are templates that select a family of caches, and only the wildcard grant
+covers them, so only a tenant administrator with the wildcard grant can create,
+list or delete a webhook key.
 
 A key can create keys of its own, so keys form chains. A chain is at most three
 keys long. The keys below one sign-in session, at any depth, belong to one
@@ -232,7 +235,43 @@ cupboard session revoke https://cupboard.example.workers.dev/t/acme <id>
 cupboard access-key list https://cupboard.example.workers.dev/t/acme
 ```
 
+Revoking a session also deletes the [webhook keys][webhook-keys] that were
+created in it.
+
+[webhook-keys]: #webhook-keys
+
 `cupboard cache set-access` changes whether a cache is public or private, and
 the change takes effect immediately. Making a cache private doesn't create a key
 for it. Readers need a key with a content-read grant for the cache, or a CI
 trust rule that permits content reads.
+
+### Webhook keys
+
+`cupboard github setup` creates a webhook key for each GitHub webhook that it
+installs. A webhook key has no secret of its own. The tenant derives the hook's
+secret from a deployment key, the webhook key's ID and its secret version.
+
+Only the GitHub webhook route accepts that secret. No request can present the
+webhook key as a Bearer or Basic credential, and the webhook key can't create
+other keys or sessions.
+
+The webhook key's grant is a template: `cache:close` on the repository's
+pull-request caches, `gh-<repository id>-pr-<number>`. Each delivery closes at
+most the cache that its signed pull request number selects. The tenant checks
+every delivery against the trust rules, as it checks every use of an access key:
+the delivery closes the cache only while an enabled rule that matches the
+creator's identity covers the grant. A webhook key doesn't expire.
+
+`cupboard access-key list` shows a webhook key with the GitHub repository and
+hook that it acts for, its secret version and its status. The status is `valid`
+while the trust rules still allow the key's creator to close the repository's
+pull-request caches. Any other status gives the reason that the tenant refuses
+the key's deliveries, such as `identity-not-allowed` after the creator's trust
+rule was removed, disabled or changed.
+
+Only a tenant administrator with the wildcard grant can create, list or delete
+webhook keys. Deleting a webhook key stops its hook's deliveries from closing
+anything.
+
+`cupboard github setup` creates each webhook key below the sign-in session in
+which it runs, so revoking that session deletes the key.

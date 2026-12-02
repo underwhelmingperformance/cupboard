@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-import { authorizationDetailsSchema } from './grants.ts';
+import {
+	authorizationDetailsSchema,
+	cachePermittedGrantSchema
+} from './grants.ts';
 import { oidcSubjectSchema, trustRuleIdSchema } from './oidc.ts';
 import { isoTimestamp, isoTimestampSchema } from './scalars.ts';
 import { refreshSessionIdSchema } from './sessions.ts';
@@ -54,6 +57,8 @@ export type AccessKeyParent = z.output<typeof accessKeyParentSchema>;
 An access key without its secret. A key has no parent when a token without
 a session created it. It has no rule when several trust rules together
 covered the grants of its creator. A key without `expiresAt` does not expire.
+A bearer key's summary has no `kind`, so that a CLI that predates webhook
+keys can still read it.
 */
 export const accessKeySummarySchema = z.strictObject({
 	id: accessKeyIdSchema,
@@ -66,6 +71,105 @@ export const accessKeySummarySchema = z.strictObject({
 });
 export type AccessKeySummary = z.output<typeof accessKeySummarySchema>;
 
+const decimalIdSchema = z.string().regex(/^[1-9][0-9]{0,15}$/u);
+
+/**
+Who acts with a webhook key, in the manner of the RFC 8693 `act` claim: a
+GitHub repository webhook. The key records the repository when it is
+created, and the hook once GitHub has assigned its id.
+*/
+export const githubRepositoryWebhookActorSchema = z.strictObject({
+	kind: z.literal('github-repository-webhook'),
+	repositoryId: decimalIdSchema,
+	hookId: decimalIdSchema.optional()
+});
+export const accessKeyActorSchema = z.discriminatedUnion('kind', [
+	githubRepositoryWebhookActorSchema
+]);
+export type AccessKeyActor = z.output<typeof accessKeyActorSchema>;
+
+/**
+A grant template of a webhook key: `cache:close` on the caches that the
+template's cache binding selects. The binding is a trust rule's cache
+binding, and the server instantiates it for each delivery with the signed
+pull request number in the claim `pull_request_number`.
+*/
+export const webhookGrantTemplateSchema = cachePermittedGrantSchema.refine(
+	(grant) => grant.actions.every((action) => action === 'cache:close'),
+	{ error: 'A webhook key may permit only cache:close' }
+);
+export type WebhookGrantTemplate = z.output<typeof webhookGrantTemplateSchema>;
+
+export const maxWebhookGrantTemplates = 4;
+
+/**
+The two Worker secrets that can contain a GitHub webhook key. Deploy rotates
+the key into the slot that is not current, and the old key keeps verifying
+deliveries until the operator retires it.
+*/
+export const githubWebhookKeySlotSchema = z.enum(['A', 'B']);
+export type GithubWebhookKeySlot = z.output<typeof githubWebhookKeySlotSchema>;
+
+/**
+Whether an enabled trust rule still grants the key's grants to the identity
+at the root of the key's lineage. The tenant makes this check on every use of
+the key:
+
+- `valid`: one rule gives the identity the key's grants.
+- `identity-not-allowed`: no enabled rule matches the identity, because the
+  rule was disabled, removed or changed.
+- `grants-not-covered`: rules match the identity but do not cover the grants.
+- `rules-ambiguous`: several rules match the identity and none is preferred.
+- `rule-unreadable`: an enabled rule for the identity's issuer cannot be read
+  by this release.
+*/
+export const accessKeyStatusSchema = z.enum([
+	'valid',
+	'identity-not-allowed',
+	'grants-not-covered',
+	'rules-ambiguous',
+	'rule-unreadable'
+]);
+export type AccessKeyStatus = z.output<typeof accessKeyStatusSchema>;
+
+/**
+A webhook key. It has no secret: the server derives the hook's secret from a
+deployment key, the key's ID and `secretVersion`. Only the webhook route
+accepts the secret, so no Bearer or Basic credential can present the key,
+and the key can never create another key or a session.
+
+`status` checks the grant to close the cache of pull request 1. `hookUrl` is
+the URL to give the hook for the current secret version, and `keySlot` is the
+deployment's current slot, from which `configure` derives new hook secrets.
+`keySlot` is absent when the deployment has no webhook key.
+*/
+export const webhookAccessKeySummarySchema = z.strictObject({
+	kind: z.literal('webhook'),
+	id: accessKeyIdSchema,
+	actor: accessKeyActorSchema,
+	grantTemplates: z.array(webhookGrantTemplateSchema).min(1),
+	secretVersion: z.number().int().positive(),
+	status: accessKeyStatusSchema,
+	hookUrl: z.url(),
+	keySlot: githubWebhookKeySlotSchema.optional(),
+	parent: accessKeyParentSchema.optional(),
+	rule: trustRuleIdSchema.optional(),
+	subject: oidcSubjectSchema,
+	createdAt: isoTimestampSchema
+});
+export type WebhookAccessKeySummary = z.output<
+	typeof webhookAccessKeySummarySchema
+>;
+
+/**
+The parts of a webhook key's summary that the tenant computes when it lists
+the key.
+*/
+export type WebhookKeyState = Pick<
+	WebhookAccessKeySummary,
+	'status' | 'hookUrl' | 'keySlot'
+>;
+
 /**
 The expiry of a new access key: an ISO 8601 date and time in UTC.
 */
@@ -73,20 +177,53 @@ export const accessKeyExpirySchema = z.iso
 	.datetime()
 	.transform((value) => isoTimestamp(new Date(value)));
 
-export const accessKeyCreateRequestSchema = z.strictObject({
+export const bearerAccessKeyCreateRequestSchema = z.strictObject({
+	kind: z.literal('bearer').optional(),
 	grants: authorizationDetailsSchema.min(1).max(maxAccessKeyGrants),
 	expiresAt: accessKeyExpirySchema.optional()
 });
+
+/**
+A request for a webhook key. A webhook key does not expire. No concrete
+grant covers a template, so only a creator with the wildcard grant can
+create one.
+*/
+export const webhookAccessKeyCreateRequestSchema = z.strictObject({
+	kind: z.literal('webhook'),
+	actor: githubRepositoryWebhookActorSchema.omit({ hookId: true }),
+	grantTemplates: z
+		.array(webhookGrantTemplateSchema)
+		.min(1)
+		.max(maxWebhookGrantTemplates)
+});
+
+export const accessKeyCreateRequestSchema = z.union([
+	bearerAccessKeyCreateRequestSchema,
+	webhookAccessKeyCreateRequestSchema
+]);
 export type AccessKeyCreateRequest = z.output<
 	typeof accessKeyCreateRequestSchema
+>;
+export type BearerAccessKeyCreateRequest = z.output<
+	typeof bearerAccessKeyCreateRequestSchema
+>;
+export type WebhookAccessKeyCreateRequest = z.output<
+	typeof webhookAccessKeyCreateRequestSchema
 >;
 
 /**
 A new access key. The response is the only place where the secret appears.
 */
-export const accessKeyCreateResponseSchema = accessKeySummarySchema.extend({
-	secret: accessKeySecretSchema
-});
+export const bearerAccessKeyCreateResponseSchema =
+	accessKeySummarySchema.extend({ secret: accessKeySecretSchema });
+export type BearerAccessKeyCreateResponse = z.output<
+	typeof bearerAccessKeyCreateResponseSchema
+>;
+
+export const accessKeyCreateResponseSchema = z.union([
+	bearerAccessKeyCreateResponseSchema,
+	webhookAccessKeySummarySchema
+]);
 export type AccessKeyCreateResponse = z.output<
 	typeof accessKeyCreateResponseSchema
 >;
@@ -128,7 +265,9 @@ holder and is empty for every other caller. The listing ends at the first page
 without a `cursor`.
 */
 export const accessKeyListResponseSchema = z.strictObject({
-	accessKeys: z.array(accessKeySummarySchema),
+	accessKeys: z.array(
+		z.union([accessKeySummarySchema, webhookAccessKeySummarySchema])
+	),
 	unreadableAccessKeys: z.array(unreadableAccessKeySchema),
 	cursor: accessKeyIdSchema.optional()
 });

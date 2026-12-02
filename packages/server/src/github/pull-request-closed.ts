@@ -1,10 +1,9 @@
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
+import { githubWebhookKeySlotSchema } from '@cupboard/protocol/access-keys';
 import { isoTimestampSchema } from '@cupboard/protocol/scalars';
 import { z } from 'zod';
 
 import { requestCorrelationSchema } from '../observability/correlation.ts';
-
-import { githubWebhookKeySlotSchema } from './webhook-keys.ts';
 
 const decimalIdSchema = z.string().regex(/^[1-9][0-9]{0,15}$/u);
 const sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/u);

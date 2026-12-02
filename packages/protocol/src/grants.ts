@@ -683,7 +683,7 @@ const cacheResourcesSchema = z.strictObject({
 const viewResourcesSchema = z.strictObject({ view: viewBindingSchema });
 const tenantResourcesSchema = z.strictObject({ tenant: tenantBindingSchema });
 
-const cachePermittedGrantSchema = z
+export const cachePermittedGrantSchema = z
 	.strictObject({
 		type: z.literal('cupboard_cache'),
 		actions: cacheActionsSchema,

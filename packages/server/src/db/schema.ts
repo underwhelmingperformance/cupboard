@@ -989,8 +989,17 @@ export const accessKeys = sqliteTable(
 	'access_key',
 	{
 		id: text('id').$type<AccessKeyId>().primaryKey(),
-		secretHash: text('secret_hash').notNull(),
-		grantsJson: text('grants_json').notNull(),
+		// A bearer key has a secret hash and issued grants. A webhook key has
+		// neither: it has an actor, grant templates and a secret version, and
+		// its secret is derived from a deployment key.
+		kind: text('kind', { enum: ['bearer', 'webhook'] })
+			.notNull()
+			.default('bearer'),
+		secretHash: text('secret_hash'),
+		grantsJson: text('grants_json'),
+		actorJson: text('actor_json'),
+		grantTemplatesJson: text('grant_templates_json'),
+		secretVersion: integer('secret_version'),
 		parentKind: text('parent_kind', { enum: ['session', 'access-key'] }),
 		parentId: text('parent_id'),
 		rootIdentityJson: text('root_identity_json').notNull(),
@@ -1008,6 +1017,10 @@ export const accessKeys = sqliteTable(
 		check(
 			'access_key_parent_check',
 			sql`(${table.parentKind} IS NULL) = (${table.parentId} IS NULL)`
+		),
+		check(
+			'access_key_kind_check',
+			sql`(${table.kind} = 'bearer' AND ${table.secretHash} IS NOT NULL AND ${table.grantsJson} IS NOT NULL AND ${table.actorJson} IS NULL AND ${table.grantTemplatesJson} IS NULL AND ${table.secretVersion} IS NULL) OR (${table.kind} = 'webhook' AND ${table.secretHash} IS NULL AND ${table.grantsJson} IS NULL AND ${table.actorJson} IS NOT NULL AND ${table.grantTemplatesJson} IS NOT NULL AND ${table.secretVersion} IS NOT NULL)`
 		),
 		// The origin count must repeat this literal predicate, or SQLite cannot
 		// use the partial index.

@@ -7,6 +7,7 @@ import {
 	storePathSchema,
 	tenantIdSchema
 } from '@cupboard/nix-store/scalars';
+import { bearerAccessKeyCreateResponseSchema } from '@cupboard/protocol/access-keys';
 import { authorizationDetailsSchema } from '@cupboard/protocol/grants';
 import { describe, expect, it } from 'vitest';
 
@@ -70,7 +71,11 @@ describe('Nix substitution from a private-read cache', () => {
 					const netrcFile = path.join(directory, 'netrc');
 					await writeFile(
 						netrcFile,
-						renderNetrc(server.url, 'nix', key.secret)
+						renderNetrc(
+							server.url,
+							'nix',
+							bearerAccessKeyCreateResponseSchema.parse(key).secret
+						)
 					);
 
 					const base: RealiseOptions = {
@@ -155,7 +160,11 @@ describe('Nix substitution from a private-read cache', () => {
 					const netrcFile = path.join(directory, 'netrc');
 					await writeFile(
 						netrcFile,
-						renderNetrc(server.url, 'nix', foreignKey.secret)
+						renderNetrc(
+							server.url,
+							'nix',
+							bearerAccessKeyCreateResponseSchema.parse(foreignKey).secret
+						)
 					);
 
 					const target = await NixStore.chroot(
@@ -209,7 +218,11 @@ describe('Nix substitution from a private-read cache', () => {
 					const netrcFile = path.join(directory, 'netrc');
 					await writeFile(
 						netrcFile,
-						renderNetrc(server.url, 'nix', key.secret)
+						renderNetrc(
+							server.url,
+							'nix',
+							bearerAccessKeyCreateResponseSchema.parse(key).secret
+						)
 					);
 
 					const withCredential = await askAsClient(

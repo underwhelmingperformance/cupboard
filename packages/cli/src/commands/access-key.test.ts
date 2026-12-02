@@ -4,10 +4,12 @@ import {
 } from '@cupboard/cli-ui/testing';
 import {
 	type AccessKeyCreateRequest,
-	type AccessKeyCreateResponse,
 	accessKeyIdSchema,
 	accessKeySecretSchema,
-	type AccessKeySummary
+	type AccessKeyStatus,
+	type AccessKeySummary,
+	type BearerAccessKeyCreateResponse,
+	webhookAccessKeySummarySchema
 } from '@cupboard/protocol/access-keys';
 import { oidcSubjectSchema, trustRuleIdSchema } from '@cupboard/protocol/oidc';
 import { isoTimestampSchema } from '@cupboard/protocol/scalars';
@@ -266,7 +268,7 @@ describe('runAccessKeyCreate', () => {
 		const results: ResultRow[][] = [];
 		const infos: string[] = [];
 		const requests: AccessKeyCreateRequest[] = [];
-		const created: AccessKeyCreateResponse = {
+		const created: BearerAccessKeyCreateResponse = {
 			...summary({ expiresAt }),
 			secret
 		};
@@ -342,6 +344,82 @@ describe('runAccessKeyList', () => {
 			labels: [[keyId, laterId]]
 		});
 	});
+
+	it.each<{ status: AccessKeyStatus; description: string }>([
+		{
+			status: 'valid',
+			description: "the trust rules allow the key's grant"
+		},
+		{
+			status: 'identity-not-allowed',
+			description:
+				'no enabled trust rule matches the identity that created the key'
+		}
+	])(
+		'reports a webhook key with its actor, secret version and status $status',
+		async ({ status, description }) => {
+			const results: ResultRow[][] = [];
+			const data: unknown[] = [];
+			const capturing = reporter(results);
+			const webhookId = accessKeyIdSchema.parse(
+				'00000000-0000-4000-8000-000000000004'
+			);
+			const key = webhookAccessKeySummarySchema.parse({
+				kind: 'webhook',
+				id: webhookId,
+				actor: {
+					kind: 'github-repository-webhook',
+					repositoryId: '1234',
+					hookId: '42'
+				},
+				grantTemplates: [
+					{
+						type: 'cupboard_cache',
+						actions: ['cache:close'],
+						resources: {
+							cache: {
+								kind: 'named',
+								exact: 'gh-1234-pr-1',
+								validate: 'cacheName'
+							}
+						}
+					}
+				],
+				secretVersion: 2,
+				status,
+				hookUrl: `https://cupboard.example.workers.dev/github/webhooks/acme/${webhookId}/2`,
+				keySlot: 'A',
+				subject: 'alice',
+				createdAt: '2026-01-01T00:00:00.000Z'
+			});
+
+			await runAccessKeyList(
+				{
+					...capturing,
+					result: (payload) => {
+						data.push(payload.data);
+						capturing.result(payload);
+					}
+				},
+				accessKeyClient({
+					list: () =>
+						Promise.resolve({ accessKeys: [key], unreadableAccessKeys: [] })
+				})
+			);
+
+			expect({ results, data }).toStrictEqual({
+				results: [
+					[
+						{
+							label: webhookId,
+							value: `webhook for GitHub repository 1234, hook 42; secret version 2; closes pull-request caches; status ${status}: ${description}; subject alice; created 2026-01-01 00:00 UTC; does not expire`
+						}
+					]
+				],
+				data: [{ accessKeys: [key], unreadableAccessKeys: [] }]
+			});
+		}
+	);
 
 	it('reports each key with its grants, parent, rule and expiry, and marks an unreadable key', async () => {
 		const results: ResultRow[][] = [];

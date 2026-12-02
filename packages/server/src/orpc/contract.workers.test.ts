@@ -8,6 +8,7 @@ import {
 	storePathHashSchema
 } from '@cupboard/nix-store/scalars';
 import { StorePath } from '@cupboard/nix-store/store-path';
+import { bearerAccessKeyCreateResponseSchema } from '@cupboard/protocol/access-keys';
 import {
 	attestationAttachMaxPaths,
 	attestationBundleDecisionSchema,
@@ -1981,7 +1982,9 @@ describe('tenant contract round trip', () => {
 			}
 		]);
 
-		const created = await client.accessKeys.create({ grants });
+		const created = bearerAccessKeyCreateResponseSchema.parse(
+			await client.accessKeys.create({ grants })
+		);
 		const listed = await client.accessKeys.list();
 		const deleted = await client.accessKeys.delete({ id: created.id });
 		const repeated = await client.accessKeys.delete({ id: created.id });

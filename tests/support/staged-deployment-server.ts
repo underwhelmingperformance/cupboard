@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { bearerAccessKeyCreateResponseSchema } from '@cupboard/protocol/access-keys';
 import type { CacheListResponse } from '@cupboard/protocol/caches';
 import {
 	currentLocalStep,
@@ -1041,7 +1042,7 @@ export class StagedDeploymentServer {
 			]
 		});
 
-		return created.secret;
+		return bearerAccessKeyCreateResponseSchema.parse(created).secret;
 	}
 
 	async tenantNarInfo(

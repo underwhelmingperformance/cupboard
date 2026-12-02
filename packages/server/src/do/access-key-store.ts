@@ -1,7 +1,7 @@
 import { bytesToHex } from '@cupboard/nix-store/encoding';
 import {
-	type AccessKeyCreateRequest,
-	type AccessKeyCreateResponse,
+	type AccessKeyActor,
+	accessKeyActorSchema,
 	type AccessKeyDeleteResponse,
 	type AccessKeyId,
 	accessKeyIdSchema,
@@ -13,7 +13,14 @@ import {
 	accessKeySecretPrefix,
 	accessKeySecretSchema,
 	type AccessKeySummary,
-	type UnreadableAccessKey
+	type BearerAccessKeyCreateRequest,
+	type BearerAccessKeyCreateResponse,
+	type UnreadableAccessKey,
+	type WebhookAccessKeyCreateRequest,
+	type WebhookAccessKeySummary,
+	type WebhookGrantTemplate,
+	webhookGrantTemplateSchema,
+	type WebhookKeyState
 } from '@cupboard/protocol/access-keys';
 import {
 	type AuthorizationDetails,
@@ -38,6 +45,7 @@ import {
 	type SQL,
 	sql
 } from 'drizzle-orm';
+import { z } from 'zod';
 
 import { type AccessIdentityKeyContext } from '../auth/access-identity.ts';
 import {
@@ -297,14 +305,41 @@ export class AccessKeyStore {
 		private readonly limits: AccessKeyLimits = accessKeyLimits
 	) {}
 
+	private insert(
+		creator: AccessKeyCreator,
+		now: Date,
+		row: Omit<typeof accessKeys.$inferInsert, 'sessionAbove'>
+	): void {
+		this.database.transaction((transaction) => {
+			const ancestry = parentAncestry(transaction, creator, now, this.limits);
+
+			requireTenantCapacity(transaction, this.limits);
+
+			transaction
+				.insert(accessKeys)
+				.values({
+					...row,
+					sessionAbove: ancestry.some((ancestor) => ancestor.kind === 'session')
+				})
+				.run();
+
+			transaction.run(sql`
+				INSERT INTO access_key_ancestor (ancestor_kind, ancestor_id, descendant_id)
+				SELECT json_extract(ancestor.value, '$.kind'), json_extract(ancestor.value, '$.id'), ${row.id}
+				FROM json_each(${JSON.stringify(ancestry)}) AS ancestor
+			`);
+		});
+		this.isKnownWithoutExpiry = false;
+	}
+
 	/**
 	Stores a new key. It refuses an expiry that has passed, a parent that no
 	longer exists and a key beyond the depth, child or tenant limit.
 	*/
 	async create(
 		creator: AccessKeyCreator,
-		request: AccessKeyCreateRequest
-	): Promise<AccessKeyCreateResponse> {
+		request: BearerAccessKeyCreateRequest
+	): Promise<BearerAccessKeyCreateResponse> {
 		const now = this.now();
 
 		if (
@@ -330,6 +365,7 @@ export class AccessKeyStore {
 		};
 		const row: Omit<typeof accessKeys.$inferInsert, 'sessionAbove'> = {
 			id,
+			kind: 'bearer',
 			secretHash: await sha256Hex(secret),
 			grantsJson: JSON.stringify(summary.grants),
 			...(summary.parent !== undefined && {
@@ -343,28 +379,121 @@ export class AccessKeyStore {
 			...(summary.expiresAt !== undefined && { expiresAt: summary.expiresAt })
 		};
 
-		this.database.transaction((transaction) => {
-			const ancestry = parentAncestry(transaction, creator, now, this.limits);
-
-			requireTenantCapacity(transaction, this.limits);
-
-			transaction
-				.insert(accessKeys)
-				.values({
-					...row,
-					sessionAbove: ancestry.some((ancestor) => ancestor.kind === 'session')
-				})
-				.run();
-
-			transaction.run(sql`
-				INSERT INTO access_key_ancestor (ancestor_kind, ancestor_id, descendant_id)
-				SELECT json_extract(ancestor.value, '$.kind'), json_extract(ancestor.value, '$.id'), ${id}
-				FROM json_each(${JSON.stringify(ancestry)}) AS ancestor
-			`);
-		});
-		this.isKnownWithoutExpiry = false;
+		this.insert(creator, now, row);
 
 		return { ...summary, secret };
+	}
+
+	/**
+	Stores a new webhook key for a creator whose grants include the wildcard.
+	A webhook key's templates select an unbounded family of caches, which no
+	concrete grant covers. The key has no secret and does not expire, and its
+	secret version starts at 1.
+	*/
+	createWebhook(
+		creator: AccessKeyCreator,
+		creatorGrants: AuthorizationDetails,
+		request: WebhookAccessKeyCreateRequest,
+		describe: DescribeWebhookKey
+	): WebhookAccessKeySummary {
+		if (creatorGrants.every((grant) => grant.type !== 'cupboard_wildcard')) {
+			throw new AccessKeyRefusedError('grants-not-covered');
+		}
+
+		const now = this.now();
+		const id = accessKeyIdSchema.parse(crypto.randomUUID());
+		const summary = {
+			kind: 'webhook',
+			id,
+			actor: request.actor,
+			grantTemplates: request.grantTemplates,
+			secretVersion: 1,
+			...(creator.parent !== undefined && { parent: creator.parent }),
+			...(creator.ruleId !== undefined && { rule: creator.ruleId }),
+			subject: creator.subject,
+			createdAt: isoTimestamp(now)
+		};
+
+		this.insert(creator, now, {
+			id,
+			kind: 'webhook',
+			actorJson: JSON.stringify(summary.actor),
+			grantTemplatesJson: JSON.stringify(summary.grantTemplates),
+			secretVersion: summary.secretVersion,
+			...(summary.parent !== undefined && {
+				parentKind: summary.parent.kind,
+				parentId: summary.parent.id
+			}),
+			rootIdentityJson: JSON.stringify(oidcPolicyIdentity(creator.identity)),
+			...(summary.rule !== undefined && { rootRule: summary.rule }),
+			creatorSubject: summary.subject,
+			createdAt: summary.createdAt
+		});
+
+		return webhookSummary(
+			{
+				kind: 'webhook',
+				id,
+				actor: summary.actor,
+				grantTemplates: summary.grantTemplates,
+				secretVersion: summary.secretVersion,
+				creatorSubject: summary.subject,
+				rootIdentity: creator.identity,
+				...(summary.rule !== undefined && { rootRule: summary.rule }),
+				...(summary.parent !== undefined && { parent: summary.parent }),
+				createdAt: summary.createdAt
+			},
+			describe
+		);
+	}
+
+	/**
+	Returns a live webhook key, or undefined when no webhook key has the id.
+	Only the webhook consumer and setup's webhook procedures load webhook
+	keys.
+	*/
+	webhookKey(id: AccessKeyId): StoredWebhookKey | undefined {
+		const row = this.database
+			.select()
+			.from(accessKeys)
+			.where(and(eq(accessKeys.id, id), eq(accessKeys.kind, 'webhook')))
+			.get();
+		const stored = row === undefined ? undefined : storedAccessKey(row);
+
+		return stored?.kind === 'webhook' ? stored : undefined;
+	}
+
+	/**
+	Moves a webhook key to its next secret version, so that the secret and
+	URL of its previous version stop verifying. Returns the new version.
+	*/
+	rotateWebhookSecret(id: AccessKeyId): number | undefined {
+		return (
+			this.database
+				.update(accessKeys)
+				.set({ secretVersion: sql`${accessKeys.secretVersion} + 1` })
+				.where(and(eq(accessKeys.id, id), eq(accessKeys.kind, 'webhook')))
+				.returning({ secretVersion: accessKeys.secretVersion })
+				.all()
+				.at(0)?.secretVersion ?? undefined
+		);
+	}
+
+	/**
+	Records the id that GitHub assigned to the hook that uses a webhook key.
+	*/
+	recordWebhookHook(id: AccessKeyId, hookId: string): void {
+		const key = this.webhookKey(id);
+
+		if (key === undefined) {
+			return;
+		}
+
+		this.database
+			.update(accessKeys)
+			.set({ actorJson: JSON.stringify({ ...key.actor, hookId }) })
+			.where(eq(accessKeys.id, id))
+			.run();
 	}
 
 	/**
@@ -375,6 +504,7 @@ export class AccessKeyStore {
 	*/
 	list(
 		grants: AuthorizationDetails,
+		describe: DescribeWebhookKey,
 		page: AccessKeyListRequest = {}
 	): AccessKeyListResponse {
 		const now = isoTimestamp(this.now());
@@ -397,22 +527,21 @@ export class AccessKeyStore {
 		return {
 			accessKeys: read
 				.flatMap((row) => {
-					const summary = accessKeySummary(row);
+					const stored = storedAccessKey(row);
 
-					return summary === undefined ? [] : [summary];
+					return stored === undefined ? [] : [stored];
 				})
 				.filter((key) =>
-					isAccessKeyCovered(grants, 'access-key:list', key.grants)
-				),
+					isAccessKeyCovered(grants, 'access-key:list', keyAuthority(key))
+				)
+				.map((key) => keySummary(key, describe)),
 			unreadableAccessKeys: isAccessKeyCovered(
 				grants,
 				'access-key:list',
 				unreadableKeyAuthority
 			)
 				? read.flatMap((row) =>
-						storedGrants(row.grantsJson) === undefined
-							? [unreadableAccessKey(row)]
-							: []
+						storedAccessKey(row) === undefined ? [unreadableAccessKey(row)] : []
 					)
 				: [],
 			...(rows.length > limit && last !== undefined && { cursor: last.id })
@@ -429,8 +558,11 @@ export class AccessKeyStore {
 	):
 		| { readonly secretHash: string; readonly key: VerifiedAccessKey }
 		| undefined {
+		// Only a bearer key has a secret hash, so no credential can present a
+		// webhook key.
 		const unexpiredKey = and(
 			eq(accessKeys.id, id),
+			eq(accessKeys.kind, 'bearer'),
 			unexpired(isoTimestamp(now))
 		);
 		const row = this.database
@@ -438,31 +570,13 @@ export class AccessKeyStore {
 			.from(accessKeys)
 			.where(unexpiredKey)
 			.get();
-		const rootIdentity =
-			row === undefined
-				? undefined
-				: recordedOidcIdentity(JSON.parse(row.rootIdentityJson));
-		const grants = row === undefined ? undefined : storedGrants(row.grantsJson);
+		const stored = row === undefined ? undefined : storedAccessKey(row);
 
-		if (
-			row === undefined ||
-			rootIdentity === undefined ||
-			grants === undefined
-		) {
+		if (stored?.kind !== 'bearer') {
 			return undefined;
 		}
 
-		return {
-			secretHash: row.secretHash,
-			key: {
-				id: row.id,
-				grants,
-				...(row.expiresAt !== null && { expiresAt: new Date(row.expiresAt) }),
-				creatorSubject: row.creatorSubject,
-				rootIdentity,
-				...(row.rootRule !== null && { rootRule: row.rootRule })
-			}
-		};
+		return { secretHash: stored.secretHash, key: stored.key };
 	}
 
 	/**
@@ -472,14 +586,18 @@ export class AccessKeyStore {
 	*/
 	grantsOf(id: AccessKeyId): AuthorizationDetails | undefined {
 		const row = this.database
-			.select({ grantsJson: accessKeys.grantsJson })
+			.select()
 			.from(accessKeys)
 			.where(eq(accessKeys.id, id))
 			.get();
 
-		return row === undefined
-			? undefined
-			: (storedGrants(row.grantsJson) ?? unreadableKeyAuthority);
+		if (row === undefined) {
+			return undefined;
+		}
+
+		const stored = storedAccessKey(row);
+
+		return stored === undefined ? unreadableKeyAuthority : keyAuthority(stored);
 	}
 
 	/**
@@ -752,7 +870,13 @@ function ancestorOf(
 // that it works again after a roll-forward. It cannot be verified, and only a
 // wildcard holder can list it or delete it by id, as `unreadableKeyAuthority`
 // decides.
-function storedGrants(grantsJson: string): AuthorizationDetails | undefined {
+function storedGrants(
+	grantsJson: string | null
+): AuthorizationDetails | undefined {
+	if (grantsJson === null) {
+		return undefined;
+	}
+
 	const parsed = grantsWithoutRetiredOperationsSchema.safeParse(
 		JSON.parse(grantsJson)
 	);
@@ -783,23 +907,178 @@ function unreadableAccessKey(row: AccessKeyRow): UnreadableAccessKey {
 	};
 }
 
-function accessKeySummary(row: AccessKeyRow): AccessKeySummary | undefined {
-	const grants = storedGrants(row.grantsJson);
+/**
+A webhook key, with the parts of its lineage that the consumer checks.
+*/
+export interface StoredWebhookKey {
+	readonly kind: 'webhook';
+	readonly id: AccessKeyId;
+	readonly actor: AccessKeyActor;
+	readonly grantTemplates: readonly WebhookGrantTemplate[];
+	readonly secretVersion: number;
+	readonly creatorSubject: OidcSubject;
+	readonly rootIdentity: VerifiedOidcClaims;
+	readonly rootRule?: TrustRuleId;
+	readonly parent?: AccessKeyParent;
+	readonly createdAt: IsoTimestamp;
+}
 
-	if (grants === undefined) {
+interface StoredBearerKey {
+	readonly kind: 'bearer';
+	readonly secretHash: string;
+	readonly key: VerifiedAccessKey;
+	readonly parent?: AccessKeyParent;
+	readonly createdAt: IsoTimestamp;
+}
+
+type StoredAccessKey = StoredBearerKey | StoredWebhookKey;
+
+const storedTemplatesSchema = z.array(webhookGrantTemplateSchema).min(1);
+
+/**
+Reads a row as the variant that its kind records, or undefined when this
+release cannot read it.
+*/
+function storedAccessKey(row: AccessKeyRow): StoredAccessKey | undefined {
+	const rootIdentity = recordedOidcIdentity(JSON.parse(row.rootIdentityJson));
+
+	if (rootIdentity === undefined) {
 		return undefined;
 	}
 
-	return {
-		id: row.id,
-		grants,
+	const lineage = {
 		...(row.parentKind !== null &&
 			row.parentId !== null && {
 				parent: ancestorOf(row.parentKind, row.parentId)
 			}),
-		...(row.rootRule !== null && { rule: row.rootRule }),
-		subject: row.creatorSubject,
-		createdAt: row.createdAt,
-		...(row.expiresAt !== null && { expiresAt: row.expiresAt })
+		createdAt: row.createdAt
 	};
+
+	switch (row.kind) {
+		case 'bearer': {
+			const grants = storedGrants(row.grantsJson);
+
+			if (grants === undefined || row.secretHash === null) {
+				return undefined;
+			}
+
+			return {
+				kind: 'bearer',
+				secretHash: row.secretHash,
+				key: {
+					id: row.id,
+					grants,
+					...(row.expiresAt !== null && {
+						expiresAt: new Date(row.expiresAt)
+					}),
+					creatorSubject: row.creatorSubject,
+					rootIdentity,
+					...(row.rootRule !== null && { rootRule: row.rootRule })
+				},
+				...lineage
+			};
+		}
+		case 'webhook': {
+			const actor = accessKeyActorSchema.safeParse(
+				JSON.parse(row.actorJson ?? 'null')
+			);
+			const templates = storedTemplatesSchema.safeParse(
+				JSON.parse(row.grantTemplatesJson ?? 'null')
+			);
+
+			if (!actor.success || !templates.success || row.secretVersion === null) {
+				return undefined;
+			}
+
+			return {
+				kind: 'webhook',
+				id: row.id,
+				actor: actor.data,
+				grantTemplates: templates.data,
+				secretVersion: row.secretVersion,
+				creatorSubject: row.creatorSubject,
+				rootIdentity,
+				...(row.rootRule !== null && { rootRule: row.rootRule }),
+				...lineage
+			};
+		}
+		default: {
+			const unknown: never = row.kind;
+
+			return unknown;
+		}
+	}
+}
+
+/**
+The grants against which the authoriser checks a caller's authority over a
+key. A webhook key's templates select an unbounded family of caches, so only
+a wildcard holder can list or delete it.
+*/
+function keyAuthority(key: StoredAccessKey): AuthorizationDetails {
+	switch (key.kind) {
+		case 'bearer': {
+			return key.key.grants;
+		}
+		case 'webhook': {
+			return unreadableKeyAuthority;
+		}
+		default: {
+			const unknown: never = key;
+
+			return unknown;
+		}
+	}
+}
+
+/**
+Computes the state of a webhook key for its summary.
+*/
+export type DescribeWebhookKey = (key: StoredWebhookKey) => WebhookKeyState;
+
+function webhookSummary(
+	key: StoredWebhookKey,
+	describe: DescribeWebhookKey
+): WebhookAccessKeySummary {
+	return {
+		kind: 'webhook',
+		id: key.id,
+		actor: key.actor,
+		grantTemplates: [...key.grantTemplates],
+		secretVersion: key.secretVersion,
+		...describe(key),
+		...(key.parent !== undefined && { parent: key.parent }),
+		...(key.rootRule !== undefined && { rule: key.rootRule }),
+		subject: key.creatorSubject,
+		createdAt: key.createdAt
+	};
+}
+
+function keySummary(
+	key: StoredAccessKey,
+	describe: DescribeWebhookKey
+): AccessKeySummary | WebhookAccessKeySummary {
+	switch (key.kind) {
+		case 'bearer': {
+			return {
+				id: key.key.id,
+				grants: key.key.grants,
+				...(key.parent !== undefined && { parent: key.parent }),
+				...(key.key.rootRule !== undefined && { rule: key.key.rootRule }),
+				subject: key.key.creatorSubject,
+				createdAt: key.createdAt,
+				...(key.key.expiresAt !== undefined && {
+					expiresAt: isoTimestamp(key.key.expiresAt)
+				})
+			};
+		}
+		case 'webhook': {
+			return webhookSummary(key, describe);
+		}
+		default: {
+			const unknown: never = key;
+
+			return unknown;
+		}
+	}
 }
