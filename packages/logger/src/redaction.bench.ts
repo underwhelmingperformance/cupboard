@@ -1,4 +1,4 @@
-import { bench, describe } from 'vitest';
+import { describe, test } from 'vitest';
 
 import { redactKeyValues, redactOptionValues } from './credential-scanner.ts';
 
@@ -26,13 +26,17 @@ describe.each<[string, (length: number) => string]>([
 	const short = text(length);
 	const long = text(8 * length);
 
-	bench('eight 8 KiB inputs', () => {
-		for (let index = 0; index < 8; index += 1) {
-			scan(short);
-		}
+	test('eight 8 KiB inputs', async ({ bench }) => {
+		await bench('eight 8 KiB inputs', () => {
+			for (let index = 0; index < 8; index += 1) {
+				scan(short);
+			}
+		}).run();
 	});
 
-	bench('one 64 KiB input', () => {
-		scan(long);
+	test('one 64 KiB input', async ({ bench }) => {
+		await bench('one 64 KiB input', () => {
+			scan(long);
+		}).run();
 	});
 });

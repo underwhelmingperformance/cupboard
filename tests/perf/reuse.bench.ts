@@ -5,7 +5,7 @@ import path from 'node:path';
 import { cacheNameSchema, type CacheScope } from '@cupboard/nix-store/scalars';
 import { StorePath } from '@cupboard/nix-store/store-path';
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
-import { afterAll, beforeAll, bench } from 'vitest';
+import { afterAll, beforeAll, test } from 'vitest';
 
 import { tenantRpc } from '../../packages/cli/src/client/orpc.ts';
 import type { PushClient } from '../../packages/cli/src/push/push.ts';
@@ -197,9 +197,8 @@ afterAll(async () => {
 	}
 });
 
-bench(
-	'reuse narinfo probes, hits',
-	async () => {
+test('reuse narinfo probes, hits', async ({ bench }) => {
+	await bench('reuse narinfo probes, hits', async () => {
 		const harness = harnessOrThrow();
 		const start = performance.now();
 
@@ -221,13 +220,16 @@ bench(
 			requestCount: harness.hitHashes.length,
 			retryableRefusals: 0
 		});
-	},
-	{ iterations, warmupIterations, time: 0, warmupTime: 0 }
-);
+	}).run({
+		iterations,
+		warmupIterations,
+		time: 0,
+		warmupTime: 0
+	});
+});
 
-bench(
-	'reuse narinfo probes, misses',
-	async () => {
+test('reuse narinfo probes, misses', async ({ bench }) => {
+	await bench('reuse narinfo probes, misses', async () => {
 		const harness = harnessOrThrow();
 		const start = performance.now();
 
@@ -249,13 +251,16 @@ bench(
 			requestCount: harness.missHashes.length,
 			retryableRefusals: 0
 		});
-	},
-	{ iterations, warmupIterations, time: 0, warmupTime: 0 }
-);
+	}).run({
+		iterations,
+		warmupIterations,
+		time: 0,
+		warmupTime: 0
+	});
+});
 
-bench(
-	'reuse narinfo probes, mixed with commit traffic',
-	async () => {
+test('reuse narinfo probes, mixed with commit traffic', async ({ bench }) => {
+	await bench('reuse narinfo probes, mixed with commit traffic', async () => {
 		const harness = harnessOrThrow();
 		const batch = takeCommitBatch(harness);
 		const pushContext: PushContext = {
@@ -301,9 +306,13 @@ bench(
 				harness.hitHashes.length
 			);
 		}
-	},
-	{ iterations, warmupIterations, time: 0, warmupTime: 0 }
-);
+	}).run({
+		iterations,
+		warmupIterations,
+		time: 0,
+		warmupTime: 0
+	});
+});
 
 class UninitialisedHarnessError extends Error {
 	constructor() {

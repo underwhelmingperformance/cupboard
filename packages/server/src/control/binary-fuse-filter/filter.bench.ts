@@ -1,4 +1,4 @@
-import { bench, describe, expect } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
 import { BinaryFuse8 } from './filter.ts';
 
@@ -78,35 +78,49 @@ assertNoFalseNegatives('large filter', largeFilter, largeMembers);
 assertNoFalseNegatives('Unicode filter', unicodeFilter, unicodeMembers);
 
 describe('BinaryFuse8 build', () => {
-	bench('build 1,000 strings', () => {
-		sink(BinaryFuse8.build(smallMembers));
+	test('build 1,000 strings', async ({ bench }) => {
+		await bench('build 1,000 strings', () => {
+			sink(BinaryFuse8.build(smallMembers));
+		}).run();
 	});
 
-	bench('build 10,000 strings', () => {
-		sink(BinaryFuse8.build(largeMembers));
+	test('build 10,000 strings', async ({ bench }) => {
+		await bench('build 10,000 strings', () => {
+			sink(BinaryFuse8.build(largeMembers));
+		}).run();
 	});
 });
 
 describe('BinaryFuse8 deserialise', () => {
-	bench('deserialise 10,000-string filter', () => {
-		sink(BinaryFuse8.deserialise(serialisedLargeFilter));
+	test('deserialise 10,000-string filter', async ({ bench }) => {
+		await bench('deserialise 10,000-string filter', () => {
+			sink(BinaryFuse8.deserialise(serialisedLargeFilter));
+		}).run();
 	});
 });
 
 describe('BinaryFuse8 has batches', () => {
-	bench('has 1,024 present strings', () => {
-		sink(countMatches(largeFilter, presentBatch));
+	test('has 1,024 present strings', async ({ bench }) => {
+		await bench('has 1,024 present strings', () => {
+			sink(countMatches(largeFilter, presentBatch));
+		}).run();
 	});
 
-	bench('has 1,024 absent strings', () => {
-		sink(countMatches(largeFilter, absentBatch));
+	test('has 1,024 absent strings', async ({ bench }) => {
+		await bench('has 1,024 absent strings', () => {
+			sink(countMatches(largeFilter, absentBatch));
+		}).run();
 	});
 
-	bench('has 1,024 mixed strings', () => {
-		sink(countMatches(largeFilter, mixedBatch));
+	test('has 1,024 mixed strings', async ({ bench }) => {
+		await bench('has 1,024 mixed strings', () => {
+			sink(countMatches(largeFilter, mixedBatch));
+		}).run();
 	});
 
-	bench('has 1,024 Unicode strings', () => {
-		sink(countMatches(unicodeFilter, unicodeBatch));
+	test('has 1,024 Unicode strings', async ({ bench }) => {
+		await bench('has 1,024 Unicode strings', () => {
+			sink(countMatches(unicodeFilter, unicodeBatch));
+		}).run();
 	});
 });

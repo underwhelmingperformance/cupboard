@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 
-import { afterAll, beforeAll, bench } from 'vitest';
+import { afterAll, beforeAll, test } from 'vitest';
 
 import { PublicationCollection } from '../../packages/cli/src/push/publication.ts';
 import { type PushClient, runPush } from '../../packages/cli/src/push/push.ts';
@@ -308,9 +308,14 @@ function pushBatch(concurrency: number): () => Promise<void> {
 }
 
 for (const concurrency of concurrencyLevels) {
-	bench(
-		`push ${String(batchSize)} missing NARs, uploadConcurrency=${String(concurrency)}`,
-		pushBatch(concurrency),
-		{ iterations, warmupIterations, time: 0, warmupTime: 0 }
-	);
+	const name = `push ${String(batchSize)} missing NARs, uploadConcurrency=${String(concurrency)}`;
+
+	test(name, async ({ bench }) => {
+		await bench(name, pushBatch(concurrency)).run({
+			iterations,
+			warmupIterations,
+			time: 0,
+			warmupTime: 0
+		});
+	});
 }
