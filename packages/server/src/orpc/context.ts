@@ -17,6 +17,7 @@ import type { GarbageCollectionOutcome } from '../do/context.ts';
 import type { GarbageCollectionTarget } from '../do/context.ts';
 import type { DeletionQueueService } from '../do/deletion-queue-service.ts';
 import type { DependencyStatusService } from '../do/dependency-status-service.ts';
+import { type GithubWebhookService } from '../do/github-webhook-service.ts';
 import type { IntegrityCheckService } from '../do/integrity-check-service.ts';
 import type { LegacyRetentionService } from '../do/legacy-retention-service.ts';
 import type { NegotiateHints } from '../do/negotiate-hints.ts';
@@ -65,6 +66,7 @@ export interface TenantRpcServices {
 	// Computes the state of each webhook key in one listing.
 	webhookKeyStates(logger: Logger): DescribeWebhookKey;
 	readonly accessKeys: AccessKeyStore;
+	readonly githubWebhooks: GithubWebhookService;
 	// The grants of a stored access key, for procedures that act on one.
 	readonly accessKeyGrants: AccessKeyGrantsResolver;
 	// The key context that opens the sealed identity of the caller's token.

@@ -1,6 +1,9 @@
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
-import { type GithubWebhookKeySlot } from '@cupboard/protocol/access-keys';
-import { isoTimestamp } from '@cupboard/protocol/scalars';
+import {
+	accessKeyIdSchema,
+	type GithubWebhookKeySlot
+} from '@cupboard/protocol/access-keys';
+import { type IsoTimestamp, isoTimestamp } from '@cupboard/protocol/scalars';
 import {
 	readResponseBytes,
 	RemoteBodyTooLargeError
@@ -12,11 +15,11 @@ import { z } from 'zod';
 import { sha256HexBytes } from '../crypto/crypto.ts';
 import { annotateActiveSpan } from '../observability/span.ts';
 
+import { type GithubWebhookKey } from './webhook-keys.ts';
 import {
 	type DeliveryCorrelation,
-	type GithubPullRequestClosedMessage
-} from './pull-request-closed.ts';
-import { type GithubWebhookKey } from './webhook-keys.ts';
+	type GithubWebhookMessage
+} from './webhook-messages.ts';
 import {
 	deriveGithubWebhookSecret,
 	type GithubWebhookSubject
@@ -35,31 +38,38 @@ title and description can be large.
 */
 export const githubWebhookBodyMaxBytes = 1_048_576;
 
-const repositoryIdSchema = z
+const secretVersionSchema = z
 	.string()
-	.regex(/^[1-9][0-9]*$/u)
-	.refine((value) => Number.isSafeInteger(Number(value)));
+	.regex(/^[1-9][0-9]{0,8}$/u)
+	.transform(Number);
 
 /**
-Parses the path parameters of a delivery's URL. Returns undefined when
-either parameter is invalid, which the route answers with 404 before it
-reads anything else.
+Parses the path parameters of a delivery's URL: the tenant, the hook's
+webhook key and the key's secret version. Returns undefined when a
+parameter is invalid, which the route answers with 404 before it reads
+anything else.
 */
 export function githubWebhookSubject(parameters: {
 	readonly tenant: string;
-	readonly repositoryId: string;
+	readonly accessKeyId: string;
+	readonly secretVersion: string;
 }): GithubWebhookSubject | undefined {
 	const tenant = tenantIdSchema.safeParse(parameters.tenant);
-	const repositoryId = repositoryIdSchema.safeParse(parameters.repositoryId);
+	const accessKeyId = accessKeyIdSchema.safeParse(parameters.accessKeyId);
+	const secretVersion = secretVersionSchema.safeParse(parameters.secretVersion);
 
-	return tenant.success && repositoryId.success
-		? { tenant: tenant.data, repositoryId: repositoryId.data }
+	return tenant.success && accessKeyId.success && secretVersion.success
+		? {
+				tenant: tenant.data,
+				accessKeyId: accessKeyId.data,
+				secretVersion: secretVersion.data
+			}
 		: undefined;
 }
 
 export interface GithubWebhookDependencies {
 	readonly keys: readonly GithubWebhookKey[];
-	readonly queue: Pick<Queue<GithubPullRequestClosedMessage>, 'send'>;
+	readonly queue: Pick<Queue<GithubWebhookMessage>, 'send'>;
 	readonly now: () => Date;
 }
 
@@ -75,7 +85,9 @@ const repositorySchema = z.looseObject({
 	owner: z.looseObject({ id: positiveIdSchema })
 });
 
-const pingSchema = z.looseObject({
+const metaSchema = z.looseObject({
+	action: z.string(),
+	hook_id: positiveIdSchema,
 	repository: z.looseObject({ id: positiveIdSchema })
 });
 
@@ -186,10 +198,13 @@ path parameters before it calls the handler.
 The handler reads only a header before it checks the signature: an unsigned
 request is refused before its body is read, and a body over
 {@link githubWebhookBodyMaxBytes} is refused while it is read. Nothing
-interprets the body before its signature has been verified against one of
-the deployment's keys. A verified `pull_request` delivery with action
-`closed` becomes one queue message. The handler makes no other calls, so it
-answers well within GitHub's 10-second limit.
+interprets the body before its signature has been verified with the
+secret derived from each deployment key slot, current slot first and then
+the other slot when it is set. A verified `pull_request` delivery with
+action `closed`, and a verified `meta` delivery with action `deleted`, each
+become one queue message. The handler makes no other calls, so it answers
+well within GitHub's 10-second limit. The tenant object checks the webhook
+key and the signed repository when it processes the message.
 */
 export async function handleGithubWebhook(
 	request: Request,
@@ -237,69 +252,136 @@ export async function handleGithubWebhook(
 		'cupboard.github_webhook.delivery_id': deliveryId.data
 	};
 
-	if (event === 'ping') {
-		const ping = pingSchema.safeParse(payload);
-
-		if (!ping.success) {
-			return answer(StatusCodes.BAD_REQUEST, 'malformed', delivery);
-		}
-
-		return String(ping.data.repository.id) === subject.repositoryId
-			? answer(StatusCodes.NO_CONTENT, 'ping', delivery)
-			: answer(StatusCodes.FORBIDDEN, 'repository-mismatch', delivery);
-	}
-
-	if (event !== 'pull_request') {
-		return answer(StatusCodes.NO_CONTENT, 'ignored-event', delivery);
-	}
-
-	const pullRequest = pullRequestSchema.safeParse(payload);
-
-	if (!pullRequest.success) {
-		return answer(StatusCodes.BAD_REQUEST, 'malformed', delivery);
-	}
-
-	const { repository, action } = pullRequest.data;
-
-	if (String(repository.id) !== subject.repositoryId) {
-		return answer(StatusCodes.FORBIDDEN, 'repository-mismatch', delivery);
-	}
-
-	if (action !== 'closed') {
-		return answer(StatusCodes.NO_CONTENT, 'ignored-action', delivery);
-	}
-
-	const closed = closedPullRequestSchema.safeParse(payload);
-
-	if (!closed.success) {
-		return answer(StatusCodes.BAD_REQUEST, 'malformed', delivery);
-	}
-
-	const hookId = hookIdSchema.safeParse(
-		request.headers.get('x-github-hook-id')
-	);
-	const message: GithubPullRequestClosedMessage = {
-		kind: 'github-pull-request-closed',
-		tenant: subject.tenant,
-		repositoryId: subject.repositoryId,
-		repositoryOwnerId: String(repository.owner.id),
-		repositoryFullName: repository.full_name,
-		pullRequest: pullRequest.data.pull_request.number,
-		merged: closed.data.pull_request.merged,
-		closedAt: isoTimestamp(new Date(closed.data.pull_request.closed_at)),
+	const verified = {
+		subject,
 		deliveryId: deliveryId.data,
-		...(hookId.success && { hookId: hookId.data }),
+		hookId: request.headers.get('x-github-hook-id') ?? undefined,
 		payloadSha256: await sha256HexBytes(body),
 		keySlot,
 		receivedAt: isoTimestamp(dependencies.now()),
 		correlation: deliveryCorrelation(request)
 	};
+	const message = deliveryMessage(event, payload, verified);
+
+	if (message.kind === 'malformed' || message.kind === 'ignored') {
+		return answer(
+			message.kind === 'malformed'
+				? StatusCodes.BAD_REQUEST
+				: StatusCodes.NO_CONTENT,
+			message.reason,
+			delivery
+		);
+	}
 
 	try {
-		await dependencies.queue.send(message);
+		await dependencies.queue.send(message.message);
 	} catch {
 		return answer(StatusCodes.SERVICE_UNAVAILABLE, 'enqueue-failed', delivery);
 	}
 
 	return answer(StatusCodes.ACCEPTED, 'enqueued', delivery);
+}
+
+interface VerifiedDelivery {
+	readonly subject: GithubWebhookSubject;
+	readonly deliveryId: string;
+	readonly hookId: string | undefined;
+	readonly payloadSha256: string;
+	readonly keySlot: GithubWebhookKeySlot;
+	readonly receivedAt: IsoTimestamp;
+	readonly correlation: DeliveryCorrelation;
+}
+
+type DeliveryDecision =
+	| { readonly kind: 'malformed'; readonly reason: 'malformed' }
+	| {
+			readonly kind: 'ignored';
+			readonly reason: 'ping' | 'ignored-event' | 'ignored-action';
+	  }
+	| { readonly kind: 'enqueue'; readonly message: GithubWebhookMessage };
+
+function deliveryFields(verified: VerifiedDelivery, repositoryId: number) {
+	const hookId = hookIdSchema.safeParse(verified.hookId);
+
+	return {
+		tenant: verified.subject.tenant,
+		accessKeyId: verified.subject.accessKeyId,
+		secretVersion: verified.subject.secretVersion,
+		repositoryId: String(repositoryId),
+		deliveryId: verified.deliveryId,
+		...(hookId.success && { hookId: hookId.data }),
+		payloadSha256: verified.payloadSha256,
+		keySlot: verified.keySlot,
+		receivedAt: verified.receivedAt,
+		correlation: verified.correlation
+	};
+}
+
+// Decides what a verified body asks for. Only the signed body selects the
+// repository, the pull request and the hook.
+function deliveryMessage(
+	event: string | undefined,
+	payload: unknown,
+	verified: VerifiedDelivery
+): DeliveryDecision {
+	switch (event) {
+		case 'ping': {
+			return { kind: 'ignored', reason: 'ping' };
+		}
+		case 'meta': {
+			const meta = metaSchema.safeParse(payload);
+
+			if (!meta.success) {
+				return { kind: 'malformed', reason: 'malformed' };
+			}
+
+			if (meta.data.action !== 'deleted') {
+				return { kind: 'ignored', reason: 'ignored-action' };
+			}
+
+			return {
+				kind: 'enqueue',
+				message: {
+					kind: 'github-hook-deleted',
+					...deliveryFields(verified, meta.data.repository.id),
+					hookId: String(meta.data.hook_id)
+				}
+			};
+		}
+		case 'pull_request': {
+			const pullRequest = pullRequestSchema.safeParse(payload);
+
+			if (!pullRequest.success) {
+				return { kind: 'malformed', reason: 'malformed' };
+			}
+
+			if (pullRequest.data.action !== 'closed') {
+				return { kind: 'ignored', reason: 'ignored-action' };
+			}
+
+			const closed = closedPullRequestSchema.safeParse(payload);
+
+			if (!closed.success) {
+				return { kind: 'malformed', reason: 'malformed' };
+			}
+
+			const { repository } = pullRequest.data;
+
+			return {
+				kind: 'enqueue',
+				message: {
+					kind: 'github-pull-request-closed',
+					...deliveryFields(verified, repository.id),
+					repositoryOwnerId: String(repository.owner.id),
+					repositoryFullName: repository.full_name,
+					pullRequest: pullRequest.data.pull_request.number,
+					merged: closed.data.pull_request.merged,
+					closedAt: isoTimestamp(new Date(closed.data.pull_request.closed_at))
+				}
+			};
+		}
+		default: {
+			return { kind: 'ignored', reason: 'ignored-event' };
+		}
+	}
 }

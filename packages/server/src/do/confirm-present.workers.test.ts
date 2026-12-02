@@ -380,7 +380,7 @@ describe('confirming already-present paths', () => {
 				),
 			status: StatusCodes.OK,
 			revisions: 1,
-			cost: { rowsRead: 75, rowsWritten: 14, d1Calls: 4, d1RowsRead: 7 }
+			cost: { rowsRead: 76, rowsWritten: 14, d1Calls: 4, d1RowsRead: 7 }
 		},
 		{
 			confirmation: 'is refused',
@@ -631,7 +631,7 @@ describe('confirming already-present paths', () => {
 		}).toStrictEqual({
 			cost: {
 				...noCost,
-				rowsRead: 70,
+				rowsRead: 71,
 				rowsWritten: 26,
 				d1Calls: 3,
 				d1CallsWithoutRows: 1,
@@ -640,7 +640,7 @@ describe('confirming already-present paths', () => {
 			},
 			repeat: {
 				...noCost,
-				rowsRead: 68,
+				rowsRead: 69,
 				d1Calls: 3,
 				d1CallsWithoutRows: 1,
 				d1RowsRead: 10,
@@ -672,7 +672,7 @@ describe('confirming already-present paths', () => {
 			response: first.response,
 			cost: {
 				...noCost,
-				rowsRead: 70,
+				rowsRead: 71,
 				d1Calls: 3,
 				d1CallsWithoutRows: 1,
 				d1RowsRead: 10,

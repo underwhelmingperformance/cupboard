@@ -181,6 +181,11 @@ export const operationSchema = z.enum([
 	'access-key:create',
 	'access-key:list',
 	'access-key:delete',
+	// No grant type lists these operations, so only the wildcard covers them.
+	// Creating, listing and deleting webhook keys also need the wildcard, and
+	// `configure` returns a hook's secret.
+	'webhook-delivery:list',
+	'github-webhook:configure',
 	'control:check',
 	'instance:read',
 	'instance:initialise',

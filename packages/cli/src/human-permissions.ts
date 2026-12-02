@@ -51,6 +51,9 @@ const operationLabels: Readonly<Record<Operation, string>> = {
 	'access-key:create': 'create access keys without a lifetime limit',
 	'access-key:list': 'list access keys',
 	'access-key:delete': 'delete access keys',
+	'webhook-delivery:list': 'read the GitHub webhook delivery log',
+	'github-webhook:configure':
+		'configure GitHub webhooks and read their secrets',
 	'control:check': 'check deployment health',
 	'instance:read': 'read deployment settings',
 	'instance:initialise': 'configure deployment settings',

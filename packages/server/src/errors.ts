@@ -636,6 +636,26 @@ export class CacheRetirementTtlRequiredError extends ServerHttpError {
 	}
 }
 
+export class GithubWebhookKeyNotFoundError extends ServerHttpError {
+	readonly status = StatusCodes.NOT_FOUND;
+
+	constructor() {
+		super('No webhook key has this id.');
+		this.name = 'GithubWebhookKeyNotFoundError';
+	}
+}
+
+export class GithubWebhookSecretUnavailableError extends ServerHttpError {
+	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
+
+	constructor() {
+		super(
+			'The deployment has no GitHub webhook key in its current slot. Ask the operator to run `cupboard deploy`.'
+		);
+		this.name = 'GithubWebhookSecretUnavailableError';
+	}
+}
+
 export class CacheIdleCloseNamedOnlyError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
 

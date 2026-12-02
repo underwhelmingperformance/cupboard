@@ -95,6 +95,9 @@ export const cacheIdentities = sqliteTable(
 			.notNull()
 			.default(false),
 		createdAt: text('created_at').$type<IsoTimestamp>().notNull(),
+		// When the cache was last reopened, so a closure that a pull request's
+		// webhook sent before then is stale.
+		reopenedAt: text('reopened_at').$type<IsoTimestamp>(),
 		deletedAt: text('deleted_at').$type<IsoTimestamp>()
 	},
 	(table) => [
@@ -162,6 +165,49 @@ export const cacheIdleClose = sqliteTable(
 		index('cache_idle_close_due_at_idx')
 			.on(table.dueAt)
 			.where(sql`${table.dueAt} IS NOT NULL`)
+	]
+);
+
+// The outcome of each verified GitHub webhook delivery that the tenant
+// processed, keyed on the SHA-256 of the signed body and the webhook key.
+// GitHub sends the same body to every hook on a repository, so the key keeps
+// the entries of two hooks apart. A retention pass deletes entries after 30
+// days.
+export const githubWebhookDeliveries = sqliteTable(
+	'github_webhook_delivery',
+	{
+		payloadSha256: text('payload_sha256').notNull(),
+		deliveryId: text('delivery_id').notNull(),
+		hookId: text('hook_id'),
+		accessKeyId: text('access_key_id').$type<AccessKeyId>().notNull(),
+		event: text('event', { enum: ['pull_request', 'meta'] }).notNull(),
+		repositoryId: text('repository_id').notNull(),
+		repositoryName: text('repository_name'),
+		pullRequest: integer('pull_request'),
+		merged: integer('merged', { mode: 'boolean' }),
+		closedAt: text('closed_at').$type<IsoTimestamp>(),
+		receivedAt: text('received_at').$type<IsoTimestamp>().notNull(),
+		processedAt: text('processed_at').$type<IsoTimestamp>().notNull(),
+		attempts: integer('attempts').notNull(),
+		keySlot: text('key_slot', { enum: ['A', 'B'] }).notNull(),
+		outcome: text('outcome').notNull(),
+		cacheName: text('cache_name').$type<CacheName>(),
+		detail: text('detail'),
+		correlationJson: text('correlation_json').notNull()
+	},
+	(table) => [
+		primaryKey({ columns: [table.payloadSha256, table.accessKeyId] }),
+		index('github_webhook_delivery_received_idx').on(
+			table.receivedAt,
+			table.payloadSha256,
+			table.accessKeyId
+		),
+		index('github_webhook_delivery_repository_idx').on(
+			table.repositoryId,
+			table.receivedAt,
+			table.payloadSha256,
+			table.accessKeyId
+		)
 	]
 );
 

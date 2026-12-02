@@ -3,6 +3,7 @@ import { attestationsContract } from './attestations.ts';
 import { buildInputsContract } from './build-inputs.ts';
 import { cachesContract } from './caches.ts';
 import { gcContract } from './gc.ts';
+import { githubWebhooksContract } from './github-webhooks.ts';
 import { keysContract } from './keys.ts';
 import { oidcTrustContract } from './oidc-trust.ts';
 import { pathsContract } from './paths.ts';
@@ -36,5 +37,6 @@ export const tenantContract = {
 	verify: verifyContract,
 	uploads: uploadsContract,
 	attestations: attestationsContract,
-	buildInputs: buildInputsContract
+	buildInputs: buildInputsContract,
+	githubWebhooks: githubWebhooksContract
 };

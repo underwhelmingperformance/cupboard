@@ -1,4 +1,5 @@
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
+import { accessKeyIdSchema } from '@cupboard/protocol/access-keys';
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -18,7 +19,14 @@ import {
 import { deriveGithubWebhookSecret } from './webhook-secret.ts';
 
 const textEncoder = new TextEncoder();
-const path = '/github/webhooks/acme/1234';
+
+async function sha256Hex(body: Uint8Array): Promise<string> {
+	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
+
+	return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+const keyId = '00000000-0000-4000-8000-000000000001';
+const path = `/github/webhooks/acme/${keyId}/1`;
 const deliveryId = '72d3162e-cc78-11e3-81ab-4c9367dc0958';
 const testKey = 'cupboard-test-github-webhook-key';
 
@@ -35,10 +43,15 @@ const closedPayload = {
 
 async function signature(
 	body: Uint8Array,
-	key = testKey,
-	repositoryId = '1234'
+	options: {
+		readonly key?: string;
+		readonly accessKeyId?: string;
+		readonly secretVersion?: number;
+	} = {}
 ): Promise<string> {
-	const [slot] = githubWebhookVerificationKeys({ GITHUB_WEBHOOK_KEY_A: key });
+	const [slot] = githubWebhookVerificationKeys({
+		GITHUB_WEBHOOK_KEY_A: options.key ?? testKey
+	});
 
 	if (slot === undefined) {
 		throw new Error('the test key did not parse');
@@ -46,7 +59,8 @@ async function signature(
 
 	const secret = await deriveGithubWebhookSecret(slot, {
 		tenant: tenantIdSchema.parse('acme'),
-		repositoryId
+		accessKeyId: accessKeyIdSchema.parse(options.accessKeyId ?? keyId),
+		secretVersion: options.secretVersion ?? 1
 	});
 
 	return `sha256=${await hmacSha256Hex(secret, body)}`;
@@ -135,17 +149,17 @@ describe('GitHub webhook endpoint', () => {
 	}>([
 		{
 			name: 'an invalid tenant slug',
-			path: '/github/webhooks/Acme!/1234',
+			path: `/github/webhooks/Acme!/${keyId}/1`,
 			status: StatusCodes.NOT_FOUND
 		},
 		{
-			name: 'a repository id of zero',
-			path: '/github/webhooks/acme/0',
+			name: 'a key id that is not a UUID',
+			path: '/github/webhooks/acme/1234/1',
 			status: StatusCodes.NOT_FOUND
 		},
 		{
-			name: 'a repository id that is not decimal',
-			path: '/github/webhooks/acme/12a',
+			name: 'a secret version of zero',
+			path: `/github/webhooks/acme/${keyId}/0`,
 			status: StatusCodes.NOT_FOUND
 		},
 		{
@@ -160,24 +174,24 @@ describe('GitHub webhook endpoint', () => {
 		},
 		{
 			name: 'a signature from another key',
-			delivery: { signature: (body) => signature(body, 'another-key') },
-			status: StatusCodes.FORBIDDEN
-		},
-		{
-			name: "a signature with another repository's secret",
 			delivery: {
-				signature: (body) => signature(body, testKey, '9999')
+				signature: (body) => signature(body, { key: 'another-key' })
 			},
 			status: StatusCodes.FORBIDDEN
 		},
 		{
-			name: 'a signed body for another repository',
+			name: "a signature with another key's secret",
 			delivery: {
-				payload: {
-					...closedPayload,
-					repository: { id: 9999, full_name: 'acme/other', owner: { id: 5678 } }
-				}
+				signature: (body) =>
+					signature(body, {
+						accessKeyId: '00000000-0000-4000-8000-000000000002'
+					})
 			},
+			status: StatusCodes.FORBIDDEN
+		},
+		{
+			name: "a signature with the secret of the key's previous version",
+			path: `/github/webhooks/acme/${keyId}/2`,
 			status: StatusCodes.FORBIDDEN
 		},
 		{
@@ -209,14 +223,17 @@ describe('GitHub webhook endpoint', () => {
 			status: StatusCodes.BAD_REQUEST
 		},
 		{
-			name: 'a ping for this repository',
-			delivery: { event: 'ping', payload: { repository: { id: 1234 } } },
+			name: 'a ping',
+			delivery: { event: 'ping', payload: { zen: 'Keep it simple.' } },
 			status: StatusCodes.NO_CONTENT
 		},
 		{
-			name: 'a ping for another repository',
-			delivery: { event: 'ping', payload: { repository: { id: 9999 } } },
-			status: StatusCodes.FORBIDDEN
+			name: 'a meta event other than a deletion',
+			delivery: {
+				event: 'meta',
+				payload: { action: 'edited', hook_id: 42, repository: { id: 1234 } }
+			},
+			status: StatusCodes.NO_CONTENT
 		},
 		{
 			name: 'another pull request action',
@@ -324,11 +341,7 @@ describe('GitHub webhook endpoint', () => {
 			recordSpans();
 			const init = await deliveryInit({});
 			const body = textEncoder.encode(JSON.stringify(closedPayload));
-			const payloadSha256 = [
-				...new Uint8Array(await crypto.subtle.digest('SHA-256', body))
-			]
-				.map((byte) => byte.toString(16).padStart(2, '0'))
-				.join('');
+			const payloadSha256 = await sha256Hex(body);
 
 			const result = await withSpan('test delivery', {}, () =>
 				deliver(init, { env })
@@ -354,6 +367,8 @@ describe('GitHub webhook endpoint', () => {
 					{
 						kind: 'github-pull-request-closed',
 						tenant: 'acme',
+						accessKeyId: keyId,
+						secretVersion: 1,
 						repositoryId: '1234',
 						repositoryOwnerId: '5678',
 						repositoryFullName: 'acme/app',
@@ -377,4 +392,46 @@ describe('GitHub webhook endpoint', () => {
 			});
 		}
 	);
+});
+
+describe('GitHub hook deletion', () => {
+	beforeEach(resetTestServer);
+
+	it('enqueues the deletion of the hook that a signed meta event reports', async () => {
+		const payload = {
+			action: 'deleted',
+			hook_id: 42,
+			repository: { id: 1234 }
+		};
+		const body = textEncoder.encode(JSON.stringify(payload));
+		const init = await deliveryInit({ event: 'meta', payload });
+
+		const result = await deliver(init);
+		const [message] = result.sent;
+		const fields = z
+			.looseObject({
+				receivedAt: z.iso.datetime(),
+				correlation: z.unknown()
+			})
+			.parse(message);
+
+		expect({ status: result.status, sent: result.sent }).toStrictEqual({
+			status: StatusCodes.ACCEPTED,
+			sent: [
+				{
+					kind: 'github-hook-deleted',
+					tenant: 'acme',
+					accessKeyId: keyId,
+					secretVersion: 1,
+					repositoryId: '1234',
+					deliveryId,
+					hookId: '42',
+					payloadSha256: await sha256Hex(body),
+					keySlot: 'A',
+					receivedAt: fields.receivedAt,
+					correlation: fields.correlation
+				}
+			]
+		});
+	});
 });

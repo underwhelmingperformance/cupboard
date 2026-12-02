@@ -1,5 +1,8 @@
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
-import { githubWebhookKeySlotSchema } from '@cupboard/protocol/access-keys';
+import {
+	accessKeyIdSchema,
+	githubWebhookKeySlotSchema
+} from '@cupboard/protocol/access-keys';
 import { isoTimestampSchema } from '@cupboard/protocol/scalars';
 import { z } from 'zod';
 
@@ -28,28 +31,52 @@ export const deliveryCorrelationSchema = requestCorrelationSchema
 	});
 export type DeliveryCorrelation = z.infer<typeof deliveryCorrelationSchema>;
 
-/**
-The queue message for a verified `pull_request` delivery with action
-`closed`. The handler enqueues the parts of the signed body that processing
-needs, never the body itself. The GitHub headers are not signed, so
-`deliveryId` and `hookId` are recorded for display and correlation only.
-*/
-export const githubPullRequestClosedMessageSchema = z.strictObject({
-	kind: z.literal('github-pull-request-closed'),
+const deliveryFields = {
 	tenant: tenantIdSchema,
+	accessKeyId: accessKeyIdSchema,
+	secretVersion: z.number().int().positive(),
 	repositoryId: decimalIdSchema,
-	repositoryOwnerId: decimalIdSchema,
-	repositoryFullName: z.string().min(1).max(256),
-	pullRequest: z.number().int().positive(),
-	merged: z.boolean(),
-	closedAt: isoTimestampSchema,
 	deliveryId: z.guid(),
 	hookId: decimalIdSchema.optional(),
 	payloadSha256: sha256HexSchema,
 	keySlot: githubWebhookKeySlotSchema,
 	receivedAt: isoTimestampSchema,
 	correlation: deliveryCorrelationSchema
+};
+
+/**
+The queue message for a verified `pull_request` delivery with action
+`closed`. The handler enqueues the parts of the signed body that processing
+needs, never the body itself, with the webhook key and secret version from
+the URL. The GitHub headers are not signed, so `deliveryId` and `hookId` are
+recorded for display and correlation only.
+*/
+export const githubPullRequestClosedMessageSchema = z.strictObject({
+	kind: z.literal('github-pull-request-closed'),
+	...deliveryFields,
+	repositoryOwnerId: decimalIdSchema,
+	repositoryFullName: z.string().min(1).max(256),
+	pullRequest: z.number().int().positive(),
+	merged: z.boolean(),
+	closedAt: isoTimestampSchema
 });
 export type GithubPullRequestClosedMessage = z.infer<
 	typeof githubPullRequestClosedMessageSchema
 >;
+
+/**
+The queue message for a verified `meta` delivery with action `deleted`:
+GitHub reports that the hook was deleted, so the tenant deletes its key.
+*/
+export const githubHookDeletedMessageSchema = z.strictObject({
+	kind: z.literal('github-hook-deleted'),
+	...deliveryFields,
+	// The deleted hook's id, from the signed body.
+	hookId: decimalIdSchema
+});
+export type GithubHookDeletedMessage = z.infer<
+	typeof githubHookDeletedMessageSchema
+>;
+
+export type GithubWebhookMessage =
+	GithubPullRequestClosedMessage | GithubHookDeletedMessage;

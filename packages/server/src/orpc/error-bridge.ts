@@ -45,6 +45,8 @@ import {
 	CacheRetirementTtlRequiredError,
 	ControlDatabaseMigrationPendingError,
 	DependencySourcesRequiredError,
+	GithubWebhookKeyNotFoundError,
+	GithubWebhookSecretUnavailableError,
 	MetadataCandidateBudgetExceededError,
 	MetadataNarInfoInvalidError,
 	MetadataNarInfoTooLargeError,
@@ -193,6 +195,22 @@ export function bridgedError(
 
 	if (error instanceof CacheRetentionRuleLimitExceededError) {
 		return new ORPCError('CACHE_RETENTION_RULE_LIMIT_EXCEEDED', {
+			status: error.status,
+			message: error.message
+		});
+	}
+
+	if (error instanceof GithubWebhookKeyNotFoundError) {
+		return new ORPCError('GITHUB_WEBHOOK_KEY_NOT_FOUND', {
+			defined: true,
+			status: error.status,
+			message: error.message
+		});
+	}
+
+	if (error instanceof GithubWebhookSecretUnavailableError) {
+		return new ORPCError('GITHUB_WEBHOOK_SECRET_UNAVAILABLE', {
+			defined: true,
 			status: error.status,
 			message: error.message
 		});

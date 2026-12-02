@@ -443,8 +443,8 @@ describe('maintenance pass cost', () => {
 			smallBacklogCost: smallBacklog.rowsRead,
 			largeBacklogCost: largeBacklog.rowsRead
 		}).toStrictEqual({
-			smallBacklogCost: 300,
-			largeBacklogCost: 300
+			smallBacklogCost: 304,
+			largeBacklogCost: 304
 		});
 	});
 
@@ -462,8 +462,8 @@ describe('maintenance pass cost', () => {
 		const largeBacklog = await collectionAndReconcileCost();
 
 		expect({ smallBacklog, largeBacklog }).toStrictEqual({
-			smallBacklog: { collection: 300, reconcile: 24 },
-			largeBacklog: { collection: 300, reconcile: 24 }
+			smallBacklog: { collection: 304, reconcile: 24 },
+			largeBacklog: { collection: 304, reconcile: 24 }
 		});
 	});
 
@@ -473,12 +473,12 @@ describe('maintenance pass cost', () => {
 
 		expect({ smallBacklog, largeBacklog }).toStrictEqual({
 			smallBacklog: {
-				rowsRead: 284,
+				rowsRead: 288,
 				usesIndex: true,
 				sorts: false
 			},
 			largeBacklog: {
-				rowsRead: 284,
+				rowsRead: 288,
 				usesIndex: true,
 				sorts: false
 			}
@@ -515,8 +515,8 @@ describe('maintenance pass cost', () => {
 			smallBacklogCost: smallBacklog.rowsRead,
 			largeBacklogCost: largeBacklog.rowsRead
 		}).toStrictEqual({
-			smallBacklogCost: 310,
-			largeBacklogCost: 310
+			smallBacklogCost: 314,
+			largeBacklogCost: 314
 		});
 	});
 
@@ -547,8 +547,8 @@ describe('maintenance pass cost', () => {
 				rowsWritten: largeBacklog.rowsWritten
 			}
 		}).toStrictEqual({
-			smallBacklog: { rowsRead: 942, rowsWritten: 130 },
-			largeBacklog: { rowsRead: 942, rowsWritten: 130 }
+			smallBacklog: { rowsRead: 946, rowsWritten: 130 },
+			largeBacklog: { rowsRead: 946, rowsWritten: 130 }
 		});
 	});
 
@@ -574,8 +574,8 @@ describe('maintenance pass cost', () => {
 			smallBacklogCost: smallBacklog.rowsRead,
 			largeBacklogCost: largeBacklog.rowsRead
 		}).toStrictEqual({
-			smallBacklogCost: 338,
-			largeBacklogCost: 338
+			smallBacklogCost: 342,
+			largeBacklogCost: 342
 		});
 	});
 });
