@@ -118,6 +118,10 @@ export default defineConfig(async () => {
 									R2_BUCKET_NAME: 'cupboard-blobs',
 									R2_SECRET_ACCESS_KEY: 'test-secret-access-key',
 									PUSH_ID_SIGNING_KEY: 'test-push-id-signing-key',
+									// Both Workers bind the GitHub webhook key. A test of a
+									// rotation binds slot B itself.
+									GITHUB_WEBHOOK_KEY_A: 'cupboard-test-github-webhook-key',
+									GITHUB_WEBHOOK_KEY_CURRENT: 'A',
 									// A ceiling a test can reach with a handful of sockets. It
 									// must stay above the concurrency any other suite pushes
 									// with, or that suite's seeding would be refused.

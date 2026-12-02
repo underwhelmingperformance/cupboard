@@ -2,6 +2,11 @@ import { type Logger } from '@cupboard/logger';
 import { controlContract } from '@cupboard/protocol/contract';
 import { Hono } from 'hono';
 
+import {
+	githubWebhookSubject,
+	handleGithubWebhook
+} from '../github/webhook-handler.ts';
+import { githubWebhookVerificationKeys } from '../github/webhook-keys.ts';
 import { serverErrorHandler } from '../http/error-response.ts';
 import {
 	type FaultOutcome,
@@ -105,6 +110,19 @@ export function buildControlApp() {
 		controlRevoke(context.req.raw, context.env, context.get('logger'))
 	);
 	app.post('/signup', (context) => handleSignup(context.req.raw, context.env));
+	app.post('/github/webhooks/:tenant/:repositoryId', (context) => {
+		const subject = githubWebhookSubject(context.req.param());
+
+		if (subject === undefined) {
+			return notFoundResponse();
+		}
+
+		return handleGithubWebhook(context.req.raw, subject, {
+			keys: githubWebhookVerificationKeys(context.env),
+			queue: context.env.MAINTENANCE_QUEUE,
+			now: () => new Date()
+		});
+	});
 	// Served uncached so a key rotation is visible across colos at once.
 	app.get('/.well-known/jwks.json', async (context) =>
 		context.json(await controlJwks(context.env), 200, {

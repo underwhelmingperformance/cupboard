@@ -104,7 +104,7 @@ This is a pnpm workspace.
   middleware; services take parsed values and return typed protocol objects,
   with the route layer doing the parsing and rendering. Only the following
   endpoints handle raw Request/Response: OAuth, the Nix binary-cache protocol,
-  the commit WebSocket, and streamed object serves.
+  the commit WebSocket, streamed object serves, and the GitHub webhook.
 - Hono answers HEAD by re-dispatching the request to the GET handler with the
   body stripped, so register reads with `.get()`; an explicit HEAD registration
   never matches.

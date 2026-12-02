@@ -106,6 +106,10 @@ import {
 	UploadedObjectNotFoundError
 } from '../errors.ts';
 import {
+	type GithubPullRequestClosedMessage,
+	githubPullRequestClosedMessageSchema
+} from '../github/pull-request-closed.ts';
+import {
 	blobReaperBatchSize,
 	narObjectKey,
 	verifyClaimBatchSize,
@@ -246,12 +250,14 @@ const maintenanceQueueMessageSchema = z.discriminatedUnion('kind', [
 	// The hourly wake that earlier builds enqueued. Messages of this kind can be
 	// in the queue when this build deploys. They are acknowledged without work,
 	// because each tick now enqueues `local-step` messages.
-	z.object({ kind: z.literal('local-step-sweep') })
+	z.object({ kind: z.literal('local-step-sweep') }),
+	githubPullRequestClosedMessageSchema
 ]);
 
 export type MaintenanceQueueMessage =
 	| LocalStepWakeMessage
 	| MembershipRefreshMessage
+	| GithubPullRequestClosedMessage
 	| { readonly kind: 'cache-catalogue-migration'; readonly tenant: TenantId }
 	| { readonly kind: 'tenant-maintenance'; readonly tenant: TenantId }
 	| { readonly kind: 'tenant-verify'; readonly tenant: TenantId }
@@ -628,6 +634,15 @@ export async function executeMaintenanceQueueMessage(
 				return { action: 'ack' };
 			}
 			case 'local-step-sweep': {
+				return { action: 'ack' };
+			}
+			case 'github-pull-request-closed': {
+				// The tenant object does not process deliveries yet. The cache's
+				// idle lifetime closes it.
+				logger.warn('GitHub pull request closure not processed', {
+					tenant: message.tenant,
+					deliveryId: message.deliveryId
+				});
 				return { action: 'ack' };
 			}
 		}

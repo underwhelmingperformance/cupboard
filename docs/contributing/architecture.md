@@ -106,6 +106,7 @@ serves the control surface:
 - the control-plane admin API, under `/control/`;
 - the control token endpoint, `POST /token`;
 - the first-operator claim, `POST /signup`;
+- the GitHub webhook, `POST /github/webhooks/<tenant>/<repository id>`;
 - the control plane's JWKS and OAuth metadata;
 - the health and version endpoints, `/healthz`, `/_health` and `/_version`.
 
@@ -169,6 +170,24 @@ existing acceptance of public lists without valid generation metadata.
 The read capability header advertises `attestation-info-v1`. Clients may use
 bounded individual list reads when this capability is absent. An authentication
 or storage failure does not permit fallback.
+
+The GitHub webhook route, in `github/webhook-handler.ts`, accepts `pull_request`
+deliveries for one repository of one tenant. It makes no D1, KV or Durable
+Object call. It validates the path parameters (404), requires an
+`X-Hub-Signature-256` header of the form `sha256=` and 64 lowercase hexadecimal
+digits (403), and reads at most 1 MiB of body with a counting reader (413). It
+then verifies the HMAC of the exact bytes in constant time, with a secret
+derived from each deployment key slot in turn, current slot first (403 when no
+slot matches). Only a verified body is parsed: the handler requires JSON (415),
+a delivery GUID and a body whose `repository.id` equals the path (400 or 403). A
+`closed` action becomes one `github-pull-request-closed` message on the
+maintenance queue (202, or 503 when the send fails). The message contains the
+signed fields that processing needs, the SHA-256 of the body, the slot that
+verified it, and the request's ID, Cloudflare ray ID and trace and span IDs.
+Workers tracing records no links between spans, so the consumer records these
+fields as attributes. The handler records its outcome and the key slot on the
+request span as `cupboard.github_webhook.outcome` and
+`cupboard.github_webhook.key_slot`.
 
 It also runs the **scheduled work**: the hourly cron trigger, and the consumer
 for the maintenance queue.
@@ -2771,7 +2790,8 @@ A cache's read probes are a third contract, `readContract`, which the control
 Worker serves. A reuse view's read probes are a fourth, `reuseViewReadContract`,
 which the tenant object serves. A few endpoints handle raw requests outside the
 contracts: the OAuth endpoints, the Nix binary-cache protocol, the commit
-WebSocket, and endpoints that stream objects.
+WebSocket, endpoints that stream objects, and the GitHub webhook. GitHub is the
+webhook's client, and its signature covers the raw body bytes.
 
 ## Deployments and upgrades
 

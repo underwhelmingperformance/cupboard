@@ -874,7 +874,8 @@ describe('scheduled tenant pass failure records', () => {
 									'control-key-retirement',
 									'control-session-pruning',
 									'local-step',
-									'local-step-sweep'
+									'local-step-sweep',
+									'github-pull-request-closed'
 								],
 								path: ['kind']
 							}
