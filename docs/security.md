@@ -135,10 +135,23 @@ Changing `CONTROL_KEY_WRAP_SECRET` ends every operator session in the same way.
 Tenant access tokens issued before a change of `PUSH_ID_SIGNING_KEY` can no
 longer create access keys, and they expire within 15 minutes.
 
-Each hook's secret comes from a GitHub webhook key, so changing the key changes
-the secret of every hook that uses it. If the key leaks, anyone with it can sign
-deliveries for every hook whose secret comes from it while its slot is set.
-Rotate the key in stages, so that the hooks keep working while tenant
+Each GitHub webhook belongs to a webhook access key. The hook's secret is
+derived from a deployment key, the tenant, the access key's ID and its secret
+version. The control Worker verifies a delivery's signature before it parses the
+body. The tenant object then checks the access key, and checks that an enabled
+trust rule that matches the creator's identity still covers the grant, before a
+delivery can close a cache. A webhook can close at most the pull-request caches
+of its own repository.
+
+To revoke one hook, delete its access key with `cupboard access-key delete`, or
+delete the hook on GitHub, which also deletes the key when GitHub reports the
+deletion. If one hook's secret leaks, re-run `cupboard github setup` with
+`--rotate-webhook-secret`, which moves the access key to a new secret version.
+
+If the deployment key leaks, anyone with it can sign deliveries for any tenant,
+access key and secret version while its slot is set. Those deliveries can close
+pull-request caches, and a forged `meta` `deleted` delivery deletes a webhook
+key. Rotate the key in stages, so that the hooks keep working while tenant
 administrators re-run setup, and retire the old key as soon as the hooks have
 moved. See [GitHub webhook keys][github-webhook-keys].
 
