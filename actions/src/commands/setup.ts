@@ -139,6 +139,7 @@ export interface SetupOptions {
 	readonly cacheAccessMode?: string;
 	readonly provisionCacheAccess?: string;
 	readonly provisionCacheTtl?: string;
+	readonly provisionCacheIdleClose?: string;
 	readonly cacheAccessKeys?: string;
 	readonly privateSubstituters?: string;
 	readonly readCaches?: string;
@@ -157,6 +158,7 @@ An existing cache keeps its properties, but its access must match.
 export interface ProvisionCache {
 	readonly name: string;
 	readonly rootTtl: string;
+	readonly idleClose: string;
 }
 
 export interface SetupInputs {
@@ -318,6 +320,10 @@ export function registerSetupCommand(
 		.option(
 			'--provision-cache-ttl <duration>',
 			'Default root TTL for the created cache, e.g. 14d.'
+		)
+		.option(
+			'--provision-cache-idle-close <duration>',
+			'Idle lifetime for the created cache, e.g. 14d.'
 		)
 		.option(
 			'--reuse-view <name>',
@@ -596,7 +602,8 @@ function resolveProvisionCache(
 
 	return {
 		name,
-		rootTtl: provided(options.provisionCacheTtl) ?? ''
+		rootTtl: provided(options.provisionCacheTtl) ?? '',
+		idleClose: provided(options.provisionCacheIdleClose) ?? ''
 	};
 }
 
@@ -1201,7 +1208,7 @@ async function performSetupConfiguration(
 				`Cache "${inputs.provisionCache.name}" has ${targetAccess} access; ${inputs.cacheAccessMode} access is required. Ask the cache administrator to change its access before rerunning this workflow.`
 			);
 		}
-		const results = await (dependencies.run ?? runCupboard)(
+		const created = await runCacheSummaryCommand(
 			acquired.binaryPath,
 			provisionCacheArguments(
 				cacheUrl,
@@ -1209,37 +1216,38 @@ async function performSetupConfiguration(
 				requestedAccess,
 				inputs.audience
 			),
+			inputs.provisionCache.name,
 			environment,
-			{
-				...(dependencies.signal !== undefined && {
-					signal: dependencies.signal
-				})
-			}
+			dependencies
 		);
-		const result = results.findLast((event) => event.kind === 'cache');
-		const parsed = cacheSummarySchema.safeParse(result?.data);
-		if (
-			!parsed.success ||
-			parsed.data.scope.kind !== 'named' ||
-			parsed.data.scope.name !== inputs.provisionCache.name
-		) {
+		if (created === undefined) {
 			throw new ProvisionCacheResultError(
 				'The cache creation command did not report the requested cache. Upgrade cupboard and retry.'
 			);
 		}
 		if (
 			(inputs.cacheAccessMode !== undefined &&
-				parsed.data.access !== requestedAccess) ||
-			(viewAccess !== undefined && parsed.data.access !== viewAccess)
+				created.access !== requestedAccess) ||
+			(viewAccess !== undefined && created.access !== viewAccess)
 		) {
 			throw new ProvisionCacheResultError(
-				`Cache "${inputs.provisionCache.name}" has ${parsed.data.access} access; ${viewAccess ?? requestedAccess} access is required. Ask the cache administrator to change its access before rerunning this workflow.`
+				`Cache "${inputs.provisionCache.name}" has ${created.access} access; ${viewAccess ?? requestedAccess} access is required. Ask the cache administrator to change its access before rerunning this workflow.`
 			);
 		}
 
-		provisioned = parsed.data;
+		provisioned =
+			created.retirementStartedAt === undefined
+				? created
+				: await reopenProvisionedCache(
+						acquired.binaryPath,
+						cacheUrl,
+						inputs.provisionCache.name,
+						inputs.audience,
+						environment,
+						dependencies
+					);
 
-		if (parsed.data.access === 'private') {
+		if (provisioned.access === 'private') {
 			await fetchCacheInfoPriority(
 				withReadAuthentication(dependencies.fetch ?? fetch, {
 					tenantUrl: cacheUrl
@@ -1355,7 +1363,7 @@ const configureNixPayloadSchema = z.object({
 	nixConfigFile: z.string(),
 	cacheAccessMode: cacheAccessModeSchema.optional(),
 	provisionCache: z
-		.object({ name: z.string(), rootTtl: z.string() })
+		.object({ name: z.string(), rootTtl: z.string(), idleClose: z.string() })
 		.optional(),
 	binaryPath: z.string(),
 	inheritedNixConfig: z.string().default(''),
@@ -1684,6 +1692,79 @@ function parsedNamedCacheTenant(url: URL): URL | undefined {
 	}
 }
 
+/**
+Runs a cupboard command that reports a cache summary, and returns the summary
+when it describes the named cache.
+*/
+async function runCacheSummaryCommand(
+	binaryPath: string,
+	arguments_: readonly string[],
+	cacheName: string,
+	environment: Environment,
+	dependencies: SetupActionDependencies
+): Promise<CacheSummary | undefined> {
+	const results = await (dependencies.run ?? runCupboard)(
+		binaryPath,
+		arguments_,
+		environment,
+		{
+			...(dependencies.signal !== undefined && {
+				signal: dependencies.signal
+			})
+		}
+	);
+	const result = results.findLast((event) => event.kind === 'cache');
+	const parsed = cacheSummarySchema.safeParse(result?.data);
+
+	if (
+		!parsed.success ||
+		parsed.data.scope.kind !== 'named' ||
+		parsed.data.scope.name !== cacheName
+	) {
+		return undefined;
+	}
+
+	return parsed.data;
+}
+
+/**
+Reopens a provisioned cache that `cache create --if-absent` reported as closed.
+A closed cache refuses publication. A pull request's cache can be closed while
+the pull request is open: after the pull request was closed and reopened, or
+after the cache's idle lifetime ended.
+*/
+async function reopenProvisionedCache(
+	binaryPath: string,
+	cacheUrl: URL,
+	cacheName: string,
+	audience: string,
+	environment: Environment,
+	dependencies: SetupActionDependencies
+): Promise<CacheSummary> {
+	const reopened = await runCacheSummaryCommand(
+		binaryPath,
+		[
+			'cache',
+			'reopen',
+			canonicalHref(cacheUrl),
+			cacheName,
+			'--github-oidc',
+			...(audience === '' ? [] : ['--audience', audience])
+		],
+		cacheName,
+		environment,
+		dependencies
+	);
+
+	if (reopened === undefined) {
+		throw new ProvisionCacheResultError(
+			'The cache reopen command did not report the requested cache. Upgrade cupboard and retry.'
+		);
+	}
+
+	return reopened;
+}
+
 function provisionCacheArguments(
 	cacheUrl: URL,
 	provision: ProvisionCache,
@@ -1700,7 +1781,8 @@ function provisionCacheArguments(
 		'--if-absent',
 		'--access',
 		access,
-		...(provision.rootTtl === '' ? [] : ['--root-ttl', provision.rootTtl])
+		...(provision.rootTtl === '' ? [] : ['--root-ttl', provision.rootTtl]),
+		...(provision.idleClose === '' ? [] : ['--idle-close', provision.idleClose])
 	];
 }
 

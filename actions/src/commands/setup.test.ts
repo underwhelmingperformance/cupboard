@@ -2831,6 +2831,9 @@ async function runSetup(options: {
 	readonly cacheAccessMode?: string;
 	readonly provisionCacheAccess?: string;
 	readonly provisionCacheTtl?: string;
+	readonly provisionCacheIdleClose?: string;
+	readonly audience?: string;
+	readonly closedAt?: string;
 	readonly existingAccess?: 'public' | 'private';
 	readonly defaultAccess?: 'public' | 'private';
 	readonly defaultStatus?: number;
@@ -2884,7 +2887,11 @@ async function runSetup(options: {
 					storePaths: 0,
 					defaultRootRetention: { kind: 'permanent' },
 					grace: { kind: 'none' },
-					rootRetentionOverrides: []
+					rootRetentionOverrides: [],
+					...(options.closedAt !== undefined &&
+						arguments_[1] === 'create' && {
+							retirementStartedAt: options.closedAt
+						})
 				}
 			}
 		]);
@@ -3513,6 +3520,78 @@ describe('setupAction cache provisioning', () => {
 					'--access',
 					'public',
 					'--root-ttl',
+					'14d'
+				]
+			],
+			wroteNixConfigFirst: [false]
+		});
+	});
+
+	it.each([
+		{ audience: undefined, audienceArguments: [] },
+		{
+			audience: 'https://audience.example.test',
+			audienceArguments: ['--audience', 'https://audience.example.test']
+		}
+	])(
+		'reopens a closed cache after creation with audience $audience',
+		async ({ audience, audienceArguments }) => {
+			expect(
+				await runSetup({
+					provisionCache: 'pr-1',
+					existingAccess: 'public',
+					closedAt: '2026-11-30T12:00:00.000Z',
+					...(audience !== undefined && { audience })
+				})
+			).toStrictEqual({
+				invocations: [
+					[
+						'cache',
+						'create',
+						'https://cache.example.test/t/acme',
+						'pr-1',
+						'--github-oidc',
+						...audienceArguments,
+						'--if-absent',
+						'--access',
+						'public'
+					],
+					[
+						'cache',
+						'reopen',
+						'https://cache.example.test/t/acme',
+						'pr-1',
+						'--github-oidc',
+						...audienceArguments
+					]
+				],
+				wroteNixConfigFirst: [false, false]
+			});
+		}
+	);
+
+	it('creates the named cache with an idle lifetime', async () => {
+		expect(
+			await runSetup({
+				provisionCache: 'pr-1',
+				provisionCacheAccess: 'public',
+				provisionCacheTtl: '14d',
+				provisionCacheIdleClose: '14d'
+			})
+		).toStrictEqual({
+			invocations: [
+				[
+					'cache',
+					'create',
+					'https://cache.example.test/t/acme',
+					'pr-1',
+					'--github-oidc',
+					'--if-absent',
+					'--access',
+					'public',
+					'--root-ttl',
+					'14d',
+					'--idle-close',
 					'14d'
 				]
 			],

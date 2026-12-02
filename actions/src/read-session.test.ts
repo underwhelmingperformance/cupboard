@@ -531,6 +531,8 @@ it.each(['', 'https://cache.example.test/t/acme/cache/gh-1234-pr-42'])(
 				'',
 				'--provision-cache-ttl',
 				'',
+				'--provision-cache-idle-close',
+				'',
 				'--reuse-view',
 				'',
 				'--trusted-public-key',

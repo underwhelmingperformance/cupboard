@@ -96,9 +96,10 @@ inputs:
   provision-cache:
     description:
       Named cache to create with the job's OIDC token before Nix is configured.
-      cache-access-mode and provision-cache-ttl set its access and default root
-      TTL. If the cache already exists, setup keeps its settings. An explicit
-      public or private access requirement must match that cache.
+      cache-access-mode, provision-cache-ttl and provision-cache-idle-close set
+      its access, default root TTL and idle lifetime. If the cache already
+      exists, setup keeps its settings, and reopens it when it is closed. An
+      explicit public or private access requirement must match that cache.
     required: false
   cache-access-mode:
     description:
@@ -118,6 +119,12 @@ inputs:
       Default root TTL for the created cache, such as 14d. When a root expires,
       garbage collection can remove the paths that no other root keeps. Leave
       empty for roots that never expire.
+    required: false
+  provision-cache-idle-close:
+    description:
+      Idle lifetime for the created cache, such as 14d. The server closes the
+      cache when no root has been written to it for that long. Leave empty for a
+      cache that stays open until it is closed explicitly.
     required: false
   trusted-public-key:
     description:
@@ -247,6 +254,7 @@ runs:
         CACHE_ACCESS_MODE: ${{ inputs.cache-access-mode }}
         PROVISION_CACHE_ACCESS: ${{ inputs.provision-cache-access }}
         PROVISION_CACHE_TTL: ${{ inputs.provision-cache-ttl }}
+        PROVISION_CACHE_IDLE_CLOSE: ${{ inputs.provision-cache-idle-close }}
         REUSE_VIEW: ${{ inputs.reuse-view }}
         TRUSTED_PUBLIC_KEY: ${{ inputs.trusted-public-key }}
         ACCESS_KEY: ${{ inputs.access-key }}
@@ -273,6 +281,7 @@ runs:
           --cache-access-mode "$CACHE_ACCESS_MODE"
           --provision-cache-access "$PROVISION_CACHE_ACCESS"
           --provision-cache-ttl "$PROVISION_CACHE_TTL"
+          --provision-cache-idle-close "$PROVISION_CACHE_IDLE_CLOSE"
           --reuse-view "$REUSE_VIEW"
           --trusted-public-key "$TRUSTED_PUBLIC_KEY"
           --nix-config-file "$NIX_CONFIG_FILE"

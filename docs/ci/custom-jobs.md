@@ -77,7 +77,7 @@ Things to know before you use it:
   `cupboard cache create` if it needs other settings.
 - Set `manage-pr-cache: true` with an explicit `cache` input to manage a cache
   for each pull request from the same repository. Setup creates a missing cache
-  before publication. A `reopened` event restores write access. Every `closed`
+  before publication and reopens the cache if it is closed. Every `closed`
   event, including a merge, closes the cache through its configured grace and
   skips publication. Include `closed` and `reopened` in the caller's event
   types. Use a shared concurrency group for every event of a pull request,
