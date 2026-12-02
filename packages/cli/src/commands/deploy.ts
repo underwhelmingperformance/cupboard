@@ -151,6 +151,14 @@ export function registerDeployCommand(
 			'--from-tree',
 			'when the released binary runs inside a cupboard checkout, deploy Workers built from the working tree instead of the embedded ones'
 		)
+		.option(
+			'--rotate-github-webhook-key',
+			'generate a new GitHub webhook key in the unused slot and make it current; the previous key keeps verifying deliveries until you retire it'
+		)
+		.option(
+			'--retire-github-webhook-key',
+			'delete the GitHub webhook key that is not current, after `cupboard github setup` has updated every hook'
+		)
 		.option('-y, --yes', 'skip the confirmation prompt')
 		.action(async (cliOptions: DeployCliOptions) => {
 			// Loaded on demand so the deploy stack (the Cloudflare SDK, esbuild) stays

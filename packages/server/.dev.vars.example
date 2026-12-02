@@ -13,6 +13,13 @@ R2_SECRET_ACCESS_KEY=
 # generates one if absent and it must stay stable afterwards.
 PUSH_ID_SIGNING_KEY=
 
+# Derive the secrets of GitHub webhooks. Sensitive; the deploy generates slot A
+# and selects it with GITHUB_WEBHOOK_KEY_CURRENT, and rotation fills the other
+# slot. The control Worker verifies deliveries with either slot.
+GITHUB_WEBHOOK_KEY_A=
+GITHUB_WEBHOOK_KEY_B=
+GITHUB_WEBHOOK_KEY_CURRENT=A
+
 # Control-plane token minting. wrangler.jsonc sets the audience to
 # `cupboard-control`. A key in `.dev.vars` replaces the value in wrangler.jsonc
 # even when it is empty, and the control plane refuses to issue tokens with an

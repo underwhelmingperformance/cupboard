@@ -184,54 +184,63 @@ Usage: cupboard init|deploy [options]
 Deploy cupboard to a Cloudflare account, or upgrade an existing deployment.
 
 Options:
-  --deployment-name <name>  name of the deployment on the Cloudflare account,
-                            which determines the names of its Workers and other
-                            resources, so that one account can have several
-                            deployments (default: cupboard)
-  --domain <host>           custom domain to serve the cache on
-  --allow-domain-change     with --yes, allow the plan to change the custom
-                            domains of an existing deployment, such as moving it
-                            to the domain given with --domain
-  --instance-name <name>    the first part of every signing key's name, such as
-                            cupboard in cupboard-acme-1
-  --account <id>            Cloudflare account ID (by default, the only account
-                            you can access, or the one you choose)
-  --tenant, --cache <slug>  slug of the first tenant, not a named cache (only on
-                            a deployment without tenants; prompted in a
-                            terminal, and requires --access without a terminal)
-  --access <mode>           read access for the first tenant's default cache:
-                            public or private (you are asked if you leave it
-                            out)
-  --oidc-issuer <issuer>    OIDC issuer of the identity that claims a new
-                            deployment as its admin (default:
-                            "https://dash.cloudflare.com")
-  --client-id <id>          the public OAuth client ID to sign in as the admin
-                            with, on a first deploy, and on an update when the
-                            database does not record the admin's client (PKCE,
-                            no client secret) (default:
-                            "6c915db1f16ece47255821ee6ca1d538")
-  --headless                print the URL for signing in as the admin and accept
-                            the redirect URL pasted from a browser on another
-                            machine, on a first deploy or when an update signs
-                            you in as the admin. Signing in to Cloudflare for
-                            the account can still open a browser.
-  --github-oidc             authorise an update with the workflow's GitHub
-                            Actions OIDC token, through a control trust rule,
-                            instead of a `cupboard login` session
-  --audience <audience>     OIDC audience to request with --github-oidc
-                            (default: the deployment URL)
-  --no-wrangler             sign in to Cloudflare in the browser instead of
-                            using wrangler's stored token
-  --workers-plan <plan>     your account's Workers plan, free or paid, which
-                            sets cupboard's limit on calls to other Cloudflare
-                            services (by default, looked up from the account)
-  --dry-run                 show what would be deployed without changing
-                            anything
-  --from-tree               when the released binary runs inside a cupboard
-                            checkout, deploy Workers built from the working tree
-                            instead of the embedded ones
-  -y, --yes                 skip the confirmation prompt
-  -h, --help                display help for command
+  --deployment-name <name>     name of the deployment on the Cloudflare account,
+                               which determines the names of its Workers and
+                               other resources, so that one account can have
+                               several deployments (default: cupboard)
+  --domain <host>              custom domain to serve the cache on
+  --allow-domain-change        with --yes, allow the plan to change the custom
+                               domains of an existing deployment, such as moving
+                               it to the domain given with --domain
+  --instance-name <name>       the first part of every signing key's name, such
+                               as cupboard in cupboard-acme-1
+  --account <id>               Cloudflare account ID (by default, the only
+                               account you can access, or the one you choose)
+  --tenant, --cache <slug>     slug of the first tenant, not a named cache (only
+                               on a deployment without tenants; prompted in a
+                               terminal, and requires --access without a
+                               terminal)
+  --access <mode>              read access for the first tenant's default cache:
+                               public or private (you are asked if you leave it
+                               out)
+  --oidc-issuer <issuer>       OIDC issuer of the identity that claims a new
+                               deployment as its admin (default:
+                               "https://dash.cloudflare.com")
+  --client-id <id>             the public OAuth client ID to sign in as the
+                               admin with, on a first deploy, and on an update
+                               when the database does not record the admin's
+                               client (PKCE, no client secret) (default:
+                               "6c915db1f16ece47255821ee6ca1d538")
+  --headless                   print the URL for signing in as the admin and
+                               accept the redirect URL pasted from a browser on
+                               another machine, on a first deploy or when an
+                               update signs you in as the admin. Signing in to
+                               Cloudflare for the account can still open a
+                               browser.
+  --github-oidc                authorise an update with the workflow's GitHub
+                               Actions OIDC token, through a control trust rule,
+                               instead of a `cupboard login` session
+  --audience <audience>        OIDC audience to request with --github-oidc
+                               (default: the deployment URL)
+  --no-wrangler                sign in to Cloudflare in the browser instead of
+                               using wrangler's stored token
+  --workers-plan <plan>        your account's Workers plan, free or paid, which
+                               sets cupboard's limit on calls to other
+                               Cloudflare services (by default, looked up from
+                               the account)
+  --dry-run                    show what would be deployed without changing
+                               anything
+  --from-tree                  when the released binary runs inside a cupboard
+                               checkout, deploy Workers built from the working
+                               tree instead of the embedded ones
+  --rotate-github-webhook-key  generate a new GitHub webhook key in the unused
+                               slot and make it current; the previous key keeps
+                               verifying deliveries until you retire it
+  --retire-github-webhook-key  delete the GitHub webhook key that is not
+                               current, after `cupboard github setup` has
+                               updated every hook
+  -y, --yes                    skip the confirmation prompt
+  -h, --help                   display help for command
 ```
 
 ### cupboard deployment

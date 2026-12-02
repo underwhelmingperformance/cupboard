@@ -9,6 +9,7 @@ import {
 import type { Reporter, ResultRow } from '@cupboard/reporter';
 import { APIError, NotFoundError } from 'cloudflare';
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import {
 	LocalStepUnreachedError,
@@ -38,6 +39,7 @@ import {
 	UnrecognisedTransitionContractedError
 } from './deployment-state.ts';
 import type { DeploymentTarget } from './existing-deployment.ts';
+import type { GithubWebhookKeyPlan } from './github-webhook-key.ts';
 import {
 	cloudflareAccountIdSchema,
 	databaseIdSchema,
@@ -55,7 +57,7 @@ import {
 	transitionPlanRows
 } from './transition.ts';
 import { planTransitions } from './transitions.ts';
-import { buildScriptMetadata } from './upload.ts';
+import { buildScriptMetadata, type ScriptMetadata } from './upload.ts';
 
 const scriptName = (value: string) => scriptNameSchema.parse(value);
 const databaseId = (value: string) => databaseIdSchema.parse(value);
@@ -607,7 +609,13 @@ function deployedConfiguration(
 		script === 'cupboard-tenant'
 			? artifact.config.tenant
 			: artifact.config.control;
-	const { bindings } = buildScriptMetadata(config, resources);
+	const { bindings } = buildScriptMetadata(
+		{
+			...config,
+			vars: { ...config.vars, GITHUB_WEBHOOK_KEY_CURRENT: 'A' }
+		},
+		resources
+	);
 
 	return {
 		...(buildVersion !== noBuildVersion && { buildVersion }),
@@ -677,6 +685,7 @@ describe('runDeploy', () => {
 				reporter: silentReporter,
 				options: {
 					domain: undefined,
+					githubWebhookKey: { during: 'A', after: 'A' },
 					secrets: { control: [], tenant: [] }
 				},
 				signal: controller.signal
@@ -705,6 +714,7 @@ describe('runDeploy', () => {
 				reporter: silentReporter,
 				options: {
 					domain: 'cupboard.store',
+					githubWebhookKey: { during: 'A', after: 'A' },
 					secrets: { control: [], tenant: [] }
 				},
 				signal: controller.signal
@@ -721,6 +731,7 @@ describe('runDeploy', () => {
 			reporter: silentReporter,
 			options: {
 				domain: 'cupboard.store',
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: {
 					control: [{ name: 'CONTROL_KEY_WRAP_SECRET', text: 'k' }],
 					tenant: [{ name: 'PUSH_ID_SIGNING_KEY', text: 'tenant-key' }]
@@ -786,7 +797,11 @@ describe('runDeploy', () => {
 				artifact,
 				api,
 				reporter: silentReporter,
-				options: { domain: undefined, secrets }
+				options: {
+					domain: undefined,
+					secrets,
+					githubWebhookKey: { during: 'A', after: 'A' }
+				}
 			});
 
 			expect({
@@ -833,7 +848,11 @@ describe('runDeploy', () => {
 				artifact,
 				api: failingApi,
 				reporter: silentReporter,
-				options: { domain: undefined, secrets }
+				options: {
+					domain: undefined,
+					secrets,
+					githubWebhookKey: { during: 'A', after: 'A' }
+				}
 			})
 		).rejects.toBe(failedUpload);
 
@@ -843,7 +862,11 @@ describe('runDeploy', () => {
 			artifact,
 			api: failingApi,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets }
+			options: {
+				domain: undefined,
+				secrets,
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 
 		expect({
@@ -893,6 +916,7 @@ describe('runDeploy', () => {
 			reporter: silentReporter,
 			options: {
 				domain: undefined,
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: { control: [], tenant: [] }
 			}
 		});
@@ -933,6 +957,7 @@ describe('runDeploy', () => {
 			reporter: silentReporter,
 			options: {
 				domain: undefined,
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: {
 					control: [{ name: 'CONTROL_KEY_WRAP_SECRET', text: 'control-key' }],
 					tenant: [{ name: 'PUSH_ID_SIGNING_KEY', text: 'tenant-key' }]
@@ -981,6 +1006,7 @@ describe('runDeploy', () => {
 				reporter: silentReporter,
 				options: {
 					domain: undefined,
+					githubWebhookKey: { during: 'A', after: 'A' },
 					secrets: { control: [], tenant: [] }
 				}
 			});
@@ -1027,6 +1053,7 @@ describe('runDeploy', () => {
 			reporter: silentReporter,
 			options: {
 				domain: undefined,
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: { control: [], tenant: [] }
 			}
 		});
@@ -1061,6 +1088,7 @@ describe('runDeploy', () => {
 				reporter: silentReporter,
 				options: {
 					domain: undefined,
+					githubWebhookKey: { during: 'A', after: 'A' },
 					secrets: { control: [], tenant: [] }
 				}
 			})
@@ -1095,6 +1123,7 @@ describe('runDeploy', () => {
 				reporter: silentReporter,
 				options: {
 					domain: undefined,
+					githubWebhookKey: { during: 'A', after: 'A' },
 					secrets: { control: [], tenant: [] }
 				}
 			})
@@ -1122,6 +1151,7 @@ describe('runDeploy', () => {
 			reporter: silentReporter,
 			options: {
 				domain: 'api.cache.example.co.uk',
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: { control: [], tenant: [] }
 			}
 		});
@@ -1186,6 +1216,7 @@ describe('runDeploy', () => {
 			},
 			options: {
 				domain: 'a.example.com',
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: { control: [], tenant: [] }
 			}
 		});
@@ -1220,6 +1251,7 @@ describe('runDeploy', () => {
 			},
 			options: {
 				domain: undefined,
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: { control: [], tenant: [] }
 			}
 		});
@@ -1313,7 +1345,11 @@ describe('runDeploy', () => {
 				},
 				api: liveApi,
 				reporter: silentReporter,
-				options: { domain: undefined, secrets: { control: [], tenant: [] } }
+				options: {
+					domain: undefined,
+					githubWebhookKey: { during: 'A', after: 'A' },
+					secrets: { control: [], tenant: [] }
+				}
 			});
 
 			expect(calls.filter((call) => call.startsWith('upload:'))).toStrictEqual([
@@ -1344,7 +1380,11 @@ describe('runDeploy', () => {
 			},
 			api,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				githubWebhookKey: { during: 'A', after: 'A' },
+				secrets: { control: [], tenant: [] }
+			}
 		});
 
 		expect(calls.filter((call) => call.startsWith('upload:'))).toStrictEqual(
@@ -1364,7 +1404,11 @@ describe('runDeploy', () => {
 			artifact,
 			api,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 
 		expect(calls.filter((call) => call.startsWith('upload:'))).toStrictEqual([
@@ -1384,7 +1428,11 @@ describe('runDeploy', () => {
 			artifact,
 			api,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 
 		expect(calls.filter((call) => call.startsWith('upload:'))).toStrictEqual([
@@ -1401,6 +1449,7 @@ describe('runDeploy', () => {
 			reporter: silentReporter,
 			options: {
 				domain: undefined,
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: { control: [], tenant: [] }
 			}
 		});
@@ -1458,7 +1507,11 @@ describe('runDeploy', () => {
 			},
 			now: fixedNow,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				githubWebhookKey: { during: 'A', after: 'A' },
+				secrets: { control: [], tenant: [] }
+			}
 		});
 
 		expect(sent).toStrictEqual([
@@ -1525,6 +1578,7 @@ describe('runDeploy', () => {
 			},
 			options: {
 				domain: undefined,
+				githubWebhookKey: { during: 'A', after: 'A' },
 				secrets: { control: [], tenant: [] }
 			}
 		});
@@ -1590,7 +1644,11 @@ describe('runDeploy', () => {
 					api: splitApi,
 					now: fixedNow,
 					reporter: silentReporter,
-					options: { domain: undefined, secrets: { control: [], tenant: [] } }
+					options: {
+						domain: undefined,
+						secrets: { control: [], tenant: [] },
+						githubWebhookKey: { during: 'A', after: 'A' }
+					}
 				});
 			} catch (error) {
 				failure = error;
@@ -1635,7 +1693,11 @@ describe('runDeploy', () => {
 				api: recording.api,
 				now: fixedNow,
 				reporter: silentReporter,
-				options: { domain: undefined, secrets: { control: [], tenant: [] } }
+				options: {
+					domain: undefined,
+					secrets: { control: [], tenant: [] },
+					githubWebhookKey: { during: 'A', after: 'A' }
+				}
 			});
 		} catch (error) {
 			failure = error;
@@ -1676,7 +1738,11 @@ describe('runDeploy', () => {
 				api: recording.api,
 				now: fixedNow,
 				reporter: silentReporter,
-				options: { domain: undefined, secrets: { control: [], tenant: [] } }
+				options: {
+					domain: undefined,
+					secrets: { control: [], tenant: [] },
+					githubWebhookKey: { during: 'A', after: 'A' }
+				}
 			});
 		} catch (error) {
 			failure = error;
@@ -1716,7 +1782,11 @@ describe('runDeploy', () => {
 			api: recording.api,
 			now: fixedNow,
 			reporter: factReporter(facts),
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 
 		expect({
@@ -1788,7 +1858,11 @@ describe('runDeploy', () => {
 			api: observed,
 			now: fixedNow,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 
 		expect({
@@ -1830,7 +1904,11 @@ describe('runDeploy', () => {
 			api: recording.api,
 			now: fixedNow,
 			reporter: factReporter(first),
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 		const afterFirst = recordedTransitions(recording.database);
 		recording.calls.length = 0;
@@ -1840,7 +1918,11 @@ describe('runDeploy', () => {
 			api: recording.api,
 			reporter: factReporter(second),
 			now: () => new Date('2026-02-01T00:00:00.000Z'),
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 
 		expect({
@@ -1931,7 +2013,11 @@ describe('contract migrations within a deploy', () => {
 				api: recording.api,
 				now: fixedNow,
 				reporter: silentReporter,
-				options: { domain: undefined, secrets: { control: [], tenant: [] } }
+				options: {
+					domain: undefined,
+					secrets: { control: [], tenant: [] },
+					githubWebhookKey: { during: 'A', after: 'A' }
+				}
 			});
 			const interruption = new Error(`Interrupted ${stage}`);
 			let shouldInterrupt = true;
@@ -1987,7 +2073,11 @@ describe('contract migrations within a deploy', () => {
 					api,
 					now: fixedNow,
 					reporter: silentReporter,
-					options: { domain: undefined, secrets: { control: [], tenant: [] } }
+					options: {
+						domain: undefined,
+						secrets: { control: [], tenant: [] },
+						githubWebhookKey: { during: 'A', after: 'A' }
+					}
 				});
 			const readAuthority = () => {
 				const row = recording.database
@@ -2086,7 +2176,11 @@ describe('contract migrations within a deploy', () => {
 			api: observed,
 			now: fixedNow,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 		expect(events).toStrictEqual([
 			'cache-identity:expanded',
@@ -2127,7 +2221,11 @@ describe('automatic tenant wakes', () => {
 			},
 			now: fixedNow,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 		expect(steps).toStrictEqual([currentLocalStep]);
 	});
@@ -2149,7 +2247,11 @@ describe('automatic tenant wakes', () => {
 			},
 			now: fixedNow,
 			reporter: silentReporter,
-			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'A', after: 'A' }
+			}
 		});
 		expect({
 			steps,
@@ -2181,7 +2283,11 @@ describe('deployments that stop before any change', () => {
 				api,
 				now: fixedNow,
 				reporter: silentReporter,
-				options: { domain: undefined, secrets: { control: [], tenant: [] } }
+				options: {
+					domain: undefined,
+					secrets: { control: [], tenant: [] },
+					githubWebhookKey: { during: 'A', after: 'A' }
+				}
 			})
 		).rejects.toBeInstanceOf(MisclassifiedD1MigrationsError);
 		expect(
@@ -2634,6 +2740,40 @@ describe('deployment review for operators', () => {
 			}
 		]);
 	});
+	it.each<[string, GithubWebhookKeyPlan, string]>([
+		['an unchanged key', { during: 'A', after: 'A' }, 'Keep slot A'],
+		[
+			'a generated key',
+			{ during: 'A', after: 'A', generate: 'A' },
+			'Slot A: generate GITHUB_WEBHOOK_KEY_A'
+		],
+		[
+			'a restored key',
+			{ during: 'A', after: 'A', restore: ['A'] },
+			'Slot A: restore GITHUB_WEBHOOK_KEY_A on both Workers from the environment'
+		],
+		[
+			'a rotation',
+			{ during: 'A', after: 'B', generate: 'B' },
+			'Slot B: generate GITHUB_WEBHOOK_KEY_B; switch the current slot from A to B; hooks keep working until slot A is retired'
+		],
+		[
+			'a retirement',
+			{ during: 'B', after: 'B', retire: 'A' },
+			'Slot B: delete GITHUB_WEBHOOK_KEY_A from both Workers; hooks that still use slot A stop working'
+		]
+	])('shows %s of the GitHub webhook key', (_name, githubWebhookKey, value) => {
+		const rows = deploymentReviewRows(
+			planDeployment(artifact, { kind: 'offline' }, undefined, testTransitions),
+			{ control: [], tenant: [] },
+			undefined,
+			{ githubWebhookKey }
+		);
+
+		expect(
+			rows.filter((row) => row.label === 'GitHub webhook key')
+		).toStrictEqual([{ label: 'GitHub webhook key', value }]);
+	});
 	it('disambiguates maintenance and failed-message queues in details', () => {
 		const planned = {
 			...artifact,
@@ -2759,7 +2899,11 @@ describe('database-specific transitions', () => {
 				plan: planDeployment(source, { kind: 'new' }, undefined, transitions),
 				api: world.api,
 				reporter: silentReporter,
-				options: { domain: undefined, secrets: { control: [], tenant: [] } },
+				options: {
+					domain: undefined,
+					secrets: { control: [], tenant: [] },
+					githubWebhookKey: { during: 'A', after: 'A' }
+				},
 				now: fixedNow
 			});
 			expect({
@@ -2814,6 +2958,7 @@ describe('database-specific transitions', () => {
 								reporter: silentReporter,
 								options: {
 									domain: undefined,
+									githubWebhookKey: { during: 'A', after: 'A' },
 									secrets: { control: [], tenant: [] }
 								}
 							});
@@ -2833,4 +2978,112 @@ describe('database-specific transitions', () => {
 			}
 		}
 	);
+});
+
+describe('GitHub webhook key slot', () => {
+	const slotBindingSchema = z.looseObject({
+		type: z.literal('plain_text'),
+		name: z.literal('GITHUB_WEBHOOK_KEY_CURRENT'),
+		text: z.string()
+	});
+
+	function slotOf(metadata: ScriptMetadata): string | undefined {
+		return metadata.bindings
+			?.map((binding) => slotBindingSchema.safeParse(binding).data?.text)
+			.find((slot) => slot !== undefined);
+	}
+
+	function slotRecordingApi(): {
+		readonly api: CloudflareApi;
+		readonly events: string[];
+	} {
+		const { api } = recordingApi();
+		const events: string[] = [];
+
+		return {
+			events,
+			api: {
+				...api,
+				uploadScript(scriptName, metadata, bundle) {
+					events.push(`upload:${scriptName}:${slotOf(metadata) ?? '(none)'}`);
+					return api.uploadScript(scriptName, metadata, bundle);
+				},
+				putSecret(scriptName, secret) {
+					events.push(`secret:${scriptName}:${secret.name}`);
+					return api.putSecret(scriptName, secret);
+				},
+				deleteSecret(scriptName, name) {
+					events.push(`delete-secret:${scriptName}:${name}`);
+					return api.deleteSecret(scriptName, name);
+				}
+			}
+		};
+	}
+
+	it('uploads the slot that a redeploy keeps', async () => {
+		const { api, events } = slotRecordingApi();
+
+		await runDeploy({
+			artifact,
+			api,
+			reporter: silentReporter,
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'B', after: 'B' }
+			}
+		});
+
+		expect(events).toStrictEqual([
+			'upload:cupboard-tenant:B',
+			'upload:cupboard:B'
+		]);
+	});
+
+	it('writes a rotated key to both Workers before either selects its slot', async () => {
+		const { api, events } = slotRecordingApi();
+		const key = { name: 'GITHUB_WEBHOOK_KEY_B', text: 'new-key' };
+
+		await runDeploy({
+			artifact,
+			api,
+			reporter: silentReporter,
+			options: {
+				domain: undefined,
+				secrets: { control: [key], tenant: [key] },
+				githubWebhookKey: { during: 'A', after: 'B', generate: 'B' }
+			}
+		});
+
+		expect(events).toStrictEqual([
+			'upload:cupboard-tenant:A',
+			'upload:cupboard:A',
+			'secret:cupboard:GITHUB_WEBHOOK_KEY_B',
+			'secret:cupboard-tenant:GITHUB_WEBHOOK_KEY_B',
+			'upload:cupboard-tenant:B',
+			'upload:cupboard:B'
+		]);
+	});
+
+	it('deletes a retired key from both Workers after the uploads', async () => {
+		const { api, events } = slotRecordingApi();
+
+		await runDeploy({
+			artifact,
+			api,
+			reporter: silentReporter,
+			options: {
+				domain: undefined,
+				secrets: { control: [], tenant: [] },
+				githubWebhookKey: { during: 'B', after: 'B', retire: 'A' }
+			}
+		});
+
+		expect(events).toStrictEqual([
+			'upload:cupboard-tenant:B',
+			'upload:cupboard:B',
+			'delete-secret:cupboard:GITHUB_WEBHOOK_KEY_A',
+			'delete-secret:cupboard-tenant:GITHUB_WEBHOOK_KEY_A'
+		]);
+	});
 });
