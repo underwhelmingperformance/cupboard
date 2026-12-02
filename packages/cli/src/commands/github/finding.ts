@@ -1,4 +1,15 @@
-export type CheckStatus = 'ok' | 'failed' | 'unverified';
+/**
+A check's result. A `warning` passes the check but reports something that the
+user should change.
+*/
+export type CheckStatus = 'ok' | 'warning' | 'failed' | 'unverified';
+
+/**
+Whether a finding with `status` lets the check pass.
+*/
+export function isPassingStatus(status: CheckStatus): boolean {
+	return status === 'ok' || status === 'warning';
+}
 
 export interface SerialisedCheckFinding {
 	readonly check: string;

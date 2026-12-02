@@ -562,6 +562,10 @@ export function githubPrAddBody(
 	});
 }
 
+// GitHub signs the `ref` of a merged pull request's `closed` run with the
+// base branch's ref.
+const mergedPullRequestReferencePattern = '^refs/heads/.+$';
+
 class MergedCloseTemplateError extends CliUsageError {
 	constructor(message: string) {
 		super(message);
@@ -623,7 +627,7 @@ export function githubPrCloseAddBody(
 			repository_id: String(identity.repositoryId),
 			repository_owner_id: String(identity.repositoryOwnerId),
 			event_name: 'pull_request',
-			ref: { pattern: '^refs/heads/.+$' },
+			ref: { pattern: mergedPullRequestReferencePattern },
 			job_workflow_ref: workflowReferenceClaim(workflow)
 		},
 		permittedGrants: [
@@ -637,6 +641,38 @@ export function githubPrCloseAddBody(
 		],
 		display: { provider: 'github', repository: identity.fullName }
 	});
+}
+
+/**
+Whether `rule` is a merged-close rule for the repository: it accepts
+pull-request runs and permits only `cache:close`. A merged pull request's
+`closed` run has the ref of the base branch. `githubPrCloseAddBody` writes a
+rule that accepts every branch ref, and a hand-written rule can accept one
+branch with an exact `refs/heads/<branch>` ref.
+*/
+export function isMergedCloseRule(
+	rule: {
+		readonly issuer: string;
+		readonly claims: Readonly<Record<string, ClaimMatch>>;
+		readonly permittedGrants: readonly PermittedGrant[];
+	},
+	repositoryId: number
+): boolean {
+	const { ref } = rule.claims;
+
+	return (
+		rule.issuer === githubActionsIssuer &&
+		rule.claims.repository_id === String(repositoryId) &&
+		rule.claims.event_name === 'pull_request' &&
+		(isDeepEqual(ref, { pattern: mergedPullRequestReferencePattern }) ||
+			(typeof ref === 'string' && ref.startsWith('refs/heads/'))) &&
+		rule.permittedGrants.length > 0 &&
+		rule.permittedGrants.every(
+			(grant) =>
+				grant.type === 'cupboard_cache' &&
+				isDeepEqual(grant.actions, ['cache:close'])
+		)
+	);
 }
 
 // Pin immutable repository IDs and the tag ref type. The captured tag selects

@@ -383,25 +383,14 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [
-					prBody,
-					branchBody,
-					githubPrCloseAddBody(url, identity, {
-						repo: options.repo,
-						jobWorkflowRef: options.workflowRef
-					})
-				],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: [],
 				ruleExtends: []
 			},
 			results: [
 				[
 					{ label: 'pull-request trust rule', value: ruleCreated },
-					{ label: 'main trust rule', value: ruleCreated },
-					{
-						label: 'merged pull-request closure trust rule',
-						value: ruleCreated
-					}
+					{ label: 'main trust rule', value: ruleCreated }
 				]
 			]
 		});
@@ -444,8 +433,7 @@ describe('runGithubSetup', () => {
 					branch: options.branch,
 					jobWorkflowRef: options.workflowRef,
 					readCache: true
-				}).permittedGrants,
-				prCloseBody.permittedGrants
+				}).permittedGrants
 			]
 		});
 	});
@@ -524,21 +512,20 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: [],
 				ruleExtends: []
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: ruleCreated },
 				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated },
 				{
 					label: 'superseded trust rule previous-branch',
-					value: `retained: main pushes and merged pull requests; ${previousWorkflowReference}`
+					value: `retained: main pushes; ${previousWorkflowReference}`
 				},
 				{
 					label: 'superseded trust rule previous-pr',
-					value: `retained: pull requests and main pushes and merged pull requests; ${previousWorkflowReference}`
+					value: `retained: pull requests and main pushes; ${previousWorkflowReference}`
 				}
 			]
 		});
@@ -631,11 +618,7 @@ describe('runGithubSetup', () => {
 					{ allowBranchWorkflow: true }
 				]
 			],
-			rules: [
-				movableWorkflowReference,
-				movableWorkflowReference,
-				movableWorkflowReference
-			],
+			rules: [movableWorkflowReference, movableWorkflowReference],
 			consequences: [
 				{
 					label: 'branch workflow trust',
@@ -669,8 +652,7 @@ describe('runGithubSetup', () => {
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: 'unchanged' },
-				{ label: 'main trust rule', value: 'unchanged' },
-				{ label: 'merged pull-request closure trust rule', value: 'unchanged' }
+				{ label: 'main trust rule', value: 'unchanged' }
 			]
 		});
 	});
@@ -708,8 +690,7 @@ describe('runGithubSetup', () => {
 					value: 'extended: main pushes; added build-inputs:record'
 				},
 				{ label: 'pull-request trust rule', value: 'unchanged' },
-				{ label: 'main trust rule', value: 'unchanged' },
-				{ label: 'merged pull-request closure trust rule', value: 'unchanged' }
+				{ label: 'main trust rule', value: 'unchanged' }
 			]
 		});
 	});
@@ -742,8 +723,7 @@ describe('runGithubSetup', () => {
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: 'unchanged' },
-				{ label: 'main trust rule', value: 'unchanged' },
-				{ label: 'merged pull-request closure trust rule', value: 'unchanged' }
+				{ label: 'main trust rule', value: 'unchanged' }
 			]
 		});
 	});
@@ -752,7 +732,7 @@ describe('runGithubSetup', () => {
 		{
 			name: 'a fresh tenant',
 			rules: [],
-			ruleAdds: [prBody, earlierBranchBody, prCloseBody]
+			ruleAdds: [prBody, earlierBranchBody]
 		},
 		{
 			name: 'a branch rule from an earlier release',
@@ -1008,21 +988,20 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: [],
 				ruleExtends: []
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: ruleCreated },
 				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated },
 				{
 					label: 'superseded trust rule previous-branch',
-					value: `retained: main pushes and merged pull requests; ${previousWorkflowReference}`
+					value: `retained: main pushes; ${previousWorkflowReference}`
 				},
 				{
 					label: 'superseded trust rule previous-pr',
-					value: `retained: pull requests and main pushes and merged pull requests; ${previousWorkflowReference}`
+					value: `retained: pull requests and main pushes; ${previousWorkflowReference}`
 				}
 			],
 			verifiedReferences: [pinnedWorkflowReference, previousWorkflowReference]
@@ -1089,7 +1068,7 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: ['previous-branch', 'previous-pr'],
 				ruleExtends: []
 			},
@@ -1099,13 +1078,12 @@ describe('runGithubSetup', () => {
 					entries: [
 						{
 							value: 'previous-branch',
-							label: 'main pushes and merged pull requests (previous-branch)',
+							label: 'main pushes (previous-branch)',
 							hint: previousWorkflowReference
 						},
 						{
 							value: 'previous-pr',
-							label:
-								'pull requests and main pushes and merged pull requests (previous-pr)',
+							label: 'pull requests and main pushes (previous-pr)',
 							hint: previousWorkflowReference
 						}
 					],
@@ -1115,14 +1093,13 @@ describe('runGithubSetup', () => {
 			outcomes: [
 				{ label: 'pull-request trust rule', value: ruleCreated },
 				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated },
 				{
 					label: 'superseded trust rule previous-branch',
-					value: `removed: main pushes and merged pull requests; ${previousWorkflowReference}`
+					value: `removed: main pushes; ${previousWorkflowReference}`
 				},
 				{
 					label: 'superseded trust rule previous-pr',
-					value: `removed: pull requests and main pushes and merged pull requests; ${previousWorkflowReference}`
+					value: `removed: pull requests and main pushes; ${previousWorkflowReference}`
 				}
 			]
 		});
@@ -1196,7 +1173,7 @@ describe('runGithubSetup', () => {
 			confirms: [
 				{
 					message: 'Remove all conflicting trust rules to continue?',
-					detail: `main pushes and merged pull requests (conflict): ${pinnedWorkflowReference}`
+					detail: `main pushes (conflict): ${pinnedWorkflowReference}`
 				}
 			],
 			cancellations: ['GitHub setup was left unchanged.']
@@ -1231,7 +1208,7 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: [],
 				ruleExtends: []
 			},
@@ -1241,8 +1218,7 @@ describe('runGithubSetup', () => {
 					value: `retained: main pushes; ${pinnedWorkflowReference}; setup cannot check event_name`
 				},
 				{ label: 'pull-request trust rule', value: ruleCreated },
-				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated }
+				{ label: 'main trust rule', value: ruleCreated }
 			]
 		});
 	});
@@ -1283,7 +1259,7 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: ['dispatch'],
 				ruleExtends: []
 			},
@@ -1306,8 +1282,7 @@ describe('runGithubSetup', () => {
 					value: `removed: main pushes; ${pinnedWorkflowReference}; setup cannot check event_name`
 				},
 				{ label: 'pull-request trust rule', value: ruleCreated },
-				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated }
+				{ label: 'main trust rule', value: ruleCreated }
 			]
 		});
 	});
@@ -1347,14 +1322,13 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: [],
 				ruleExtends: []
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: ruleCreated },
-				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated }
+				{ label: 'main trust rule', value: ruleCreated }
 			]
 		});
 	});
@@ -1422,14 +1396,14 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, prCloseBody],
+				ruleAdds: [prBody],
 				ruleRemoves: ['conflict'],
 				ruleExtends: []
 			},
 			confirms: [
 				{
 					message: 'Remove all conflicting trust rules to continue?',
-					detail: `pull requests and main pushes and merged pull requests (conflict): ${pinnedWorkflowReference}`
+					detail: `pull requests and main pushes (conflict): ${pinnedWorkflowReference}`
 				}
 			]
 		});
@@ -1504,25 +1478,24 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: ['conflict'],
 				ruleExtends: []
 			},
 			outcomes: [
 				{
 					label: 'conflicting trust rule conflict',
-					value: `removed: pull requests and main pushes and merged pull requests; ${pinnedWorkflowReference}`
+					value: `removed: pull requests and main pushes; ${pinnedWorkflowReference}`
 				},
 				{ label: 'pull-request trust rule', value: ruleCreated },
 				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated },
 				{
 					label: 'superseded trust rule previous-branch',
-					value: `retained: main pushes and merged pull requests; ${previousWorkflowReference}`
+					value: `retained: main pushes; ${previousWorkflowReference}`
 				},
 				{
 					label: 'superseded trust rule previous-pr',
-					value: `retained: pull requests and main pushes and merged pull requests; ${previousWorkflowReference}`
+					value: `retained: pull requests and main pushes; ${previousWorkflowReference}`
 				}
 			]
 		});
@@ -1574,7 +1547,7 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: [],
 				ruleExtends: []
 			},
@@ -1584,8 +1557,7 @@ describe('runGithubSetup', () => {
 					entries: [
 						{
 							value: 'legacy',
-							label:
-								'pull requests and main pushes and merged pull requests (legacy)',
+							label: 'pull requests and main pushes (legacy)',
 							hint: `${movableWorkflowReference} (trusts future edits to the workflow)`
 						}
 					],
@@ -1595,10 +1567,9 @@ describe('runGithubSetup', () => {
 			outcomes: [
 				{ label: 'pull-request trust rule', value: ruleCreated },
 				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated },
 				{
 					label: 'superseded trust rule legacy',
-					value: `retained: pull requests and main pushes and merged pull requests; ${movableWorkflowReference}; trusts future edits to the workflow`
+					value: `retained: pull requests and main pushes; ${movableWorkflowReference}; trusts future edits to the workflow`
 				}
 			],
 			verifiedReferences: [pinnedWorkflowReference]
@@ -1643,18 +1614,17 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [prBody, branchBody, prCloseBody],
+				ruleAdds: [prBody, branchBody],
 				ruleRemoves: [],
 				ruleExtends: []
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: ruleCreated },
 				{ label: 'main trust rule', value: ruleCreated },
-				{ label: 'merged pull-request closure trust rule', value: ruleCreated },
 				{
 					label: 'superseded trust rule legacy',
 					value:
-						'retained: pull requests and main pushes and merged pull requests; workflow references matching ^other/.*$'
+						'retained: pull requests and main pushes; workflow references matching ^other/.*$'
 				}
 			],
 			verifiedReferences: [pinnedWorkflowReference]
@@ -1766,7 +1736,7 @@ describe('runGithubSetup', () => {
 				recorded: {
 					graceAdds: [],
 					viewSets: [],
-					ruleAdds: [prBody, branchBody, prCloseBody],
+					ruleAdds: [prBody, branchBody],
 					ruleRemoves: earlierFailure === undefined ? ['previous-branch'] : [],
 					ruleExtends: []
 				},
@@ -1774,19 +1744,15 @@ describe('runGithubSetup', () => {
 					{ label: 'pull-request trust rule', value: ruleCreated },
 					{ label: 'main trust rule', value: ruleCreated },
 					{
-						label: 'merged pull-request closure trust rule',
-						value: ruleCreated
-					},
-					{
 						label: 'superseded trust rule previous-branch',
 						value:
 							earlierFailure === undefined
-								? `removed: main pushes and merged pull requests; ${previousWorkflowReference}`
-								: `retained: main pushes and merged pull requests; ${previousWorkflowReference}; the removal failed`
+								? `removed: main pushes; ${previousWorkflowReference}`
+								: `retained: main pushes; ${previousWorkflowReference}; the removal failed`
 					},
 					{
 						label: 'superseded trust rule previous-pr',
-						value: `retained: pull requests and main pushes and merged pull requests; ${previousWorkflowReference}; the removal failed`
+						value: `retained: pull requests and main pushes; ${previousWorkflowReference}; the removal failed`
 					}
 				]
 			});
@@ -1834,31 +1800,20 @@ describe('runGithubSetup', () => {
 			recorded: {
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [
-					patternPrBody,
-					patternBranchBody,
-					githubPrCloseAddBody(url, identity, {
-						repo: options.repo,
-						jobWorkflowRef: patternReference
-					})
-				],
+				ruleAdds: [patternPrBody, patternBranchBody],
 				ruleRemoves: ['exact'],
 				ruleExtends: []
 			},
 			outcomes: [
 				{
 					label: 'conflicting trust rule exact',
-					value: `removed: pull requests and main pushes and merged pull requests; ${pinnedWorkflowReference}`
+					value: `removed: pull requests and main pushes; ${pinnedWorkflowReference}`
 				},
 				{
 					label: 'pull-request trust rule',
 					value: `created: ${patternDetail}`
 				},
-				{ label: 'main trust rule', value: `created: ${patternDetail}` },
-				{
-					label: 'merged pull-request closure trust rule',
-					value: `created: ${patternDetail}`
-				}
+				{ label: 'main trust rule', value: `created: ${patternDetail}` }
 			]
 		});
 	});
@@ -1912,14 +1867,7 @@ describe('runGithubSetup', () => {
 			expect(recorded).toStrictEqual({
 				graceAdds: [],
 				viewSets: [],
-				ruleAdds: [
-					desiredPrBody,
-					desiredBranchBody,
-					githubPrCloseAddBody(url, identity, {
-						repo: options.repo,
-						jobWorkflowRef: desiredReference
-					})
-				],
+				ruleAdds: [desiredPrBody, desiredBranchBody],
 				ruleRemoves: expectedRemovals,
 				ruleExtends: []
 			});
@@ -1978,8 +1926,7 @@ describe('runGithubSetup', () => {
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: 'unchanged' },
-				{ label: 'main trust rule', value: 'unchanged' },
-				{ label: 'merged pull-request closure trust rule', value: 'unchanged' }
+				{ label: 'main trust rule', value: 'unchanged' }
 			]
 		});
 	});
@@ -2219,6 +2166,8 @@ describe('registerGithubCommands', () => {
 			identity,
 			branch: 'main',
 			repairableJobs: [],
+			unusedMergedCloseRules: [],
+			retainedMergedCloseRules: [],
 			verifiedWorkflowReferences: new Set(),
 			jobs: [
 				{
@@ -2800,8 +2749,7 @@ it('sets private trusted reuse grants on the core workflow without creating a pr
 				jobWorkflowRef: pinnedWorkflowReference,
 				readCache: true,
 				readPullRequestCaches: true
-			}),
-			prCloseBody
+			})
 		]
 	});
 });

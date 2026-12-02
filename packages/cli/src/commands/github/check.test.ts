@@ -39,11 +39,7 @@ import {
 	WorkflowReferenceNotFoundError,
 	WorkflowReferenceUnpinnedError
 } from '../../errors.ts';
-import {
-	githubBranchAddBody,
-	githubPrAddBody,
-	githubPrCloseAddBody
-} from '../oidc-trust.ts';
+import { githubBranchAddBody, githubPrAddBody } from '../oidc-trust.ts';
 import { type RepositoryIdentity } from '../oidc-trust/github.ts';
 
 import {
@@ -199,13 +195,6 @@ const prRule = storedRule(
 		jobWorkflowRef: options.workflowRef
 	})
 );
-const prCloseRule = storedRule(
-	'pr-close',
-	githubPrCloseAddBody(url, identity, {
-		repo: options.repo,
-		jobWorkflowRef: options.workflowRef
-	})
-);
 const branchRule = storedRule(
 	'branch',
 	githubBranchAddBody(url, identity, {
@@ -250,7 +239,6 @@ function checkClient(overrides: {
 	graceSeconds?: number | undefined;
 	extraPolicies?: { cachePrefix: string; graceSeconds: number }[];
 	rules?: OidcTrustSummaryInput[];
-	includeMergedCloseRule?: boolean;
 	views?: ReuseViewSummaryInput[];
 	caches?: CacheSummaryInput[];
 	cachePages?: { caches: CacheSummaryInput[]; cursor?: string }[];
@@ -278,13 +266,7 @@ function checkClient(overrides: {
 			list: () =>
 				Promise.resolve(
 					oidcTrustListResponseSchema.parse({
-						rules: [
-							...(overrides.rules ?? []),
-							...(overrides.rules?.length &&
-							overrides.includeMergedCloseRule !== false
-								? [prCloseRule]
-								: [])
-						]
+						rules: overrides.rules ?? []
 					})
 				)
 		}
@@ -526,8 +508,7 @@ describe('runGithubCheck', () => {
 					'ok: PR runs reuse the default cache; branch runs build outputs without PR-cache reuse'
 			},
 			{ label: 'pull-request cache access', value: 'ok' },
-			{ label: 'root prefix', value: 'ok' },
-			{ label: 'merged pull-request closure trust rule', value: 'ok' }
+			{ label: 'root prefix', value: 'ok' }
 		]);
 	});
 
@@ -571,8 +552,7 @@ describe('runGithubCheck', () => {
 					value:
 						'failed: gh-1234-pr-1 has access that differs from the selected public mode'
 				},
-				{ label: 'root prefix', value: 'ok' },
-				{ label: 'merged pull-request closure trust rule', value: 'ok' }
+				{ label: 'root prefix', value: 'ok' }
 			]
 		});
 	});
@@ -618,8 +598,7 @@ describe('runGithubCheck', () => {
 					value:
 						'failed: gh-1234-pr-2 has access that differs from the selected public mode'
 				},
-				{ label: 'root prefix', value: 'ok' },
-				{ label: 'merged pull-request closure trust rule', value: 'ok' }
+				{ label: 'root prefix', value: 'ok' }
 			]
 		});
 	});
@@ -656,8 +635,7 @@ describe('runGithubCheck', () => {
 					'ok: PR runs reuse the default cache; branch runs build outputs without PR-cache reuse'
 			},
 			{ label: 'pull-request cache access', value: 'ok' },
-			{ label: 'root prefix', value: 'ok' },
-			{ label: 'merged pull-request closure trust rule', value: 'ok' }
+			{ label: 'root prefix', value: 'ok' }
 		]);
 	});
 
@@ -804,10 +782,7 @@ describe('runGithubCheck', () => {
 			checks: failure.checks,
 			rows: findings(results).slice(0, 2)
 		}).toStrictEqual({
-			checks: [
-				'pull-request trust rule',
-				'merged pull-request closure trust rule'
-			],
+			checks: ['pull-request trust rule'],
 			rows: [
 				{
 					label: 'pull-request trust rule',
@@ -876,14 +851,6 @@ describe('runGithubCheck', () => {
 			check: 'pull-request trust rule',
 			row: 0,
 			detail: 'create caches on cache gh-1234-pr-1'
-		},
-		{
-			name: 'pull-request cache deletion',
-			operation: 'cache:close',
-			rules: [withoutOperation(prRule, 'cache:close'), branchRule],
-			check: 'pull-request trust rule',
-			row: 0,
-			detail: 'close caches on cache gh-1234-pr-1'
 		},
 		{
 			name: 'pull-request root listing',
@@ -1016,8 +983,7 @@ describe('runGithubCheck', () => {
 					'ok: PR runs reuse the default cache; branch runs build outputs without PR-cache reuse'
 			},
 			{ label: 'pull-request cache access', value: 'ok' },
-			{ label: 'root prefix', value: 'ok' },
-			{ label: 'merged pull-request closure trust rule', value: 'ok' }
+			{ label: 'root prefix', value: 'ok' }
 		]);
 	});
 });
@@ -1031,26 +997,3 @@ function expectIncomplete(
 ): asserts error is GithubCheckIncompleteError {
 	expect(error).toBeInstanceOf(GithubCheckIncompleteError);
 }
-
-it('reports missing merged-close authority separately from ordinary PR publication', async () => {
-	const results: ResultRow[][] = [];
-	await expect(
-		runGithubCheck(
-			url,
-			options,
-			reporter(results),
-			checkClient({
-				rules: [prRule, branchRule],
-				includeMergedCloseRule: false
-			}),
-			checkDependencies({})
-		)
-	).rejects.toMatchObject({
-		checks: ['merged pull-request closure trust rule']
-	});
-	expect(findings(results).at(-1)).toStrictEqual({
-		label: 'merged pull-request closure trust rule',
-		value:
-			'failed: rules branch, pr match the job identity but none permits close caches on cache gh-1234-pr-1; add the grant to one rule'
-	});
-});

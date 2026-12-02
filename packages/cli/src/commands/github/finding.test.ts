@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	type CheckStatus,
+	isPassingStatus,
 	PassedCheckFinding,
 	ReuseViewPriorityInsufficientFinding
 } from './finding.ts';
@@ -38,5 +40,16 @@ describe('CheckFinding', () => {
 				detail: "view priority 40 does not exceed the destination's 40"
 			}
 		});
+	});
+});
+
+describe('isPassingStatus', () => {
+	it.each<[CheckStatus, boolean]>([
+		['ok', true],
+		['warning', true],
+		['failed', false],
+		['unverified', false]
+	])('treats %s as passing: %s', (status, isPassing) => {
+		expect(isPassingStatus(status)).toBe(isPassing);
 	});
 });

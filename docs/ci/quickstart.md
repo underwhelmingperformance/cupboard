@@ -54,8 +54,8 @@ cupboard github setup https://cupboard.example.workers.dev/t/acme \
   --workflow-ref 'underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@refs/tags/v*'
 ```
 
-This adds three [trust rules][trust-rules] to your tenant. A trust rule tells
-the tenant which GitHub Actions jobs to accept, and what each job can do.
+This adds two [trust rules][trust-rules] to your tenant. A trust rule tells the
+tenant which GitHub Actions jobs to accept, and what each job can do.
 
 [trust-rules]: ./trust-rules.md
 
@@ -63,8 +63,6 @@ the tenant which GitHub Actions jobs to accept, and what each job can do.
   Each run can create its pull request's cache, publish to it, close it, and
   reopen it. The cache is called `gh-<repository-id>-pr-<number>`, where
   `<repository-id>` is GitHub's numeric ID for the repository.
-- The **merged pull-request closure trust rule** lets a close event remove the
-  write access of the merged pull request's cache.
 - The **branch trust rule** accepts runs of the workflow on `main` and lets them
   publish to the default cache. This covers pushes, manual runs and scheduled
   runs.

@@ -65,7 +65,6 @@ import { tenantUrlArgument } from '../url-argument.ts';
 import { type GithubCheckOptions, runGithubCheck } from './github/check.ts';
 import {
 	githubBranchClaims,
-	githubMergedPullRequestClaims,
 	githubPullRequestClaims
 } from './github/claims.ts';
 import {
@@ -88,7 +87,7 @@ import { verifyWorkflowReference } from './github/workflow-reference.ts';
 import {
 	githubBranchAddBody,
 	githubPrAddBody,
-	githubPrCloseAddBody
+	isMergedCloseRule
 } from './oidc-trust.ts';
 import {
 	lookupRepository,
@@ -413,7 +412,7 @@ function isRuleMatchingBody(
 
 interface DesiredTrustRule {
 	readonly step: string;
-	readonly kind: 'pull-request' | 'branch' | 'merged-close';
+	readonly kind: 'pull-request' | 'branch';
 	readonly trigger: string;
 	readonly body: OidcTrustAddBodyInput;
 	readonly tokenClaims: Readonly<Record<string, string>>;
@@ -985,28 +984,18 @@ export async function runGithubSetup(
 					workflowReference: publishingReference
 				})
 			})
-		},
-		{
-			step: 'merged pull-request closure trust rule',
-			kind: 'merged-close',
-			trigger: 'merged pull requests',
-			body: githubPrCloseAddBody(url, identity, {
-				repo: options.repo,
-				jobWorkflowRef: publishingReference,
-				allowBranchWorkflow: options.allowBranchWorkflow
-			}),
-			tokenClaims: githubMergedPullRequestClaims(url, identity, {
-				baseBranch: identity.defaultBranch,
-				...(workflowReference.pin.kind !== 'tag-pattern' && {
-					workflowReference: publishingReference
-				})
-			})
 		}
 	];
 	const { rules } = await reporter.phase('Reading trust rules', () =>
 		client.oidcTrust.list()
 	);
-	const classification = classifyTrustRules(rules, desiredRules);
+	// Setup writes no merged-close rule, but callers of `cupboard-publish.yml`
+	// with `manage-pr-cache` still need one, so setup never offers to remove it.
+	// `github check --fix` removes the merged-close rules that no job needs.
+	const classification = classifyTrustRules(
+		rules.filter((rule) => !isMergedCloseRule(rule, identity.repositoryId)),
+		desiredRules
+	);
 
 	if (
 		[...classification.conflicts, ...classification.uncertain].some(

@@ -12,6 +12,7 @@ import {
 } from '@cupboard/protocol/oidc';
 import { selectModelledOidcTrust } from '@cupboard/protocol/oidc-trust-diagnostics';
 import {
+	hasMatchingOidcTrustIdentity,
 	isClaimSatisfied,
 	type OidcTrustRule,
 	preferredModelledOidcTrustRules
@@ -26,6 +27,7 @@ import {
 	WorkflowReferenceMutableError,
 	WorkflowReferenceNotFoundError
 } from '../../errors.ts';
+import { isMergedCloseRule } from '../oidc-trust.ts';
 import { trustRuleRows } from '../oidc-trust/format.ts';
 import {
 	lookupRepository,
@@ -64,6 +66,7 @@ import {
 	BuildInputsRecordingUnverifiedFinding,
 	CheckFinding,
 	FailedCheckFinding,
+	isPassingStatus,
 	PassedCheckFinding,
 	ReadAuthenticationConfiguredFinding,
 	ReadAuthenticationUnverifiedFinding,
@@ -80,7 +83,11 @@ import {
 	type ReuseViewRequirement,
 	withMergedCloseCases
 } from './publication.ts';
-import { pullRequestLifecycleFindings } from './pull-request-lifecycle.ts';
+import {
+	isPullRequestCacheManaged,
+	pullRequestClosedTriggerFindings,
+	pullRequestLifecycleFindings
+} from './pull-request-lifecycle.ts';
 import { publicationReadAuthority } from './read-authority.ts';
 import {
 	checkPublicationTrust,
@@ -145,6 +152,19 @@ export interface DiscoveredGithubCheckResult {
 	preset reuse view.
 	*/
 	readonly repairableJobs: readonly DiscoveredPublishingJob[];
+	/**
+	The merged-close rules of the repository that no discovered job needs and
+	that accept only the default branch. A repair removes them.
+	*/
+	readonly unusedMergedCloseRules: readonly OidcTrustRule[];
+	/**
+	The merged-close rules that no discovered job needs but that also accept
+	other branches. GitHub runs a merged pull request's `closed` run from the
+	workflows of its base branch, and the check reads only the workflows of
+	the default branch, so a pull request into another branch could still use
+	such a rule. The check reports these rules, and a repair keeps them.
+	*/
+	readonly retainedMergedCloseRules: readonly OidcTrustRule[];
 	readonly verifiedWorkflowReferences: ReadonlySet<string>;
 	readonly scheduleNote?: string;
 	readonly branchNote?: string;
@@ -248,7 +268,7 @@ function isRepairableFinding(
 ): boolean {
 	if (finding.status !== 'failed') {
 		return (
-			finding.status === 'ok' ||
+			isPassingStatus(finding.status) ||
 			finding instanceof ReadAuthenticationUnverifiedFinding
 		);
 	}
@@ -285,9 +305,87 @@ function isRepairableJob(
 }
 
 export function isRepairOffered(
-	result: Pick<DiscoveredGithubCheckResult, 'repairableJobs'>
+	result: Pick<
+		DiscoveredGithubCheckResult,
+		'repairableJobs' | 'unusedMergedCloseRules'
+	>
 ): boolean {
-	return result.repairableJobs.length > 0;
+	return (
+		result.repairableJobs.length > 0 || result.unusedMergedCloseRules.length > 0
+	);
+}
+
+interface UnusedMergedCloseRules {
+	readonly removable: OidcTrustRule[];
+	readonly retained: OidcTrustRule[];
+}
+
+/**
+The repository's merged-close rules that no merged-close run of a discovered
+job would use, split into the rules that accept only the default branch and
+the rules that also accept other branches. Both lists are empty when a job
+could still need a rule: a job that the check cannot model, a preset job with
+a pinned workflow that the check cannot read, or a workflow on the default
+branch while the check reads another branch.
+*/
+function unusedMergedCloseRules(
+	discovery: WorkflowDiscovery,
+	identity: RepositoryIdentity,
+	tenant: URL,
+	branch: string,
+	rules: readonly OidcTrustRule[]
+): UnusedMergedCloseRules {
+	const none: UnusedMergedCloseRules = { removable: [], retained: [] };
+
+	if (branch !== identity.defaultBranch || discovery.unverified.length > 0) {
+		return none;
+	}
+
+	const mergedCloseCases: PublicationCase[] = [];
+
+	for (const job of discovery.jobs) {
+		if (
+			job.kind === 'flake' &&
+			job.doesClosePullRequestCache === undefined &&
+			isPullRequestCacheManaged(job, identity)
+		) {
+			return none;
+		}
+
+		const model = modelPublishingJob(job, identity, tenant, branch);
+
+		if (
+			model.cases.length === 0 ||
+			model.findings.some(({ finding }) => finding.status === 'unverified')
+		) {
+			return none;
+		}
+
+		mergedCloseCases.push(
+			...withMergedCloseCases(model.cases, identity).filter(
+				(publication) => publication.lifecycle === 'merged-close'
+			)
+		);
+	}
+
+	const unused = rules.filter(
+		(rule) =>
+			isMergedCloseRule(rule, identity.repositoryId) &&
+			mergedCloseCases.every(
+				(publication) =>
+					!hasMatchingOidcTrustIdentity([rule], publication.claims)
+			)
+	);
+	const defaultBranchReference = `refs/heads/${identity.defaultBranch}`;
+
+	return {
+		removable: unused.filter(
+			(rule) => rule.claims.ref === defaultBranchReference
+		),
+		retained: unused.filter(
+			(rule) => rule.claims.ref !== defaultBranchReference
+		)
+	};
 }
 
 function findingDetails(findings: readonly PublishingJobFinding[]): string[] {
@@ -298,7 +396,9 @@ function findingDetails(findings: readonly PublishingJobFinding[]): string[] {
 			return [];
 		}
 
-		return trigger === undefined ? detail : `${trigger}: ${detail}`;
+		const triggered = trigger === undefined ? detail : `${trigger}: ${detail}`;
+
+		return finding.status === 'warning' ? `warning: ${triggered}` : triggered;
 	});
 }
 
@@ -796,7 +896,8 @@ async function inspectJob(
 			identity,
 			discovery.jobs,
 			discovery.unverified
-		)
+		),
+		...pullRequestClosedTriggerFindings(job)
 	];
 
 	for (const publication of withMergedCloseCases(model.cases, identity)) {
@@ -950,6 +1051,13 @@ export async function inspectDiscoveredGithubCheck(
 		);
 	}
 
+	const unusedRules = unusedMergedCloseRules(
+		discovery,
+		identity,
+		tenant,
+		branch,
+		rules
+	);
 	const scheduleNote =
 		identity.defaultBranch !== branch &&
 		discovery.jobs.some((job) => hasTrigger(job, 'schedule'))
@@ -990,7 +1098,15 @@ export async function inspectDiscoveredGithubCheck(
 		...(branchNote === undefined
 			? []
 			: [{ label: 'Branch', value: branchNote }]),
-		...(repairableJobs.length > 0 &&
+		...unusedRules.removable.map((rule) => ({
+			label: 'Unused merged-close rule',
+			value: `${rule.id}: no discovered job closes a pull-request cache after a merge`
+		})),
+		...unusedRules.retained.map((rule) => ({
+			label: 'Merged-close rule kept',
+			value: `${rule.id}: no job on ${identity.defaultBranch} closes a pull-request cache after a merge, but the rule also accepts pull requests into other branches, and the check does not read their workflows; remove it with cupboard oidc-trust remove if no branch needs it`
+		})),
+		...((repairableJobs.length > 0 || unusedRules.removable.length > 0) &&
 		options.isFixRequested !== true &&
 		options.isVerification !== true
 			? [
@@ -1015,6 +1131,12 @@ export async function inspectDiscoveredGithubCheck(
 		data: {
 			revision: discovery.revision,
 			jobs,
+			...(unusedRules.removable.length > 0 && {
+				unusedMergedCloseRuleIds: unusedRules.removable.map((rule) => rule.id)
+			}),
+			...(unusedRules.retained.length > 0 && {
+				retainedMergedCloseRuleIds: unusedRules.retained.map((rule) => rule.id)
+			}),
 			...(scheduleNote !== undefined && { scheduleNote }),
 			...(branchNote !== undefined && { branchNote })
 		},
@@ -1060,6 +1182,8 @@ export async function inspectDiscoveredGithubCheck(
 		branch,
 		jobs,
 		repairableJobs,
+		unusedMergedCloseRules: unusedRules.removable,
+		retainedMergedCloseRules: unusedRules.retained,
 		verifiedWorkflowReferences,
 		...(scheduleNote !== undefined && { scheduleNote }),
 		...(branchNote !== undefined && { branchNote })

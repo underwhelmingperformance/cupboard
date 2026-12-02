@@ -88,6 +88,9 @@ function nestedJob(job: string, preset: string) {
 		caller: '.github/workflows/ci.yml',
 		job: `publish (inner.yml: ${job})`,
 		kind: 'flake',
+		...(preset === 'pull-request-and-branch' && {
+			doesClosePullRequestCache: false
+		}),
 		workflowRef:
 			'underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@refs/tags/v0.0.35',
 		inputs: { url: tenant.href, preset },
@@ -162,6 +165,7 @@ jobs:
 					caller: '.github/workflows/cupboard.yml',
 					job: 'publish (cupboard-publish.yml: publish)',
 					kind: 'flake',
+					doesClosePullRequestCache: false,
 					workflowRef:
 						'underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@refs/tags/v0.0.35',
 					inputs: {
@@ -2169,6 +2173,7 @@ it.each([
 					kind: 'flake',
 					trustedContributorReuse: true,
 					pullRequestsReadPermission: permission,
+					doesClosePullRequestCache: false,
 					workflowRef:
 						'underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@refs/tags/v0.0.35',
 					inputs: { url: tenant.href, preset: 'pull-request-and-branch' },

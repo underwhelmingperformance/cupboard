@@ -69,7 +69,8 @@ cupboard oidc-trust add-github-branch https://cupboard.example.workers.dev/t/acm
 ```
 
 There is also `add-github-tag`, for release tags, and `add-github-pr-close`, for
-merged PR closure. Each command writes one rule:
+merged PR closure by callers of `cupboard-publish.yml` with
+`manage-pr-cache: true`. Each command writes one rule:
 
 | Command               | Accepts runs with                               | Cache                                     | Roots                             | Grants                                            |
 | --------------------- | ----------------------------------------------- | ----------------------------------------- | --------------------------------- | ------------------------------------------------- |
@@ -113,16 +114,31 @@ deletion.
 
 Runs triggered by `pull_request_target` don't match this rule.
 
-Merged close runs use `refs/heads/<base-branch>` in the signed `ref`. GitHub's
-OIDC issuer does not provide a signed PR number, so a merged close run cannot
-use the publication rule's `{pr}` substitution. `github setup` creates a
-separate rule for merged closure, and `github check` models the merged ref
-separately. To add that rule manually:
+The flake preset needs no merged-close rule, and `github setup` doesn't add one.
+A preset workflow run doesn't close the pull request's cache: the GitHub webhook
+that `github setup` configures closes it, and the cache's idle lifetime closes
+it if the webhook doesn't.
+
+A merged pull request's `closed` run uses the workflow of its base branch, and
+`github check` reads only the default branch. `github check --fix` therefore
+offers to remove an unused merged-close rule only when the rule accepts nothing
+but the default branch's ref. It reports every other unused merged-close rule
+and keeps it. That includes the rule that earlier releases of `github setup`
+wrote, which accepts every branch. Remove such a rule with
+`cupboard oidc-trust remove` once no workflow on any branch closes caches after
+a merge.
+
+A caller of `cupboard-publish.yml` with `manage-pr-cache: true` closes its cache
+in the run for the pull request's `closed` event. Merged close runs use
+`refs/heads/<base-branch>` in the signed `ref`. GitHub's OIDC issuer does not
+provide a signed PR number, so a merged close run cannot use the publication
+rule's `{pr}` substitution. Such a caller needs a separate rule for merged
+closure, and `github check` models the merged ref separately. To add the rule:
 
 ```sh
 cupboard oidc-trust add-github-pr-close https://cupboard.example.workers.dev/t/acme \
-  --repo acme/app \
-  --workflow-ref underwhelmingperformance/cupboard/.github/workflows/cupboard-flake-publish.yml@refs/tags/vX.Y.Z
+  --repo acme/app --cache-template 'pr-{pr}' \
+  --workflow-ref underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@refs/tags/vX.Y.Z
 ```
 
 This rule requires a workflow pinned to a commit, tag or explicit tag pattern,
