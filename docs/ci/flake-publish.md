@@ -771,3 +771,120 @@ publishing run for the pull request reopens the cache before it publishes. See
 
 [Cache creation defaults]: ../admin/caches.md#defaults-for-new-caches
 [Closing and reopening caches]: ../admin/caches.md#closing-and-reopening-a-cache
+
+## Closing pull-request caches
+
+`cupboard github setup` configures a GitHub webhook for the repository. GitHub
+delivers each pull request's `closed` event to the tenant, and the tenant closes
+the pull request's cache, `gh-<repository id>-pr-<number>`, whether or not the
+pull request was merged.
+
+GitHub delivers the `closed` event however the pull request closes. That
+includes a close or a merge by a workflow that uses `GITHUB_TOKEN`, which starts
+no workflow run.
+
+Setup:
+
+1. Finds the repository's webhook key, or creates one. The key may close only
+   the repository's pull-request caches. [Webhook keys][webhook-keys] explains
+   what else it can and can't do. A grant on every cache, the wildcard grant, is
+   the only grant that covers a webhook key's grant templates, so only a tenant
+   administrator with the wildcard grant can create, list or delete a webhook
+   key. Setup lists and creates webhook keys, so its webhook steps need the
+   wildcard grant.
+2. Creates the repository's hook, or updates the hook that has the key's URL,
+   the URL of an earlier secret version, or the URL of a deleted webhook key of
+   the same tenant. The hook subscribes to `pull_request` and `meta` events,
+   sends JSON and verifies TLS. Setup always sends the hook's secret and never
+   prints it.
+3. Pings the hook and reads the ping's delivery from GitHub. A 2xx status proves
+   the URL and the secret. GitHub can record the ping after a delay. If it
+   hasn't after about ten seconds, setup reports the hook as unverified, and
+   [`cupboard github check`][github-check-webhook] shows the result later.
+4. Gives each open pull-request cache of the repository the 14-day idle lifetime
+   that the preset gives new caches, so a cache closes even when its pull
+   request closed before the webhook existed. Setup replaces a different
+   lifetime, such as one that a tenant administrator set with
+   `cupboard cache set-idle-close`, and skips a cache that closes while setup
+   runs. Setup runs this step with `--skip-webhook` too.
+
+The CLI of a release before webhook closure refuses the summary of a cache that
+has an idle lifetime, so a publishing run that pins such a release fails once
+its pull-request cache has one. The first release that can read idle lifetimes
+is also the first whose flake workflow has no `close-cache` job, so setup uses
+that job to recognise an earlier release. Setup runs step 4 only when the
+`--workflow-ref` release and the release of every job that uses the repository's
+pull-request caches can read idle lifetimes. Setup finds those jobs on the
+repository's default branch, as [`cupboard github check`][github-check] does:
+preset jobs, and installable jobs with `manage-pr-cache: true`. For an
+installable job, setup reads the flake workflow of the same release.
+
+Setup skips step 4 and reports the skip when one of these releases is earlier.
+It also skips the step when it can't tell which release runs:
+
+- for a tag pattern such as `refs/tags/v*`;
+- when GitHub refuses to show the repository's workflows, because the token
+  lacks the repository permission "Contents: read";
+- when it can't read or model one of the repository's workflows, which
+  `cupboard github check` then reports.
+
+The existing pull-request caches then keep no idle lifetime, and if the webhook
+misses a pull request's closure, its cache stays open until someone closes it.
+Fix the cause that setup reports and run setup again to apply the lifetimes.
+`cupboard github check --fix` decides the same way from the jobs that it
+discovers.
+
+The pull-request trust rule that setup writes doesn't permit `cache:close`,
+because the preset's runs no longer close caches. When the `--workflow-ref`
+release has the `close-cache` job, or the reference is a tag pattern that can
+match such a release, the rule still permits it.
+
+The GitHub requests use `GH_TOKEN`, or `GITHUB_TOKEN` when `GH_TOKEN` isn't set.
+The token needs the repository permission "Webhooks: write". Without such a
+token, setup still applies the tenant configuration, reports that the webhook
+wasn't configured and which permission is missing, and exits 77. Pass
+`--skip-webhook` to configure only the tenant. Pull-request caches then close
+only through their idle lifetime. For a private repository, step 4 also needs
+"Contents: read", because setup reads the repository's workflows.
+
+Re-run setup whenever the hook needs repairing, such as after an operator
+[rotates the deployment's webhook key][webhook-key-rotation]. Setup finds the
+existing hook and rewrites its URL and secret. To replace a hook's secret, for
+example after it has leaked, pass `--rotate-webhook-secret`. The key moves to a
+new secret version, and the previous URL and secret stop working at once. When
+the repository already has the key's hook, setup first writes the key's current
+URL and secret to the hook. That update needs "Webhooks: write", so a token
+without it stops setup before the key moves, and the hook keeps working.
+
+`cupboard github deliveries` lists what the tenant did with each delivery,
+newest first:
+
+```sh
+cupboard github deliveries https://cupboard.example.workers.dev/t/acme \
+  --repo acme/app
+```
+
+```text
+Received              Repository  PR  Closed      Outcome     Cache         Key slot
+2026-12-01 14:03 UTC  acme/app    7   merged      closed      gh-1234-pr-7  A
+2026-12-01 09:40 UTC  acme/app    5   not merged  superseded  gh-1234-pr-5  A
+```
+
+The key slot is the deployment key slot that verified the delivery. `--json`
+prints the deliveries to standard output as a JSON array instead.
+
+When you delete the repository's webhook key with `cupboard access-key delete`,
+the hook's deliveries stop closing caches, but the hook stays in GitHub.
+Revoking the sign-in session in which setup ran has the same effect, because it
+deletes the keys that setup created in that session. The hook keeps sending
+deliveries, which the tenant refuses, and `cupboard github check` reports it as
+an orphaned hook. Run `cupboard github setup`, which creates a new key and
+points the hook at it. Setup replaces one orphaned hook, and only when the
+repository has no hook for its current key, so delete any other orphaned hook in
+the repository's settings. Deleting a hook in GitHub sends a `meta` event, and
+the tenant then deletes the webhook key of that hook.
+
+[webhook-keys]: ../admin/access.md#webhook-keys
+[github-check-webhook]: ./github-check.md#checking-the-webhook
+[github-check]: ./github-check.md
+[webhook-key-rotation]: ../operator/deploying.md#github-webhook-keys

@@ -12,20 +12,21 @@ tests.
 
 ## Exit status
 
-The command exits 1 if any check of a publishing job failed, and 69 if no check
-failed but at least one could not be verified. With `--fix`, once the repair has
-written a change, the command exits 1 if a later step of the repair fails, even
-for a transient failure such as an exhausted GitHub API rate limit. It also
-exits 1 if a repaired publishing job still fails or cannot be verified.
-Publishing jobs that the repair did not change still give 1 or 69 as above. The
-[CLI scripting reference][cli-scripting] lists the exit statuses that all
-commands share.
+The command exits 1 if any check of a publishing job or of the
+[webhook][checking-webhook] failed, and 69 if no check failed but at least one
+could not be verified. With `--fix`, once the repair has written a change, the
+command exits 1 if a later step of the repair fails, even for a transient
+failure such as an exhausted GitHub API rate limit. It also exits 1 if a
+repaired publishing job still fails or cannot be verified. Publishing jobs that
+the repair did not change still give 1 or 69 as above. The [CLI scripting
+reference][cli-scripting] lists the exit statuses that all commands share.
 
 Cancellation keeps exit status 130 and reports any confirmed changes. An
 unconfirmed write request keeps the underlying failure's exit status, such as 75
 for a temporary failure or 130 for cancellation. Its error reports that the
 attempted write may have completed.
 
+[checking-webhook]: #checking-the-webhook
 [cli-scripting]: ../reference/cli-scripting.md#exit-status
 
 ## Finding the publishing jobs
@@ -491,6 +492,82 @@ Before writing, the repair reads the branch revision, trust rules and views
 again, and sends the branch lookup with `Cache-Control: no-cache`. If the
 revision, the rules or the views changed, the repair stops without writing, and
 you can run the check again.
+
+## Checking the webhook
+
+When a discovered job uses the flake preset, the check also reports on the
+GitHub webhook through which the tenant closes the repository's pull-request
+caches, in a separate `github-check-webhook` result:
+
+| Check                       | Passes when                                                                                                                                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webhook key`               | The repository has a webhook key, and the key's status is `valid`.                                                                                                                                                                    |
+| `orphaned webhook`          | No hook points at this tenant's webhook route with a key that no longer exists. Such a hook's deliveries fail.                                                                                                                        |
+| `GitHub webhook`            | A hook has the key's current URL, is active, subscribes to `pull_request` and `meta`, sends JSON and verifies TLS.                                                                                                                    |
+| `GitHub webhook deliveries` | The hook's latest delivery received a 2xx status. A 403 means that the hook's secret doesn't match or is missing.                                                                                                                     |
+| `webhook delivery log`      | Either the tenant received the newest entry of its delivery log for the repository before GitHub last updated the hook, or the entry isn't a refusal and the current deployment key verified it. A `hook-mismatch` entry also passes. |
+
+The tenant computes a webhook key's status with the same check that it applies
+to every delivery: whether the enabled trust rules still give the key's grant to
+the identity that created the key. Any status other than `valid` fails the
+check, because the tenant refuses the key's deliveries:
+
+- `identity-not-allowed`: no enabled trust rule matches the identity, because
+  the rule was disabled, removed or changed.
+- `grants-not-covered`: rules match the identity but don't cover the key's
+  grant.
+- `rules-ambiguous`: several rules match the identity, and none is preferred.
+- `rule-unreadable`: the deployment can't read an enabled rule for the
+  identity's issuer.
+
+`cupboard access-key list` shows the same status for each webhook key. Fix the
+trust rules, or delete the old key with `cupboard access-key delete` and run
+setup, which creates a key for your own identity.
+
+A hook whose key no longer exists is reported before the other GitHub rows.
+Revoking the sign-in session in which setup ran deletes the keys that setup
+created in that session and leaves their hooks orphaned. Setup replaces one
+orphaned hook, and only when the repository has no hook for its current key, so
+the check tells you to run setup for that hook and to delete any other orphaned
+hook in GitHub. A hook with the URL of an earlier secret version of the key
+fails, because the tenant refuses its deliveries.
+
+The delivery log row lists the newest five entries. Setup updates the hook every
+time it runs, so the newest entry decides the result only when the tenant
+received it after GitHub last updated the hook. An older entry shows a
+configuration that setup has since replaced, and the row reports it without
+failing. For a refusal that setup repairs (`key-absent`, `version-stale`, or a
+delivery that the previous deployment key verified), the row tells you to run
+setup. For any other refusal, it tells you to read `cupboard github deliveries`.
+A `hook-mismatch` entry records a `meta` deletion of a hook other than the key's
+hook, and it doesn't fail the row.
+
+The tenant lists webhook keys and the delivery log only to a caller with the
+wildcard grant. When the tenant refuses either listing, the check reports the
+`webhook key` row as unverified, skips the other webhook rows and exits 69.
+
+The GitHub part needs `GH_TOKEN` or `GITHUB_TOKEN` with the repository
+permission "Webhooks: read". Without it, the check reports the hook as
+unverified and exits 69. Re-running `cupboard github setup` fixes every webhook
+failure except a key with a status other than `valid`, an orphaned hook that
+setup doesn't replace and a refusal that setup doesn't repair. [Closing
+pull-request caches][closing-caches] describes what setup does.
+
+With `--fix`, the check offers to run the webhook steps of
+`cupboard github setup` when setup can repair a failed webhook check. After you
+confirm, it also asks GitHub to redeliver the hook's failed closures from the
+last three days, the period in which GitHub accepts a redelivery, and then
+checks the webhook again. It skips a closure whose pull request is open now, and
+reports the skip, because the redelivered closure could close the cache of a
+pull request that has been reopened. These requests need "Webhooks: write", and
+reading a pull request's state needs "Pull requests: read". When GitHub refuses
+to show a pull request, the repair skips its closure and reports that the
+permission is missing. Like setup, the repair applies the idle lifetime only
+when every discovered job that manages a pull-request cache pins a release that
+can read it. Those jobs are the preset jobs and the installable jobs with
+`manage-pr-cache: true`.
+
+[closing-caches]: ./flake-publish.md#closing-pull-request-caches
 
 ## Checking one workflow reference
 
