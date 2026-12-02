@@ -235,8 +235,10 @@ cupboard session revoke https://cupboard.example.workers.dev/t/acme <id>
 cupboard access-key list https://cupboard.example.workers.dev/t/acme
 ```
 
-Revoking a session also deletes the [webhook keys][webhook-keys] that were
-created in it.
+Revoking a session also deletes the [webhook keys][webhook-keys] that
+`cupboard github setup` created in it. Run `cupboard github check` for each
+repository afterwards. It reports each hook that lost its key, and
+`cupboard github setup` gives the hook a new key.
 
 [webhook-keys]: #webhook-keys
 
@@ -270,8 +272,12 @@ the key's deliveries, such as `identity-not-allowed` after the creator's trust
 rule was removed, disabled or changed.
 
 Only a tenant administrator with the wildcard grant can create, list or delete
-webhook keys. Deleting a webhook key stops its hook's deliveries from closing
-anything.
+webhook keys, read their delivery log with `cupboard github deliveries`, or get
+a hook's secret. Deleting a webhook key stops its hook's deliveries from closing
+anything. `cupboard access-key delete` doesn't change the hook in GitHub, so the
+hook keeps sending deliveries, which the tenant refuses. `cupboard github check`
+reports such a hook as orphaned. Delete the hook in GitHub, or run
+`cupboard github setup`, which creates a new key and points the hook at it.
 
 `cupboard github setup` creates each webhook key below the sign-in session in
 which it runs, so revoking that session deletes the key.

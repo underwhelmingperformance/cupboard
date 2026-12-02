@@ -90,6 +90,13 @@ A few things to know about `github setup`:
   also returns 404 when a private repository is inaccessible, so check the
   repository name and the token's access if the command reports that it was not
   found.
+- It also configures a GitHub webhook that closes a pull request's cache when
+  the pull request closes. That needs a token with the repository permission
+  "Webhooks: write". Without one, setup configures the tenant and exits 77; pass
+  `--skip-webhook` to leave the webhook out. For a private repository, the token
+  also needs "Contents: read", so that setup can read the repository's workflows
+  before it gives open pull-request caches an idle lifetime. See [Closing
+  pull-request caches][closing-caches].
 - Temporary GitHub failures exit with status 75. Check [GitHub Status] and try
   again. For a connection failure, also check your network connection.
 - The root names include the repository's name, so if you rename the repository,
@@ -98,6 +105,7 @@ A few things to know about `github setup`:
   access mode that conflicts with stored caches. Setup does not create a view.
 
 [GitHub Status]: https://www.githubstatus.com/
+[closing-caches]: ./flake-publish.md#closing-pull-request-caches
 
 ### Why the workflow reference ends in `v*`
 
