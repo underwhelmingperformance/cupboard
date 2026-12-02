@@ -92,6 +92,7 @@ import m0089 from './0089_plan_archive_identity.sql';
 import m0090 from './0090_access_keys.sql';
 import m0091 from './0091_inheritance_deferrals.sql';
 import m0092 from './0092_cache_idle_close.sql';
+import m0093 from './0093_webhook_access_keys.sql';
 
 export default {
 	journal,
@@ -188,6 +189,7 @@ export default {
 		m0089,
 		m0090,
 		m0091,
-		m0092
+		m0092,
+		m0093
 	}
 };

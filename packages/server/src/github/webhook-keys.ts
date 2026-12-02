@@ -1,13 +1,9 @@
 import { bytesToHex } from '@cupboard/nix-store/encoding';
+import {
+	type GithubWebhookKeySlot,
+	githubWebhookKeySlotSchema
+} from '@cupboard/protocol/access-keys';
 import { z } from 'zod';
-
-/**
-The two Worker secrets that can contain a GitHub webhook key. Deploy
-rotates the key into the slot that is not current, and the old key keeps
-verifying deliveries until the operator retires it.
-*/
-export const githubWebhookKeySlotSchema = z.enum(['A', 'B']);
-export type GithubWebhookKeySlot = z.infer<typeof githubWebhookKeySlotSchema>;
 
 // The key from a `GITHUB_WEBHOOK_KEY_*` binding. The brand stops a caller
 // from passing an arbitrary string where a deployment key is required.

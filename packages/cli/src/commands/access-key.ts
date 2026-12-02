@@ -8,6 +8,7 @@ import {
 } from '@cupboard/nix-store/scalars';
 import { byCodeUnit } from '@cupboard/nix-store/store-path';
 import {
+	type AccessKeyActor,
 	type AccessKeyCreateRequest,
 	type AccessKeyCreateResponse,
 	type AccessKeyDeleteResponse,
@@ -16,8 +17,11 @@ import {
 	accessKeyIdSchema,
 	type AccessKeyListRequest,
 	type AccessKeyListResponse,
+	type AccessKeyStatus,
 	type AccessKeySummary,
-	type UnreadableAccessKey
+	bearerAccessKeyCreateResponseSchema,
+	type UnreadableAccessKey,
+	type WebhookAccessKeySummary
 } from '@cupboard/protocol/access-keys';
 import { tenantContract } from '@cupboard/protocol/contract';
 import {
@@ -481,8 +485,8 @@ export async function runAccessKeyCreate(
 	reporter: Reporter,
 	client: Pick<AccessKeyClient, 'create'>
 ): Promise<void> {
-	const created = await reporter.phase('Creating access key', () =>
-		client.create(request)
+	const created = await reporter.phase('Creating access key', async () =>
+		bearerAccessKeyCreateResponseSchema.parse(await client.create(request))
 	);
 
 	reporter.result({
@@ -598,10 +602,15 @@ A key in a listing: one with grants that the server can read, or one that
 only a wildcard holder sees because the server cannot read its grants.
 */
 type ListedAccessKey =
-	| { readonly kind: 'readable'; readonly key: AccessKeySummary }
+	| {
+			readonly kind: 'readable';
+			readonly key: AccessKeySummary | WebhookAccessKeySummary;
+	  }
 	| { readonly kind: 'unreadable'; readonly key: UnreadableAccessKey };
 
-function readableListed(key: AccessKeySummary): ListedAccessKey {
+function readableListed(
+	key: AccessKeySummary | WebhookAccessKeySummary
+): ListedAccessKey {
 	return { kind: 'readable', key };
 }
 
@@ -609,7 +618,22 @@ function unreadableListed(key: UnreadableAccessKey): ListedAccessKey {
 	return { kind: 'unreadable', key };
 }
 
-function accessKeyRow(key: AccessKeySummary): ResultRow {
+function accessKeyRow(
+	key: AccessKeySummary | WebhookAccessKeySummary
+): ResultRow {
+	if ('kind' in key) {
+		return {
+			label: key.id,
+			value: [
+				`webhook for ${actorDescription(key.actor)}`,
+				`secret version ${String(key.secretVersion)}`,
+				'closes pull-request caches',
+				`status ${key.status}: ${webhookKeyStatusDescription(key.status)}`,
+				...keyDetails(key)
+			].join('; ')
+		};
+	}
+
 	return {
 		label: key.id,
 		value: [
@@ -617,6 +641,34 @@ function accessKeyRow(key: AccessKeySummary): ResultRow {
 			...keyDetails(key)
 		].join('; ')
 	};
+}
+
+const webhookKeyStatusDescriptions: Readonly<Record<AccessKeyStatus, string>> =
+	{
+		valid: "the trust rules allow the key's grant",
+		'identity-not-allowed':
+			'no enabled trust rule matches the identity that created the key',
+		'grants-not-covered':
+			"the trust rules for the identity that created the key do not cover the key's grant",
+		'rules-ambiguous':
+			'several trust rules match the identity that created the key, and none is preferred',
+		'rule-unreadable':
+			'the deployment cannot read an enabled trust rule for the issuer of the identity that created the key'
+	};
+
+/**
+Describes a webhook key's status. The description does not include the
+identity that created the key.
+*/
+export function webhookKeyStatusDescription(status: AccessKeyStatus): string {
+	return webhookKeyStatusDescriptions[status];
+}
+
+// The only actor is a GitHub repository webhook.
+function actorDescription(actor: AccessKeyActor): string {
+	return actor.hookId === undefined
+		? `GitHub repository ${actor.repositoryId}`
+		: `GitHub repository ${actor.repositoryId}, hook ${actor.hookId}`;
 }
 
 function unreadableAccessKeyRow(key: UnreadableAccessKey): ResultRow {
@@ -629,7 +681,9 @@ function unreadableAccessKeyRow(key: UnreadableAccessKey): ResultRow {
 	};
 }
 
-function keyDetails(key: UnreadableAccessKey): string[] {
+function keyDetails(
+	key: UnreadableAccessKey | WebhookAccessKeySummary
+): string[] {
 	return [
 		`subject ${key.subject}`,
 		...(key.rule === undefined ? [] : [`rule ${key.rule}`]),
@@ -641,7 +695,7 @@ function keyDetails(key: UnreadableAccessKey): string[] {
 						: `created in sign-in session ${key.parent.id}`
 				]),
 		`created ${formatTimestamp(key.createdAt)}`,
-		key.expiresAt === undefined
+		!('expiresAt' in key) || key.expiresAt === undefined
 			? 'does not expire'
 			: `expires ${formatTimestamp(key.expiresAt)}`
 	];

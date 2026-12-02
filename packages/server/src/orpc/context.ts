@@ -4,7 +4,10 @@ import type { VerifyReportInput } from '@cupboard/protocol/reports';
 
 import type { AccessIdentityKeyContext } from '../auth/access-identity.ts';
 import type { Principal } from '../auth/principal.ts';
-import type { AccessKeyStore } from '../do/access-key-store.ts';
+import type {
+	AccessKeyStore,
+	DescribeWebhookKey
+} from '../do/access-key-store.ts';
 import type { AttestationsService } from '../do/attestations-service.ts';
 import type { AuthKeysService } from '../do/auth-keys-service.ts';
 import type { BuildInputsService } from '../do/build-inputs-service.ts';
@@ -59,6 +62,8 @@ export interface TenantRpcServices {
 	readonly signingKeys: SigningKeysService;
 	readonly authKeys: AuthKeysService;
 	readonly refreshSessions: RefreshSessionsService;
+	// Computes the state of each webhook key in one listing.
+	webhookKeyStates(logger: Logger): DescribeWebhookKey;
 	readonly accessKeys: AccessKeyStore;
 	// The grants of a stored access key, for procedures that act on one.
 	readonly accessKeyGrants: AccessKeyGrantsResolver;

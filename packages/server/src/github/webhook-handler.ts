@@ -1,4 +1,5 @@
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
+import { type GithubWebhookKeySlot } from '@cupboard/protocol/access-keys';
 import { isoTimestamp } from '@cupboard/protocol/scalars';
 import {
 	readResponseBytes,
@@ -15,10 +16,7 @@ import {
 	type DeliveryCorrelation,
 	type GithubPullRequestClosedMessage
 } from './pull-request-closed.ts';
-import {
-	type GithubWebhookKey,
-	type GithubWebhookKeySlot
-} from './webhook-keys.ts';
+import { type GithubWebhookKey } from './webhook-keys.ts';
 import {
 	deriveGithubWebhookSecret,
 	type GithubWebhookSubject

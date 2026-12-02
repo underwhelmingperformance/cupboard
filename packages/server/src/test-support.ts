@@ -31,8 +31,8 @@ import { NixSignature } from '@cupboard/nix-store/signature';
 import { byCodeUnit } from '@cupboard/nix-store/store-path';
 import { zstdCompressionStream } from '@cupboard/nix-store/zstd';
 import {
-	type AccessKeyCreateResponse,
-	accessKeyIdSchema
+	accessKeyIdSchema,
+	type BearerAccessKeyCreateResponse
 } from '@cupboard/protocol/access-keys';
 import { buildInputsCapability } from '@cupboard/protocol/build-inputs';
 import {
@@ -178,6 +178,7 @@ import {
 	pendingUploads,
 	signingKeys
 } from './db/schema.ts';
+import { type DescribeWebhookKey } from './do/access-key-store.ts';
 import { maintenanceRetryPrefix } from './do/alarm.ts';
 import { AttestationCasService } from './do/attestation-cas-service.ts';
 import {
@@ -1376,7 +1377,7 @@ identity `alice` from the test issuer every grant.
 */
 export const testAccessKeyRule = trustRuleIdSchema.parse('alice-rule');
 
-function installTestAccessKeyRule(context: ServerContext): void {
+export function installTestAccessKeyRule(context: ServerContext): void {
 	context.db
 		.insert(oidcTrust)
 		.values({
@@ -1395,11 +1396,20 @@ function installTestAccessKeyRule(context: ServerContext): void {
 Installs {@link testAccessKeyRule} in `server` and creates an access key with
 `grants` whose root is that rule and the identity `alice`.
 */
+/**
+A webhook key state for tests that create or list webhook keys without
+checking their state.
+*/
+export const testWebhookKeyState: DescribeWebhookKey = () => ({
+	status: 'valid',
+	hookUrl: 'https://cupboard.example.test/github/webhooks'
+});
+
 export function createTestAccessKey(
 	server: DurableObjectStub<CupboardServer>,
 	grants: AuthorizationDetails,
 	expiresAt?: Date
-): Promise<AccessKeyCreateResponse> {
+): Promise<BearerAccessKeyCreateResponse> {
 	return runInDurableObject(server, async (instance) => {
 		installTestAccessKeyRule(instance.context);
 

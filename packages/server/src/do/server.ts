@@ -364,6 +364,7 @@ import {
 	type VerificationResult,
 	VerificationService
 } from './verification-service.ts';
+import { WebhookKeyStates } from './webhook-key-state.ts';
 
 const serverErrorStatus: number = StatusCodes.INTERNAL_SERVER_ERROR;
 const forbiddenStatus: number = StatusCodes.FORBIDDEN;
@@ -2728,6 +2729,15 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			signingKeys: this.signingKeys,
 			authKeys: this.authKeys,
 			refreshSessions: this.refreshSessions,
+			webhookKeyStates: (logger) => {
+				const states = new WebhookKeyStates(
+					this.context,
+					this.oidcTrust,
+					logger
+				);
+
+				return (key) => states.describe(key);
+			},
 			accessKeys: this.context.accessKeys,
 			accessKeyGrants: (id) => {
 				const parsed = accessKeyIdSchema.safeParse(id);

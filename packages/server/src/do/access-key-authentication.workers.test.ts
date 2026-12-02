@@ -1,8 +1,8 @@
 import { byCodeUnit } from '@cupboard/nix-store/store-path';
 import {
-	type AccessKeyCreateResponse,
-	accessKeyCreateResponseSchema,
-	accessKeyListResponseSchema
+	accessKeyListResponseSchema,
+	type BearerAccessKeyCreateResponse,
+	bearerAccessKeyCreateResponseSchema
 } from '@cupboard/protocol/access-keys';
 import {
 	type AuthorizationDetails,
@@ -40,7 +40,7 @@ import { type ServerContext } from './context.ts';
 async function aliceKey(
 	grants: AuthorizationDetails,
 	expiresAt?: Date
-): Promise<AccessKeyCreateResponse> {
+): Promise<BearerAccessKeyCreateResponse> {
 	await bootstrap();
 
 	return createTestAccessKey(currentServer(), grants, expiresAt);
@@ -97,7 +97,7 @@ describe('access-key authentication in the tenant object', () => {
 	it.each([
 		{
 			name: 'a wrong secret for a stored key',
-			secret: (key: AccessKeyCreateResponse) =>
+			secret: (key: BearerAccessKeyCreateResponse) =>
 				key.secret.replace(/[\da-f]{64}$/u, '0'.repeat(64))
 		},
 		{
@@ -300,7 +300,9 @@ describe('access keys acting on access keys', () => {
 	it('creates a key below the key that authenticates the request', async () => {
 		const parent = await aliceKey(readDefault);
 		const response = await createWith(parent.secret, { grants: readDefault });
-		const created = accessKeyCreateResponseSchema.parse(await response.json());
+		const created = bearerAccessKeyCreateResponseSchema.parse(
+			await response.json()
+		);
 		const stored = await runInDurableObject(currentServer(), (instance) =>
 			instance.context.db
 				.select({
@@ -359,7 +361,9 @@ describe('access keys acting on access keys', () => {
 			grants: readDefault,
 			expiresAt: expiry.toISOString()
 		});
-		const child = accessKeyCreateResponseSchema.parse(await created.json());
+		const child = bearerAccessKeyCreateResponseSchema.parse(
+			await created.json()
+		);
 		await runInDurableObject(currentServer(), (instance) => {
 			instance.context.db
 				.update(accessKeys)

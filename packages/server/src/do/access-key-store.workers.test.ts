@@ -33,6 +33,7 @@ import {
 	migrateThrough,
 	resetTestServer,
 	testTokenIdentity,
+	testWebhookKeyState,
 	underOneUnitOfWork
 } from '../test-support.ts';
 
@@ -208,9 +209,21 @@ describe('access-key creation', () => {
 
 			return {
 				created,
-				rows: context.db.select().from(accessKeys).all(),
+				// A bearer key leaves the webhook columns null.
+				rows: context.db
+					.select()
+					.from(accessKeys)
+					.all()
+					.map(({ actorJson, grantTemplatesJson, secretVersion, ...row }) => ({
+						...row,
+						webhookColumns: [
+							actorJson,
+							grantTemplatesJson,
+							secretVersion
+						].every((value) => value === null)
+					})),
 				ancestry: storedAncestry(context),
-				listed: store.list([{ type: 'cupboard_wildcard' }])
+				listed: store.list([{ type: 'cupboard_wildcard' }], testWebhookKeyState)
 			};
 		});
 		const { id, secret } = result.created;
@@ -235,8 +248,10 @@ describe('access-key creation', () => {
 			rows: [
 				{
 					id,
+					kind: 'bearer',
 					secretHash,
 					grantsJson: JSON.stringify([readBuilds]),
+					webhookColumns: true,
 					parentKind: 'session',
 					parentId: session,
 					rootIdentityJson: JSON.stringify(testTokenIdentity('alice')),
@@ -472,7 +487,10 @@ describe('access-key listing and deletion', () => {
 			);
 
 			return {
-				listed: later.list([cacheGrant('builds', ['access-key:list'])]),
+				listed: later.list(
+					[cacheGrant('builds', ['access-key:list'])],
+					testWebhookKeyState
+				),
 				expected: {
 					accessKeys: [builds].map(({ secret: _, ...key }) => key),
 					unreadableAccessKeys: []
@@ -494,12 +512,12 @@ describe('access-key listing and deletion', () => {
 				created.push(key);
 			}
 
-			const first = store.list(wildcard, { limit: 2 });
+			const first = store.list(wildcard, testWebhookKeyState, { limit: 2 });
 
 			return {
 				pages: [
 					first,
-					store.list(wildcard, {
+					store.list(wildcard, testWebhookKeyState, {
 						limit: 2,
 						...(first.cursor !== undefined && { cursor: first.cursor })
 					})
@@ -647,8 +665,14 @@ describe('access-key listing and deletion', () => {
 
 			return {
 				listed: store
-					.list([cacheGrant('builds', ['access-key:list'])])
-					.accessKeys.map((key) => ({ id: key.id, grants: key.grants })),
+					.list(
+						[cacheGrant('builds', ['access-key:list'])],
+						testWebhookKeyState
+					)
+					.accessKeys.map((key) => ({
+						id: key.id,
+						grants: 'grants' in key ? key.grants : undefined
+					})),
 				verified: [partly.id, wholly.id].map(
 					(id) => store.verifiable(id, now)?.key.grants
 				),
@@ -801,8 +825,8 @@ describe('access-key expiry', () => {
 				const afterCollection = {
 					keys: storedKeyIds(instance.context),
 					authority: store.grantsOf(unreadable.id),
-					listedToWildcard: store.list(wildcard),
-					listedToCache: store.list(cacheScoped)
+					listedToWildcard: store.list(wildcard, testWebhookKeyState),
+					listedToCache: store.list(cacheScoped, testWebhookKeyState)
 				};
 
 				return {
