@@ -202,6 +202,9 @@ you retire the key, check the `cupboard.github_webhook.key_slot` attribute on
 the control Worker's request spans, which records the slot that verified each
 delivery.
 
+Tenant administrators can also check the key slot of each delivery in
+`cupboard github deliveries`.
+
 The deploy refuses to rotate while both slots are set, so retire the old key
 before the next rotation.
 

@@ -77,6 +77,10 @@ import {
 	workflowReferenceClaimsOverlap
 } from './github/convention.ts';
 import { isDeepEqual } from './github/deep-equal.ts';
+import {
+	type GithubDeliveriesOptions,
+	runGithubDeliveries
+} from './github/deliveries.ts';
 import { inspectDiscoveredGithubCheck } from './github/discovered-check.ts';
 import {
 	githubWorkflowSource,
@@ -1514,6 +1518,34 @@ export function registerGithubCommands(
 					)
 				}
 			);
+		});
+
+	github
+		.command('deliveries')
+		.description(
+			"List the tenant's GitHub webhook deliveries, newest first, with what the tenant did with each."
+		)
+		.argument('<url>', tenantUrlArgument, parseWorkerUrl)
+		.option(
+			'--repo <owner/name>',
+			'list only the deliveries of this GitHub repository',
+			parseRepository
+		)
+		.option('--json', 'print the deliveries to standard output as a JSON array')
+		.action(async (url: URL, options: GithubDeliveriesOptions) => {
+			const reporter = commandUi(program, programOptions).reporter();
+			const rpc = tenantRpc(url, {
+				credential: cachedOwnerProvider(url, {
+					signal: programOptions.signal
+				}),
+				signal: programOptions.signal
+			});
+
+			await runGithubDeliveries(options, reporter, rpc, {
+				...(programOptions.signal !== undefined && {
+					signal: programOptions.signal
+				})
+			});
 		});
 
 	github
