@@ -9,6 +9,7 @@ import {
 	storePathHashSchema,
 	tenantIdSchema
 } from '@cupboard/nix-store/scalars';
+import { cacheMetadataMaxPaths } from '@cupboard/protocol/cache-metadata';
 import { isoTimestamp } from '@cupboard/protocol/scalars';
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
@@ -1597,4 +1598,53 @@ it('reads each lifecycle row once for a view read across ten named caches', asyn
 			'SEARCH path_read_revocation USING INDEX path_read_revocation_native_identity_idx (tenant=? AND cache_kind=? AND cache_name=? AND store_path_hash=?)'
 		]
 	});
+});
+
+it('reads 81 rows for a full metadata page of which the cache serves half', async () => {
+	const database = drizzleD1(env.CUPBOARD_DB, { schema: d1Schema });
+	const alphabet = '0123456789abcdfghijklmnpqrsvwxyz';
+	const hashes = Array.from({ length: cacheMetadataMaxPaths }, (_, index) =>
+		storePathHashSchema.parse(
+			`${alphabet.charAt(index % 32)}${alphabet.charAt(Math.floor(index / 32) % 32)}`.repeat(
+				16
+			)
+		)
+	);
+	const served = hashes.slice(0, hashes.length / 2);
+	await seedOwnedNarReference();
+	// D1 binds at most 100 values in one statement, so insert one row each.
+	for (const storePathHash of served) {
+		await database.insert(d1Schema.blobReference).values({
+			tenant,
+			...cacheIdentityColumns(defaultCache()),
+			storePathHash,
+			generation: referencedGeneration,
+			narHash,
+			cacheGeneration: firstCacheGeneration
+		});
+	}
+	const lists = jsonValueLists(hashes);
+	const [list] = lists;
+
+	if (list === undefined) {
+		throw new Error('the page produced no bound list');
+	}
+
+	const query = narInfoReferenceQuery(
+		database,
+		tenant,
+		defaultCache(),
+		list
+	).toSQL();
+	const measured = await env.CUPBOARD_DB.prepare(query.sql)
+		.bind(...query.params)
+		.all();
+
+	// A client that walks a closure through the metadata probe sends pages of
+	// `cacheMetadataMaxPaths` paths, and each page runs this query once.
+	expect({
+		lists: lists.length,
+		found: measured.results.length,
+		read: measured.meta.rows_read
+	}).toStrictEqual({ lists: 1, found: served.length, read: 81 });
 });
