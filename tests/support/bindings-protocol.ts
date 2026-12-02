@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+import {
+	githubHookDeletedMessageSchema,
+	githubPullRequestClosedMessageSchema
+} from '../../packages/server/src/github/webhook-messages.ts';
+
 // The requests that the test harnesses send to the bindings Worker, and its
 // responses. Both sides import these schemas.
 
@@ -71,6 +76,20 @@ export const objectHeadResponseSchema = z.strictObject({
 export const kvPutRequestSchema = z.strictObject({
 	key: z.string(),
 	value: z.string()
+});
+
+/**
+A queued GitHub webhook message for the bindings Worker to pass to a tenant
+object's consumer, so a test can await its processing. The bindings Worker
+parses the message with the queue consumer's schemas for these kinds, so a
+message that the consumer would refuse fails the test.
+*/
+export const githubWebhookDeliveryRequestSchema = z.strictObject({
+	tenant: z.string(),
+	message: z.discriminatedUnion('kind', [
+		githubPullRequestClosedMessageSchema,
+		githubHookDeletedMessageSchema
+	])
 });
 
 export const manualAlarmRequestSchema = z.strictObject({
