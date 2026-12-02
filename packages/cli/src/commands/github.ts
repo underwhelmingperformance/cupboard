@@ -87,6 +87,7 @@ import {
 	pinnedWorkflowClosesPullRequestCache,
 	type WorkflowSource
 } from './github/discovery.ts';
+import { isPresetJob } from './github/publication.ts';
 import {
 	type GithubTrustScope,
 	githubTrustScopes,
@@ -96,11 +97,17 @@ import {
 import { type GithubWebhookTenantClient } from './github/webhook.ts';
 import { type GithubHooksApi, githubHooksApi } from './github/webhook-api.ts';
 import {
+	checkGithubWebhook,
+	finishGithubWebhookCheck,
+	withWebhookFindings
+} from './github/webhook-check.ts';
+import {
 	applyPullRequestIdleLifetime,
 	discoveredPullRequestCacheRelease,
 	leastPinnedReleaseSupport,
 	type PinnedReleaseSupport,
 	pinnedReleaseSupport,
+	pullRequestCacheRelease,
 	type PullRequestIdleLifetimeClient,
 	setUpGithubWebhook,
 	type WebhookSetupStep
@@ -1386,11 +1393,13 @@ function defaultGithubHooks(
 interface GithubCheckCommandDependencies {
 	readonly inspectDiscoveredGithubCheck: typeof inspectDiscoveredGithubCheck;
 	readonly runDiscoveredGithubRepair: typeof runDiscoveredGithubRepair;
+	readonly githubHooks: typeof githubHooksApi;
 }
 
 const defaultCheckDependencies: GithubCheckCommandDependencies = {
 	inspectDiscoveredGithubCheck,
-	runDiscoveredGithubRepair
+	runDiscoveredGithubRepair,
+	githubHooks: githubHooksApi
 };
 
 export function registerGithubCommands(
@@ -1403,7 +1412,9 @@ export function registerGithubCommands(
 			defaultCheckDependencies.inspectDiscoveredGithubCheck,
 		runDiscoveredGithubRepair:
 			programOptions.runDiscoveredGithubRepair ??
-			defaultCheckDependencies.runDiscoveredGithubRepair
+			defaultCheckDependencies.runDiscoveredGithubRepair,
+		githubHooks:
+			programOptions.githubHooks ?? defaultCheckDependencies.githubHooks
 	};
 	const github = program
 		.command('github')
@@ -1603,7 +1614,17 @@ export function registerGithubCommands(
 				'could not be verified. With --fix, once the repair has written a change,',
 				'it exits 1 if a later step of the repair fails, even for a transient',
 				'failure, or if a repaired job still fails or cannot be verified. Jobs',
-				'that the repair did not change still give 1 or 69 as above.'
+				'that the repair did not change still give 1 or 69 as above.',
+				'',
+				'For a repository that uses the flake preset, the check also inspects',
+				'its GitHub webhook, which needs GH_TOKEN or GITHUB_TOKEN with the',
+				'repository permission "Webhooks: read". With --fix, it re-runs the',
+				'webhook steps of github setup and asks GitHub to redeliver the failed',
+				'closures of the last three days, which needs "Webhooks: write". It',
+				'skips a closure whose pull request is open now; reading a pull',
+				'request\'s state needs "Pull requests: read". The tenant shows webhook',
+				'keys and the delivery log only to a caller with the wildcard grant;',
+				'without it, the webhook check is unverified.'
 			].join('\n')
 		)
 		.action(async (url: URL, options: GithubCheckCommandOptions) => {
@@ -1712,18 +1733,65 @@ export function registerGithubCommands(
 				dependencies
 			);
 
-			await offerDiscoveredGithubRepair(result, ui, options.fix === true, () =>
-				checkDependencies.runDiscoveredGithubRepair(
-					url,
-					{
-						...options,
-						...(accessKeyFor(options) !== undefined && { hasAccessKey: true })
-					},
+			const webhook = result.discovery.jobs.some((job) => isPresetJob(job))
+				? await checkGithubWebhook(
+						url,
+						result.identity,
+						ui,
+						{
+							accessKeys: rpc.accessKeys,
+							githubWebhooks: rpc.githubWebhooks,
+							caches: {
+								list: client.caches.list,
+								update: {
+									inNamedCache: (input) => rpc.caches.update.inNamedCache(input)
+								}
+							}
+						},
+						{
+							isFixRequested: options.fix === true,
+							pinnedRelease: pullRequestCacheRelease(
+								result.discovery,
+								result.identity
+							),
+							hooks: (access) =>
+								checkDependencies.githubHooks(result.identity.fullName, {
+									access,
+									...(programOptions.signal !== undefined && {
+										signal: programOptions.signal
+									})
+								}),
+							...(programOptions.signal !== undefined && {
+								signal: programOptions.signal
+							})
+						}
+					)
+				: undefined;
+
+			try {
+				await offerDiscoveredGithubRepair(
+					result,
 					ui,
-					client,
-					dependencies,
-					result
-				)
-			);
+					options.fix === true,
+					() =>
+						checkDependencies.runDiscoveredGithubRepair(
+							url,
+							{
+								...options,
+								...(accessKeyFor(options) !== undefined && {
+									hasAccessKey: true
+								})
+							},
+							ui,
+							client,
+							dependencies,
+							result
+						)
+				);
+			} catch (error) {
+				throw withWebhookFindings(error, webhook);
+			}
+
+			finishGithubWebhookCheck(webhook);
 		});
 }

@@ -91,6 +91,14 @@ export function isRpcProcedureMissingError(error: unknown): boolean {
 	);
 }
 
+/**
+Whether the server refused a procedure because the caller's grants do not
+cover it.
+*/
+export function isRpcForbiddenError(error: unknown): boolean {
+	return error instanceof ORPCError && error.code === 'FORBIDDEN';
+}
+
 export function isRpcCacheAlreadyExistsError(error: unknown): boolean {
 	return error instanceof ORPCError && error.code === 'CACHE_ALREADY_EXISTS';
 }

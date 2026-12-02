@@ -2366,9 +2366,20 @@ export class CheckDiscrepanciesError extends CliError {
 	}
 }
 
+/**
+Some checks failed. `unverified` lists the checks that could not be verified
+as well.
+*/
 export class GithubCheckFailedError extends CliError {
-	constructor(public readonly checks: readonly string[]) {
-		super(`Configuration checks failed: ${checks.join(', ')}`);
+	constructor(
+		public readonly checks: readonly string[],
+		public readonly unverified: readonly string[] = []
+	) {
+		super(
+			unverified.length === 0
+				? `Configuration checks failed: ${checks.join(', ')}`
+				: `Configuration checks failed: ${checks.join(', ')}. Could not verify: ${unverified.join(', ')}`
+		);
 		this.name = 'GithubCheckFailedError';
 	}
 }
