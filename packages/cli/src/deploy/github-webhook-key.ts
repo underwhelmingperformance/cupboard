@@ -99,6 +99,7 @@ export class GithubWebhookKeyRotationRefusedError extends CliUsageError {
 	constructor(readonly slot: GithubWebhookKeySlot) {
 		super(
 			`Both GitHub webhook key slots are set. Re-run \`cupboard github setup\` for every repository whose hook still uses slot ${slot}. ` +
+				'`cupboard github deliveries` shows the slot of each delivery. ' +
 				`Then retire slot ${slot} with \`cupboard deploy --retire-github-webhook-key\` before rotating again.`
 		);
 		this.name = 'GithubWebhookKeyRotationRefusedError';

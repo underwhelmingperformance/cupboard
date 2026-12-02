@@ -111,6 +111,7 @@ under [docs/](../README.md) explain when to use each one.
   - [`cupboard oidc-trust remove`](#cupboard-oidc-trust-remove)
 - [`cupboard github`](#cupboard-github)
   - [`cupboard github setup`](#cupboard-github-setup)
+  - [`cupboard github deliveries`](#cupboard-github-deliveries)
   - [`cupboard github check`](#cupboard-github-check)
 - [`cupboard check`](#cupboard-check)
 - [`cupboard plan`](#cupboard-plan)
@@ -2665,18 +2666,20 @@ Usage: cupboard github [options] [command]
 Set up and check a tenant for cupboard's GitHub flake publish workflow.
 
 Options:
-  -h, --help             display help for command
+  -h, --help                  display help for command
 
 Commands:
-  setup [options] <url>  Add the trust rules that cupboard's flake publish
-                         workflow needs for a GitHub repository, and configure
-                         the repository's webhook, through which the tenant
-                         closes a pull request's cache when the pull request
-                         closes.
-  check [options] <url>  Check that the tenant will accept the publishing jobs
-                         in a GitHub repository's workflow files, and offer to
-                         repair the tenant's settings.
-  help [command]         display help for command
+  setup [options] <url>       Add the trust rules that cupboard's flake publish
+                              workflow needs for a GitHub repository, and
+                              configure the repository's webhook, through which
+                              the tenant closes a pull request's cache when the
+                              pull request closes.
+  deliveries [options] <url>  List the tenant's GitHub webhook deliveries,
+                              newest first, with what the tenant did with each.
+  check [options] <url>       Check that the tenant will accept the publishing
+                              jobs in a GitHub repository's workflow files, and
+                              offer to repair the tenant's settings.
+  help [command]              display help for command
 ```
 
 #### cupboard github setup
@@ -2710,6 +2713,24 @@ configuration, reports that the webhook was not configured and exits 77.
 For a private repository, giving open pull-request caches an idle
 lifetime also needs "Contents: read", because setup reads the
 repository's workflows.
+```
+
+#### cupboard github deliveries
+
+```text
+Usage: cupboard github deliveries [options] <url>
+
+List the tenant's GitHub webhook deliveries, newest first, with what the tenant
+did with each.
+
+Arguments:
+  url                  tenant URL (e.g.
+                       https://cupboard.example.workers.dev/t/<slug>)
+
+Options:
+  --repo <owner/name>  list only the deliveries of this GitHub repository
+  --json               print the deliveries to standard output as a JSON array
+  -h, --help           display help for command
 ```
 
 #### cupboard github check
