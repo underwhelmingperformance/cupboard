@@ -495,14 +495,13 @@ they share the same run root as the original attempt.
 - If you cancel a run, whatever it has already published stays in the cache,
   kept by the run root. The roots of targets that it hadn't finished stay as
   they were.
-- If you rerun an `opened` or `synchronize` publishing run after its pull
-  request has closed, an existing closed cache rejects publication. Use
-  `cupboard cache reopen` before rerunning if you want to publish to it. A rerun
-  of a `reopened` event explicitly reopens the cache again. If garbage
+- If you rerun a publishing pull-request run after its pull request has closed,
+  setup reopens the closed cache and the rerun publishes to it. If garbage
   collection has already removed the cache, the rerun creates an empty
-  replacement. The pull request's earlier `closed` event does not close the
-  replacement, so close it yourself with `cupboard cache close` after
-  publication.
+  replacement. The pull request is already closed, so no later event closes the
+  cache again. Close it yourself with `cupboard cache close` after publication.
+  A cache with an idle lifetime, such as the preset's pull-request cache, also
+  closes once no run has written a root to it for that long.
 
 ## Where to look when something goes wrong
 
