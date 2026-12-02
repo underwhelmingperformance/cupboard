@@ -71,7 +71,7 @@ import {
 	verifyR2Credentials
 } from './command.ts';
 import { parseDeploymentConfig } from './config.ts';
-import { collectResources } from './deploy-run.ts';
+import { collectResources, type DeployOptions } from './deploy-run.ts';
 import { deploymentNameSchema } from './deployment-name.ts';
 import type { DeploymentTarget, StartingPlan } from './existing-deployment.ts';
 import {
@@ -1597,8 +1597,9 @@ describe('verifyR2Credentials', () => {
 });
 
 describe('withClaimSecret', () => {
-	const options = {
+	const options: DeployOptions = {
 		domain: undefined,
+		githubWebhookKey: { during: 'A', after: 'A' },
 		secrets: {
 			control: [{ name: 'CONTROL_KEY_WRAP_SECRET', text: 'wrap' }],
 			tenant: [{ name: 'R2_BUCKET_NAME', text: 'cupboard-blobs' }]

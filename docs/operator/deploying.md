@@ -162,6 +162,74 @@ again. Tenant access tokens issued before the change can no longer create access
 keys, and they expire within 15 minutes. If `PUSH_ID_SIGNING_KEY` is set in the
 environment, `init` uploads that value to both Workers on every deploy.
 
+`init` also shows `GITHUB_WEBHOOK_KEY_A` on the first deploy that generates it.
+Keep a copy so that you can restore it if a Worker's secret is ever deleted, as
+[Restoring a lost webhook key][restore-webhook-key] describes.
+
+[restore-webhook-key]: #restoring-a-lost-webhook-key
+
+## GitHub webhook keys
+
+Both Workers derive the secret of each GitHub webhook from a deployment key, so
+cupboard stores no secret for each hook. The key has two slots,
+`GITHUB_WEBHOOK_KEY_A` and `GITHUB_WEBHOOK_KEY_B`, and the plain variable
+`GITHUB_WEBHOOK_KEY_CURRENT` selects the slot from which new hook secrets are
+derived. The control Worker verifies a delivery with the current slot and then
+with the other slot, if it is set. The first deploy generates slot `A` and
+selects it. Each later deploy reads the selected slot from the live Workers and
+keeps it.
+
+To rotate the key, for example after the deployment key has leaked:
+
+```sh
+cupboard deploy --rotate-github-webhook-key
+```
+
+The deploy generates a key in the unused slot, writes it to the control Worker
+and then to the tenant Worker, and only then selects the new slot on both. From
+then on, new hook secrets come from the new slot. Hooks whose secrets come from
+the old slot keep working, because the old slot still verifies their deliveries.
+
+When every hook uses the new key, delete the old one:
+
+```sh
+cupboard deploy --retire-github-webhook-key
+```
+
+Deliveries from a hook that still uses the old key then fail with 403. Before
+you retire the key, check the `cupboard.github_webhook.key_slot` attribute on
+the control Worker's request spans, which records the slot that verified each
+delivery.
+
+The deploy refuses to rotate while both slots are set, so retire the old key
+before the next rotation.
+
+The deploy plan that you confirm shows each change to the webhook key: a
+generated or restored key, a switch of the current slot, and a retired key.
+
+### Restoring a lost webhook key
+
+A deploy generates a key only when neither Worker has the current slot's key.
+When only one Worker has it, for example because someone deleted the other
+Worker's secret or an earlier deploy stopped partway, the deploy refuses. A new
+key would replace the copy that the other Worker still has, and every installed
+hook would then fail with 403 until its secret is configured again.
+
+To restore the key, set the variable of the current slot to the value that you
+kept, and deploy again:
+
+```sh
+export GITHUB_WEBHOOK_KEY_A='<the value that you kept>'
+cupboard deploy
+unset GITHUB_WEBHOOK_KEY_A
+```
+
+While `GITHUB_WEBHOOK_KEY_A` or `GITHUB_WEBHOOK_KEY_B` is set in the
+environment, every deploy uploads its value to both Workers, so unset it after
+the deploy. Without a copy of the value, rotate the key with
+`cupboard deploy --rotate-github-webhook-key` and configure every hook's secret
+again.
+
 ## The instance name
 
 The instance name is the first part of every signing key's name. It lets Nix

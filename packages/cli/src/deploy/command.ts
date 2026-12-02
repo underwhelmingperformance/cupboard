@@ -84,6 +84,16 @@ import {
 	type StartingPlan,
 	startingPlanLookup
 } from './existing-deployment.ts';
+import {
+	generateGithubWebhookKey,
+	type GithubWebhookKeyAction,
+	githubWebhookKeySecretName,
+	liveGithubWebhookKeySlot,
+	type LiveGithubWebhookKeySlots,
+	planGithubWebhookKey,
+	restoredGithubWebhookKeySecrets,
+	suppliedGithubWebhookKeySecrets
+} from './github-webhook-key.ts';
 import type { CloudflareAccountId, ScriptName } from './identifiers.ts';
 import {
 	askFirstTenantSlug,
@@ -307,6 +317,15 @@ export interface DeployCliOptions {
 	readonly yes?: boolean;
 	readonly wrangler?: boolean;
 	readonly workersPlan?: WorkersPlanOverride;
+	/**
+	Generate a new GitHub webhook key in the other slot and make it the
+	current slot.
+	*/
+	readonly rotateGithubWebhookKey?: boolean;
+	/**
+	Delete the GitHub webhook key in the slot that is not current.
+	*/
+	readonly retireGithubWebhookKey?: boolean;
 }
 
 export interface DeployRuntimeOptions {
@@ -314,6 +333,29 @@ export interface DeployRuntimeOptions {
 	readonly signal?: AbortSignal;
 	readonly colour?: boolean;
 	readonly presentation?: import('@cupboard/reporter').PresentationLevel;
+}
+
+export class GithubWebhookKeyOptionsConflictError extends CliUsageError {
+	constructor() {
+		super(
+			'Choose one of --rotate-github-webhook-key and --retire-github-webhook-key.'
+		);
+		this.name = 'GithubWebhookKeyOptionsConflictError';
+	}
+}
+
+function deployGithubWebhookKeyAction(
+	options: DeployCliOptions
+): GithubWebhookKeyAction {
+	if (options.rotateGithubWebhookKey === true) {
+		if (options.retireGithubWebhookKey === true) {
+			throw new GithubWebhookKeyOptionsConflictError();
+		}
+
+		return 'rotate';
+	}
+
+	return options.retireGithubWebhookKey === true ? 'retire' : 'keep';
 }
 
 function bucketNameOf(config: DeploymentConfig): string {
@@ -1301,6 +1343,36 @@ async function deployFlow(
 		return existing;
 	};
 
+	const liveKeySlotChecks = new Map<
+		CloudflareAccountId,
+		Promise<LiveGithubWebhookKeySlots>
+	>();
+	const liveGithubWebhookKeySlotsFor = (
+		accountId: CloudflareAccountId
+	): Promise<LiveGithubWebhookKeySlots> => {
+		let live = liveKeySlotChecks.get(accountId);
+
+		if (live === undefined) {
+			const accountApi = apiFor(accountId);
+			live = (async () => {
+				const [control, tenant] = await Promise.all([
+					accountApi.getScriptConfiguration(artifact.config.control.name),
+					accountApi.getScriptConfiguration(artifact.config.tenant.name)
+				]);
+
+				return {
+					control: liveGithubWebhookKeySlot(control?.bindings),
+					tenant: liveGithubWebhookKeySlot(tenant?.bindings)
+				};
+			})();
+			liveKeySlotChecks.set(accountId, live);
+		}
+
+		return live;
+	};
+	const githubWebhookKeyAction = deployGithubWebhookKeyAction(cliOptions);
+	let generatedGithubWebhookKey: string | undefined;
+
 	const r2SecretNames = new Set(['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']);
 
 	// Existing R2 secrets survive an upload, but their values cannot be read
@@ -1417,10 +1489,59 @@ async function deployFlow(
 			}
 		}
 
+		const suppliedGithubWebhookKeys = suppliedGithubWebhookKeySecrets(
+			process.env
+		);
+		const githubWebhookKey = planGithubWebhookKey({
+			secrets: await existingSecretsFor(state.accountId),
+			live: await liveGithubWebhookKeySlotsFor(state.accountId),
+			action: githubWebhookKeyAction,
+			restored: suppliedGithubWebhookKeys.map(({ slot }) => slot)
+		});
+
+		const restoredGithubWebhookKeys = restoredGithubWebhookKeySecrets(
+			githubWebhookKey,
+			suppliedGithubWebhookKeys
+		);
+
+		controlSecrets.push(...restoredGithubWebhookKeys);
+		tenantSecrets.push(...restoredGithubWebhookKeys);
+
+		if (githubWebhookKey.generate !== undefined) {
+			const isNewlyGenerated = generatedGithubWebhookKey === undefined;
+			generatedGithubWebhookKey ??= generateGithubWebhookKey();
+			const name = githubWebhookKeySecretName(githubWebhookKey.generate);
+			const secret = { name, text: generatedGithubWebhookKey };
+
+			controlSecrets.push(secret);
+			tenantSecrets.push(secret);
+
+			if (isNewlyGenerated) {
+				generatedSecretNotes.push({
+					title: `Generated ${name}: save this value now`,
+					rows: [
+						{
+							label: 'What',
+							value: 'Derives the secrets of GitHub webhooks'
+						},
+						{
+							label: 'Why',
+							value:
+								githubWebhookKeyAction === 'rotate'
+									? 'Re-run `cupboard github setup` for each repository so that its hook uses the new key, then retire the old key with `cupboard deploy --retire-github-webhook-key`.'
+									: `If a Worker loses this secret, set ${name} to this value and deploy again, which restores it on both Workers and keeps existing hooks working. Without the value, rotate the key with \`cupboard deploy --rotate-github-webhook-key\` and re-run \`cupboard github setup\` for each repository.`
+						},
+						{ label: 'Value', value: generatedGithubWebhookKey, raw: true }
+					]
+				});
+			}
+		}
+
 		return {
 			options: {
 				domain: state.domain,
-				secrets: { control: controlSecrets, tenant: tenantSecrets }
+				secrets: { control: controlSecrets, tenant: tenantSecrets },
+				githubWebhookKey
 			},
 			missing,
 			annotated
@@ -1509,7 +1630,8 @@ async function deployFlow(
 					...deploymentReviewRows(reviewedPlan, options.secrets, state.domain, {
 						annotatedSecrets: annotated,
 						presentation: runtimeOptions.presentation,
-						target
+						target,
+						githubWebhookKey: options.githubWebhookKey
 					})
 				]);
 				warnMissing(missing);

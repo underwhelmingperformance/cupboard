@@ -118,21 +118,31 @@ Attestations record where published store paths came from. See
 
 ## Where keys and secrets are kept
 
-| What                                     | Where it's kept                                        | How it's protected                                                                                                                          |
-| ---------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tenant signing and access-token keys     | The tenant's Durable Object storage                    | Cloudflare's storage encryption. cupboard adds none.                                                                                        |
-| Control keys, which sign operator tokens | `CONTROL_DB`                                           | Encrypted with `CONTROL_KEY_WRAP_SECRET`.                                                                                                   |
-| `CONTROL_KEY_WRAP_SECRET`                | Only the control Worker, and the operator's copy       | The tenant Worker never has it. HKDF also uses this secret to derive the keys that encrypt operator refresh tokens.                         |
-| R2 access key                            | The tenant Worker                                      | It gives access to every tenant's stored objects.                                                                                           |
-| `PUSH_ID_SIGNING_KEY`                    | Both Workers                                           | It signs push IDs. HKDF also uses this secret to derive the keys that encrypt tenant refresh tokens and identities in tenant access tokens. |
-| Access keys                              | The tenant's Durable Object storage, as SHA-256 hashes | Each key contains 32 random bytes. The plaintext is never stored.                                                                           |
-| CLI sessions and Cloudflare sign-in      | `~/.config/cupboard` on each machine                   | File permissions. The Cloudflare sign-in can deploy to the account.                                                                         |
+| What                                     | Where it's kept                                        | How it's protected                                                                                                                                                |
+| ---------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tenant signing and access-token keys     | The tenant's Durable Object storage                    | Cloudflare's storage encryption. cupboard adds none.                                                                                                              |
+| Control keys, which sign operator tokens | `CONTROL_DB`                                           | Encrypted with `CONTROL_KEY_WRAP_SECRET`.                                                                                                                         |
+| `CONTROL_KEY_WRAP_SECRET`                | Only the control Worker, and the operator's copy       | The tenant Worker never has it. HKDF also uses this secret to derive the keys that encrypt operator refresh tokens.                                               |
+| R2 access key                            | The tenant Worker                                      | It gives access to every tenant's stored objects.                                                                                                                 |
+| `PUSH_ID_SIGNING_KEY`                    | Both Workers                                           | It signs push IDs. HKDF also uses this secret to derive the keys that encrypt tenant refresh tokens and identities in tenant access tokens.                       |
+| `GITHUB_WEBHOOK_KEY_A` and `_B`          | Both Workers                                           | Each GitHub webhook's secret is derived from the key in one of the slots. A leaked key lets its holder sign deliveries for every hook whose secret comes from it. |
+| Access keys                              | The tenant's Durable Object storage, as SHA-256 hashes | Each key contains 32 random bytes. The plaintext is never stored.                                                                                                 |
+| CLI sessions and Cloudflare sign-in      | `~/.config/cupboard` on each machine                   | File permissions. The Cloudflare sign-in can deploy to the account.                                                                                               |
 
 Changing `PUSH_ID_SIGNING_KEY` ends every tenant refresh session issued by this
 release, and tenant administrators with such a session have to sign in again.
 Changing `CONTROL_KEY_WRAP_SECRET` ends every operator session in the same way.
 Tenant access tokens issued before a change of `PUSH_ID_SIGNING_KEY` can no
 longer create access keys, and they expire within 15 minutes.
+
+Each hook's secret comes from a GitHub webhook key, so changing the key changes
+the secret of every hook that uses it. If the key leaks, anyone with it can sign
+deliveries for every hook whose secret comes from it while its slot is set.
+Rotate the key in stages, so that the hooks keep working while their secrets are
+configured again, and retire the old key as soon as the hooks have moved. See
+[GitHub webhook keys][github-webhook-keys].
+
+[github-webhook-keys]: ./operator/deploying.md#github-webhook-keys
 
 When a client uploads to R2, it gets a temporary credential. That credential can
 only write to its own push's staging area, and lasts at most six hours.

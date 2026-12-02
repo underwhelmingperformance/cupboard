@@ -41,6 +41,12 @@ import {
 	type DomainChange,
 	removedDomains
 } from './existing-deployment.ts';
+import {
+	githubWebhookKeyCurrentVariable,
+	type GithubWebhookKeyPlan,
+	githubWebhookKeySecretName,
+	type GithubWebhookKeySlot
+} from './github-webhook-key.ts';
 import type { DatabaseId, KvNamespaceId, ScriptName } from './identifiers.ts';
 import type { DeploySecrets } from './secrets.ts';
 import {
@@ -99,9 +105,17 @@ async function uploadScriptForPlan(
 	}
 }
 
+// A forced upload runs even when the Worker already has this build, so that
+// the uploaded `metadata` takes effect.
+interface UploadOptions {
+	readonly isForced?: boolean;
+	readonly metadata?: ScriptMetadata;
+}
+
 export interface DeployOptions {
 	readonly domain: string | undefined;
 	readonly secrets: DeploySecrets;
+	readonly githubWebhookKey: GithubWebhookKeyPlan;
 }
 
 export interface DeployDependencies {
@@ -236,6 +250,36 @@ export function choicePlanRows(
 /**
 Returns the deployment review at the requested level of detail.
 */
+/**
+Describes the changes that a deploy makes to the GitHub webhook key, for
+the plan that the operator confirms.
+*/
+function githubWebhookKeyReview(plan: GithubWebhookKeyPlan): string {
+	const changes = [
+		...(plan.restore ?? []).map(
+			(slot) =>
+				`restore ${githubWebhookKeySecretName(slot)} on both Workers from the environment`
+		),
+		...(plan.generate === undefined
+			? []
+			: [`generate ${githubWebhookKeySecretName(plan.generate)}`]),
+		...(plan.after === plan.during
+			? []
+			: [
+					`switch the current slot from ${plan.during} to ${plan.after}; hooks keep working until slot ${plan.during} is retired`
+				]),
+		...(plan.retire === undefined
+			? []
+			: [
+					`delete ${githubWebhookKeySecretName(plan.retire)} from both Workers; hooks that still use slot ${plan.retire} stop working`
+				])
+	];
+
+	return changes.length === 0
+		? `Keep slot ${plan.after}`
+		: `Slot ${plan.after}: ${changes.join('; ')}`;
+}
+
 export function deploymentReviewRows(
 	plan: DeploymentPlan,
 	secrets: DeploySecrets,
@@ -244,9 +288,15 @@ export function deploymentReviewRows(
 		readonly annotatedSecrets?: readonly string[];
 		readonly presentation?: PresentationLevel;
 		readonly target?: DeploymentTarget;
+		readonly githubWebhookKey?: GithubWebhookKeyPlan;
 	} = {}
 ): ResultRow[] {
-	const { annotatedSecrets = [], presentation = 'summary', target } = options;
+	const {
+		annotatedSecrets = [],
+		presentation = 'summary',
+		target,
+		githubWebhookKey
+	} = options;
 	const observed = plan.observation;
 	const config = plan.artifact.config;
 	const resources = collectResources(config);
@@ -305,6 +355,14 @@ export function deploymentReviewRows(
 					? 'Review existing storage credentials before upload'
 					: 'Checked during deployment'
 		},
+		...(githubWebhookKey === undefined
+			? []
+			: [
+					{
+						label: 'GitHub webhook key',
+						value: githubWebhookKeyReview(githubWebhookKey)
+					}
+				]),
 		{
 			label: 'Tenant readiness',
 			value:
@@ -726,12 +784,24 @@ async function performDeploy(
 			'workers/tag': artifact.buildVersion
 		}
 	});
-	const tenantMetadata = withBuildVersion(
-		buildScriptMetadata(artifact.config.tenant, resources)
-	);
-	const controlMetadata = withBuildVersion(
-		buildScriptMetadata(artifact.config.control, resources)
-	);
+	// Deploy uploads the webhook key slot with each Worker, so a redeploy keeps
+	// the slot that it read from the live Workers.
+	const metadataFor = (
+		worker: WorkerConfig,
+		slot: GithubWebhookKeySlot
+	): ScriptMetadata =>
+		withBuildVersion(
+			buildScriptMetadata(
+				{
+					...worker,
+					vars: { ...worker.vars, [githubWebhookKeyCurrentVariable]: slot }
+				},
+				resources
+			)
+		);
+	const keyPlan = options.githubWebhookKey;
+	const tenantMetadata = metadataFor(artifact.config.tenant, keyPlan.during);
+	const controlMetadata = metadataFor(artifact.config.control, keyPlan.during);
 
 	const unchanged = await reporter.phase(
 		'Checking the deployed Workers',
@@ -768,7 +838,10 @@ async function performDeploy(
 		{ humanLabel: 'Checking the current deployment' }
 	);
 
-	const uploadTenant = async (isForced = false): Promise<void> => {
+	const uploadTenant = async ({
+		isForced = false,
+		metadata = tenantMetadata
+	}: UploadOptions = {}): Promise<void> => {
 		if (!isForced && unchanged.tenant) {
 			reporter.step(
 				`${artifact.config.tenant.name} already runs this build and configuration; upload skipped.`,
@@ -788,13 +861,16 @@ async function performDeploy(
 					dependencies,
 					context,
 					artifact.config.tenant.name,
-					tenantMetadata,
+					metadata,
 					artifact.tenantBundle
 				),
 			{ humanLabel: 'Updating tenant services' }
 		);
 	};
-	const uploadControl = async (isForced = false): Promise<void> => {
+	const uploadControl = async ({
+		isForced = false,
+		metadata = controlMetadata
+	}: UploadOptions = {}): Promise<void> => {
 		if (!isForced && unchanged.control) {
 			reporter.step(
 				`${artifact.config.control.name} already runs this build and configuration; upload skipped.`,
@@ -814,7 +890,7 @@ async function performDeploy(
 					dependencies,
 					context,
 					artifact.config.control.name,
-					controlMetadata,
+					metadata,
 					artifact.controlBundle
 				),
 			{ humanLabel: 'Updating the deployment' }
@@ -846,15 +922,32 @@ async function performDeploy(
 
 	const orderedUploads: readonly {
 		secrets: readonly WorkerSecret[];
-		upload: (isForced?: boolean) => Promise<void>;
+		upload: (options?: UploadOptions) => Promise<void>;
+		settled: ScriptMetadata;
 	}[] = hasNamedTenantEntrypoint
 		? [
-				{ secrets: options.secrets.tenant, upload: uploadTenant },
-				{ secrets: options.secrets.control, upload: uploadControl }
+				{
+					secrets: options.secrets.tenant,
+					upload: uploadTenant,
+					settled: metadataFor(artifact.config.tenant, keyPlan.after)
+				},
+				{
+					secrets: options.secrets.control,
+					upload: uploadControl,
+					settled: metadataFor(artifact.config.control, keyPlan.after)
+				}
 			]
 		: [
-				{ secrets: options.secrets.control, upload: uploadControl },
-				{ secrets: options.secrets.tenant, upload: uploadTenant }
+				{
+					secrets: options.secrets.control,
+					upload: uploadControl,
+					settled: metadataFor(artifact.config.control, keyPlan.after)
+				},
+				{
+					secrets: options.secrets.tenant,
+					upload: uploadTenant,
+					settled: metadataFor(artifact.config.tenant, keyPlan.after)
+				}
 			];
 
 	for (const { upload } of orderedUploads) {
@@ -892,10 +985,24 @@ async function performDeploy(
 		});
 	}
 
-	for (const { secrets, upload } of orderedUploads) {
-		if (secrets.length > 0) {
-			await upload(true);
+	// A rotation selects the new slot only after both Workers have its key.
+	for (const { secrets, upload, settled } of orderedUploads) {
+		if (secrets.length > 0 || keyPlan.after !== keyPlan.during) {
+			await upload({ isForced: true, metadata: settled });
 		}
+	}
+
+	if (keyPlan.retire !== undefined) {
+		const name = githubWebhookKeySecretName(keyPlan.retire);
+
+		await reporter.phase(
+			`Retiring ${name}`,
+			async () => {
+				await api.deleteSecret(artifact.config.control.name, name);
+				await api.deleteSecret(artifact.config.tenant.name, name);
+			},
+			{ humanLabel: 'Retiring the previous GitHub webhook key' }
+		);
 	}
 
 	await configureTriggers(dependencies);
