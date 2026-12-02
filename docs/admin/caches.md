@@ -138,6 +138,28 @@ Both commands accept `--github-oidc` and `--audience` for CI. Their grants are
 `cache:close` and `cache:reopen`, separate from `cache:retire` and
 `cache:delete`.
 
+### Closing an idle cache automatically
+
+A named cache can have an idle lifetime. The tenant object closes the cache once
+no root has been written to it for that long:
+
+```sh
+cupboard cache set-idle-close https://cupboard.example.workers.dev/t/acme \
+  gh-1234-pr-7 --idle-close 14d
+```
+
+`cache create` accepts the same `--idle-close` option. The lifetime counts from
+the newest root write, or from the creation of the cache when it has no roots,
+so a cache that has already been idle that long closes almost at once. Each root
+write restarts the lifetime. The tenant object records a root write at most once
+an hour, so a cache can close up to an hour before its full lifetime ends.
+Reopening a cache restarts its lifetime from the time of the reopen.
+
+`cache show` reports the lifetime and, while the cache is open, when it next
+closes. `cache clear-idle-close` removes the lifetime. `cache set-idle-close`
+and `cache clear-idle-close` need the `cache:update` grant. The default cache
+can't have an idle lifetime because it can't be closed.
+
 ## Removing a cache
 
 ```sh

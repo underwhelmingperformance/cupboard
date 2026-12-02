@@ -40,3 +40,24 @@ export async function rowsReadBy(body: () => unknown): Promise<number> {
 
 	return rowsRead;
 }
+
+/**
+Runs `body` in a cost scope of its own and returns the rows that its own
+statements wrote, with each index entry counted as a row. The same timing
+caveat as for {@link rowsReadBy} applies.
+*/
+export async function rowsWrittenBy(body: () => unknown): Promise<number> {
+	let rowsWritten = 0;
+
+	await withOperationCost(
+		'test-measurement',
+		async () => {
+			await body();
+		},
+		(cost) => {
+			({ rowsWritten } = cost);
+		}
+	);
+
+	return rowsWritten;
+}

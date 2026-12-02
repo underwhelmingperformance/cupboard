@@ -91,6 +91,7 @@ import m0088 from './0088_narinfo_build_inputs.sql';
 import m0089 from './0089_plan_archive_identity.sql';
 import m0090 from './0090_access_keys.sql';
 import m0091 from './0091_inheritance_deferrals.sql';
+import m0092 from './0092_cache_idle_close.sql';
 
 export default {
 	journal,
@@ -186,6 +187,7 @@ export default {
 		m0088,
 		m0089,
 		m0090,
-		m0091
+		m0091,
+		m0092
 	}
 };

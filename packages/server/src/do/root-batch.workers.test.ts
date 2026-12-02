@@ -552,7 +552,7 @@ describe('batched root requests', () => {
 				singles: {
 					cost: {
 						...noCost,
-						rowsRead: 162,
+						rowsRead: 165,
 						rowsWritten: 36,
 						d1Calls: 9,
 						d1RowsRead: 23,
@@ -563,7 +563,7 @@ describe('batched root requests', () => {
 				batch: {
 					cost: {
 						...noCost,
-						rowsRead: 90,
+						rowsRead: 91,
 						rowsWritten: 36,
 						d1Calls: 3,
 						d1RowsRead: 15,
@@ -576,7 +576,7 @@ describe('batched root requests', () => {
 				singles: {
 					cost: {
 						...noCost,
-						rowsRead: 159,
+						rowsRead: 162,
 						rowsWritten: 9,
 						d1Calls: 9,
 						d1RowsRead: 23,
@@ -588,7 +588,7 @@ describe('batched root requests', () => {
 				batch: {
 					cost: {
 						...noCost,
-						rowsRead: 86,
+						rowsRead: 87,
 						rowsWritten: 9,
 						d1Calls: 3,
 						d1RowsRead: 15,
@@ -644,7 +644,7 @@ describe('batched root requests', () => {
 
 		expect(cost).toStrictEqual({
 			...noCost,
-			rowsRead: 95,
+			rowsRead: 96,
 			rowsWritten: 33,
 			d1Calls: 3,
 			d1RowsRead: 15,

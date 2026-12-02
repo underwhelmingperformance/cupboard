@@ -47,6 +47,7 @@ import * as schema from '../db/schema.ts';
 import {
 	CacheAccessMigrationPendingError,
 	CacheAlreadyExistsError,
+	CacheIdleCloseNamedOnlyError,
 	CacheListingProjectionPendingError,
 	CacheNotEmptyError,
 	CacheNotFoundError,
@@ -68,13 +69,14 @@ import {
 	type CacheRegistrationService
 } from './cache-registration-service.ts';
 import { CacheTeardownDrain } from './cache-teardown-drain.ts';
-import { type ServerContext } from './context.ts';
+import { type SchemaWriter, type ServerContext } from './context.ts';
 import {
 	type DeletionQueueService,
 	maxFencedRetireRows,
 	maxNarInfoDeletionsFlushedPerRun,
 	narInfoRetirementSubrequests
 } from './deletion-queue-service.ts';
+import { IdleCloseService, idleClosesPerRun } from './idle-close-service.ts';
 import { jsonValueLists } from './json-list.ts';
 import { maintenancePassSubrequests } from './maintenance-eligibility-service.ts';
 import { type ReconcileQueueService } from './reconcile-queue-service.ts';
@@ -129,8 +131,18 @@ const managedRetirementClaimSchema = z.object({
 });
 type ManagedRetirementClaim = z.infer<typeof managedRetirementClaimSchema>;
 
+/**
+The result of closing a cache. `already-closed` keeps the time at which the
+earlier close started the cache's retirement.
+*/
+export interface CacheCloseOutcome {
+	readonly outcome: 'closed' | 'already-closed';
+	readonly retirementStartedAt: IsoTimestamp;
+}
+
 export class CacheAdminService {
 	private readonly retentionRules: RetentionRuleService;
+	readonly idleClose: IdleCloseService;
 
 	constructor(
 		private readonly context: ServerContext,
@@ -142,6 +154,7 @@ export class CacheAdminService {
 		>
 	) {
 		this.retentionRules = new RetentionRuleService(context);
+		this.idleClose = new IdleCloseService(context);
 	}
 
 	private teardownKey(cache: ResolvedCache): string {
@@ -452,6 +465,7 @@ export class CacheAdminService {
 			tx.delete(schema.managedCacheRetirements)
 				.where(eq(schema.managedCacheRetirements.cacheId, cache.id))
 				.run();
+			this.idleClose.clear(cache.id, tx);
 			tx.delete(schema.garbageCollectionTenantRuns)
 				.where(eq(schema.garbageCollectionTenantRuns.cacheId, cache.id))
 				.run();
@@ -607,8 +621,10 @@ export class CacheAdminService {
 
 			earliestDeadlines.set(row.cacheId, row.earliest);
 		}
+		const idleCloses = this.idleClose.summaries(registered.map(({ id }) => id));
 		const caches = registered.map((row): CacheListEntry => {
 			const earliestGraceDeadline = earliestDeadlines.get(row.id);
+			const idleClose = idleCloses.get(row.id);
 			const retirementStartedAt =
 				managed.get(row.id)?.retirementStartedAt ?? undefined;
 
@@ -639,7 +655,8 @@ export class CacheAdminService {
 				}),
 				...(earliestGraceDeadline !== undefined && {
 					earliestGraceDeadline
-				})
+				}),
+				...(idleClose !== undefined && { idleClose })
 			};
 		});
 		const last = registered.at(-1);
@@ -691,16 +708,35 @@ export class CacheAdminService {
 				throw new CacheAlreadyExistsError(scope);
 			}
 
-			const cache = await this.registration.createInSection(scope, {
-				access: configuration.access,
-				priority: configuration.priority,
-				...(configuration.defaultRootRetention.kind === 'duration' && {
-					defaultRootTtlSeconds: configuration.defaultRootRetention.seconds
-				}),
-				...(grace.kind === 'duration' && {
-					graceSeconds: grace.graceSeconds
-				})
-			});
+			if (configuration.idleClose !== undefined && scope.kind !== 'named') {
+				throw new CacheIdleCloseNamedOnlyError();
+			}
+
+			const idleClose = configuration.idleClose;
+			let dueAt: IsoTimestamp | undefined;
+			const cache = await this.registration.createInSection(
+				scope,
+				{
+					access: configuration.access,
+					priority: configuration.priority,
+					...(configuration.defaultRootRetention.kind === 'duration' && {
+						defaultRootTtlSeconds: configuration.defaultRootRetention.seconds
+					}),
+					...(grace.kind === 'duration' && {
+						graceSeconds: grace.graceSeconds
+					})
+				},
+				(created, database) => {
+					dueAt =
+						idleClose === undefined
+							? undefined
+							: this.idleClose.write(created.id, idleClose.seconds, database);
+				}
+			);
+
+			if (dueAt !== undefined) {
+				await this.idleClose.arm(dueAt);
+			}
 
 			// A new cache has no store paths, so its summary needs no count.
 			return this.cacheSummary(cache, 0);
@@ -810,6 +846,28 @@ export class CacheAdminService {
 			return this.cacheSummary(cache);
 		}
 
+		if (
+			update.kind === 'set-idle-close' ||
+			update.kind === 'clear-idle-close'
+		) {
+			if (scope.kind !== 'named') {
+				throw new CacheIdleCloseNamedOnlyError();
+			}
+
+			return this.context.criticalSection(async () => {
+				const current = this.context.cacheRepository.require(scope);
+				new CacheClosureService(this.context).assertWritable(current);
+
+				if (update.kind === 'set-idle-close') {
+					await this.idleClose.set(current.id, update.seconds);
+				} else {
+					this.idleClose.clear(current.id);
+				}
+
+				return this.cacheSummary(current);
+			});
+		}
+
 		return this.context.criticalSection(async () => {
 			await this.context.transitions.refresh();
 			const existing = this.context.cacheRepository.require(scope);
@@ -860,84 +918,119 @@ export class CacheAdminService {
 			if (cache === undefined) {
 				return Promise.resolve({ scope, closed: false });
 			}
-			assertRetentionMigrationSettled(this.context.db);
-			const current = this.context.db
-				.select()
-				.from(schema.managedCacheRetirements)
-				.where(eq(schema.managedCacheRetirements.cacheId, cache.id))
-				.get();
-			if (
-				current?.retirementStartedAt !== null &&
-				current?.retirementStartedAt !== undefined
-			) {
-				return Promise.resolve({
-					scope,
-					closed: true,
-					retirementStartedAt: current.retirementStartedAt
-				});
-			}
-			const closedAt = isoTimestamp(new Date());
-			const graceSeconds =
-				this.context.db
-					.select({ graceSeconds: schema.cacheIdentities.graceSeconds })
-					.from(schema.cacheIdentities)
-					.where(eq(schema.cacheIdentities.id, cache.id))
-					.get()?.graceSeconds ?? 0;
-			const graceUntil = isoTimestamp(
-				new Date(Date.parse(closedAt) + graceSeconds * 1000)
+			const { retirementStartedAt } = this.context.db.transaction((tx) =>
+				this.closeInSection(cache, new Date(), tx)
 			);
-			this.context.db.transaction((tx) => {
-				const updated = tx
-					.update(schema.cacheIdentities)
-					.set({
-						retentionEpoch: sql`${schema.cacheIdentities.retentionEpoch} + 1`,
-						graceManaged: true
-					})
-					.where(eq(schema.cacheIdentities.id, cache.id))
-					.returning({ epoch: schema.cacheIdentities.retentionEpoch })
-					.get();
-				tx.insert(schema.cacheCloseEvents)
-					.values({
-						cacheId: cache.id,
-						epoch: updated.epoch,
-						closedAt,
-						graceUntil
-					})
-					.run();
-				tx.insert(schema.managedCacheRetirements)
-					.values({
-						cacheId: cache.id,
-						retirementStartedAt: closedAt,
-						eligibleAfter: closedAt,
-						nextCheckAt: closedAt,
-						incarnation: crypto.randomUUID()
-					})
-					.onConflictDoUpdate({
-						target: schema.managedCacheRetirements.cacheId,
-						set: {
-							retirementStartedAt: closedAt,
-							eligibleAfter: closedAt,
-							nextCheckAt: closedAt,
-							revision: sql`${schema.managedCacheRetirements.revision} + 1`
-						}
-					})
-					.run();
-			});
-			return Promise.resolve({
-				scope,
-				closed: true,
-				retirementStartedAt: closedAt
-			});
+			return Promise.resolve({ scope, closed: true, retirementStartedAt });
 		});
+	}
+
+	/**
+	Closes a live cache in the caller's critical section and transaction, so
+	the caller can record its own rows in the same transaction. Closing a
+	cache that is already closed changes nothing.
+	*/
+	closeInSection(
+		cache: ResolvedCache,
+		now: Date,
+		database: SchemaWriter
+	): CacheCloseOutcome {
+		assertRetentionMigrationSettled(this.context.db);
+		const current = database
+			.select()
+			.from(schema.managedCacheRetirements)
+			.where(eq(schema.managedCacheRetirements.cacheId, cache.id))
+			.get();
+		this.idleClose.suspend(cache.id, database);
+		if (
+			current?.retirementStartedAt !== null &&
+			current?.retirementStartedAt !== undefined
+		) {
+			return {
+				outcome: 'already-closed',
+				retirementStartedAt: current.retirementStartedAt
+			};
+		}
+		const closedAt = isoTimestamp(now);
+		const graceSeconds =
+			database
+				.select({ graceSeconds: schema.cacheIdentities.graceSeconds })
+				.from(schema.cacheIdentities)
+				.where(eq(schema.cacheIdentities.id, cache.id))
+				.get()?.graceSeconds ?? 0;
+		const graceUntil = isoTimestamp(
+			new Date(Date.parse(closedAt) + graceSeconds * 1000)
+		);
+		const updated = database
+			.update(schema.cacheIdentities)
+			.set({
+				retentionEpoch: sql`${schema.cacheIdentities.retentionEpoch} + 1`,
+				graceManaged: true
+			})
+			.where(eq(schema.cacheIdentities.id, cache.id))
+			.returning({ epoch: schema.cacheIdentities.retentionEpoch })
+			.get();
+		database
+			.insert(schema.cacheCloseEvents)
+			.values({
+				cacheId: cache.id,
+				epoch: updated.epoch,
+				closedAt,
+				graceUntil
+			})
+			.run();
+		database
+			.insert(schema.managedCacheRetirements)
+			.values({
+				cacheId: cache.id,
+				retirementStartedAt: closedAt,
+				eligibleAfter: closedAt,
+				nextCheckAt: closedAt,
+				incarnation: crypto.randomUUID()
+			})
+			.onConflictDoUpdate({
+				target: schema.managedCacheRetirements.cacheId,
+				set: {
+					retirementStartedAt: closedAt,
+					eligibleAfter: closedAt,
+					nextCheckAt: closedAt,
+					revision: sql`${schema.managedCacheRetirements.revision} + 1`
+				}
+			})
+			.run();
+
+		return { outcome: 'closed', retirementStartedAt: closedAt };
+	}
+
+	/**
+	Closes up to {@link idleClosesPerRun} caches whose idle lifetime has
+	ended, earliest first, in the caller's critical section. Returns how many
+	caches it closed.
+	*/
+	closeIdleCaches(now: Date): number {
+		const due = this.idleClose.dueCaches(now, idleClosesPerRun);
+
+		for (const cacheId of due) {
+			const cache = this.context.cacheRepository.resolvedForId(cacheId);
+
+			if (this.context.cacheRepository.isRemoved(cacheId)) {
+				this.idleClose.clear(cacheId);
+				continue;
+			}
+
+			this.context.db.transaction((tx) => this.closeInSection(cache, now, tx));
+		}
+
+		return due.length;
 	}
 
 	async reopenCache(
 		scope: Extract<CacheScope, { kind: 'named' }>
 	): Promise<CacheSummary> {
-		return this.context.criticalSection(() => {
+		return this.context.criticalSection(async () => {
 			requireNarInfoCounts(this.context.db);
 			const cache = this.context.cacheRepository.require(scope);
-			this.context.db
+			const reopened = this.context.db
 				.delete(schema.managedCacheRetirements)
 				.where(
 					and(
@@ -945,8 +1038,12 @@ export class CacheAdminService {
 						sql`${schema.managedCacheRetirements.retirementStartedAt} IS NOT NULL`
 					)
 				)
-				.run();
-			return Promise.resolve(this.cacheSummary(cache));
+				.returning({ cacheId: schema.managedCacheRetirements.cacheId })
+				.all();
+			if (reopened.length > 0) {
+				await this.idleClose.resume(cache.id, new Date());
+			}
+			return this.cacheSummary(cache);
 		});
 	}
 
@@ -1202,6 +1299,7 @@ export class CacheAdminService {
 			...this.retentionRules.listForRuleSet(row.rootRetentionRuleSetId)
 		];
 		const earliest = this.earliestLiveGraceDeadline(cache);
+		const idleClose = this.idleClose.summary(cache.id);
 		const retirement = this.context.db
 			.select({
 				eligibleAfter: schema.managedCacheRetirements.eligibleAfter,
@@ -1233,7 +1331,8 @@ export class CacheAdminService {
 					retirementStartedAt: retirement.retirementStartedAt
 				})
 			}),
-			...(earliest !== undefined && { earliestGraceDeadline: earliest })
+			...(earliest !== undefined && { earliestGraceDeadline: earliest }),
+			...(idleClose !== undefined && { idleClose })
 		};
 	}
 

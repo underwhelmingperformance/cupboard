@@ -5,6 +5,7 @@ import {
 	cacheGenerationSchema,
 	type CacheName,
 	type GraceSeconds,
+	type IdleCloseSeconds,
 	type NarInfoGeneration,
 	narInfoGenerationSchema,
 	type NixSha256HashString,
@@ -144,6 +145,23 @@ export const managedCacheRetirements = sqliteTable(
 			table.eligibleAfter
 		),
 		index('managed_cache_retirement_next_check_at_idx').on(table.nextCheckAt)
+	]
+);
+
+// A named cache's idle lifetime. The idle-close maintenance pass closes the
+// cache once `due_at` has passed. A root write moves `due_at` later, a close
+// sets it to NULL, and a reopen sets it again.
+export const cacheIdleClose = sqliteTable(
+	'cache_idle_close',
+	{
+		cacheId: integer('cache_id').$type<CacheId>().primaryKey(),
+		idleSeconds: integer('idle_seconds').$type<IdleCloseSeconds>().notNull(),
+		dueAt: text('due_at').$type<IsoTimestamp>()
+	},
+	(table) => [
+		index('cache_idle_close_due_at_idx')
+			.on(table.dueAt)
+			.where(sql`${table.dueAt} IS NOT NULL`)
 	]
 );
 

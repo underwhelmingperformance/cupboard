@@ -4,6 +4,7 @@ import {
 	cachePrioritySchema,
 	cacheScopeSchema,
 	graceSecondsSchema,
+	idleCloseSecondsSchema,
 	rootNameSchema
 } from '@cupboard/nix-store/scalars';
 import { z } from 'zod';
@@ -20,6 +21,17 @@ export const cacheGraceSchema = z.discriminatedUnion('kind', [
 	})
 ]);
 export type CacheGrace = z.output<typeof cacheGraceSchema>;
+
+/**
+A named cache's idle lifetime: the cache closes once no root has been written
+to it for `seconds`. `dueAt` is when the tenant object closes the cache, and
+it is absent while the cache is closed.
+*/
+export const cacheIdleCloseSchema = z.strictObject({
+	seconds: idleCloseSecondsSchema,
+	dueAt: isoTimestampSchema.optional()
+});
+export type CacheIdleClose = z.output<typeof cacheIdleCloseSchema>;
 
 export const cacheCreationDefaultsSchema = z.strictObject({
 	grace: cacheGraceSchema
@@ -41,6 +53,9 @@ export type RootRetentionOverride = z.output<
 // They remain optional so responses from servers that predate them still
 // validate. The compatibility policy does not support an older CLI strictly
 // parsing fields added by a newer server (PLAN.md, "Compatibility").
+// `idleClose` appears only in the summary of a cache that has an idle
+// lifetime, so an earlier CLI can still read the summary of any other cache.
+// It refuses a whole listing page that contains such a cache.
 export const cacheSummarySchema = z.strictObject({
 	scope: cacheScopeSchema,
 	access: cacheAccessModeSchema,
@@ -53,7 +68,8 @@ export const cacheSummarySchema = z.strictObject({
 	retireWhenEmpty: z.boolean().optional(),
 	retirementStartedAt: isoTimestampSchema.optional(),
 	retirementEligibleAfter: isoTimestampSchema.optional(),
-	earliestGraceDeadline: isoTimestampSchema.optional()
+	earliestGraceDeadline: isoTimestampSchema.optional(),
+	idleClose: cacheIdleCloseSchema.optional()
 });
 export type CacheSummary = z.output<typeof cacheSummarySchema>;
 
@@ -105,7 +121,8 @@ export const cachePutBodySchema = z.strictObject({
 	access: cacheAccessModeSchema,
 	priority: cachePrioritySchema,
 	defaultRootRetention: cacheRootRetentionSchema.default({ kind: 'permanent' }),
-	grace: cacheGraceSchema.optional()
+	grace: cacheGraceSchema.optional(),
+	idleClose: z.strictObject({ seconds: idleCloseSecondsSchema }).optional()
 });
 export type CachePutBody = z.output<typeof cachePutBodySchema>;
 
@@ -140,7 +157,12 @@ export const cacheUpdateBodySchema = z.discriminatedUnion('kind', [
 		kind: z.literal('set-grace'),
 		graceSeconds: graceSecondsSchema
 	}),
-	z.strictObject({ kind: z.literal('clear-grace') })
+	z.strictObject({ kind: z.literal('clear-grace') }),
+	z.strictObject({
+		kind: z.literal('set-idle-close'),
+		seconds: idleCloseSecondsSchema
+	}),
+	z.strictObject({ kind: z.literal('clear-idle-close') })
 ]);
 export type CacheUpdateBody = z.output<typeof cacheUpdateBodySchema>;
 

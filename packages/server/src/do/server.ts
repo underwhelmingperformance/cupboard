@@ -474,6 +474,7 @@ type MaintenancePassKey =
 	| 'attestation-inheritance'
 	| 'cache-listing-projection'
 	| 'garbage-collection'
+	| 'idle-close'
 	| 'local-step'
 	| 'managed-retirement'
 	| 'reconcile'
@@ -3751,6 +3752,18 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 					await this.cacheAdmin.resumeManagedRetirement();
 					return 'progressed';
 				}
+			},
+			{
+				key: 'idle-close',
+				workAt: () => Promise.resolve(this.cacheAdmin.idleClose.nextDueAt()),
+				run: () =>
+					this.afterMutation(undefined, () =>
+						this.context.criticalSection((): Promise<MaintenanceProgress> => {
+							this.cacheAdmin.closeIdleCaches(new Date());
+
+							return Promise.resolve('progressed');
+						})
+					)
 			},
 			{
 				key: 'verdict-drain',

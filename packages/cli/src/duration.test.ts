@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseGrace, parseTtl, parseWaitTimeout } from './duration.ts';
+import {
+	parseGrace,
+	parseIdleClose,
+	parseTtl,
+	parseWaitTimeout
+} from './duration.ts';
 import {
 	InvalidDurationError,
 	InvalidGraceError,
+	InvalidIdleCloseError,
 	InvalidTtlError,
 	InvalidWaitTimeoutError
 } from './errors.ts';
@@ -59,6 +65,22 @@ describe('parseGrace', () => {
 
 	it('rejects a grace beyond the root TTL cap', () => {
 		expect(() => parseGrace('4000w')).toThrow(InvalidGraceError);
+	});
+});
+
+describe('parseIdleClose', () => {
+	it.each([
+		{ input: '1h', seconds: 3600 },
+		{ input: '14d', seconds: 1_209_600 }
+	])('parses $input as $seconds seconds', ({ input, seconds }) => {
+		expect(parseIdleClose(input)).toBe(seconds);
+	});
+
+	it.each([
+		{ input: '0s', why: 'below the minimum' },
+		{ input: '4000w', why: 'above the ten-year cap' }
+	])('rejects $why as out of bounds', ({ input }) => {
+		expect(() => parseIdleClose(input)).toThrow(InvalidIdleCloseError);
 	});
 });
 

@@ -636,6 +636,17 @@ export class CacheRetirementTtlRequiredError extends ServerHttpError {
 	}
 }
 
+export class CacheIdleCloseNamedOnlyError extends ServerHttpError {
+	readonly status = StatusCodes.BAD_REQUEST;
+
+	constructor() {
+		super(
+			'Only a named cache can have an idle lifetime, because only a named cache can be closed.'
+		);
+		this.name = 'CacheIdleCloseNamedOnlyError';
+	}
+}
+
 export class CacheRetentionRuleLimitExceededError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
 

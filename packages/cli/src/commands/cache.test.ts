@@ -9,6 +9,7 @@ import {
 	cacheNameSchema,
 	cachePrioritySchema,
 	graceSecondsSchema,
+	idleCloseSecondsSchema,
 	rootNameSchema,
 	ttlSecondsSchema
 } from '@cupboard/nix-store/scalars';
@@ -33,6 +34,7 @@ import {
 	isRetirementEnabled,
 	parsePriority,
 	runCacheClearGrace,
+	runCacheClearIdleClose,
 	runCacheClearRootTtl,
 	runCacheCreate,
 	runCacheInspect,
@@ -41,6 +43,7 @@ import {
 	runCacheRemove,
 	runCacheSetAccess,
 	runCacheSetGrace,
+	runCacheSetIdleClose,
 	runCacheSetPriority,
 	runCacheSetRetirement,
 	runCacheSetRootTtl
@@ -414,6 +417,66 @@ describe('runCacheCreate', () => {
 					{ label: 'Default root retention', value: 'permanent' },
 					{ label: 'Grace', value: 'none' },
 					{ label: 'Retention by root prefix', value: 'none' }
+				]
+			]
+		});
+	});
+
+	it('creates the cache with an idle lifetime and reports when it closes', async () => {
+		const calls: unknown[] = [];
+		const results: ResultRow[][] = [];
+		const summary = cacheSummary({
+			scope: { kind: 'named', name: 'gh-1234-pr-7' },
+			access: 'public',
+			priority: 30,
+			storePaths: 0,
+			idleClose: { seconds: 1_209_600, dueAt: '2026-03-15T00:00:00.000Z' }
+		});
+
+		await runCacheCreate(
+			{
+				cache: { kind: 'named', name: cacheName('gh-1234-pr-7') },
+				access: 'public',
+				priority: cachePrioritySchema.parse(30),
+				idleClose: idleCloseSecondsSchema.parse(1_209_600)
+			},
+			reporter(results),
+			cacheClient({
+				put: {
+					inDefaultCache: () => Promise.reject(new Error('unused')),
+					inNamedCache(input) {
+						calls.push(input);
+						return Promise.resolve(summary);
+					}
+				}
+			})
+		);
+
+		expect({ calls, results }).toStrictEqual({
+			calls: [
+				{
+					cacheName: 'gh-1234-pr-7',
+					access: 'public',
+					priority: 30,
+					defaultRootRetention: { kind: 'permanent' },
+					idleClose: { seconds: 1_209_600 }
+				}
+			],
+			results: [
+				[
+					{ label: 'Cache', value: 'gh-1234-pr-7' },
+					{ label: 'Status', value: 'Created' },
+					{ label: 'Access', value: 'public' },
+					{ label: 'Priority', value: '30' },
+					{ label: 'Store paths', value: '0' },
+					{ label: 'Default root retention', value: 'permanent' },
+					{ label: 'Grace', value: 'none' },
+					{ label: 'Retention by root prefix', value: 'none' },
+					{
+						label: 'Idle close',
+						value:
+							'After 14 days without a root write; next at 2026-03-15 00:00 UTC'
+					}
 				]
 			]
 		});
@@ -796,6 +859,80 @@ describe('cache property updates', () => {
 
 		expect(calls).toStrictEqual([{ kind: 'set-grace', graceSeconds: 0 }]);
 	});
+
+	it.each([
+		{
+			name: 'sets',
+			run: (client: CacheClient, results: ResultRow[][]) =>
+				runCacheSetIdleClose(
+					{ kind: 'named', name: cacheName('gh-1234-pr-7') },
+					idleCloseSecondsSchema.parse(1_209_600),
+					reporter(results),
+					client
+				),
+			call: { kind: 'set-idle-close', seconds: 1_209_600 },
+			idleClose: { seconds: 1_209_600 },
+			rows: [
+				{ label: 'Idle close', value: 'After 14 days without a root write' }
+			]
+		},
+		{
+			name: 'clears',
+			run: (client: CacheClient, results: ResultRow[][]) =>
+				runCacheClearIdleClose(
+					{ kind: 'named', name: cacheName('gh-1234-pr-7') },
+					reporter(results),
+					client
+				),
+			call: { kind: 'clear-idle-close' },
+			idleClose: undefined,
+			rows: []
+		}
+	])(
+		'$name the idle lifetime of a named cache',
+		async ({ run, call, idleClose, rows }) => {
+			const calls: unknown[] = [];
+			const results: ResultRow[][] = [];
+			const summary = cacheSummary({
+				scope: { kind: 'named', name: 'gh-1234-pr-7' },
+				access: 'public',
+				priority: 40,
+				storePaths: 0,
+				retirementStartedAt: '2026-03-01T00:00:00.000Z',
+				...(idleClose !== undefined && { idleClose })
+			});
+
+			await run(
+				cacheClient({
+					update: {
+						inDefaultCache: () => Promise.reject(new Error('unused')),
+						inNamedCache(input) {
+							calls.push(input);
+							return Promise.resolve(summary);
+						}
+					}
+				}),
+				results
+			);
+
+			expect({ calls, results }).toStrictEqual({
+				calls: [{ cacheName: 'gh-1234-pr-7', ...call }],
+				results: [
+					[
+						{ label: 'Cache', value: 'gh-1234-pr-7' },
+						{ label: 'Access', value: 'public' },
+						{ label: 'Priority', value: '40' },
+						{ label: 'Store paths', value: '0' },
+						{ label: 'Default root retention', value: 'permanent' },
+						{ label: 'Grace', value: 'none' },
+						{ label: 'Retention by root prefix', value: 'none' },
+						...rows,
+						{ label: 'Publication', value: 'Closed since 2026-03-01 00:00 UTC' }
+					]
+				]
+			});
+		}
+	);
 
 	it('clears the cache grace period', async () => {
 		const calls: unknown[] = [];

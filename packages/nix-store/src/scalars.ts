@@ -120,6 +120,16 @@ export const graceSecondsSchema = z
 	.brand('GraceSeconds');
 export type GraceSeconds = z.infer<typeof graceSecondsSchema>;
 
+// How long a named cache may go without a root write before the tenant object
+// closes it. It has the root TTL's bounds and its own brand.
+export const idleCloseSecondsSchema = z
+	.number()
+	.int()
+	.min(rootTtlMinSeconds)
+	.max(rootTtlMaxSeconds)
+	.brand('IdleCloseSeconds');
+export type IdleCloseSeconds = z.infer<typeof idleCloseSecondsSchema>;
+
 export const predicateTypeSchema = z
 	.string()
 	.min(1)

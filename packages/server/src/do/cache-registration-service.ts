@@ -38,7 +38,7 @@ import { assertRetentionMigrationSettled } from '../migration/cache-retention.ts
 
 import { CacheClosureService } from './cache-closure-service.ts';
 import { CacheCreationDefaultsService } from './cache-creation-defaults-service.ts';
-import { type ServerContext } from './context.ts';
+import { type SchemaWriter, type ServerContext } from './context.ts';
 
 export function cacheLifecycleFilter(
 	tenant: TenantId,
@@ -126,10 +126,13 @@ export class CacheRegistrationService {
 	/**
 	Creates the cache. The caller holds the critical section, so the
 	existence check and the writes see no other request between them.
+	`afterCreate` runs in the transaction that creates the cache's row, so
+	its writes and the cache are stored together or not at all.
 	*/
 	async createInSection(
 		scope: CacheScope,
-		configuration: CacheCreation
+		configuration: CacheCreation,
+		afterCreate?: (cache: ResolvedCache, database: SchemaWriter) => void
 	): Promise<ResolvedCache> {
 		if (this.context.cacheRepository.resolve(scope) !== undefined) {
 			throw new CacheAlreadyExistsError(scope);
@@ -142,13 +145,16 @@ export class CacheRegistrationService {
 			access: configuration.access
 		});
 
-		const created = this.context.cacheRepository.create(scope, configuration);
-		const cache = this.context.cacheRepository.stampGeneration(
-			created,
-			version.generation
-		);
+		return this.context.db.transaction((tx) => {
+			const created = this.context.cacheRepository.create(scope, configuration);
+			const cache = this.context.cacheRepository.stampGeneration(
+				created,
+				version.generation
+			);
+			afterCreate?.(cache, tx);
 
-		return cache;
+			return cache;
+		});
 	}
 
 	/**
