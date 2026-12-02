@@ -2762,6 +2762,16 @@ could not be verified. With --fix, once the repair has written a change,
 it exits 1 if a later step of the repair fails, even for a transient
 failure, or if a repaired job still fails or cannot be verified. Jobs
 that the repair did not change still give 1 or 69 as above.
+
+For a repository that uses the flake preset, the check also inspects
+its GitHub webhook, which needs GH_TOKEN or GITHUB_TOKEN with the
+repository permission "Webhooks: read". With --fix, it re-runs the
+webhook steps of github setup and asks GitHub to redeliver the failed
+closures of the last three days, which needs "Webhooks: write". It
+skips a closure whose pull request is open now; reading a pull
+request's state needs "Pull requests: read". The tenant shows webhook
+keys and the delivery log only to a caller with the wildcard grant;
+without it, the webhook check is unverified.
 ```
 
 ### cupboard check
