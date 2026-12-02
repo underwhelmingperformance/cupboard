@@ -2097,7 +2097,7 @@ export async function controlFetch(
 	pathname: string,
 	options: {
 		readonly init?: RequestInit;
-		readonly envOverride?: Readonly<Record<string, string>>;
+		readonly envOverride?: Readonly<Record<string, unknown>>;
 	} = {}
 ): Promise<Response> {
 	const { init, envOverride = {} } = options;
