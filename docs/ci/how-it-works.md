@@ -17,7 +17,7 @@ running side by side.
 2. The plan job evaluates your list of targets (the `cupboardOutputs` manifest)
    and splits the targets into groups called cohorts, which are explained below.
    When you use the preset, this is also where a pull request's cache is
-   created.
+   created, or reopened if it is closed.
 3. The cohort jobs realise the targets. There's one job per cohort, each on the
    runner that the cohort's `os` specifies. The `build`, `substituter`,
    `publish` and `attest` inputs decide what each job builds, publishes and
@@ -30,13 +30,15 @@ running side by side.
    cache nor an upstream substituter serves. See
    [Checking the published closures](./flake-publish.md#checking-the-published-closures).
 
-When publication is enabled under the preset, closing a pull request runs the
-configure job, then the close-cache job, whether the pull request was merged or
-not. There's no planning, building or publication. Closure brings root expiry
-forward to the close time and starts the cache's configured grace period. Reads
-and reuse remain available during grace. Garbage collection removes expired
-contents, then removes the empty cache once pending work has finished. See
-[Closing and reopening caches][cache-closure].
+Under the preset, a run for a closed pull request runs only the configure job,
+so it publishes nothing and can't reopen the pull request's cache. The workflow
+doesn't close the cache itself. The GitHub webhook that `cupboard github setup`
+configures closes it when the pull request closes, and the cache's 14-day idle
+lifetime closes it if the webhook doesn't. Closure brings root expiry forward to
+the close time and starts the cache's configured grace period. Reads and reuse
+remain available during grace. Garbage collection removes expired contents, then
+removes the empty cache once pending work has finished. See [Closing and
+reopening caches][cache-closure].
 
 [cache-closure]: ../admin/caches.md#closing-and-reopening-a-cache
 
@@ -58,7 +60,6 @@ Each job has a time limit:
 | cohort         | each cohort's `os` | 180 minutes |
 | closure-record | `plan-runner`      | 30 minutes  |
 | closure-check  | `plan-runner`      | 30 minutes  |
-| close-cache    | `plan-runner`      | 10 minutes  |
 
 `plan-runner` is a workflow input, and defaults to `ubuntu-latest`.
 

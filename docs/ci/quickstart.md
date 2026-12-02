@@ -165,9 +165,9 @@ Create a file called `.github/workflows/cupboard.yml` in your repository:
 name: cupboard
 
 on:
-  # `closed` starts grace; `reopened` restores publication access.
+  # Any publishing run reopens the pull request's cache if it is closed.
   pull_request:
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
 
@@ -178,9 +178,7 @@ concurrency:
   group:
     cupboard-${{ github.workflow }}-${{ github.event.pull_request.number ||
     github.ref }}
-  cancel-in-progress:
-    ${{ github.event_name == 'pull_request' && github.event.action != 'closed'
-    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   publish:
@@ -265,18 +263,18 @@ Two things to watch out for:
 The `concurrency` section uses one group per pull request within this workflow.
 The pull request number stays the same when a merge changes `github.ref` to the
 base branch. A newer publishing run cancels an older publication for the same
-pull request. A `closed` run waits for active publication to finish before it
-closes the cache.
+pull request.
 
 On `main`, runs use a separate group and wait for each other. GitHub keeps at
 most one waiting run per group. If several commits are pushed to `main` while a
 run is in progress, only the newest of them is published. The intermediate runs
 are skipped.
 
-Custom callers that manage PR caches must use the same ordering: all events for
-one pull request share a workflow-specific group, and a `closed` event must not
-cancel active publication. Historical reruns can still reopen or recreate a
-cache after closure. See [Rerunning and cancelling][rerunning].
+Callers of `cupboard-publish.yml` with `manage-pr-cache: true` close the cache
+from a `closed` run. All events for one pull request must share a
+workflow-specific group, and a `closed` event must not cancel active
+publication. Historical reruns can still reopen or recreate a cache after
+closure. See [Rerunning and cancelling][rerunning].
 
 [rerunning]: ./how-it-works.md#rerunning-and-cancelling
 

@@ -155,6 +155,13 @@ write restarts the lifetime. The tenant object records a root write at most once
 an hour, so a cache can close up to an hour before its full lifetime ends.
 Reopening a cache restarts its lifetime from the time of the reopen.
 
+The `pull-request-and-branch` preset of the [flake publish workflow][preset]
+creates each pull-request cache with a 14-day idle lifetime, the same as the TTL
+of its roots. The cache then closes once its roots have expired, even when no
+webhook delivery closes it.
+
+[preset]: ../ci/flake-publish.md#using-the-preset
+
 `cache show` reports the lifetime and, while the cache is open, when it next
 closes. `cache clear-idle-close` removes the lifetime. `cache set-idle-close`
 and `cache clear-idle-close` need the `cache:update` grant. The default cache
