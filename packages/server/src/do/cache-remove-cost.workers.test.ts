@@ -60,7 +60,7 @@ const removalRequests: readonly RemovalRequest[] = [
 		body: (paths) => ({ removed: true, storePathsRemoved: paths }),
 		cost: {
 			route: '/caches/{cacheName}',
-			rowsRead: 26,
+			rowsRead: 27,
 			rowsWritten: 3,
 			d1Calls: 3,
 			d1RowsRead: 3,

@@ -1,6 +1,8 @@
 import {
 	type GraceSeconds,
 	graceSecondsSchema,
+	type IdleCloseSeconds,
+	idleCloseSecondsSchema,
 	rootTtlMaxSeconds,
 	rootTtlMinSeconds,
 	type TtlSeconds,
@@ -11,6 +13,7 @@ import { z } from 'zod';
 import {
 	InvalidDurationError,
 	InvalidGraceError,
+	InvalidIdleCloseError,
 	InvalidTtlError,
 	InvalidWaitTimeoutError
 } from './errors.ts';
@@ -58,6 +61,23 @@ export function parseTtl(input: string): TtlSeconds {
 	}
 
 	return ttlSecondsSchema.parse(seconds);
+}
+
+/**
+Parses a cache's idle lifetime, which has the root TTL's bounds.
+*/
+export function parseIdleClose(input: string): IdleCloseSeconds {
+	const seconds = parseDurationSeconds(input);
+
+	if (seconds < rootTtlMinSeconds || seconds > rootTtlMaxSeconds) {
+		throw new InvalidIdleCloseError(
+			input,
+			rootTtlMinSeconds,
+			rootTtlMaxSeconds
+		);
+	}
+
+	return idleCloseSecondsSchema.parse(seconds);
 }
 
 /**

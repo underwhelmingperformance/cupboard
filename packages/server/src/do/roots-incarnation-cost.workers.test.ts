@@ -91,7 +91,7 @@ const requests: readonly RootRequest[] = [
 		init: json('PUT', { targets: [targetPath] }),
 		cost: {
 			route: '/roots/{name}',
-			rowsRead: 45,
+			rowsRead: 46,
 			rowsWritten: 8,
 			d1Calls: 3,
 			d1RowsRead: 7,
@@ -105,7 +105,7 @@ const requests: readonly RootRequest[] = [
 		init: json('POST', { targets: [targetPath] }),
 		cost: {
 			route: '/roots/{name}/ensure',
-			rowsRead: 50,
+			rowsRead: 51,
 			rowsWritten: 8,
 			d1Calls: 3,
 			d1RowsRead: 7,
@@ -121,7 +121,7 @@ const requests: readonly RootRequest[] = [
 		}),
 		cost: {
 			route: '/roots/batch',
-			rowsRead: 48,
+			rowsRead: 49,
 			rowsWritten: 8,
 			d1Calls: 3,
 			d1RowsRead: 7,
@@ -395,7 +395,7 @@ const repeatedRemovalCost: z.infer<typeof requestCostSchema> = {
 
 const unchangedEnsureCost: z.infer<typeof requestCostSchema> = {
 	route: '/roots/{name}/ensure',
-	rowsRead: 37,
+	rowsRead: 38,
 	rowsWritten: 1,
 	d1Calls: 3,
 	d1RowsRead: 7,

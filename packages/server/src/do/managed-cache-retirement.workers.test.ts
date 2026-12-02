@@ -523,7 +523,7 @@ describe('managed cache retirement', () => {
 					method: 'managed-retirement',
 					durationMs: 'number',
 					...noCost,
-					rowsRead: 16,
+					rowsRead: 17,
 					rowsWritten: 4,
 					d1Calls: 2,
 					d1RowsRead: 1,
@@ -673,7 +673,7 @@ describe('managed cache retirement', () => {
 				{
 					method: 'garbage-collection',
 					...noCost,
-					rowsRead: 313,
+					rowsRead: 315,
 					rowsWritten: 3,
 					d1Calls: 2,
 					d1RowsRead: 2,

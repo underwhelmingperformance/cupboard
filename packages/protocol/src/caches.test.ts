@@ -74,6 +74,22 @@ describe('cache schemas', () => {
 			name: 'a summary for a cache without grace management',
 			value: { ...summary, graceManaged: false },
 			expected: { ...summary, graceManaged: false }
+		},
+		{
+			name: 'an open cache with an idle lifetime',
+			value: {
+				...summary,
+				idleClose: { seconds: 1_209_600, dueAt: '2026-06-15T00:00:00.000Z' }
+			},
+			expected: {
+				...summary,
+				idleClose: { seconds: 1_209_600, dueAt: '2026-06-15T00:00:00.000Z' }
+			}
+		},
+		{
+			name: 'a closed cache with an idle lifetime',
+			value: { ...summary, idleClose: { seconds: 1_209_600 } },
+			expected: { ...summary, idleClose: { seconds: 1_209_600 } }
 		}
 	])('accepts $name', ({ value, expected }) => {
 		expect(cacheSummarySchema.parse(value)).toStrictEqual(expected);
@@ -99,6 +115,10 @@ describe('cache schemas', () => {
 		{
 			name: 'a non-string earliest grace deadline',
 			value: { ...summary, graceManaged: true, earliestGraceDeadline: 7 }
+		},
+		{
+			name: 'an idle lifetime of zero',
+			value: { ...summary, idleClose: { seconds: 0 } }
 		}
 	])('rejects $name', ({ value }) => {
 		expect(cacheSummarySchema.safeParse(value).success).toBe(false);
@@ -126,12 +146,18 @@ describe('cache schemas', () => {
 			},
 			{ kind: 'clear-root-ttl-override', rootPrefix: 'release-' },
 			{ kind: 'set-grace', graceSeconds: 3600 },
-			{ kind: 'clear-grace' }
+			{ kind: 'clear-grace' },
+			{ kind: 'set-idle-close', seconds: 1_209_600 },
+			{ kind: 'clear-idle-close' }
 		];
 
 		expect({
 			list: cacheListResponseSchema.parse({ caches: [summary] }),
-			put: cachePutBodySchema.parse({ access: 'public', priority: 30 }),
+			put: cachePutBodySchema.parse({
+				access: 'public',
+				priority: 30,
+				idleClose: { seconds: 1_209_600 }
+			}),
 			updates: updates.map((update) => cacheUpdateBodySchema.parse(update)),
 			remove: cacheRemoveResponseSchema.parse(remove)
 		}).toStrictEqual({
@@ -139,7 +165,8 @@ describe('cache schemas', () => {
 			put: {
 				access: 'public',
 				priority: 30,
-				defaultRootRetention: { kind: 'permanent' }
+				defaultRootRetention: { kind: 'permanent' },
+				idleClose: { seconds: 1_209_600 }
 			},
 			updates,
 			remove

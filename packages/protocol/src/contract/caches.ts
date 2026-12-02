@@ -32,6 +32,11 @@ export const listingProjectionPendingError = {
 	CACHE_LISTING_PROJECTION_PENDING: { status: 503 }
 };
 
+// The default cache cannot be closed, so it cannot have an idle lifetime.
+const idleCloseNamedOnlyError = {
+	CACHE_IDLE_CLOSE_NAMED_ONLY: { status: 400 }
+};
+
 const cacheAlreadyExistsError = {
 	CACHE_ALREADY_EXISTS: {
 		status: 409,
@@ -109,6 +114,7 @@ export const cachesContract = {
 			.input(cachePutBodySchema)
 			.errors({
 				...cacheAlreadyExistsError,
+				...idleCloseNamedOnlyError,
 				...retentionMigrationPendingError
 			})
 			.output(cacheSummarySchema),
@@ -144,6 +150,7 @@ export const cachesContract = {
 			.input(cacheUpdateBodySchema)
 			.errors({
 				...cacheClosedError,
+				...idleCloseNamedOnlyError,
 				...retentionMigrationPendingError,
 				CACHE_RETENTION_RULE_LIMIT_EXCEEDED: { status: 409 },
 				CACHE_ACCESS_MIGRATION_PENDING: { status: 409 },

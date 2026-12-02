@@ -7,12 +7,14 @@ import {
 	cachePrioritySchema,
 	type CacheScope,
 	type GraceSeconds,
+	type IdleCloseSeconds,
 	type RootName,
 	type TtlSeconds
 } from '@cupboard/nix-store/scalars';
 import type {
 	CacheCloseResponse,
 	CacheCreationDefaults,
+	CacheIdleClose,
 	CacheListEntry,
 	CacheListInput,
 	CacheListResponse,
@@ -56,7 +58,7 @@ import {
 	isRpcNotFoundError
 } from '../client/rpc-errors.ts';
 import { parseWorkerUrl } from '../client/transport.ts';
-import { parseGrace, parseTtl } from '../duration.ts';
+import { parseGrace, parseIdleClose, parseTtl } from '../duration.ts';
 import {
 	CacheDefaultsTenantUrlRequiredError,
 	InvalidCachePriorityError,
@@ -72,6 +74,7 @@ interface CacheCreateOptions {
 	readonly priority?: CachePriority;
 	readonly rootTtl?: TtlSeconds;
 	readonly grace?: GraceSeconds;
+	readonly idleClose?: IdleCloseSeconds;
 	readonly githubOidc?: boolean;
 	readonly audience?: Audience;
 	readonly ifAbsent?: boolean;
@@ -101,6 +104,10 @@ interface CacheClearRootTtlOptions {
 
 interface CacheSetGraceOptions {
 	readonly grace: GraceSeconds;
+}
+
+interface CacheSetIdleCloseOptions {
+	readonly idleClose: IdleCloseSeconds;
 }
 
 interface CacheRemoveOptions {
@@ -250,6 +257,11 @@ export function registerCacheCommands(
 		)
 		.option('--grace <duration>', 'grace period (e.g. 24h, 0s)', parseGrace)
 		.option(
+			'--idle-close <duration>',
+			'close the cache once no root has been written to it for this long (e.g. 14d)',
+			parseIdleClose
+		)
+		.option(
 			'--if-absent',
 			'if the cache already exists, show it and succeed instead of failing'
 		)
@@ -301,6 +313,9 @@ export function registerCacheCommands(
 						priority: options.priority ?? CacheInfo.default.priority,
 						...(options.rootTtl !== undefined && { rootTtl: options.rootTtl }),
 						...(options.grace !== undefined && { grace: options.grace }),
+						...(options.idleClose !== undefined && {
+							idleClose: options.idleClose
+						}),
 						...(options.ifAbsent === true && { ifAbsent: true })
 					},
 					reporter,
@@ -422,6 +437,60 @@ export function registerCacheCommands(
 			const rpc = cacheRpc(target.tenantUrl, programOptions);
 
 			await runCacheClearGrace(target.cache, reporter, rpc.caches);
+		});
+
+	cache
+		.command('set-idle-close')
+		.description(
+			'Close a named cache automatically once no root has been written to it for the duration given with --idle-close.'
+		)
+		.argument('<url>', tenantUrlArgument, parseWorkerUrl)
+		.argument('[name]', 'cache name, if the URL is a tenant URL')
+		.requiredOption(
+			'--idle-close <duration>',
+			'how long the cache may go without a root write (e.g. 14d)',
+			parseIdleClose
+		)
+		.action(
+			async (
+				url: URL,
+				name: string | undefined,
+				options: CacheSetIdleCloseOptions
+			) => {
+				const target = cacheCommandTarget(url, name);
+
+				if (target.cache.kind === 'default') {
+					throw new NamedCacheTargetRequiredError('An idle lifetime');
+				}
+
+				const reporter = commandUi(program, programOptions).reporter();
+				const rpc = cacheRpc(target.tenantUrl, programOptions);
+
+				await runCacheSetIdleClose(
+					target.cache,
+					options.idleClose,
+					reporter,
+					rpc.caches
+				);
+			}
+		);
+
+	cache
+		.command('clear-idle-close')
+		.description("Remove a named cache's idle lifetime.")
+		.argument('<url>', tenantUrlArgument, parseWorkerUrl)
+		.argument('[name]', 'cache name, if the URL is a tenant URL')
+		.action(async (url: URL, name: string | undefined) => {
+			const target = cacheCommandTarget(url, name);
+
+			if (target.cache.kind === 'default') {
+				throw new NamedCacheTargetRequiredError('An idle lifetime');
+			}
+
+			const reporter = commandUi(program, programOptions).reporter();
+			const rpc = cacheRpc(target.tenantUrl, programOptions);
+
+			await runCacheClearIdleClose(target.cache, reporter, rpc.caches);
 		});
 
 	cache
@@ -685,6 +754,7 @@ export interface CacheCreateRequest {
 	readonly priority: CachePriority;
 	readonly rootTtl?: TtlSeconds;
 	readonly grace?: GraceSeconds;
+	readonly idleClose?: IdleCloseSeconds;
 	/**
 	Report an existing cache without changing its properties.
 	*/
@@ -731,6 +801,9 @@ async function createCache(
 					: { kind: 'duration', seconds: request.rootTtl },
 			...(request.grace !== undefined && {
 				grace: { kind: 'duration', graceSeconds: request.grace }
+			}),
+			...(request.idleClose !== undefined && {
+				idleClose: { seconds: request.idleClose }
 			})
 		});
 		return { summary, created: true };
@@ -935,6 +1008,35 @@ export async function runCacheClearGrace(
 	);
 }
 
+export async function runCacheSetIdleClose(
+	cache: Extract<CacheScope, { readonly kind: 'named' }>,
+	seconds: IdleCloseSeconds,
+	reporter: Reporter,
+	client: Pick<CacheClient, 'update'>
+): Promise<void> {
+	await runCacheUpdate(
+		cache,
+		{ kind: 'set-idle-close', seconds },
+		'Setting cache idle lifetime',
+		reporter,
+		client
+	);
+}
+
+export async function runCacheClearIdleClose(
+	cache: Extract<CacheScope, { readonly kind: 'named' }>,
+	reporter: Reporter,
+	client: Pick<CacheClient, 'update'>
+): Promise<void> {
+	await runCacheUpdate(
+		cache,
+		{ kind: 'clear-idle-close' },
+		'Clearing cache idle lifetime',
+		reporter,
+		client
+	);
+}
+
 async function runCacheUpdate(
 	cache: CacheScope,
 	body: CacheUpdateBody,
@@ -1103,6 +1205,9 @@ function summaryRows(summary: CacheSummary, reporter: Reporter): ResultRow[] {
 		...(summary.graceManaged === undefined
 			? []
 			: [{ label: 'Unretained paths', value: cleanupConsequence(summary) }]),
+		...(summary.idleClose === undefined
+			? []
+			: [{ label: 'Idle close', value: idleCloseLabel(summary.idleClose) }]),
 		...(summary.retirementStartedAt === undefined
 			? []
 			: [
@@ -1194,6 +1299,14 @@ function cacheRootRetention(
 	}
 
 	throw new RootRetentionOptionError();
+}
+
+function idleCloseLabel(idleClose: CacheIdleClose): string {
+	const lifetime = `After ${formatRetentionDuration(idleClose.seconds)} without a root write`;
+
+	return idleClose.dueAt === undefined
+		? lifetime
+		: `${lifetime}; next at ${formatTimestamp(idleClose.dueAt)}`;
 }
 
 function graceLabel(grace: CacheSummary['grace']): string {

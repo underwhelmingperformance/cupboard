@@ -432,7 +432,7 @@ describe('garbage collection cost', () => {
 
 			expect(await cronSweepCost()).toStrictEqual({
 				invocations: 1,
-				rowsRead: 317,
+				rowsRead: 319,
 				rowsWritten: 5
 			});
 		}));
@@ -455,8 +455,8 @@ describe('garbage collection cost', () => {
 			const manyDeadlines = await cronSweepCost();
 
 			expect({ fewDeadlines, manyDeadlines }).toStrictEqual({
-				fewDeadlines: { invocations: 1, rowsRead: 321, rowsWritten: 5 },
-				manyDeadlines: { invocations: 1, rowsRead: 321, rowsWritten: 5 }
+				fewDeadlines: { invocations: 1, rowsRead: 323, rowsWritten: 5 },
+				manyDeadlines: { invocations: 1, rowsRead: 323, rowsWritten: 5 }
 			});
 		}));
 
@@ -477,7 +477,7 @@ describe('garbage collection cost', () => {
 
 			expect(await cronSweepCost()).toStrictEqual({
 				invocations: 1,
-				rowsRead: 573,
+				rowsRead: 575,
 				rowsWritten: 5
 			});
 		}));
@@ -498,8 +498,8 @@ describe('garbage collection cost', () => {
 			const twoHundredDeleted = await cronSweepCost();
 
 			expect({ fourDeleted, twoHundredDeleted }).toStrictEqual({
-				fourDeleted: { invocations: 1, rowsRead: 317, rowsWritten: 5 },
-				twoHundredDeleted: { invocations: 1, rowsRead: 317, rowsWritten: 5 }
+				fourDeleted: { invocations: 1, rowsRead: 319, rowsWritten: 5 },
+				twoHundredDeleted: { invocations: 1, rowsRead: 319, rowsWritten: 5 }
 			});
 		}));
 
@@ -520,8 +520,8 @@ describe('garbage collection cost', () => {
 			});
 
 			expect({ idle, waiting: await cronSweepCost() }).toStrictEqual({
-				idle: { invocations: 1, rowsRead: 317, rowsWritten: 5 },
-				waiting: { invocations: 1, rowsRead: 315, rowsWritten: 5 }
+				idle: { invocations: 1, rowsRead: 319, rowsWritten: 5 },
+				waiting: { invocations: 1, rowsRead: 317, rowsWritten: 5 }
 			});
 		}));
 
@@ -539,7 +539,7 @@ describe('garbage collection cost', () => {
 				cost: await cronSweepCost(),
 				deleted: before - (await uploadCount())
 			}).toStrictEqual({
-				cost: { invocations: 1, rowsRead: 435, rowsWritten: 25 },
+				cost: { invocations: 1, rowsRead: 437, rowsWritten: 25 },
 				deleted: 4 * uploadsPerVerdict
 			});
 		}));
@@ -632,8 +632,8 @@ describe('garbage collection cost', () => {
 			const withAbsent = await scanWithAbsentInputs(absent);
 
 			expect({ presentOnly, withAbsent }).toStrictEqual({
-				presentOnly: { invocations: 1, rowsRead: 424, rowsWritten: 44 },
-				withAbsent: { invocations: 1, rowsRead: 4148, rowsWritten: 44 }
+				presentOnly: { invocations: 1, rowsRead: 426, rowsWritten: 44 },
+				withAbsent: { invocations: 1, rowsRead: 4150, rowsWritten: 44 }
 			});
 		}));
 
@@ -661,7 +661,7 @@ describe('garbage collection cost', () => {
 
 			expect(await cronSweepCost()).toStrictEqual({
 				invocations: 1,
-				rowsRead: 2129,
+				rowsRead: 2131,
 				rowsWritten: 614
 			});
 		}));
@@ -714,7 +714,7 @@ describe('garbage collection cost', () => {
 			expect(steps).toStrictEqual(
 				[-1, 127, 255, 383, 511].map((referenceCursor) => ({
 					referenceCursor,
-					rowsRead: 1063,
+					rowsRead: 1065,
 					rowsWritten: 1
 				}))
 			);
@@ -760,7 +760,7 @@ describe('garbage collection cost', () => {
 			const unchanged = { inputsChanged: false, scanCompletedAt: firstSweepAt };
 
 			expect({ cost, caches }).toStrictEqual({
-				cost: { invocations: 2, rowsRead: 8927, rowsWritten: 2137 },
+				cost: { invocations: 2, rowsRead: 8931, rowsWritten: 2137 },
 				caches: {
 					isAddedPathKept: false,
 					completions: {
@@ -789,7 +789,7 @@ describe('garbage collection cost', () => {
 			const seedPage = {
 				before: 'roots',
 				after: 'roots',
-				rowsRead: 680,
+				rowsRead: 682,
 				rowsWritten: 257
 			};
 
@@ -797,13 +797,13 @@ describe('garbage collection cost', () => {
 				steps: [
 					seedPage,
 					seedPage,
-					{ before: 'roots', after: 'grace', rowsRead: 324, rowsWritten: 21 },
-					{ before: 'mark', after: 'clear', rowsRead: 293, rowsWritten: 1 }
+					{ before: 'roots', after: 'grace', rowsRead: 326, rowsWritten: 21 },
+					{ before: 'mark', after: 'clear', rowsRead: 295, rowsWritten: 1 }
 				],
 				lastMarkStep: {
 					before: 'mark',
 					after: 'mark',
-					rowsRead: 294,
+					rowsRead: 296,
 					rowsWritten: 3
 				}
 			});
@@ -834,10 +834,10 @@ describe('garbage collection cost', () => {
 
 			expect({ steps, narInfos }).toStrictEqual({
 				steps: [
-					{ before: 'roots', after: 'roots', rowsRead: 681, rowsWritten: 257 },
-					{ before: 'roots', after: 'roots', rowsRead: 551, rowsWritten: 257 },
-					{ before: 'roots', after: 'grace', rowsRead: 313, rowsWritten: 21 },
-					{ before: 'mark', after: 'collect', rowsRead: 294, rowsWritten: 1 }
+					{ before: 'roots', after: 'roots', rowsRead: 683, rowsWritten: 257 },
+					{ before: 'roots', after: 'roots', rowsRead: 553, rowsWritten: 257 },
+					{ before: 'roots', after: 'grace', rowsRead: 315, rowsWritten: 21 },
+					{ before: 'mark', after: 'collect', rowsRead: 296, rowsWritten: 1 }
 				],
 				narInfos: [syntheticStorePathHash(seedBase)]
 			});

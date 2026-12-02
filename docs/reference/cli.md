@@ -82,6 +82,8 @@ under [docs/](../README.md) explain when to use each one.
   - [`cupboard cache clear-root-ttl`](#cupboard-cache-clear-root-ttl)
   - [`cupboard cache set-grace`](#cupboard-cache-set-grace)
   - [`cupboard cache clear-grace`](#cupboard-cache-clear-grace)
+  - [`cupboard cache set-idle-close`](#cupboard-cache-set-idle-close)
+  - [`cupboard cache clear-idle-close`](#cupboard-cache-clear-idle-close)
   - [`cupboard cache set-access`](#cupboard-cache-set-access)
   - [`cupboard cache set-priority`](#cupboard-cache-set-priority)
   - [`cupboard cache set-retirement`](#cupboard-cache-set-retirement)
@@ -1874,6 +1876,8 @@ Commands:
   clear-root-ttl [options] <url> [name]  Clear a cache's default root TTL, or the TTL for a root-name prefix.
   set-grace [options] <url> [name]       Set a cache's grace period, which keeps store paths for a time even when no root keeps them.
   clear-grace <url> [name]               Remove a cache's grace period.
+  set-idle-close [options] <url> [name]  Close a named cache automatically once no root has been written to it for the duration given with --idle-close.
+  clear-idle-close <url> [name]          Remove a named cache's idle lifetime.
   set-access [options] <url> [name]      Make a cache public or private.
   set-priority [options] <url> [name]    Set the substituter priority that a cache advertises to Nix.
   set-retirement [options] <url> [name]  Choose whether a named cache removes itself once it is empty.
@@ -1950,23 +1954,25 @@ Usage: cupboard cache create [options] <url> [name]
 Create a named cache.
 
 Arguments:
-  url                    tenant URL (e.g.
-                         https://cupboard.example.workers.dev/t/<slug>)
-  name                   cache name, if the URL is a tenant URL
+  url                      tenant URL (e.g.
+                           https://cupboard.example.workers.dev/t/<slug>)
+  name                     cache name, if the URL is a tenant URL
 
 Options:
-  --access <mode>        read access: public or private
-  --priority <n>         substituter priority to advertise to Nix; Nix tries
-                         lower numbers first (default: 40)
-  --root-ttl <duration>  default TTL for the cache's roots (e.g. 14d, 12h)
-  --grace <duration>     grace period (e.g. 24h, 0s)
-  --if-absent            if the cache already exists, show it and succeed
-                         instead of failing
-  --github-oidc          sign in with the job's GitHub Actions OIDC token
-                         instead of your saved `cupboard login` session
-  --audience <audience>  OIDC audience to request with --github-oidc (default:
-                         the tenant URL)
-  -h, --help             display help for command
+  --access <mode>          read access: public or private
+  --priority <n>           substituter priority to advertise to Nix; Nix tries
+                           lower numbers first (default: 40)
+  --root-ttl <duration>    default TTL for the cache's roots (e.g. 14d, 12h)
+  --grace <duration>       grace period (e.g. 24h, 0s)
+  --idle-close <duration>  close the cache once no root has been written to it
+                           for this long (e.g. 14d)
+  --if-absent              if the cache already exists, show it and succeed
+                           instead of failing
+  --github-oidc            sign in with the job's GitHub Actions OIDC token
+                           instead of your saved `cupboard login` session
+  --audience <audience>    OIDC audience to request with --github-oidc (default:
+                           the tenant URL)
+  -h, --help               display help for command
 ```
 
 #### cupboard cache set-root-ttl
@@ -2035,6 +2041,40 @@ Remove a cache's grace period.
 Arguments:
   url         tenant URL (e.g. https://cupboard.example.workers.dev/t/<slug>)
   name        named cache; omit it for the default cache
+
+Options:
+  -h, --help  display help for command
+```
+
+#### cupboard cache set-idle-close
+
+```text
+Usage: cupboard cache set-idle-close [options] <url> [name]
+
+Close a named cache automatically once no root has been written to it for the
+duration given with --idle-close.
+
+Arguments:
+  url                      tenant URL (e.g.
+                           https://cupboard.example.workers.dev/t/<slug>)
+  name                     cache name, if the URL is a tenant URL
+
+Options:
+  --idle-close <duration>  how long the cache may go without a root write (e.g.
+                           14d)
+  -h, --help               display help for command
+```
+
+#### cupboard cache clear-idle-close
+
+```text
+Usage: cupboard cache clear-idle-close [options] <url> [name]
+
+Remove a named cache's idle lifetime.
+
+Arguments:
+  url         tenant URL (e.g. https://cupboard.example.workers.dev/t/<slug>)
+  name        cache name, if the URL is a tenant URL
 
 Options:
   -h, --help  display help for command

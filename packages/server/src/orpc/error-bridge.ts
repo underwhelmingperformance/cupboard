@@ -36,6 +36,7 @@ import {
 	CacheAccessMigrationPendingError,
 	CacheAlreadyExistsError,
 	CacheClosedError,
+	CacheIdleCloseNamedOnlyError,
 	CacheListingProjectionPendingError,
 	CacheNotEmptyError,
 	CacheRemovedDuringPushError,
@@ -192,6 +193,13 @@ export function bridgedError(
 
 	if (error instanceof CacheRetentionRuleLimitExceededError) {
 		return new ORPCError('CACHE_RETENTION_RULE_LIMIT_EXCEEDED', {
+			status: error.status,
+			message: error.message
+		});
+	}
+
+	if (error instanceof CacheIdleCloseNamedOnlyError) {
+		return new ORPCError('CACHE_IDLE_CLOSE_NAMED_ONLY', {
 			status: error.status,
 			message: error.message
 		});

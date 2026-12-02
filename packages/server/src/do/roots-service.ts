@@ -50,6 +50,7 @@ import {
 	type ServerContext
 } from './context.ts';
 import { hourlyDeadline } from './hourly-deadline.ts';
+import { IdleCloseService } from './idle-close-service.ts';
 import { jsonValueList } from './json-list.ts';
 import {
 	allocateRootIncarnation,
@@ -101,6 +102,9 @@ type RootWrite =
 interface RootWriteScope {
 	readonly retentionEpoch: number;
 	readonly inheritedRetention: (name: RootName) => CacheRootRetention;
+	// Restarts the cache's idle lifetime at the first root write of the
+	// critical section, in that write's transaction.
+	readonly renewIdleClose: (database: SchemaWriter, now: Date) => void;
 }
 
 interface BatchedRootRequest {
@@ -121,6 +125,7 @@ function rootExpiry(
 
 export class RootsService {
 	private readonly releases: RootReleaseService;
+	private readonly idleClose: IdleCloseService;
 
 	constructor(
 		private readonly context: ServerContext,
@@ -129,6 +134,7 @@ export class RootsService {
 		private readonly narInfoObjects: NarInfoObjectsService
 	) {
 		this.releases = new RootReleaseService(context, retention);
+		this.idleClose = new IdleCloseService(context);
 	}
 
 	// Wakes the object so the release pass drains a release that a request
@@ -166,9 +172,18 @@ export class RootsService {
 			if (scope === undefined) {
 				const closure = new CacheClosureService(this.context);
 				closure.assertWritable(cache);
+				let isIdleCloseRenewed = false;
 				scope = {
 					retentionEpoch: closure.epoch(cache),
-					inheritedRetention: this.retention.rootRetentionResolver(cache)
+					inheritedRetention: this.retention.rootRetentionResolver(cache),
+					renewIdleClose: (database, now) => {
+						if (isIdleCloseRenewed) {
+							return;
+						}
+
+						isIdleCloseRenewed = true;
+						this.idleClose.renew(cache.id, now, database);
+					}
 				};
 			}
 
@@ -193,6 +208,7 @@ export class RootsService {
 		// A set request replaces the complete target set. Preserve the original
 		// creation time while storing no expiry as SQL NULL.
 		const written = this.context.db.transaction((tx) => {
+			scope.renewIdleClose(tx, now);
 			const existing = tx
 				.select()
 				.from(schema.retentionRoots)
@@ -634,6 +650,8 @@ export class RootsService {
 		// binds do not write the work sequence.
 		const isBound =
 			existingRootIncarnationKey(database, cache.id, name) !== undefined;
+
+		this.idleClose.renew(cache.id, now, database);
 
 		database
 			.insert(schema.retentionRoots)

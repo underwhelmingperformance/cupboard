@@ -737,6 +737,19 @@ export class InvalidTtlError extends CliUsageError {
 	}
 }
 
+export class InvalidIdleCloseError extends CliUsageError {
+	constructor(
+		public readonly value: string,
+		public readonly minSeconds: number,
+		public readonly maxSeconds: number
+	) {
+		super(
+			`Idle lifetime must be between ${String(minSeconds)} and ${String(maxSeconds)} seconds: ${value}`
+		);
+		this.name = 'InvalidIdleCloseError';
+	}
+}
+
 export class InvalidGraceError extends CliUsageError {
 	constructor(
 		public readonly value: string,
