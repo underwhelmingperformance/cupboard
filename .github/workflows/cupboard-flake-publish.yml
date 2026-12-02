@@ -25,17 +25,15 @@ on:
           the run. The only preset is pull-request-and-branch. A pull_request
           run publishes to the cache gh-<repository-id>-pr-<number>, with roots
           under github:<repository>/pr-<number>/ that expire after 14 days. When
-          publication is enabled, the workflow creates that cache if it does not
-          exist. With `publish: none`, it reads from the tenant's default cache
-          without creating or removing a pull-request cache. The preset refuses
-          a pull request from a fork. When a pull request is closed and
-          publication is enabled, the run closes that pull request's cache. Its
-          contents remain available through the cache's configured grace period.
-          A run on the branch in the branch input publishes to the default
-          cache, with permanent roots under github:<repository>/<branch>/. The
-          preset fails any other run. Cannot be combined with cache,
-          root-prefix, ttl or permanent. Leave empty to set those inputs
-          yourself.
+          publication is enabled, the workflow creates that cache with a 14-day
+          idle lifetime if it does not exist, and reopens it if it is closed. A
+          run for a closed pull request publishes nothing. With `publish: none`,
+          it reads from the tenant's default cache without creating a
+          pull-request cache. The preset refuses a pull request from a fork. A
+          run on the branch in the branch input publishes to the default cache,
+          with permanent roots under github:<repository>/<branch>/. The preset
+          fails any other run. Cannot be combined with cache, root-prefix, ttl
+          or permanent. Leave empty to set those inputs yourself.
         required: false
         default: ''
         type: string
@@ -340,10 +338,10 @@ on:
         type: string
       plan-runner:
         description:
-          Runner label for the configure, plan and cache-removal jobs. The plan
-          job evaluates the flake with the input SSH key and can request an OIDC
-          token. If your repository has self-hosted runners, keep this on a
-          GitHub-hosted label or restrict the job with runner groups. See
+          Runner label for the configure and plan jobs. The plan job evaluates
+          the flake with the input SSH key and can request an OIDC token. If
+          your repository has self-hosted runners, keep this on a GitHub-hosted
+          label or restrict the job with runner groups. See
           docs/security.md#runners.
         required: false
         default: ubuntu-latest
@@ -446,7 +444,8 @@ jobs:
       reference-source: ${{ steps.resolve.outputs.reference-source }}
       provision-cache: ${{ steps.resolve.outputs.provision-cache }}
       provision-cache-ttl: ${{ steps.resolve.outputs.provision-cache-ttl }}
-      close-cache: ${{ steps.resolve.outputs.close-cache }}
+      provision-cache-idle-close:
+        ${{ steps.resolve.outputs.provision-cache-idle-close }}
     steps:
       - name: Require GitHub Cloud workflow identity
         env:
@@ -486,7 +485,6 @@ jobs:
           PERMANENT: ${{ inputs.permanent }}
           REUSE_VIEW: ${{ inputs.reuse-view }}
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_ACTION: ${{ github.event.action }}
           MERGED: ${{ github.event.pull_request.merged }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPOSITORY: ${{ github.repository }}
@@ -600,26 +598,13 @@ jobs:
           cache-access-mode: ${{ needs.configure.outputs.cache-access-mode }}
           provision-cache-ttl:
             ${{ needs.configure.outputs.provision-cache-ttl }}
+          provision-cache-idle-close:
+            ${{ needs.configure.outputs.provision-cache-idle-close }}
           trusted-public-key: ${{ inputs.trusted-public-key }}
           access-key: ${{ secrets.access_key }}
           private-substituters: ${{ secrets.private_substituters }}
           reuse-view: ${{ needs.configure.outputs.reuse-view }}
           checkout-dir: ${{ github.workspace }}/.cupboard-workflow
-
-      - name: Reopen the pull request cache
-        if:
-          github.event_name == 'pull_request' && github.event.action ==
-          'reopened' && needs.configure.outputs.provision-cache != ''
-        env:
-          AUDIENCE: ${{ steps.setup.outputs.read-session-audience }}
-          CUPBOARD_PATH: ${{ steps.setup.outputs.cupboard-path }}
-          URL: ${{ inputs.url }}
-          CACHE: ${{ needs.configure.outputs.provision-cache }}
-        run: |
-          set -euo pipefail
-          args=(cache reopen "$URL" "$CACHE" --github-oidc)
-          if [[ -n "$AUDIENCE" ]]; then args+=(--audience "$AUDIENCE"); fi
-          "${CUPBOARD_PATH}" "${args[@]}"
 
       - name: Evaluate target manifest
         uses: $/actions/evaluate-targets
@@ -1084,55 +1069,3 @@ jobs:
           ARTIFACT_URL: ${{ steps.report.outputs.artifact-url }}
         run: |
           echo "[Download the closure check report](${ARTIFACT_URL})" >> "${GITHUB_STEP_SUMMARY}"
-
-  close-cache:
-    name: Close the pull request's cache
-    needs: configure
-    if: needs.configure.outputs.close-cache != ''
-    runs-on: ${{ inputs.plan-runner }}
-    timeout-minutes: 10
-    permissions:
-      attestations: read # verify a selected cupboard release
-      contents: read # check out the workflow code that installs cupboard
-      id-token: write # OIDC token for closing the cache
-    steps:
-      - uses: $/actions/prepare
-        if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
-
-      - name: Reserve the cupboard workflow checkout
-        if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
-        env:
-          CUPBOARD_WORKFLOW_CHECKOUT: ${{ github.workspace }}/.cupboard-workflow
-        run: |
-          set -euo pipefail
-          if [ -e "${CUPBOARD_WORKFLOW_CHECKOUT}" ] || [ -L "${CUPBOARD_WORKFLOW_CHECKOUT}" ]; then
-            echo '::error::The caller checkout already contains .cupboard-workflow; refusing to replace caller content'
-            exit 1
-          fi
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .cupboard-workflow
-          persist-credentials: false
-
-      - uses: $/actions/setup
-        id: setup
-        with:
-          cupboard: ${{ needs.configure.outputs.cupboard }}
-          checkout-dir: ${{ github.workspace }}/.cupboard-workflow
-          audience: ${{ inputs.audience }}
-
-      - name: Close the cache
-        env:
-          AUDIENCE: ${{ steps.setup.outputs.read-session-audience }}
-          CUPBOARD_PATH: ${{ steps.setup.outputs.cupboard-path }}
-          URL: ${{ inputs.url }}
-          CACHE: ${{ needs.configure.outputs.close-cache }}
-        run: |
-          set -euo pipefail
-          args=(cache close "$URL" "$CACHE" --github-oidc)
-          if [[ -n "$AUDIENCE" ]]; then args+=(--audience "$AUDIENCE"); fi
-          "${CUPBOARD_PATH}" "${args[@]}"

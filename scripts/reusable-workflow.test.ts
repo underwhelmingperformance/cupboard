@@ -255,8 +255,7 @@ it('passes additional runner cache reads to setup in every flake build job', asy
 			{ job: 'plan', readCaches: '${{ inputs.read-caches }}' },
 			{ job: 'cohort', readCaches: '${{ inputs.read-caches }}' },
 			{ job: 'closure-record', readCaches: '${{ inputs.read-caches }}' },
-			{ job: 'closure-check', readCaches: undefined },
-			{ job: 'close-cache', readCaches: undefined }
+			{ job: 'closure-check', readCaches: undefined }
 		]
 	});
 });
@@ -455,7 +454,8 @@ describe('cupboard acquisition', () => {
 	const provisionInputNames = new Set([
 		'provision-cache',
 		'cache-access-mode',
-		'provision-cache-ttl'
+		'provision-cache-ttl',
+		'provision-cache-idle-close'
 	]);
 
 	type StepInputs = Record<string, string | number | boolean> | undefined;
@@ -514,47 +514,6 @@ describe('cupboard acquisition', () => {
 				'reuse-view': '${{ needs.configure.outputs.reuse-view }}',
 				'checkout-dir': sourceCheckoutDirectory
 			}))
-		});
-	});
-
-	it('installs cupboard without a cache substituter for the removal job', async () => {
-		const workflow = await loadWorkflow(flakeWorkflow);
-		const removalSetup = (workflow.jobs['close-cache']?.steps ?? []).filter(
-			(step) => step.uses === cupboardAction('setup')
-		);
-
-		expect(removalSetup.map((step) => step.with)).toStrictEqual([
-			{
-				cupboard: '${{ needs.configure.outputs.cupboard }}',
-				'checkout-dir': sourceCheckoutDirectory,
-				audience: '${{ inputs.audience }}'
-			}
-		]);
-	});
-
-	it('prepares Nix before acquiring cupboard from source for removal', async () => {
-		const workflow = await loadWorkflow(flakeWorkflow);
-		const steps = workflow.jobs['close-cache']?.steps ?? [];
-		const prepareIndex = steps.findIndex(
-			(step) => step.uses === cupboardAction('prepare')
-		);
-		const setupIndex = steps.findIndex(
-			(step) => step.uses === cupboardAction('setup')
-		);
-
-		expect({
-			preparation: steps.filter(
-				(step) => step.uses === cupboardAction('prepare')
-			),
-			beforeAcquisition: prepareIndex !== -1 && prepareIndex < setupIndex
-		}).toStrictEqual({
-			preparation: [
-				{
-					uses: cupboardAction('prepare'),
-					if: "${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}"
-				}
-			],
-			beforeAcquisition: true
 		});
 	});
 
@@ -633,7 +592,9 @@ describe('cupboard acquisition', () => {
 					'cache-access-mode':
 						'${{ needs.configure.outputs.cache-access-mode }}',
 					'provision-cache-ttl':
-						'${{ needs.configure.outputs.provision-cache-ttl }}'
+						'${{ needs.configure.outputs.provision-cache-ttl }}',
+					'provision-cache-idle-close':
+						'${{ needs.configure.outputs.provision-cache-idle-close }}'
 				}
 			],
 			accessModes: [
@@ -931,8 +892,7 @@ describe('cohort planning and publication', () => {
 			'plan',
 			'cohort',
 			'closure-record',
-			'closure-check',
-			'close-cache'
+			'closure-check'
 		]);
 	});
 
@@ -1145,9 +1105,7 @@ describe('cohort planning and publication', () => {
 				cupboardAction('closure-check'),
 				cupboardAction('prepare'),
 				cupboardAction('setup'),
-				cupboardAction('closure-check'),
-				cupboardAction('prepare'),
-				cupboardAction('setup')
+				cupboardAction('closure-check')
 			]
 		});
 	});
@@ -1771,8 +1729,10 @@ describe('PR cache closure ordering', () => {
 
 			const example = workflowSchema.parse(parse(document[1]));
 			const results = [];
+			// The quickstart caller does not run for closed pull requests.
+			const callers = event === 'closed' ? [workflow] : [workflow, example];
 
-			for (const caller of [workflow, example]) {
+			for (const caller of callers) {
 				const concurrency = caller.concurrency;
 
 				if (
@@ -1818,7 +1778,9 @@ describe('PR cache closure ordering', () => {
 
 			expect(results).toStrictEqual([
 				{ group, cancel },
-				{ group: group.replace('cache publish', 'cupboard'), cancel }
+				...(event === 'closed'
+					? []
+					: [{ group: group.replace('cache publish', 'cupboard'), cancel }])
 			]);
 		}
 	);
@@ -2638,7 +2600,7 @@ describe('pull-request cache lifecycle', () => {
 				'reference-source': '',
 				'provision-cache': '',
 				'provision-cache-ttl': '',
-				'close-cache': ''
+				'provision-cache-idle-close': ''
 			});
 		}
 	);
@@ -2651,6 +2613,7 @@ describe('pull-request cache lifecycle', () => {
 			cache: 'gh-1234-pr-7',
 			root: 'github:acme/infra/pr-7',
 			ttl: '14d',
+			idleClose: '14d',
 			permanent: 'false',
 			view: ''
 		},
@@ -2661,6 +2624,7 @@ describe('pull-request cache lifecycle', () => {
 			cache: '',
 			root: 'github:acme/infra/pr-7',
 			ttl: '14d',
+			idleClose: '',
 			permanent: 'false',
 			view: ''
 		},
@@ -2672,6 +2636,7 @@ describe('pull-request cache lifecycle', () => {
 				cache: '',
 				root: 'github:acme/infra/main',
 				ttl: '',
+				idleClose: '',
 				permanent: 'true',
 				view: ''
 			}))
@@ -2701,7 +2666,7 @@ describe('pull-request cache lifecycle', () => {
 						: '',
 				'provision-cache': selection.cache,
 				'provision-cache-ttl': selection.ttl,
-				'close-cache': ''
+				'provision-cache-idle-close': selection.idleClose
 			});
 		}
 	);
@@ -2724,7 +2689,7 @@ describe('pull-request cache lifecycle', () => {
 	});
 
 	it.each([{ publish: 'none' as const }, { push: false }])(
-		'uses the default cache without provisioning or removal for read-only input %s',
+		'uses the default cache without provisioning for read-only input %s',
 		async (selection) => {
 			expect(
 				await resolvePublicationEvent({
@@ -2743,18 +2708,18 @@ describe('pull-request cache lifecycle', () => {
 				'reference-source': 'https://cupboard.example.workers.dev/t/acme',
 				'provision-cache': '',
 				'provision-cache-ttl': '14d',
-				'close-cache': ''
+				'provision-cache-idle-close': ''
 			});
 		}
 	);
 
 	it.each([
-		{ action: 'opened', merged: false, removed: '' },
-		{ action: 'closed', merged: false, removed: 'gh-1234-pr-7' },
-		{ action: 'closed', merged: true, removed: 'gh-1234-pr-7' }
+		{ action: 'opened', merged: false },
+		{ action: 'closed', merged: false },
+		{ action: 'closed', merged: true }
 	])(
 		'resolves a $action pull request with merged=$merged',
-		async ({ action, merged, removed }) => {
+		async ({ action, merged }) => {
 			expect(await resolvePublicationEvent({ action, merged })).toStrictEqual({
 				publish: 'built',
 				cache: 'gh-1234-pr-7',
@@ -2766,62 +2731,37 @@ describe('pull-request cache lifecycle', () => {
 				'reference-source': 'https://cupboard.example.workers.dev/t/acme',
 				'provision-cache': 'gh-1234-pr-7',
 				'provision-cache-ttl': '14d',
-				'close-cache': removed
+				'provision-cache-idle-close': '14d'
 			});
 		}
 	);
 
-	it('keeps closed events out of planning and grants release verification to removal', async () => {
+	it('keeps closed events out of planning', async () => {
 		const workflow = await loadWorkflow(flakeWorkflow);
 		expect({
 			merged: workflow.jobs.configure?.steps.find(
 				(step) => step.name === 'Resolve inputs'
 			)?.env?.MERGED,
-			planCondition: workflow.jobs.plan?.if,
-			removalPermissions: workflow.jobs['close-cache']?.permissions
+			planCondition: workflow.jobs.plan?.if
 		}).toStrictEqual({
 			merged: '${{ github.event.pull_request.merged }}',
 			planCondition:
-				"github.event_name != 'pull_request' || github.event.action != 'closed'",
-			removalPermissions: {
-				contents: 'read',
-				attestations: 'read',
-				'id-token': 'write'
-			}
+				"github.event_name != 'pull_request' || github.event.action != 'closed'"
 		});
 	});
 });
 
-it.each([
-	{ audience: '', expected: '' },
-	{ audience: ' '.repeat(3), expected: '' },
-	{ audience: '  custom-audience  ', expected: 'custom-audience' },
-	{ audience: '\u{A0}custom-audience\u{A0}', expected: 'custom-audience' }
-])(
-	'uses the normalised audience in native evaluation and lifecycle scripts: $audience',
-	async ({ audience, expected }) => {
+it.each([{ expected: '' }, { expected: 'custom-audience' }])(
+	'passes the setup audience to native evaluation: $expected',
+	async ({ expected }) => {
 		const workflow = await loadWorkflow(flakeWorkflow);
 		const evaluate = workflow.jobs.plan?.steps.find(
 			(step) => step.name === 'Evaluate target manifest'
 		);
-		const remove = workflow.jobs['close-cache']?.steps.find(
-			(step) => step.name === 'Close the cache'
-		);
-		const reopen = workflow.jobs.plan?.steps.find(
-			(step) => step.name === 'Reopen the pull request cache'
-		);
-		if (
-			evaluate?.uses !== cupboardAction('evaluate-targets') ||
-			remove?.run === undefined ||
-			reopen?.run === undefined
-		) {
-			throw new Error(
-				'The flake workflow must have native evaluation, close and reopen steps'
-			);
+		if (evaluate?.uses !== cupboardAction('evaluate-targets')) {
+			throw new Error('The flake workflow must have a native evaluation step');
 		}
-		const setup = workflow.jobs['close-cache']?.steps.find(
-			(step) => step.id === 'setup'
-		);
+		const setup = workflow.jobs.plan?.steps.find((step) => step.id === 'setup');
 		const directory = await mkdtemp(
 			path.join(tmpdir(), 'cupboard-workflow-audience-')
 		);
@@ -2833,7 +2773,6 @@ it.each([
 				`#!${process.execPath}\nrequire('node:fs').writeFileSync(process.env.ARGUMENTS_FILE, JSON.stringify(process.argv.slice(2))); process.stdout.write('[{"attr":".#package","system":"x86_64-linux","os":"ubuntu-latest","rootSuffix":"/package/"}]');\n`,
 				{ mode: 0o700 }
 			);
-			const argumentsByStep: unknown[] = [];
 			await nativeEvaluationMain(
 				{
 					...process.env,
@@ -2851,76 +2790,26 @@ it.each([
 				},
 				{ dependencies: { workerPath: path.join(directory, 'worker.cjs') } }
 			);
-			argumentsByStep.push(JSON.parse(await readFile(capture, 'utf8')));
-			for (const step of [remove, reopen]) {
-				if (step.run === undefined) {
-					throw new Error('The workflow step must have a shell script');
-				}
-				const environment = Object.fromEntries(
-					Object.entries(step.env ?? {}).map(([key, value]) => [
-						key,
-						value === '${{ inputs.audience }}'
-							? audience
-							: value === '${{ steps.setup.outputs.read-session-audience }}'
-								? expected
-								: ''
-					])
-				);
-				await execFileAsync('bash', ['-c', step.run], {
-					env: {
-						...process.env,
-						...environment,
-						ARGUMENTS_FILE: capture,
-						CUPBOARD_PATH: binary,
-						TARGETS: '.#targets',
-						PUBLISH: 'outputs',
-						READ_SESSION_TARGET:
-							'https://cache.example.test/t/acme/cache/builds',
-						READ_SESSION_CACHES:
-							'["https://cache.example.test/t/acme/cache/extra"]',
-						READ_SESSION_VIEW: 'prior',
-						URL: 'https://cache.example.test/t/acme',
-						CACHE: 'pr-7',
-						GITHUB_OUTPUT: path.join(directory, 'output')
-					}
-				});
-				argumentsByStep.push(JSON.parse(await readFile(capture, 'utf8')));
-			}
+			const evaluationArguments: unknown = JSON.parse(
+				await readFile(capture, 'utf8')
+			);
 			expect({
 				setupAudience: setup?.with?.audience,
-				argumentsByStep
+				evaluationArguments
 			}).toStrictEqual({
 				setupAudience: '${{ inputs.audience }}',
-				argumentsByStep: [
-					[
-						'run',
-						'https://cache.example.test/t/acme/cache/builds',
-						'--github-oidc',
-						...(expected === '' ? [] : ['--audience', expected]),
-						'--read-cache',
-						'https://cache.example.test/t/acme/cache/extra',
-						'--reuse-view',
-						'prior',
-						'--',
-						process.execPath,
-						path.join(directory, 'worker.cjs')
-					],
-					[
-						'cache',
-						'close',
-						'https://cache.example.test/t/acme',
-						'pr-7',
-						'--github-oidc',
-						...(expected === '' ? [] : ['--audience', expected])
-					],
-					[
-						'cache',
-						'reopen',
-						'https://cache.example.test/t/acme',
-						'pr-7',
-						'--github-oidc',
-						...(expected === '' ? [] : ['--audience', expected])
-					]
+				evaluationArguments: [
+					'run',
+					'https://cache.example.test/t/acme/cache/builds',
+					'--github-oidc',
+					...(expected === '' ? [] : ['--audience', expected]),
+					'--read-cache',
+					'https://cache.example.test/t/acme/cache/extra',
+					'--reuse-view',
+					'prior',
+					'--',
+					process.execPath,
+					path.join(directory, 'worker.cjs')
 				]
 			});
 		} finally {

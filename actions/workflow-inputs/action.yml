@@ -41,9 +41,9 @@ outputs:
   provision-cache-ttl:
     description: Resolved provision-cache-ttl value.
     value: ${{ steps.resolve.outputs.provision-cache-ttl }}
-  close-cache:
-    description: Resolved close-cache value.
-    value: ${{ steps.resolve.outputs.close-cache }}
+  provision-cache-idle-close:
+    description: Resolved provision-cache-idle-close value.
+    value: ${{ steps.resolve.outputs.provision-cache-idle-close }}
   operation:
     description: Resolved operation value.
     value: ${{ steps.resolve.outputs.operation }}

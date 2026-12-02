@@ -124,9 +124,7 @@ case "${PRESET}" in
       if [ "${PUBLISH}" != none ]; then
         CACHE="${pr_cache}"
         PROVISION_CACHE="${CACHE}"
-        if [ "${EVENT_ACTION}" = closed ]; then
-          CLOSE_CACHE="${CACHE}"
-        fi
+        PROVISION_CACHE_IDLE_CLOSE=14d
       fi
       REFERENCE_SOURCE="${URL%/}"
       REUSE_VIEW=''
@@ -165,5 +163,5 @@ fi
   echo "reference-source=${REFERENCE_SOURCE}"
   echo "provision-cache=${PROVISION_CACHE:-}"
   echo "provision-cache-ttl=${TTL}"
-  echo "close-cache=${CLOSE_CACHE:-}"
+  echo "provision-cache-idle-close=${PROVISION_CACHE_IDLE_CLOSE:-}"
 } >> "${GITHUB_OUTPUT}"

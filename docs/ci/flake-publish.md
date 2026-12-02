@@ -46,8 +46,8 @@ destination from the event. This is what [the quickstart](./quickstart.md) uses.
 
 - A pull request from the same repository publishes to a cache for that pull
   request, `gh-<repository-id>-pr-<number>`, when publication is enabled. The
-  workflow creates the cache if it doesn't exist and restores write access when
-  the pull request reopens. Roots are named under
+  workflow creates the cache with a 14-day idle lifetime if it doesn't exist,
+  and reopens the cache before publishing if it is closed. Roots are named under
   `github:<repository>/pr-<number>/` and expire 14 days after the latest run.
   With `publish: none`, the run reads from the tenant's default cache and does
   not create a pull-request cache. Publishing PR runs also read the default
@@ -57,12 +57,19 @@ destination from the event. This is what [the quickstart](./quickstart.md) uses.
   publishes to the tenant's default cache. It doesn't matter which event started
   the run. Roots are named under `github:<repository>/<branch>/` and are
   permanent. The preset adds no PR reference source on branch runs by default.
-- When a pull request is closed and publication is enabled, the run closes its
-  cache, whether the pull request was merged or not. Closure rejects publication
-  and retention-extending writes and brings root expiry forward to the close
-  time. Reads and reuse remain available during the configured grace period.
-  Garbage collection removes expired contents, then deletes the empty cache
-  after pending work finishes. With `publish: none`, the cache stays unchanged.
+- When a pull request closes, merged or not, the GitHub webhook that
+  `cupboard github setup` configures closes its cache. If the webhook isn't
+  installed or GitHub fails to deliver the event, the cache's idle lifetime
+  closes it once no run has written a root to it for 14 days. Closure rejects
+  publication and retention-extending writes and brings root expiry forward to
+  the close time. Reads and reuse remain available during the configured grace
+  period. Garbage collection removes expired contents, then deletes the empty
+  cache after pending work finishes. A run for a closed pull request publishes
+  nothing, so it can't reopen the cache. A run that started before the pull
+  request closed can, though: a `synchronize` run that was queued before the
+  merge, or a re-run of an earlier run, reopens the cache after the webhook has
+  closed it. No later delivery closes the cache again, so it stays open until
+  its idle lifetime closes it.
 - Anything else fails. That includes pull requests from forks, other branches,
   and tags.
 
@@ -743,10 +750,11 @@ repository as the run. If you want repositories to share builds, see
 
 ### Retaining closed pull-request outputs during grace
 
-The preset closes caches for both merged and unmerged pull requests. Closure
-starts the cache's configured grace period. A trusted-contributor `main` run can
-reuse the selected merged PR cache during grace. Publication to the main cache
-retains reused paths independently of the closed cache.
+Pull-request caches close for both merged and unmerged pull requests, through
+the webhook or the idle lifetime. Closure starts the cache's configured grace
+period. A trusted-contributor `main` run can reuse the selected merged PR cache
+during grace. Publication to the main cache retains reused paths independently
+of the closed cache.
 
 Configure the tenant's default grace period before creating pull-request caches:
 
@@ -756,10 +764,10 @@ cupboard cache set-default-grace https://cupboard.example.workers.dev/t/acme \
 ```
 
 Existing caches keep their grace settings. Use `cupboard cache set-grace` to
-change an existing cache's grace period. Repeated close events do not restart
-grace, and closure preserves existing later grace deadlines. Reopening restores
-write access before the next publication. See [Cache creation defaults] and
-[Closing and reopening caches].
+change an existing cache's grace period. Closing a closed cache again doesn't
+restart grace, and closure preserves existing later grace deadlines. A
+publishing run for the pull request reopens the cache before it publishes. See
+[Cache creation defaults] and [Closing and reopening caches].
 
 [Cache creation defaults]: ../admin/caches.md#defaults-for-new-caches
 [Closing and reopening caches]: ../admin/caches.md#closing-and-reopening-a-cache

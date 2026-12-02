@@ -22,17 +22,15 @@ on:
           the run. The only preset is pull-request-and-branch. A pull_request
           run publishes to the cache gh-<repository-id>-pr-<number>, with roots
           under github:<repository>/pr-<number>/ that expire after 14 days. When
-          publication is enabled, the workflow creates that cache if it does not
-          exist. With `publish: none`, it reads from the tenant's default cache
-          without creating or removing a pull-request cache. The preset refuses
-          a pull request from a fork. When a pull request is closed and
-          publication is enabled, the run closes that pull request's cache. Its
-          contents remain available through the cache's configured grace period.
-          A run on the branch in the branch input publishes to the default
-          cache, with permanent roots under github:<repository>/<branch>/. The
-          preset fails any other run. Cannot be combined with cache,
-          root-prefix, ttl or permanent. Leave empty to set those inputs
-          yourself."
+          publication is enabled, the workflow creates that cache with a 14-day
+          idle lifetime if it does not exist, and reopens it if it is closed. A
+          run for a closed pull request publishes nothing. With `publish: none`,
+          it reads from the tenant's default cache without creating a
+          pull-request cache. The preset refuses a pull request from a fork. A
+          run on the branch in the branch input publishes to the default cache,
+          with permanent roots under github:<repository>/<branch>/. The preset
+          fails any other run. Cannot be combined with cache, root-prefix, ttl
+          or permanent. Leave empty to set those inputs yourself."
         required: false
         default: ''
         type: string
@@ -330,10 +328,10 @@ on:
         type: string
       plan-runner:
         description:
-          Runner label for the configure, plan and cache-removal jobs. The plan
-          job evaluates the flake with the input SSH key and can request an OIDC
-          token. If your repository has self-hosted runners, keep this on a
-          GitHub-hosted label or restrict the job with runner groups. See
+          Runner label for the configure and plan jobs. The plan job evaluates
+          the flake with the input SSH key and can request an OIDC token. If
+          your repository has self-hosted runners, keep this on a GitHub-hosted
+          label or restrict the job with runner groups. See
           docs/security.md#runners.
         required: false
         default: ubuntu-latest
