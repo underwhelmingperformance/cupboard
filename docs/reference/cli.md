@@ -2669,7 +2669,10 @@ Options:
 
 Commands:
   setup [options] <url>  Add the trust rules that cupboard's flake publish
-                         workflow needs for a GitHub repository.
+                         workflow needs for a GitHub repository, and configure
+                         the repository's webhook, through which the tenant
+                         closes a pull request's cache when the pull request
+                         closes.
   check [options] <url>  Check that the tenant will accept the publishing jobs
                          in a GitHub repository's workflow files, and offer to
                          repair the tenant's settings.
@@ -2682,7 +2685,8 @@ Commands:
 Usage: cupboard github setup [options] <url>
 
 Add the trust rules that cupboard's flake publish workflow needs for a GitHub
-repository.
+repository, and configure the repository's webhook, through which the tenant
+closes a pull request's cache when the pull request closes.
 
 Arguments:
   url                                                       tenant URL (e.g. https://cupboard.example.workers.dev/t/<slug>)
@@ -2696,7 +2700,16 @@ Options:
   --access-key <key>                                        access key for reading private cache and view metadata; it does not select access mode or workflow grants (default: $CUPBOARD_ACCESS_KEY)
   --trusted-contributor-reuse                               allow branch runs to reuse only the merged PR cache; requires the trusted workflow and pull-requests: read
   --access, --cache-access-mode <mode>                      read access for new pull-request caches: public or private (default: the tenant default cache access); does not change the default cache
+  --skip-webhook                                            do not configure the repository's GitHub webhook; pull-request caches then close only through their idle lifetime
+  --rotate-webhook-secret                                   move the repository's webhook key to a new secret version and update the hook; the previous URL and secret stop working
   -h, --help                                                display help for command
+
+Configuring the webhook needs GH_TOKEN or GITHUB_TOKEN with the repository
+permission "Webhooks: write". Without it, setup applies the tenant
+configuration, reports that the webhook was not configured and exits 77.
+For a private repository, giving open pull-request caches an idle
+lifetime also needs "Contents: read", because setup reads the
+repository's workflows.
 ```
 
 #### cupboard github check

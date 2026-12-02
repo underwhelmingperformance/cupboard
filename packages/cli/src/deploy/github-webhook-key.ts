@@ -98,7 +98,7 @@ export class GithubWebhookKeyRotationRefusedError extends CliUsageError {
 	*/
 	constructor(readonly slot: GithubWebhookKeySlot) {
 		super(
-			`Both GitHub webhook key slots are set. Configure every hook that still uses slot ${slot} again. ` +
+			`Both GitHub webhook key slots are set. Re-run \`cupboard github setup\` for every repository whose hook still uses slot ${slot}. ` +
 				`Then retire slot ${slot} with \`cupboard deploy --retire-github-webhook-key\` before rotating again.`
 		);
 		this.name = 'GithubWebhookKeyRotationRefusedError';
@@ -127,7 +127,7 @@ export class GithubWebhookKeyPartialError extends CliUsageError {
 		const name = githubWebhookKeySecretName(slot);
 
 		super(
-			`Only the ${worker} Worker has ${name}, the current GitHub webhook key. Set ${name} in the environment to the saved value and deploy again, which restores it on both Workers. Without the value, rotate the key with \`cupboard deploy --rotate-github-webhook-key\` and configure every hook's secret again.`
+			`Only the ${worker} Worker has ${name}, the current GitHub webhook key. Set ${name} in the environment to the saved value and deploy again, which restores it on both Workers. Without the value, rotate the key with \`cupboard deploy --rotate-github-webhook-key\` and re-run \`cupboard github setup\` for every repository.`
 		);
 		this.name = 'GithubWebhookKeyPartialError';
 	}

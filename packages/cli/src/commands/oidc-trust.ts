@@ -112,6 +112,10 @@ interface GithubPrOptions extends GithubWorkflowOptions {
 	readonly attest?: boolean;
 	readonly readCache?: boolean;
 	readonly readDefaultCache?: boolean;
+	/**
+	Whether the rule permits `cache:close`. Defaults to true.
+	*/
+	readonly closeCache?: boolean;
 }
 
 interface GithubPrCloseOptions extends GithubWorkflowOptions {
@@ -535,7 +539,14 @@ export function githubPrAddBody(
 				rootTemplate:
 					options.rootTemplate ?? pullRequestRootTemplate(identity.fullName),
 				allow: withAttest(
-					['push', 'root', 'attach', 'create', 'close', 'reopen'],
+					[
+						'push',
+						'root',
+						'attach',
+						'create',
+						...(options.closeCache === false ? [] : ['close']),
+						'reopen'
+					],
 					options.attest
 				),
 				substitutions: collectSubstitutions({

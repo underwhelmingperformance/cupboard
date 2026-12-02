@@ -173,11 +173,10 @@ Keep a copy so that you can restore it if a Worker's secret is ever deleted, as
 Both Workers derive the secret of each GitHub webhook from a deployment key, so
 cupboard stores no secret for each hook. The key has two slots,
 `GITHUB_WEBHOOK_KEY_A` and `GITHUB_WEBHOOK_KEY_B`, and the plain variable
-`GITHUB_WEBHOOK_KEY_CURRENT` selects the slot from which new hook secrets are
-derived. The control Worker verifies a delivery with the current slot and then
-with the other slot, if it is set. The first deploy generates slot `A` and
-selects it. Each later deploy reads the selected slot from the live Workers and
-keeps it.
+`GITHUB_WEBHOOK_KEY_CURRENT` selects the slot that `cupboard github setup` uses.
+The control Worker verifies a delivery with the current slot and then with the
+other slot, if it is set. The first deploy generates slot `A` and selects it.
+Each later deploy reads the selected slot from the live Workers and keeps it.
 
 To rotate the key, for example after the deployment key has leaked:
 
@@ -187,8 +186,10 @@ cupboard deploy --rotate-github-webhook-key
 
 The deploy generates a key in the unused slot, writes it to the control Worker
 and then to the tenant Worker, and only then selects the new slot on both. From
-then on, new hook secrets come from the new slot. Hooks whose secrets come from
-the old slot keep working, because the old slot still verifies their deliveries.
+then on, `cupboard github setup` configures hooks with secrets from the new
+slot. Hooks that setup hasn't updated yet keep working, because the old slot
+still verifies their deliveries. Re-run `cupboard github setup` for each
+repository to move its hook to the new key.
 
 When every hook uses the new key, delete the old one:
 
@@ -213,7 +214,7 @@ A deploy generates a key only when neither Worker has the current slot's key.
 When only one Worker has it, for example because someone deleted the other
 Worker's secret or an earlier deploy stopped partway, the deploy refuses. A new
 key would replace the copy that the other Worker still has, and every installed
-hook would then fail with 403 until its secret is configured again.
+hook would then fail with 403 until setup runs again for its repository.
 
 To restore the key, set the variable of the current slot to the value that you
 kept, and deploy again:
@@ -227,8 +228,8 @@ unset GITHUB_WEBHOOK_KEY_A
 While `GITHUB_WEBHOOK_KEY_A` or `GITHUB_WEBHOOK_KEY_B` is set in the
 environment, every deploy uploads its value to both Workers, so unset it after
 the deploy. Without a copy of the value, rotate the key with
-`cupboard deploy --rotate-github-webhook-key` and configure every hook's secret
-again.
+`cupboard deploy --rotate-github-webhook-key` and re-run `cupboard github setup`
+for every repository.
 
 ## The instance name
 

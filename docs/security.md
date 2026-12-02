@@ -138,9 +138,9 @@ longer create access keys, and they expire within 15 minutes.
 Each hook's secret comes from a GitHub webhook key, so changing the key changes
 the secret of every hook that uses it. If the key leaks, anyone with it can sign
 deliveries for every hook whose secret comes from it while its slot is set.
-Rotate the key in stages, so that the hooks keep working while their secrets are
-configured again, and retire the old key as soon as the hooks have moved. See
-[GitHub webhook keys][github-webhook-keys].
+Rotate the key in stages, so that the hooks keep working while tenant
+administrators re-run setup, and retire the old key as soon as the hooks have
+moved. See [GitHub webhook keys][github-webhook-keys].
 
 [github-webhook-keys]: ./operator/deploying.md#github-webhook-keys
 

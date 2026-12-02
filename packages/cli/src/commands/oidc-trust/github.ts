@@ -256,14 +256,21 @@ function cachedGithubFetch(cachePath: string): typeof fetch {
 	};
 }
 
+/**
+Returns `GH_TOKEN`, or `GITHUB_TOKEN` when `GH_TOKEN` is unset or empty.
+*/
+export function githubToken(): string | undefined {
+	return [process.env.GH_TOKEN, process.env.GITHUB_TOKEN].find(
+		(candidate) => candidate !== undefined && candidate !== ''
+	);
+}
+
 export function githubApi(
 	options: LookupRepositoryOptions = {}
 ): ReturnType<typeof createOctokitClient> {
 	const cachePath = path.join(cacheDirectory(), 'github');
 	const signal = githubRequestSignal(options.signal);
-	const token = [process.env.GH_TOKEN, process.env.GITHUB_TOKEN].find(
-		(candidate) => candidate !== undefined && candidate !== ''
-	);
+	const token = githubToken();
 	const fetcher = options.fetch ?? cachedGithubFetch(cachePath);
 
 	const client = createOctokitClient({
@@ -396,7 +403,7 @@ function isRequestErrorHeaders(value: unknown): value is RequestErrorHeaders {
 	);
 }
 
-function githubRequestSignal(
+export function githubRequestSignal(
 	signal: AbortSignal | undefined
 ): AbortSignal | undefined {
 	if (signal === undefined) {

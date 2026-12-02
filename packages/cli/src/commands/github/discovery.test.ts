@@ -2661,3 +2661,49 @@ jobs:
 		}
 	);
 });
+
+it.each([
+	{
+		name: 'has the close-cache job',
+		flakeWorkflow: `${legacyFlakeWorkflow}  close-cache:\n    steps:\n      - run: cupboard cache close\n`,
+		release: { releaseHasCloseCacheJob: true }
+	},
+	{
+		name: 'lacks the close-cache job',
+		flakeWorkflow: legacyFlakeWorkflow,
+		release: { releaseHasCloseCacheJob: false }
+	},
+	{ name: 'is unreadable', flakeWorkflow: 'unreadable', release: {} }
+])(
+	'records whether the release of an installable job that manages a pull-request cache $name',
+	async ({ flakeWorkflow, release }) => {
+		const result = await discoverPublishingJobs(
+			repository,
+			'main',
+			tenant,
+			source(
+				{
+					'.github/workflows/ci.yml': `on: pull_request\njobs:\n  publish:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35\n    with:\n      url: ${tenant.href}\n      manage-pr-cache: true\n`
+				},
+				flakeWorkflow
+			)
+		);
+
+		expect(result).toStrictEqual({
+			revision: 'a'.repeat(40),
+			jobs: [
+				{
+					caller: '.github/workflows/ci.yml',
+					job: 'publish',
+					kind: 'installable',
+					...release,
+					workflowRef:
+						'underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@refs/tags/v0.0.35',
+					inputs: { url: tenant.href, 'manage-pr-cache': true },
+					triggers: triggers('pull_request')
+				}
+			],
+			unverified: []
+		});
+	}
+);

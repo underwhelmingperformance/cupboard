@@ -24,7 +24,7 @@ import { readResponseText } from '@cupboard/shared/response-body';
 import { type Command, Option } from 'commander';
 import { StatusCodes } from 'http-status-codes';
 
-import { abortReason } from '../abort.ts';
+import { abortReason, type Delay } from '../abort.ts';
 import {
 	accessKeyFor,
 	basicCredentialForAccessKey,
@@ -57,6 +57,7 @@ import {
 	GithubSetupDriftError,
 	GithubSetupOwnerRuleConflictError,
 	GithubSetupRemovalError,
+	GithubSetupWebhookError,
 	WorkflowReferenceMutableError
 } from '../errors.ts';
 import { classifyFailures } from '../exit-code.ts';
@@ -78,11 +79,28 @@ import {
 import { isDeepEqual } from './github/deep-equal.ts';
 import { inspectDiscoveredGithubCheck } from './github/discovered-check.ts';
 import {
+	githubWorkflowSource,
+	pinnedWorkflowClosesPullRequestCache,
+	type WorkflowSource
+} from './github/discovery.ts';
+import {
 	type GithubTrustScope,
 	githubTrustScopes,
 	offerDiscoveredGithubRepair,
 	runDiscoveredGithubRepair
 } from './github/repair.ts';
+import { type GithubWebhookTenantClient } from './github/webhook.ts';
+import { type GithubHooksApi, githubHooksApi } from './github/webhook-api.ts';
+import {
+	applyPullRequestIdleLifetime,
+	discoveredPullRequestCacheRelease,
+	leastPinnedReleaseSupport,
+	type PinnedReleaseSupport,
+	pinnedReleaseSupport,
+	type PullRequestIdleLifetimeClient,
+	setUpGithubWebhook,
+	type WebhookSetupStep
+} from './github/webhook-setup.ts';
 import { verifyWorkflowReference } from './github/workflow-reference.ts';
 import {
 	githubBranchAddBody,
@@ -238,10 +256,12 @@ export interface GithubSetupOptions {
 	readonly accessKey?: AccessKeySecret;
 	readonly cacheAccessMode?: CacheAccessMode;
 	readonly trustedContributorReuse?: boolean;
+	readonly skipWebhook?: boolean;
+	readonly rotateWebhookSecret?: boolean;
 }
 
-export interface GithubSetupClient {
-	readonly caches: {
+export interface GithubSetupClient extends GithubWebhookTenantClient {
+	readonly caches: PullRequestIdleLifetimeClient['caches'] & {
 		readonly get: {
 			inDefaultCache(
 				input: object
@@ -256,6 +276,8 @@ export interface GithubSetupClient {
 			readonly caches: readonly {
 				readonly scope: CacheScope;
 				readonly access: CacheAccessMode;
+				readonly idleClose?: { readonly seconds: number };
+				readonly retirementStartedAt?: string;
 			}[];
 			readonly cursor?: string;
 		}>;
@@ -277,6 +299,14 @@ export interface GithubSetupDependencies {
 	readonly fetchCacheInfo?: (url: URL) => Promise<CacheInfo>;
 	readonly verifyWorkflowReference?: typeof verifyWorkflowReference;
 	readonly signal?: AbortSignal;
+	readonly githubHooks?: (repository: string) => GithubHooksApi;
+	readonly delay?: Delay;
+	readonly pingChecks?: number;
+	/**
+	Reads the repository's workflows and the flake workflows of their pinned
+	releases, to decide whether those releases can read idle lifetimes.
+	*/
+	readonly workflowSource?: WorkflowSource;
 }
 
 // For `drift`, setup leaves the stored state unchanged for the operator to
@@ -285,11 +315,10 @@ export interface GithubSetupDependencies {
 export interface SetupStep {
 	readonly step: string;
 	readonly outcome:
-		| 'created'
+		| WebhookSetupStep['outcome']
 		| 'extended'
 		| 'removed'
 		| 'retained'
-		| 'unchanged'
 		| 'drift'
 		| 'missing';
 	readonly detail?: string;
@@ -915,6 +944,27 @@ export async function runGithubSetup(
 		'Reading repository identity from GitHub',
 		() => resolveRepository(options.repo, lookupOptions)
 	);
+	const workflowSource =
+		dependencies.workflowSource ?? githubWorkflowSource(lookupOptions);
+	const setupRelease: PinnedReleaseSupport =
+		workflowReference.pin.kind === 'tag-pattern'
+			? 'unknown'
+			: await reporter.phase('Reading the pinned flake workflow', async () =>
+					pinnedReleaseSupport(
+						await pinnedWorkflowClosesPullRequestCache(
+							publishingReference,
+							workflowSource
+						)
+					)
+				);
+	const discoveredRelease = await reporter.phase(
+		'Reading publishing workflows from GitHub',
+		() => discoveredPullRequestCacheRelease(identity, url, workflowSource)
+	);
+	const pinnedRelease = leastPinnedReleaseSupport([
+		setupRelease,
+		discoveredRelease
+	]);
 	const trustedWorkflow =
 		trustedContributorWorkflowReference(publishingReference);
 	const callerWorkflow =
@@ -943,12 +993,26 @@ export async function runGithubSetup(
 		'Checking server features',
 		() => canGrantBuildInputs(client.buildInputs.read)
 	);
-	const prBody = githubPrAddBody(url, identity, {
+	const { rules } = await reporter.phase('Reading trust rules', () =>
+		client.oidcTrust.list()
+	);
+	const prBodyOptions = {
 		repo: options.repo,
 		jobWorkflowRef: publishingReference,
 		readCache: access === 'private',
 		readDefaultCache: defaultCache.access === 'private'
-	});
+	};
+	const closingPrBody = githubPrAddBody(url, identity, prBodyOptions);
+	// Earlier releases of setup wrote the pull-request rule with `cache:close`.
+	// Setup keeps such a rule, because a rule without the grant would conflict
+	// with it and setup would offer to remove the rule that runs use.
+	const prBody =
+		setupRelease !== 'reads-idle-close' ||
+		rules.some(
+			(rule) => !rule.disabled && isRuleMatchingBody(rule, closingPrBody)
+		)
+			? closingPrBody
+			: githubPrAddBody(url, identity, { ...prBodyOptions, closeCache: false });
 	const branchBody = githubBranchAddBody(url, identity, {
 		repo: options.repo,
 		branch: options.branch,
@@ -986,12 +1050,10 @@ export async function runGithubSetup(
 			})
 		}
 	];
-	const { rules } = await reporter.phase('Reading trust rules', () =>
-		client.oidcTrust.list()
-	);
 	// Setup writes no merged-close rule, but callers of `cupboard-publish.yml`
 	// with `manage-pr-cache` still need one, so setup never offers to remove it.
-	// `github check --fix` removes the merged-close rules that no job needs.
+	// `github check --fix` removes the merged-close rules that no job needs and
+	// that accept only the default branch.
 	const classification = classifyTrustRules(
 		rules.filter((rule) => !isMergedCloseRule(rule, identity.repositoryId)),
 		desiredRules
@@ -1237,21 +1299,84 @@ export async function runGithubSetup(
 		);
 	}
 
+	const webhookFailure = await reporter.phase(
+		'Configuring the GitHub webhook',
+		async () => {
+			const idleLifetime = await applyPullRequestIdleLifetime(
+				client,
+				identity,
+				pinnedRelease
+			);
+
+			if (idleLifetime !== undefined) {
+				steps.push(idleLifetime);
+			}
+
+			if (options.skipWebhook === true) {
+				steps.push({
+					step: 'GitHub webhook',
+					outcome: 'skipped',
+					detail: 'pull-request caches close only through their idle lifetime'
+				});
+
+				return;
+			}
+
+			const webhook = await setUpGithubWebhook(
+				identity,
+				{ rotateSecret: options.rotateWebhookSecret === true },
+				client,
+				{
+					hooks: (dependencies.githubHooks ?? defaultGithubHooks(dependencies))(
+						identity.fullName
+					),
+					...(dependencies.delay !== undefined && {
+						delay: dependencies.delay
+					}),
+					...(dependencies.signal !== undefined && {
+						signal: dependencies.signal
+					}),
+					...(dependencies.pingChecks !== undefined && {
+						pingChecks: dependencies.pingChecks
+					})
+				}
+			);
+
+			steps.push(...webhook.steps);
+
+			return webhook.failure;
+		}
+	);
+
 	reportSetupResult(reporter, steps);
 
-	if (removalFailures.size === 0) {
-		return;
+	if (removalFailures.size > 0) {
+		const failedIds = removalFailures
+			.keys()
+			.toArray()
+			.toSorted((left, right) => left.localeCompare(right));
+
+		throw new GithubSetupRemovalError(failedIds, {
+			cause: classifyFailures(
+				removalFailures.values().toArray(),
+				genericExitCode
+			).cause
+		});
 	}
 
-	const failedIds = removalFailures
-		.keys()
-		.toArray()
-		.toSorted((left, right) => left.localeCompare(right));
+	if (webhookFailure !== undefined) {
+		throw new GithubSetupWebhookError({ cause: webhookFailure });
+	}
+}
 
-	throw new GithubSetupRemovalError(failedIds, {
-		cause: classifyFailures(removalFailures.values().toArray(), genericExitCode)
-			.cause
-	});
+function defaultGithubHooks(
+	dependencies: Pick<GithubSetupDependencies, 'signal'>
+): (repository: string) => GithubHooksApi {
+	return (repository) =>
+		githubHooksApi(repository, {
+			access: 'write',
+			...(dependencies.signal !== undefined && { signal: dependencies.signal })
+		});
 }
 
 interface GithubCheckCommandDependencies {
@@ -1285,7 +1410,7 @@ export function registerGithubCommands(
 	github
 		.command('setup')
 		.description(
-			"Add the trust rules that cupboard's flake publish workflow needs for a GitHub repository."
+			"Add the trust rules that cupboard's flake publish workflow needs for a GitHub repository, and configure the repository's webhook, through which the tenant closes a pull request's cache when the pull request closes."
 		)
 		.argument('<url>', tenantUrlArgument, parseWorkerUrl)
 		.requiredOption(
@@ -1324,6 +1449,26 @@ export function registerGithubCommands(
 			'read access for new pull-request caches: public or private (default: the tenant default cache access); does not change the default cache',
 			parseCacheAccess
 		)
+		.option(
+			'--skip-webhook',
+			"do not configure the repository's GitHub webhook; pull-request caches then close only through their idle lifetime"
+		)
+		.option(
+			'--rotate-webhook-secret',
+			"move the repository's webhook key to a new secret version and update the hook; the previous URL and secret stop working"
+		)
+		.addHelpText(
+			'after',
+			[
+				'',
+				'Configuring the webhook needs GH_TOKEN or GITHUB_TOKEN with the repository',
+				'permission "Webhooks: write". Without it, setup applies the tenant',
+				'configuration, reports that the webhook was not configured and exits 77.',
+				'For a private repository, giving open pull-request caches an idle',
+				'lifetime also needs "Contents: read", because setup reads the',
+				"repository's workflows."
+			].join('\n')
+		)
 		.action(async (url: URL, options: GithubSetupOptions) => {
 			const ui = commandUi(program, programOptions, { assumeYes: options.yes });
 			const ownerCredential = cachedOwnerProvider(url, {
@@ -1345,11 +1490,16 @@ export function registerGithubCommands(
 						},
 						list: procedureLister((input, options) =>
 							rpc.caches.list(input, options)
-						).list
+						).list,
+						update: {
+							inNamedCache: (input) => rpc.caches.update.inNamedCache(input)
+						}
 					},
 					reuseViews: rpc.reuseViews,
 					buildInputs: rpc.buildInputs,
-					oidcTrust: rpc.oidcTrust
+					oidcTrust: rpc.oidcTrust,
+					accessKeys: rpc.accessKeys,
+					githubWebhooks: rpc.githubWebhooks
 				},
 				{
 					...(programOptions.signal !== undefined && {

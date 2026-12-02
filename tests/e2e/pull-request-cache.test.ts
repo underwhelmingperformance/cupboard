@@ -61,7 +61,8 @@ function withPullRequestTenant(
 				});
 				await admin.oidcTrust.add({
 					...githubPrAddBody(server.tenantUrl, repository, {
-						repo: repository.fullName
+						repo: repository.fullName,
+						closeCache: false
 					}),
 					issuer: server.issuer.issuer
 				});

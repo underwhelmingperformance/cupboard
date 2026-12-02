@@ -48,6 +48,8 @@ import {
 	GithubSetupDriftError,
 	GithubSetupOwnerRuleConflictError,
 	GithubSetupRemovalError,
+	GithubSetupWebhookError,
+	GithubWebhookPermissionError,
 	InvalidAccessKeyError,
 	ScopeForbiddenError,
 	SessionRejectedError,
@@ -68,13 +70,29 @@ import {
 	runGithubSetup
 } from './github.ts';
 import { type DiscoveredGithubCheckResult } from './github/discovered-check.ts';
+import {
+	WorkflowBranchNotFoundError,
+	WorkflowDiscoveryError,
+	type WorkflowSource
+} from './github/discovery.ts';
 import { RepositoryTrustRuleMissingFinding } from './github/trust-selection.ts';
+import {
+	FakeWebhookTenant,
+	hookUrl,
+	keyId,
+	otherKeyId,
+	StubGithub,
+	stubHookBody,
+	webhookKey
+} from './github/webhook.test-support.ts';
+import { pullRequestCloseTemplate } from './github/webhook.ts';
 import {
 	githubBranchAddBody,
 	githubPrAddBody,
 	githubPrCloseAddBody
 } from './oidc-trust.ts';
 import {
+	GithubPermissionError,
 	InvalidRepositoryError,
 	type RepositoryIdentity
 } from './oidc-trust/github.ts';
@@ -109,12 +127,23 @@ const options: GithubSetupOptions = {
 	repo: 'acme/app',
 	branch: 'main',
 	workflowRef: pinnedWorkflowReference,
-	trustedContributorReuse: false
+	trustedContributorReuse: false,
+	skipWebhook: true
+};
+const webhookSkipped = {
+	label: 'GitHub webhook',
+	value: 'skipped: pull-request caches close only through their idle lifetime'
+};
+const idleLifetimeUnknown = {
+	label: 'pull-request cache idle lifetime',
+	value:
+		'skipped: setup cannot tell which release runs in each workflow that uses pull-request caches; pin each workflow to an exact release, then run cupboard github setup again'
 };
 
 const prBody = githubPrAddBody(url, identity, {
 	repo: options.repo,
-	jobWorkflowRef: options.workflowRef
+	jobWorkflowRef: options.workflowRef,
+	closeCache: false
 });
 const prCloseBody = githubPrCloseAddBody(url, identity, {
 	repo: options.repo,
@@ -177,6 +206,8 @@ interface Stored {
 	readonly caches?: readonly {
 		readonly scope: CacheScope;
 		readonly access: CacheAccessMode;
+		readonly idleClose?: { readonly seconds: number };
+		readonly retirementStartedAt?: string;
 	}[];
 	readonly gracePolicies?: { cachePrefix: string; graceSeconds: number }[];
 	readonly views?: {
@@ -189,11 +220,17 @@ interface Stored {
 	// A server from before `build-inputs:record` has no procedure that reads
 	// build inputs.
 	readonly isEarlierServer?: boolean;
+	// Caches that close between the listing and their update.
+	readonly closedBeforeUpdate?: readonly string[];
 }
 
-function setupClient(stored: Stored): {
+function setupClient(
+	stored: Stored,
+	webhookTenant = new FakeWebhookTenant()
+): {
 	client: GithubSetupClient;
 	recorded: Recorded;
+	cacheUpdates: unknown[];
 } {
 	const recorded: Recorded = {
 		graceAdds: [],
@@ -202,7 +239,10 @@ function setupClient(stored: Stored): {
 		ruleRemoves: [],
 		ruleExtends: []
 	};
+	const cacheUpdates: unknown[] = [];
 	const client: GithubSetupClient = {
+		accessKeys: webhookTenant.accessKeys,
+		githubWebhooks: webhookTenant.githubWebhooks,
 		caches: {
 			get: {
 				inDefaultCache: () =>
@@ -215,7 +255,23 @@ function setupClient(stored: Stored): {
 							cache.scope.kind === 'named' &&
 							cache.scope.name.startsWith(options?.namePrefix ?? '')
 					)
-				})
+				}),
+			update: {
+				inNamedCache: (input) => {
+					if (stored.closedBeforeUpdate?.includes(input.cacheName) === true) {
+						return Promise.reject(
+							new ORPCError('CACHE_CLOSED', {
+								status: StatusCodes.CONFLICT,
+								data: { cache: { kind: 'named', name: input.cacheName } }
+							})
+						);
+					}
+
+					cacheUpdates.push(input);
+
+					return Promise.resolve({});
+				}
+			}
 		},
 		reuseViews: {
 			list: () =>
@@ -299,7 +355,26 @@ function setupClient(stored: Stored): {
 		}
 	};
 
-	return { client, recorded };
+	return { client, recorded, cacheUpdates };
+}
+
+/**
+A source whose every file is a flake workflow, with the `close-cache` job of
+an earlier release when `doesClosePullRequestCache` is set.
+*/
+function flakeWorkflowSource(
+	doesClosePullRequestCache = false
+): WorkflowSource {
+	const job = doesClosePullRequestCache ? 'close-cache' : 'plan';
+
+	return {
+		resolveBranch: () => Promise.resolve('0'.repeat(40)),
+		list: () => Promise.resolve([]),
+		read: () =>
+			Promise.resolve(
+				`on: workflow_call\njobs:\n  ${job}:\n    steps:\n      - run: cupboard\n`
+			)
+	};
 }
 
 const dependencies = {
@@ -308,7 +383,8 @@ const dependencies = {
 		Promise.resolve(
 			new CacheInfo(servedStoreDirectory, true, cachePrioritySchema.parse(40))
 		),
-	verifyWorkflowReference: () => Promise.resolve()
+	verifyWorkflowReference: () => Promise.resolve(),
+	workflowSource: flakeWorkflowSource()
 };
 
 function reporter(results: ResultRow[][], script: CliUiScript = {}): CliUi {
@@ -390,7 +466,8 @@ describe('runGithubSetup', () => {
 			results: [
 				[
 					{ label: 'pull-request trust rule', value: ruleCreated },
-					{ label: 'main trust rule', value: ruleCreated }
+					{ label: 'main trust rule', value: ruleCreated },
+					webhookSkipped
 				]
 			]
 		});
@@ -425,7 +502,8 @@ describe('runGithubSetup', () => {
 					repo: options.repo,
 					jobWorkflowRef: options.workflowRef,
 					readCache: true,
-					readDefaultCache: true
+					readDefaultCache: true,
+					closeCache: false
 				}).permittedGrants,
 				githubBranchAddBody(url, identity, {
 					shouldGrantBuildInputs: true,
@@ -526,7 +604,8 @@ describe('runGithubSetup', () => {
 				{
 					label: 'superseded trust rule previous-pr',
 					value: `retained: pull requests and main pushes; ${previousWorkflowReference}`
-				}
+				},
+				webhookSkipped
 			]
 		});
 	});
@@ -652,7 +731,8 @@ describe('runGithubSetup', () => {
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: 'unchanged' },
-				{ label: 'main trust rule', value: 'unchanged' }
+				{ label: 'main trust rule', value: 'unchanged' },
+				webhookSkipped
 			]
 		});
 	});
@@ -690,7 +770,8 @@ describe('runGithubSetup', () => {
 					value: 'extended: main pushes; added build-inputs:record'
 				},
 				{ label: 'pull-request trust rule', value: 'unchanged' },
-				{ label: 'main trust rule', value: 'unchanged' }
+				{ label: 'main trust rule', value: 'unchanged' },
+				webhookSkipped
 			]
 		});
 	});
@@ -723,7 +804,8 @@ describe('runGithubSetup', () => {
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: 'unchanged' },
-				{ label: 'main trust rule', value: 'unchanged' }
+				{ label: 'main trust rule', value: 'unchanged' },
+				webhookSkipped
 			]
 		});
 	});
@@ -1002,7 +1084,8 @@ describe('runGithubSetup', () => {
 				{
 					label: 'superseded trust rule previous-pr',
 					value: `retained: pull requests and main pushes; ${previousWorkflowReference}`
-				}
+				},
+				webhookSkipped
 			],
 			verifiedReferences: [pinnedWorkflowReference, previousWorkflowReference]
 		});
@@ -1100,7 +1183,8 @@ describe('runGithubSetup', () => {
 				{
 					label: 'superseded trust rule previous-pr',
 					value: `removed: pull requests and main pushes; ${previousWorkflowReference}`
-				}
+				},
+				webhookSkipped
 			]
 		});
 	});
@@ -1218,7 +1302,8 @@ describe('runGithubSetup', () => {
 					value: `retained: main pushes; ${pinnedWorkflowReference}; setup cannot check event_name`
 				},
 				{ label: 'pull-request trust rule', value: ruleCreated },
-				{ label: 'main trust rule', value: ruleCreated }
+				{ label: 'main trust rule', value: ruleCreated },
+				webhookSkipped
 			]
 		});
 	});
@@ -1282,7 +1367,8 @@ describe('runGithubSetup', () => {
 					value: `removed: main pushes; ${pinnedWorkflowReference}; setup cannot check event_name`
 				},
 				{ label: 'pull-request trust rule', value: ruleCreated },
-				{ label: 'main trust rule', value: ruleCreated }
+				{ label: 'main trust rule', value: ruleCreated },
+				webhookSkipped
 			]
 		});
 	});
@@ -1328,7 +1414,8 @@ describe('runGithubSetup', () => {
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: ruleCreated },
-				{ label: 'main trust rule', value: ruleCreated }
+				{ label: 'main trust rule', value: ruleCreated },
+				webhookSkipped
 			]
 		});
 	});
@@ -1496,7 +1583,8 @@ describe('runGithubSetup', () => {
 				{
 					label: 'superseded trust rule previous-pr',
 					value: `retained: pull requests and main pushes; ${previousWorkflowReference}`
-				}
+				},
+				webhookSkipped
 			]
 		});
 	});
@@ -1570,7 +1658,8 @@ describe('runGithubSetup', () => {
 				{
 					label: 'superseded trust rule legacy',
 					value: `retained: pull requests and main pushes; ${movableWorkflowReference}; trusts future edits to the workflow`
-				}
+				},
+				webhookSkipped
 			],
 			verifiedReferences: [pinnedWorkflowReference]
 		});
@@ -1625,7 +1714,8 @@ describe('runGithubSetup', () => {
 					label: 'superseded trust rule legacy',
 					value:
 						'retained: pull requests and main pushes; workflow references matching ^other/.*$'
-				}
+				},
+				webhookSkipped
 			],
 			verifiedReferences: [pinnedWorkflowReference]
 		});
@@ -1753,7 +1843,8 @@ describe('runGithubSetup', () => {
 					{
 						label: 'superseded trust rule previous-pr',
 						value: `retained: pull requests and main pushes; ${previousWorkflowReference}; the removal failed`
-					}
+					},
+					webhookSkipped
 				]
 			});
 		}
@@ -1813,7 +1904,9 @@ describe('runGithubSetup', () => {
 					label: 'pull-request trust rule',
 					value: `created: ${patternDetail}`
 				},
-				{ label: 'main trust rule', value: `created: ${patternDetail}` }
+				{ label: 'main trust rule', value: `created: ${patternDetail}` },
+				idleLifetimeUnknown,
+				webhookSkipped
 			]
 		});
 	});
@@ -1926,8 +2019,665 @@ describe('runGithubSetup', () => {
 			},
 			outcomes: [
 				{ label: 'pull-request trust rule', value: 'unchanged' },
-				{ label: 'main trust rule', value: 'unchanged' }
+				{ label: 'main trust rule', value: 'unchanged' },
+				idleLifetimeUnknown,
+				webhookSkipped
 			]
+		});
+	});
+});
+
+function named(name: string): CacheScope {
+	return { kind: 'named', name: cacheNameSchema.parse(name) };
+}
+
+describe('runGithubSetup with the webhook', () => {
+	let github: StubGithub;
+	const webhookOptions: GithubSetupOptions = {
+		...options,
+		skipWebhook: false
+	};
+	const trustRulesCreated = [
+		{ label: 'pull-request trust rule', value: ruleCreated },
+		{ label: 'main trust rule', value: ruleCreated }
+	];
+
+	beforeEach(async () => {
+		vi.stubEnv('GH_TOKEN', 'github-token');
+		github = await StubGithub.start();
+	});
+
+	afterEach(async () => {
+		vi.unstubAllEnvs();
+		await github.close();
+	});
+
+	function webhookDependencies(delays: number[] = []) {
+		return {
+			...dependencies,
+			githubHooks: () => github.api({ access: 'write' }),
+			delay: (ms: number) => {
+				delays.push(ms);
+
+				return Promise.resolve();
+			}
+		};
+	}
+
+	it('creates a webhook key and a verified hook for a new repository', async () => {
+		const results: ResultRow[][] = [];
+		const tenant = new FakeWebhookTenant();
+		const { client } = setupClient({}, tenant);
+
+		await runGithubSetup(
+			url,
+			webhookOptions,
+			reporter(results),
+			client,
+			webhookDependencies()
+		);
+
+		expect({
+			results,
+			created: tenant.created,
+			configured: tenant.configured,
+			requests: github.requests
+		}).toStrictEqual({
+			results: [
+				[
+					...trustRulesCreated,
+					{
+						label: 'webhook key',
+						value: `created: ${keyId}; secret version 1`
+					},
+					{
+						label: 'GitHub webhook',
+						value: `created: hook 100; ${hookUrl(keyId, 1)}`
+					},
+					{
+						label: 'GitHub webhook delivery',
+						value: 'verified: the ping received HTTP 204'
+					}
+				]
+			],
+			created: [
+				{
+					kind: 'webhook',
+					actor: { kind: 'github-repository-webhook', repositoryId: '1234' },
+					grantTemplates: [pullRequestCloseTemplate(1234)]
+				}
+			],
+			configured: [{ id: keyId }, { id: keyId, hookId: '100' }],
+			requests: [
+				{ method: 'GET', path: '/repos/acme/app/hooks' },
+				{
+					method: 'POST',
+					path: '/repos/acme/app/hooks',
+					body: { name: 'web', ...stubHookBody(1) }
+				},
+				{ method: 'GET', path: '/repos/acme/app/hooks/100/deliveries' },
+				{ method: 'POST', path: '/repos/acme/app/hooks/100/pings' },
+				{ method: 'GET', path: '/repos/acme/app/hooks/100/deliveries' }
+			]
+		});
+	});
+
+	it.each([
+		{ name: 'the current URL', version: 1, rotate: false },
+		{ name: 'an earlier secret version', version: 1, rotate: true }
+	])(
+		'updates the hook with $name and sends the secret',
+		async ({ version, rotate }) => {
+			const results: ResultRow[][] = [];
+			const tenant = new FakeWebhookTenant([
+				webhookKey({
+					actor: {
+						kind: 'github-repository-webhook',
+						repositoryId: '1234',
+						hookId: '7'
+					}
+				})
+			]);
+			const { client } = setupClient({}, tenant);
+			github.hooks = [
+				{
+					id: 7,
+					name: 'web',
+					active: false,
+					events: ['pull_request'],
+					config: { url: hookUrl(keyId, version), content_type: 'form' }
+				}
+			];
+			const expectedVersion = rotate ? 2 : 1;
+
+			await runGithubSetup(
+				url,
+				{ ...webhookOptions, rotateWebhookSecret: rotate },
+				reporter(results),
+				client,
+				webhookDependencies()
+			);
+
+			expect({
+				results,
+				configured: tenant.configured,
+				hooks: github.hooks,
+				writes: github.requests.filter((request) => request.method !== 'GET')
+			}).toStrictEqual({
+				results: [
+					[
+						...trustRulesCreated,
+						{
+							label: 'webhook key',
+							value: `${rotate ? 'rotated' : 'unchanged'}: ${keyId}; secret version ${String(expectedVersion)}`
+						},
+						{
+							label: 'GitHub webhook',
+							value: `updated: hook 7; ${hookUrl(keyId, expectedVersion)}`
+						},
+						{
+							label: 'GitHub webhook delivery',
+							value: 'verified: the ping received HTTP 204'
+						}
+					]
+				],
+				configured: rotate
+					? [{ id: keyId }, { id: keyId, rotate: true }]
+					: [{ id: keyId }],
+				hooks: [{ id: 7, name: 'web', ...stubHookBody(expectedVersion) }],
+				writes: [
+					...(rotate
+						? [
+								{
+									method: 'PATCH',
+									path: '/repos/acme/app/hooks/7',
+									body: stubHookBody(1)
+								}
+							]
+						: []),
+					{
+						method: 'PATCH',
+						path: '/repos/acme/app/hooks/7',
+						body: stubHookBody(expectedVersion)
+					},
+					{ method: 'POST', path: '/repos/acme/app/hooks/7/pings' }
+				]
+			});
+		}
+	);
+
+	it('replaces the hook of a deleted webhook key', async () => {
+		const results: ResultRow[][] = [];
+		const tenant = new FakeWebhookTenant();
+		const { client } = setupClient({}, tenant);
+		github.hooks = [
+			{
+				id: 7,
+				name: 'web',
+				active: true,
+				events: ['pull_request', 'meta'],
+				config: { url: hookUrl(otherKeyId, 3), content_type: 'json' }
+			}
+		];
+
+		await runGithubSetup(
+			url,
+			webhookOptions,
+			reporter(results),
+			client,
+			webhookDependencies()
+		);
+
+		expect({ results, hooks: github.hooks }).toStrictEqual({
+			results: [
+				[
+					...trustRulesCreated,
+					{
+						label: 'webhook key',
+						value: `created: ${keyId}; secret version 1`
+					},
+					{
+						label: 'GitHub webhook',
+						value: `updated: hook 7; ${hookUrl(keyId, 1)}; replaced the hook of deleted webhook key ${otherKeyId}`
+					},
+					{
+						label: 'GitHub webhook delivery',
+						value: 'verified: the ping received HTTP 204'
+					}
+				]
+			],
+			hooks: [{ id: 7, name: 'web', ...stubHookBody(1) }]
+		});
+	});
+
+	it('reports the hook as unverified when GitHub has not recorded the ping', async () => {
+		const results: ResultRow[][] = [];
+		const delays: number[] = [];
+		const { client } = setupClient({}, new FakeWebhookTenant());
+		github.pingDelay = 3;
+
+		await runGithubSetup(url, webhookOptions, reporter(results), client, {
+			...webhookDependencies(delays),
+			pingChecks: 2
+		});
+
+		expect({ delivery: results[0]?.at(-1), delays }).toStrictEqual({
+			delivery: {
+				label: 'GitHub webhook delivery',
+				value:
+					'unverified: GitHub has not recorded the ping yet; run cupboard github check to see its result'
+			},
+			delays: [2000, 2000]
+		});
+	});
+
+	const refusedToken = {
+		token: 'github-token',
+		detail:
+			'GitHub refused the token; it needs the repository permission "Webhooks: write"',
+		requests: [{ method: 'GET', path: '/repos/acme/app/hooks' }]
+	};
+	const missingToken = {
+		token: '',
+		detail:
+			'no GitHub token is set; set GH_TOKEN or GITHUB_TOKEN to a token with the repository permission "Webhooks: write"',
+		requests: []
+	};
+
+	it.each([
+		{ name: 'GitHub refuses the token', rotate: false, ...refusedToken },
+		{ name: 'no token is set', rotate: false, ...missingToken },
+		{
+			name: 'GitHub refuses the token for a rotation',
+			rotate: true,
+			...refusedToken
+		},
+		{ name: 'no token is set for a rotation', rotate: true, ...missingToken }
+	])(
+		'applies the tenant configuration, leaves the webhook key unchanged and exits 77 when $name',
+		async ({ token, detail, requests, rotate }) => {
+			vi.stubEnv('GH_TOKEN', token);
+			vi.stubEnv('GITHUB_TOKEN', '');
+			github.refusal = StatusCodes.FORBIDDEN;
+			const results: ResultRow[][] = [];
+			const tenant = new FakeWebhookTenant(rotate ? [webhookKey()] : []);
+			const { client, recorded } = setupClient({}, tenant);
+
+			const failure = await rejection(
+				runGithubSetup(
+					url,
+					{ ...webhookOptions, rotateWebhookSecret: rotate },
+					reporter(results),
+					client,
+					webhookDependencies()
+				)
+			);
+
+			const cause = failure instanceof Error ? failure.cause : undefined;
+
+			expect(failure).toBeInstanceOf(GithubSetupWebhookError);
+			expect(cause).toBeInstanceOf(GithubWebhookPermissionError);
+			expect({
+				exitCode:
+					failure instanceof GithubSetupWebhookError
+						? failure.exitCode
+						: undefined,
+				cause:
+					cause instanceof GithubWebhookPermissionError
+						? {
+								repository: cause.repository,
+								access: cause.access,
+								isTokenSet: cause.isTokenSet
+							}
+						: undefined,
+				ruleAdds: recorded.ruleAdds,
+				results,
+				requests: github.requests,
+				created: tenant.created,
+				configured: tenant.configured
+			}).toStrictEqual({
+				exitCode: 77,
+				cause: {
+					repository: 'acme/app',
+					access: 'write',
+					isTokenSet: token !== ''
+				},
+				ruleAdds: [prBody, branchBody],
+				results: [
+					[
+						...trustRulesCreated,
+						{ label: 'GitHub webhook', value: `not configured: ${detail}` }
+					]
+				],
+				requests,
+				created: [],
+				configured: []
+			});
+		}
+	);
+
+	it('keeps the secret version when GitHub refuses to update the hook for a rotation', async () => {
+		github.writeRefusal = StatusCodes.FORBIDDEN;
+		github.hooks = [{ id: 7, name: 'web', ...stubHookBody(1) }];
+		const results: ResultRow[][] = [];
+		const tenant = new FakeWebhookTenant([
+			webhookKey({
+				actor: {
+					kind: 'github-repository-webhook',
+					repositoryId: '1234',
+					hookId: '7'
+				}
+			})
+		]);
+		const { client } = setupClient({}, tenant);
+
+		const failure = await rejection(
+			runGithubSetup(
+				url,
+				{ ...webhookOptions, rotateWebhookSecret: true },
+				reporter(results),
+				client,
+				webhookDependencies()
+			)
+		);
+
+		const cause = failure instanceof Error ? failure.cause : undefined;
+
+		expect(failure).toBeInstanceOf(GithubSetupWebhookError);
+		expect(cause).toBeInstanceOf(GithubWebhookPermissionError);
+		expect({
+			results,
+			configured: tenant.configured,
+			secretVersions: tenant.keys.map((key) => key.secretVersion),
+			hooks: github.hooks,
+			writes: github.requests.filter((request) => request.method !== 'GET')
+		}).toStrictEqual({
+			results: [
+				[
+					...trustRulesCreated,
+					{
+						label: 'GitHub webhook',
+						value:
+							'not configured: GitHub refused the token; it needs the repository permission "Webhooks: write"'
+					}
+				]
+			],
+			configured: [{ id: keyId }],
+			secretVersions: [1],
+			hooks: [{ id: 7, name: 'web', ...stubHookBody(1) }],
+			writes: [
+				{
+					method: 'PATCH',
+					path: '/repos/acme/app/hooks/7',
+					body: stubHookBody(1)
+				}
+			]
+		});
+	});
+
+	it('fails when the ping receives a refusal', async () => {
+		github.pingStatus = StatusCodes.FORBIDDEN;
+		const results: ResultRow[][] = [];
+		const { client } = setupClient({}, new FakeWebhookTenant());
+
+		const failure = await rejection(
+			runGithubSetup(
+				url,
+				webhookOptions,
+				reporter(results),
+				client,
+				webhookDependencies()
+			)
+		);
+
+		expect(failure).toBeInstanceOf(GithubSetupWebhookError);
+		expect({
+			exitCode:
+				failure instanceof GithubSetupWebhookError
+					? failure.exitCode
+					: undefined,
+			delivery: results[0]?.at(-1)
+		}).toStrictEqual({
+			exitCode: 1,
+			delivery: {
+				label: 'GitHub webhook delivery',
+				value: 'failed: the ping received HTTP 403'
+			}
+		});
+	});
+
+	it('skips the webhook without calling GitHub or creating a key', async () => {
+		const results: ResultRow[][] = [];
+		const tenant = new FakeWebhookTenant();
+		const { client } = setupClient({}, tenant);
+
+		await runGithubSetup(
+			url,
+			options,
+			reporter(results),
+			client,
+			webhookDependencies()
+		);
+
+		expect({
+			results,
+			created: tenant.created,
+			requests: github.requests
+		}).toStrictEqual({
+			results: [[...trustRulesCreated, webhookSkipped]],
+			created: [],
+			requests: []
+		});
+	});
+
+	it('gives open pull-request caches the 14-day idle lifetime', async () => {
+		const results: ResultRow[][] = [];
+		const { client, cacheUpdates } = setupClient({
+			caches: [
+				{ scope: named('gh-1234-pr-1'), access: 'public' },
+				{
+					scope: named('gh-1234-pr-2'),
+					access: 'public',
+					idleClose: { seconds: 1_209_600 }
+				},
+				{
+					scope: named('gh-1234-pr-3'),
+					access: 'public',
+					retirementStartedAt: '2026-01-01T00:00:00.000Z'
+				},
+				{
+					scope: named('gh-1234-pr-4'),
+					access: 'public',
+					idleClose: { seconds: 86_400 }
+				},
+				{ scope: named('gh-12345-pr-1'), access: 'public' }
+			]
+		});
+
+		await runGithubSetup(url, options, reporter(results), client, dependencies);
+
+		expect({ results, cacheUpdates }).toStrictEqual({
+			results: [
+				[
+					...trustRulesCreated,
+					{
+						label: 'pull-request cache idle lifetime',
+						value: 'updated: 14 days on gh-1234-pr-1, gh-1234-pr-4'
+					},
+					webhookSkipped
+				]
+			],
+			cacheUpdates: [
+				{
+					cacheName: 'gh-1234-pr-1',
+					kind: 'set-idle-close',
+					seconds: 1_209_600
+				},
+				{
+					cacheName: 'gh-1234-pr-4',
+					kind: 'set-idle-close',
+					seconds: 1_209_600
+				}
+			]
+		});
+	});
+
+	it('skips a pull-request cache that closes before setup updates it', async () => {
+		const results: ResultRow[][] = [];
+		const { client, cacheUpdates } = setupClient({
+			caches: [
+				{ scope: named('gh-1234-pr-1'), access: 'public' },
+				{ scope: named('gh-1234-pr-2'), access: 'public' }
+			],
+			closedBeforeUpdate: ['gh-1234-pr-1']
+		});
+
+		await runGithubSetup(url, options, reporter(results), client, dependencies);
+
+		expect({ results, cacheUpdates }).toStrictEqual({
+			results: [
+				[
+					...trustRulesCreated,
+					{
+						label: 'pull-request cache idle lifetime',
+						value: 'updated: 14 days on gh-1234-pr-2'
+					},
+					webhookSkipped
+				]
+			],
+			cacheUpdates: [
+				{
+					cacheName: 'gh-1234-pr-2',
+					kind: 'set-idle-close',
+					seconds: 1_209_600
+				}
+			]
+		});
+	});
+
+	const installableCaller = `on: pull_request\njobs:\n  publish:\n    uses: underwhelmingperformance/cupboard/.github/workflows/cupboard-publish.yml@v0.0.35\n    with:\n      url: ${url.href}\n      manage-pr-cache: true\n`;
+	const idleLifetimeRefused = {
+		label: 'pull-request cache idle lifetime',
+		value:
+			'skipped: GitHub refused to show the repository\'s workflows; set GH_TOKEN or GITHUB_TOKEN to a token with the repository permission "Contents: read", then run cupboard github setup again'
+	};
+	const earlierInstallableSource: WorkflowSource = {
+		resolveBranch: () => Promise.resolve('0'.repeat(40)),
+		list: () => Promise.resolve(['.github/workflows/ci.yml']),
+		read: (repository, path, reference) => {
+			if (repository === 'acme/app') {
+				return Promise.resolve(installableCaller);
+			}
+
+			if (path === '.github/workflows/cupboard-publish.yml') {
+				return Promise.resolve(
+					'on: workflow_call\njobs:\n  publish:\n    steps:\n      - uses: $/actions/push\n'
+				);
+			}
+
+			return flakeWorkflowSource(reference === 'refs/tags/v0.0.35').read(
+				repository,
+				path,
+				reference
+			);
+		}
+	};
+
+	it.each([
+		{
+			name: 'an installable pull-request cache job of an earlier release',
+			workflowSource: earlierInstallableSource,
+			idleLifetime: {
+				label: 'pull-request cache idle lifetime',
+				value:
+					'skipped: a workflow that uses pull-request caches pins a release that cannot read idle lifetimes; update the workflow, then run cupboard github setup again'
+			}
+		},
+		{
+			name: 'workflows that GitHub refuses to show',
+			workflowSource: {
+				...flakeWorkflowSource(),
+				resolveBranch: () =>
+					Promise.reject(new GithubPermissionError('acme/app branch main'))
+			},
+			idleLifetime: idleLifetimeRefused
+		},
+		{
+			name: 'a default branch that GitHub hides from the token',
+			workflowSource: {
+				...flakeWorkflowSource(),
+				resolveBranch: () =>
+					Promise.reject(new WorkflowBranchNotFoundError('acme/app', 'main'))
+			},
+			idleLifetime: idleLifetimeRefused
+		},
+		{
+			name: 'a workflow that setup cannot read',
+			workflowSource: {
+				...earlierInstallableSource,
+				read: (repository: string, path: string, reference: string) =>
+					repository === 'acme/app'
+						? Promise.reject(new WorkflowDiscoveryError('not readable'))
+						: earlierInstallableSource.read(repository, path, reference)
+			},
+			idleLifetime: {
+				label: 'pull-request cache idle lifetime',
+				value:
+					"skipped: setup could not read some of the repository's workflows; run cupboard github check to see them, then run cupboard github setup again"
+			}
+		}
+	])(
+		'skips the idle lifetime for $name',
+		async ({ workflowSource, idleLifetime }) => {
+			const results: ResultRow[][] = [];
+			const { client, cacheUpdates } = setupClient({
+				caches: [{ scope: named('gh-1234-pr-1'), access: 'public' }]
+			});
+
+			await runGithubSetup(url, options, reporter(results), client, {
+				...dependencies,
+				workflowSource
+			});
+
+			expect({ results, cacheUpdates }).toStrictEqual({
+				results: [[...trustRulesCreated, idleLifetime, webhookSkipped]],
+				cacheUpdates: []
+			});
+		}
+	);
+
+	it('keeps cache:close and skips the idle lifetime for a release with the close-cache job', async () => {
+		const results: ResultRow[][] = [];
+		const { client, cacheUpdates, recorded } = setupClient({
+			caches: [{ scope: named('gh-1234-pr-1'), access: 'public' }]
+		});
+
+		await runGithubSetup(url, options, reporter(results), client, {
+			...dependencies,
+			workflowSource: flakeWorkflowSource(true)
+		});
+
+		expect({
+			results,
+			cacheUpdates,
+			pullRequestRule: recorded.ruleAdds[0]
+		}).toStrictEqual({
+			results: [
+				[
+					...trustRulesCreated,
+					{
+						label: 'pull-request cache idle lifetime',
+						value:
+							'skipped: a workflow that uses pull-request caches pins a release that cannot read idle lifetimes; update the workflow, then run cupboard github setup again'
+					},
+					webhookSkipped
+				]
+			],
+			cacheUpdates: [],
+			pullRequestRule: githubPrAddBody(url, identity, {
+				repo: options.repo,
+				jobWorkflowRef: options.workflowRef
+			})
 		});
 	});
 });
@@ -2050,7 +2800,9 @@ describe('registerGithubCommands', () => {
 			'-y, --yes',
 			'--access-key <key>',
 			'--trusted-contributor-reuse',
-			'--access, --cache-access-mode <mode>'
+			'--access, --cache-access-mode <mode>',
+			'--skip-webhook',
+			'--rotate-webhook-secret'
 		]);
 	});
 
@@ -2740,7 +3492,8 @@ it('sets private trusted reuse grants on the core workflow without creating a pr
 				repo: options.repo,
 				jobWorkflowRef: pinnedWorkflowReference,
 				readCache: true,
-				readDefaultCache: true
+				readDefaultCache: true,
+				closeCache: false
 			}),
 			githubBranchAddBody(url, identity, {
 				shouldGrantBuildInputs: true,
