@@ -107,7 +107,9 @@ export type {
 	SubstitutableClosureVerdict
 } from './substitutable-closure.ts';
 export {
+	absentStatuses,
 	SubstituterAnswerUnreadableError,
+	substituterBaseUrl,
 	SubstituterUnreachableError
 } from './substituter.ts';
 export type { SubstituterReach } from './substituter-reach.ts';

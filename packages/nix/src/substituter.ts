@@ -726,7 +726,7 @@ Nix treats these responses as evidence that the substituter does not have a
 path: 404 for a missing object, 403 from a bucket that disables listing, and
 410 for an object that the cache removed.
 */
-const absentStatuses = new Set([403, 404, 410]);
+export const absentStatuses: ReadonlySet<number> = new Set([403, 404, 410]);
 
 type DocumentOutcome =
 	| { readonly kind: 'answered'; readonly document: string }
@@ -1205,7 +1205,7 @@ function substituterLocation(
 	if (parsed.protocol === 'file:') {
 		return {
 			kind: 'file',
-			directory: fileURLToPath(withoutParameters(parsed))
+			directory: fileURLToPath(substituterBaseUrl(parsed))
 		};
 	}
 
@@ -1214,7 +1214,7 @@ function substituterLocation(
 	}
 
 	if (dependencies.requirePublicNar) {
-		return { kind: 'http', baseUrl: withoutParameters(parsed) };
+		return { kind: 'http', baseUrl: substituterBaseUrl(parsed) };
 	}
 
 	const netrc = dependencies.netrc;
@@ -1229,7 +1229,7 @@ function substituterLocation(
 
 	return {
 		kind: 'http',
-		baseUrl: withoutParameters(parsed),
+		baseUrl: substituterBaseUrl(parsed),
 		...(credential !== undefined && { credential }),
 		...(credentialForRequest !== undefined && { credentialForRequest })
 	};
@@ -1261,10 +1261,11 @@ function substituterCredential(
 }
 
 /**
-Removes store configuration and credentials from the base URL. Credentials
-are sent in a header rather than embedded in request URLs.
+Returns the base URL of a substituter entry, without its store parameters
+(such as `?priority=41`), fragment or credentials. Document URLs are built by
+appending to this base, and credentials are sent in a header.
 */
-function withoutParameters(parsed: URL): URL {
+export function substituterBaseUrl(parsed: URL): URL {
 	const base = new URL(parsed);
 	base.search = '';
 	base.hash = '';

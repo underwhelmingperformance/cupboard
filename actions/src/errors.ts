@@ -1961,3 +1961,64 @@ export class ReadConfigurationFailedError extends CodedError {
 		this.name = 'ReadConfigurationFailedError';
 	}
 }
+
+/**
+The closure check visited more distinct paths than it accepts in one run.
+*/
+export class ClosureCheckOverCapError extends CodedError {
+	constructor(public readonly maxPaths: number) {
+		super(
+			`The closure check stopped after ${maxPaths.toLocaleString('en-GB')} store paths. If the targets' closures are this large, publish the targets from several workflows. Otherwise, check the closure record and the caches for paths that do not belong to the targets.`
+		);
+		this.name = 'ClosureCheckOverCapError';
+	}
+}
+
+/**
+A root's closure has paths that neither the destination cache nor an upstream
+substituter serves, and the run writes permanent roots.
+*/
+export class ClosureGapsError extends CodedError {
+	constructor(public readonly gaps: number) {
+		super(
+			`${gaps.toLocaleString('en-GB')} store paths in the published closures are in no cache. The job log has a warning for each path.`
+		);
+		this.name = 'ClosureGapsError';
+	}
+}
+
+/**
+The closure record file does not exist, so the check stops before it reads
+any cache.
+*/
+export class ClosureRecordMissingError extends CodedError {
+	constructor(public readonly file: string) {
+		super(`The closure record ${file} does not exist`);
+		this.name = 'ClosureRecordMissingError';
+	}
+}
+
+/**
+The narinfos that the check read form a reference cycle between distinct
+paths. A valid Nix store has no such cycle, so a cache served a wrong
+narinfo.
+*/
+export class ClosureReferenceCycleError extends CodedError {
+	constructor(public readonly storePath: string) {
+		super(
+			`The narinfos that the closure check read form a reference cycle through ${storePath}. Find the cache that serves a wrong narinfo for a path in the cycle.`
+		);
+		this.name = 'ClosureReferenceCycleError';
+	}
+}
+
+/**
+The closure record does not have the shape that this version of the actions
+reads.
+*/
+export class ClosureRecordInvalidError extends UsageError {
+	constructor(cause: unknown) {
+		super('The closure record is not valid', { cause });
+		this.name = 'ClosureRecordInvalidError';
+	}
+}

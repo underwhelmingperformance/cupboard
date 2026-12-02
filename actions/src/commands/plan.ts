@@ -687,7 +687,9 @@ function validateCohorts(targets: readonly PublishTarget[]): void {
 	cohortsFor(targets);
 }
 
-function parseTargets(source: string | undefined): readonly PublishTarget[] {
+export function parseTargets(
+	source: string | undefined
+): readonly PublishTarget[] {
 	const raw = provided(source);
 
 	if (raw === undefined) {

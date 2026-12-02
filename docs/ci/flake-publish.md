@@ -20,6 +20,7 @@ This page covers how to:
   and [targets too large for one runner](#splitting-a-large-target-into-parts);
 - [reuse builds from other caches](#reusing-builds-from-other-caches);
 - [choose what to build, publish and attest](#choosing-publication-behaviour);
+- [find closure paths that no cache serves](#checking-the-published-closures);
 - [choose the cupboard version](#selecting-the-cupboard-version);
 - [check that a manifest builds without publishing](#building-without-publishing);
 - [make better use of runner disk space](#making-the-most-of-the-runners);
@@ -493,6 +494,93 @@ the cohort didn't build, and every path of a cohort with `store` set, still
 keeps the cache's copy. The input needs cupboard v0.0.50 or newer. With an
 earlier release, the cohort fails before it builds. To find out which
 derivations aren't reproducible, build them again with `nix build --rebuild`.
+
+### Checking the published closures
+
+With the preset and `publish: built` or `publish: closure`, the workflow checks
+the closure of every target root after all cohort jobs have finished. Each path
+in a root's closure must be in the destination cache or on one of the run's
+upstream substituters, such as `https://cache.nixos.org`. The check also covers
+the roots that the plan retained without a build. The upstream substituters are
+the HTTP substituters in the run's Nix configuration, without their store
+parameters such as `?priority=41`. The check leaves out the tenant's own caches,
+any URL that contains a credential, and any host on a loopback or private
+network, because a consumer elsewhere can't reach it. A path that only such a
+substituter serves is a gap.
+
+A path that no cache serves is a gap: a consumer of the root would have to build
+it. On a branch run, which writes permanent roots, a gap fails the
+`Check the published closures` job. On a pull-request run, the job reports each
+gap as a warning, and the run succeeds even when the check itself fails. The job
+log has a warning for each gap. The job summary lists the gaps with the first
+five roots that need each one, up to 256 KiB of table, and links the closure
+check report. The report is an artifact that lists every gap with every root
+that needs it. GitHub keeps it for five days.
+
+Consumers that evaluate the flake produce two kinds of path themselves, so the
+check doesn't count them as gaps when no cache serves them:
+
+- An output of a derivation with `allowSubstitutes = false`. Trivial builders in
+  nixpkgs, such as `writeText` and `runCommandLocal`, set it, and so does a
+  NixOS system. Nix builds such a derivation from its build inputs, even when a
+  cache serves its output, when the derivation is a root's target or a build
+  input of another such derivation that the consumer builds. The check models a
+  consumer with Nix's default, `always-allow-substitutes = false`, and requires
+  the build inputs of such a derivation in those cases and when no cache serves
+  it. A consumer that sets `always-allow-substitutes` substitutes a served
+  output and needs fewer of those build inputs. The check reports a missing
+  build input for the roots whose consumers build the derivation. When several
+  derivations produce one output path, the check merges their build inputs, so
+  the report can also list roots whose consumers build a derivation without the
+  missing input. When the output is only a runtime reference of a path that a
+  cache serves, Nix normally substitutes it like any other path, so the check
+  doesn't require its build inputs. When a build input's path is known only
+  after the build, the check can't follow it, and treats the output like any
+  other path.
+- A path that evaluation adds to the store, such as a flake input's source or a
+  file from `builtins.toFile`. No derivation builds such a path.
+
+The check doesn't model one fallback in Nix. When a consumer substitutes a
+target and a local build in the target's closure has no substitute, Nix realises
+the target's input derivations and then retries the substitution. Nix builds
+every local build among those input derivations from its build inputs, including
+one that a cache serves. The record has no build inputs for derivations that
+allow substitution, so the check sees such a local build only as a runtime
+reference and doesn't require its build inputs.
+
+If the narinfos above a gap form a reference cycle between distinct paths, which
+a valid Nix store never has, the check fails with an error that gives a path in
+the cycle.
+
+A consumer that copies a root's closure by store path, without evaluating the
+flake, needs these local-build outputs and evaluation sources too. Publish with
+`publish: closure` to include them.
+
+The `Record the closure of each root` job finds both kinds. It starts when the
+plan job finishes, runs beside the cohort jobs, evaluates the manifest again,
+and reads every derivation in the closure of the targets' derivations. For a
+large manifest this takes minutes, so the plan job, which every cohort job waits
+for, doesn't do it. If the job fails, a branch run fails and the check doesn't
+run; a pull-request run continues.
+
+The check skips a root when the plan doesn't know the output paths of one of its
+targets: a target without `rootDrvPath`, or an output whose path is known only
+after the build. It also skips a best-effort root when no cache serves one of
+its targets, because the target failed and the run leaves that root as it was.
+The job summary counts the skipped roots.
+
+The check reads each path of the closures once. It asks the destination cache
+for 32 paths in each request, and asks each upstream substituter only about the
+paths that the caches before it don't serve. It doesn't send credentials to the
+upstream substituters. When an upstream substituter answers a path's narinfo
+request with HTTP 403, 404 or 410, the check counts the path as not served by
+that substituter and asks the next one, as Nix does. An S3 bucket without public
+listing answers 403 for a missing path. The check also counts a path as not
+served when the substituter answers HTTP 401, because a consumer without
+credentials can't fetch the path from it, and warns once for each such
+substituter with the number of paths. Nix fails on a 401 unless `--fallback` is
+set. The report lists the number of paths for each upstream substituter and each
+of these statuses other than 404. Any other error from a cache fails the check.
 
 ## Selecting the cupboard version
 

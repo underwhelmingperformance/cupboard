@@ -1,0 +1,152 @@
+name: Check the closures of published roots
+description:
+  Checks that every path in the closure of each root that a flake publish run
+  sets is in the destination cache or on an upstream substituter. With mode
+  record, it runs in a job that has evaluated the target manifest and writes the
+  closure record from the evaluated derivations. With mode check, it runs after
+  every cohort has published, reads the record, and reports each path that no
+  cache serves. A path of a derivation with allowSubstitutes = false that no
+  cache serves is not a gap, and the check requires the build inputs of such a
+  derivation when consumers build it. A path that evaluation adds to the store
+  is not a gap either.
+inputs:
+  mode:
+    description: record or check.
+    required: true
+  url:
+    description: Tenant URL of the destination.
+    required: true
+  targets:
+    description: With mode record, the target manifest that the plan evaluated.
+    required: false
+  root-prefix:
+    description:
+      With mode record, the start of each target's retention root name.
+    required: false
+  record-file:
+    description:
+      With mode record, where to write the closure record. Defaults to a file
+      under RUNNER_TEMP. With mode check, the closure record to read.
+    required: false
+  cache:
+    description:
+      With mode check, the named destination cache. Leave empty for the default
+      cache.
+    required: false
+  enforce:
+    description:
+      With mode check, fail the step when a path is in no cache. When false, the
+      step reports each such path as a warning.
+    required: false
+    default: 'false'
+  cupboard-path:
+    description: Path to the cupboard executable that actions/setup installed.
+    required: false
+  read-session-target:
+    description:
+      Pass the read-session-target output from actions/setup for private OIDC
+      reads.
+    required: false
+  read-session-caches:
+    description:
+      Pass the read-session-caches output from actions/setup, a JSON array of
+      additional cache URLs.
+    required: false
+  read-session-view:
+    description: Pass the read-session-view output from actions/setup.
+    required: false
+  audience:
+    description:
+      Audience of the GitHub OIDC token. Defaults to the tenant URL without a
+      trailing slash.
+    required: false
+  access-key:
+    description:
+      With mode check, an access key that can read a private destination cache.
+      When the input is empty, the action uses the CUPBOARD_ACCESS_KEY
+      environment variable.
+    required: false
+outputs:
+  record-file:
+    description: With mode record, the path of the closure record.
+    value: ${{ steps.closure.outputs.record-file }}
+  artifact-name:
+    description:
+      A unique artifact name for the file that the step writes. With mode
+      record, the artifact passes the record to the check. With mode check, the
+      artifact can contain the report after the job. The caller uploads the
+      report and links to it in the job summary.
+    value: ${{ steps.closure.outputs.artifact-name }}
+  result-file:
+    description:
+      With mode check, the path of the report as JSON. It lists every path in no
+      cache with the roots that need it.
+    value: ${{ steps.closure.outputs.result-file }}
+runs:
+  using: composite
+  steps:
+    - uses: $/actions/diagnostics
+
+    - name: Resolve the pinned toolchain
+      id: toolchain
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../bootstrap.sh" toolchain
+
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: ${{ steps.toolchain.outputs.pnpm-version }}
+        package_json_file: ${{ github.action_path }}/../../package.json
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ steps.toolchain.outputs.node-version }}
+
+    - name: Install action dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}/../..
+      run: bash "$GITHUB_ACTION_PATH/../bootstrap.sh" install
+
+    - name: Check the closures
+      id: closure
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        URL: ${{ inputs.url }}
+        TARGETS: ${{ inputs.targets }}
+        ROOT_PREFIX: ${{ inputs.root-prefix }}
+        RECORD_FILE: ${{ inputs.record-file }}
+        CACHE: ${{ inputs.cache }}
+        ENFORCE: ${{ inputs.enforce }}
+        CUPBOARD_PATH: ${{ inputs.cupboard-path }}
+        READ_SESSION_TARGET: ${{ inputs.read-session-target }}
+        READ_SESSION_AUDIENCE: ${{ inputs.audience }}
+        READ_SESSION_CACHES: ${{ inputs.read-session-caches }}
+        READ_SESSION_VIEW: ${{ inputs.read-session-view }}
+        ACCESS_KEY: ${{ inputs.access-key }}
+      run: |
+        action=(node --experimental-transform-types
+          --disable-warning=ExperimentalWarning
+          "$GITHUB_ACTION_PATH/../src/main.ts")
+        case "$MODE" in
+          record)
+            "${action[@]}" closure-record \
+              --targets "$TARGETS" \
+              --url "$URL" \
+              --root-prefix "$ROOT_PREFIX" \
+              --record-file "$RECORD_FILE"
+            ;;
+          check)
+            source "$GITHUB_ACTION_PATH/../read-session.sh"
+            run_with_read_session \
+              "$CUPBOARD_PATH" "$READ_SESSION_TARGET" "$READ_SESSION_VIEW" -- \
+              "${action[@]}" closure-check \
+                --record-file "$RECORD_FILE" \
+                --url "$URL" \
+                --cache "$CACHE" \
+                --enforce "$ENFORCE"
+            ;;
+          *)
+            echo '::error::mode must be record or check'
+            exit 1
+            ;;
+        esac

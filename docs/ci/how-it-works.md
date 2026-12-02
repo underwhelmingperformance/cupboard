@@ -22,6 +22,13 @@ running side by side.
    runner that the cohort's `os` specifies. The `build`, `substituter`,
    `publish` and `attest` inputs decide what each job builds, publishes and
    signs.
+4. With the preset and `publish: built` or `publish: closure`, two more jobs
+   check the closures. The closure-record job runs beside the cohort jobs. It
+   evaluates the manifest again and records the paths that consumers produce
+   themselves. The closure-check job runs after every cohort job has finished.
+   It reports the paths in each root's closure that neither the destination
+   cache nor an upstream substituter serves. See
+   [Checking the published closures](./flake-publish.md#checking-the-published-closures).
 
 When publication is enabled under the preset, closing a pull request runs the
 configure job, then the close-cache job, whether the pull request was merged or
@@ -44,12 +51,14 @@ own `nix-config` and builders, so this mode requires trust in contributors.
 
 Each job has a time limit:
 
-| Job         | Runs on            | Time limit  |
-| ----------- | ------------------ | ----------- |
-| configure   | `plan-runner`      | 10 minutes  |
-| plan        | `plan-runner`      | 30 minutes  |
-| cohort      | each cohort's `os` | 180 minutes |
-| close-cache | `plan-runner`      | 10 minutes  |
+| Job            | Runs on            | Time limit  |
+| -------------- | ------------------ | ----------- |
+| configure      | `plan-runner`      | 10 minutes  |
+| plan           | `plan-runner`      | 30 minutes  |
+| cohort         | each cohort's `os` | 180 minutes |
+| closure-record | `plan-runner`      | 30 minutes  |
+| closure-check  | `plan-runner`      | 30 minutes  |
+| close-cache    | `plan-runner`      | 10 minutes  |
 
 `plan-runner` is a workflow input, and defaults to `ubuntu-latest`.
 

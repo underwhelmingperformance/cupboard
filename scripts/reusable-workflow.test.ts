@@ -254,6 +254,8 @@ it('passes additional runner cache reads to setup in every flake build job', asy
 		setups: [
 			{ job: 'plan', readCaches: '${{ inputs.read-caches }}' },
 			{ job: 'cohort', readCaches: '${{ inputs.read-caches }}' },
+			{ job: 'closure-record', readCaches: '${{ inputs.read-caches }}' },
+			{ job: 'closure-check', readCaches: undefined },
 			{ job: 'close-cache', readCaches: undefined }
 		]
 	});
@@ -495,7 +497,8 @@ describe('cupboard acquisition', () => {
 			jobs: ['plan', 'cohort'],
 			callerCheckouts: [
 				{ job: 'plan', condition: undefined },
-				{ job: 'cohort', condition: undefined }
+				{ job: 'cohort', condition: undefined },
+				{ job: 'closure-record', condition: undefined }
 			],
 			configureOutput: 'resolve-cupboard',
 			setupInputs: setupInputs.map(() => ({
@@ -557,18 +560,23 @@ describe('cupboard acquisition', () => {
 
 	it('passes the complete manifest evaluation inputs to the packaged action', async () => {
 		const workflow = await loadWorkflow(flakeWorkflow);
+		const evaluation = {
+			targets: '${{ inputs.targets }}',
+			publish: '${{ needs.configure.outputs.publish }}',
+			'cupboard-path': '${{ steps.setup.outputs.cupboard-path }}',
+			'read-session-target': '${{ steps.setup.outputs.read-session-target }}',
+			audience: '${{ steps.setup.outputs.read-session-audience }}',
+			'read-session-caches': '${{ steps.setup.outputs.read-session-caches }}',
+			'read-session-view': '${{ steps.setup.outputs.read-session-view }}'
+		};
+
 		expect(
-			inputsOf(workflow, cupboardAction('evaluate-targets'))
+			stepsUsing(workflow, cupboardAction('evaluate-targets')).map(
+				({ job, step }) => ({ job, with: step.with })
+			)
 		).toStrictEqual([
-			{
-				targets: '${{ inputs.targets }}',
-				publish: '${{ needs.configure.outputs.publish }}',
-				'cupboard-path': '${{ steps.setup.outputs.cupboard-path }}',
-				'read-session-target': '${{ steps.setup.outputs.read-session-target }}',
-				audience: '${{ steps.setup.outputs.read-session-audience }}',
-				'read-session-caches': '${{ steps.setup.outputs.read-session-caches }}',
-				'read-session-view': '${{ steps.setup.outputs.read-session-view }}'
-			}
+			{ job: 'plan', with: evaluation },
+			{ job: 'closure-record', with: evaluation }
 		]);
 	});
 
@@ -629,6 +637,7 @@ describe('cupboard acquisition', () => {
 				}
 			],
 			accessModes: [
+				'${{ needs.configure.outputs.cache-access-mode }}',
 				'${{ needs.configure.outputs.cache-access-mode }}',
 				'${{ needs.configure.outputs.cache-access-mode }}'
 			]
@@ -921,8 +930,136 @@ describe('cohort planning and publication', () => {
 			'configure',
 			'plan',
 			'cohort',
+			'closure-record',
+			'closure-check',
 			'close-cache'
 		]);
+	});
+
+	it('checks the published closures after every cohort and fails only a run with permanent roots', async () => {
+		const workflow = await loadWorkflow(flakeWorkflow);
+		const job = workflow.jobs['closure-check'];
+		const step = (jobName: string, uses: string) => {
+			const found = workflow.jobs[jobName]?.steps.find(
+				(candidate) => candidate.uses?.split('@', 1)[0] === uses
+			);
+
+			return {
+				if: found?.if,
+				continueOnError: found?.['continue-on-error'],
+				with: found?.with
+			};
+		};
+
+		const recordJob = workflow.jobs['closure-record'];
+		const permissions = {
+			attestations: 'read',
+			contents: 'read',
+			'id-token': 'write'
+		};
+		const permanentOnly = "${{ needs.configure.outputs.permanent != 'true' }}";
+
+		expect({
+			planSteps: workflow.jobs.plan?.steps.filter(
+				(candidate) => candidate.uses === cupboardAction('closure-check')
+			),
+			recordJob: {
+				needs: jobNeeds(workflow, 'closure-record'),
+				if: recordJob?.if,
+				continueOnError: recordJob?.['continue-on-error'],
+				permissions: recordJob?.permissions,
+				outputs: recordJob?.outputs
+			},
+			record: step('closure-record', cupboardAction('closure-check')),
+			upload: step('closure-record', 'actions/upload-artifact'),
+			needs: jobNeeds(workflow, 'closure-check'),
+			if: job?.if,
+			continueOnError: job?.['continue-on-error'],
+			permissions: job?.permissions,
+			download: step('closure-check', 'actions/download-artifact'),
+			check: step('closure-check', cupboardAction('closure-check')),
+			report: step('closure-check', 'actions/upload-artifact'),
+			link: workflow.jobs['closure-check']?.steps.find(
+				(candidate) => candidate.name === 'Link the closure check report'
+			)
+		}).toStrictEqual({
+			planSteps: [],
+			recordJob: {
+				needs: ['configure', 'plan'],
+				if: "${{ inputs.preset != '' && (needs.configure.outputs.publish == 'built' || needs.configure.outputs.publish == 'closure') }}",
+				continueOnError: permanentOnly,
+				permissions,
+				outputs: { 'artifact-id': '${{ steps.upload.outputs.artifact-id }}' }
+			},
+			record: {
+				if: undefined,
+				continueOnError: undefined,
+				with: {
+					mode: 'record',
+					url: '${{ inputs.url }}',
+					targets: '${{ steps.targets.outputs.manifest }}',
+					'root-prefix': '${{ needs.configure.outputs.root-prefix }}'
+				}
+			},
+			upload: {
+				if: undefined,
+				continueOnError: undefined,
+				with: {
+					name: '${{ steps.record.outputs.artifact-name }}',
+					path: '${{ steps.record.outputs.record-file }}',
+					'retention-days': 1,
+					'if-no-files-found': 'error'
+				}
+			},
+			needs: ['configure', 'cohort', 'closure-record'],
+			if: "${{ !cancelled() && needs.closure-record.result == 'success' && needs.closure-record.outputs.artifact-id != '' && (needs.cohort.result == 'success' || needs.cohort.result == 'skipped') }}",
+			continueOnError: permanentOnly,
+			permissions,
+			download: {
+				if: undefined,
+				continueOnError: undefined,
+				with: {
+					'artifact-ids': '${{ needs.closure-record.outputs.artifact-id }}',
+					path: '${{ runner.temp }}/closure'
+				}
+			},
+			check: {
+				if: undefined,
+				continueOnError: undefined,
+				with: {
+					mode: 'check',
+					url: '${{ inputs.url }}',
+					cache: '${{ needs.configure.outputs.cache }}',
+					'record-file':
+						'${{ runner.temp }}/closure/cupboard-closure-record.json',
+					enforce: "${{ needs.configure.outputs.permanent == 'true' }}",
+					'cupboard-path': '${{ steps.setup.outputs.cupboard-path }}',
+					'read-session-target':
+						'${{ steps.setup.outputs.read-session-target }}',
+					'read-session-view': '${{ steps.setup.outputs.read-session-view }}',
+					'read-session-caches':
+						'${{ steps.setup.outputs.read-session-caches }}',
+					audience: '${{ steps.setup.outputs.read-session-audience }}',
+					'access-key': '${{ secrets.access_key }}'
+				}
+			},
+			report: {
+				if: "${{ !cancelled() && steps.check.outputs.result-file != '' }}",
+				continueOnError: undefined,
+				with: {
+					name: '${{ steps.check.outputs.artifact-name }}',
+					path: '${{ steps.check.outputs.result-file }}',
+					'retention-days': 5,
+					'if-no-files-found': 'error'
+				}
+			},
+			link: {
+				name: 'Link the closure check report',
+				if: "${{ !cancelled() && steps.report.outputs.artifact-url != '' }}",
+				env: { ARTIFACT_URL: '${{ steps.report.outputs.artifact-url }}' },
+				run: 'echo "[Download the closure check report](${ARTIFACT_URL})" >> "${GITHUB_STEP_SUMMARY}"\n'
+			}
+		});
 	});
 
 	it('passes the derivations from the plan job to each cohort only by artifact ID', async () => {
@@ -966,6 +1103,15 @@ describe('cohort planning and publication', () => {
 						'artifact-ids': '${{ needs.plan.outputs.derivation-artifact-id }}',
 						path: '${{ runner.temp }}/cupboard-derivations'
 					}
+				},
+				{
+					job: 'closure-check',
+					id: undefined,
+					if: undefined,
+					with: {
+						'artifact-ids': '${{ needs.closure-record.outputs.artifact-id }}',
+						path: '${{ runner.temp }}/closure'
+					}
 				}
 			]
 		});
@@ -993,6 +1139,13 @@ describe('cohort planning and publication', () => {
 				cupboardAction('build-cohort'),
 				cupboardAction('attest'),
 				cupboardAction('attest-attach'),
+				cupboardAction('prepare'),
+				cupboardAction('setup'),
+				cupboardAction('evaluate-targets'),
+				cupboardAction('closure-check'),
+				cupboardAction('prepare'),
+				cupboardAction('setup'),
+				cupboardAction('closure-check'),
 				cupboardAction('prepare'),
 				cupboardAction('setup')
 			]
