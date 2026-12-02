@@ -110,19 +110,22 @@ export function buildControlApp() {
 		controlRevoke(context.req.raw, context.env, context.get('logger'))
 	);
 	app.post('/signup', (context) => handleSignup(context.req.raw, context.env));
-	app.post('/github/webhooks/:tenant/:repositoryId', (context) => {
-		const subject = githubWebhookSubject(context.req.param());
+	app.post(
+		'/github/webhooks/:tenant/:accessKeyId/:secretVersion',
+		(context) => {
+			const subject = githubWebhookSubject(context.req.param());
 
-		if (subject === undefined) {
-			return notFoundResponse();
+			if (subject === undefined) {
+				return notFoundResponse();
+			}
+
+			return handleGithubWebhook(context.req.raw, subject, {
+				keys: githubWebhookVerificationKeys(context.env),
+				queue: context.env.MAINTENANCE_QUEUE,
+				now: () => new Date()
+			});
 		}
-
-		return handleGithubWebhook(context.req.raw, subject, {
-			keys: githubWebhookVerificationKeys(context.env),
-			queue: context.env.MAINTENANCE_QUEUE,
-			now: () => new Date()
-		});
-	});
+	);
 	// Served uncached so a key rotation is visible across colos at once.
 	app.get('/.well-known/jwks.json', async (context) =>
 		context.json(await controlJwks(context.env), 200, {

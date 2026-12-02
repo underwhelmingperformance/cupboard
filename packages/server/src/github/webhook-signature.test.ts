@@ -1,4 +1,5 @@
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
+import { accessKeyIdSchema } from '@cupboard/protocol/access-keys';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -79,10 +80,16 @@ describe('GitHub webhook signatures', () => {
 		expect(signatureDigest(header)).toBeUndefined();
 	});
 
-	it('derives the secret of a repository and signs with it', async () => {
+	it('derives the secret of a webhook key and signs with it', async () => {
 		const secret = await deriveGithubWebhookSecret(
 			testKey('cupboard-test-github-webhook-key'),
-			{ tenant: tenantIdSchema.parse('acme'), repositoryId: '1234' }
+			{
+				tenant: tenantIdSchema.parse('acme'),
+				accessKeyId: accessKeyIdSchema.parse(
+					'00000000-0000-4000-8000-000000000001'
+				),
+				secretVersion: 1
+			}
 		);
 		const body = textEncoder.encode(
 			'{"action":"closed","number":7,"repository":{"id":1234}}'
@@ -93,11 +100,11 @@ describe('GitHub webhook signatures', () => {
 			valid: await isGithubSignatureValid(
 				secret,
 				body,
-				'094654d0ba07ad29546c16575ab49afa427c0601a7c65f826427656745c408a4'
+				'3dde7092bae7042cec29ea810f2d656863d84c56297d646e7c947d7736e8c8aa'
 			)
 		}).toStrictEqual({
 			secret:
-				'566ecf9b562a24aeb9d793ea7b8b51697c5bab1ea13a90b8f22dd638e8c80b83',
+				'4dbce1eb3ef567df0a122c9f5b14ee57338f2036dde77462a5f7d09f9a8898be',
 			valid: true
 		});
 	});

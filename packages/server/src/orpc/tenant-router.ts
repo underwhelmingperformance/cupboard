@@ -231,6 +231,16 @@ export const tenantRouter = os.router({
 			context.services.refreshSessions.revoke(input.id)
 		)
 	},
+	githubWebhooks: {
+		deliveries: {
+			list: os.githubWebhooks.deliveries.list.handler(({ input, context }) =>
+				context.services.githubWebhooks.listDeliveries(input)
+			)
+		},
+		configure: os.githubWebhooks.configure.handler(({ input, context }) =>
+			context.services.githubWebhooks.configure(input)
+		)
+	},
 	accessKeys: {
 		create: os.accessKeys.create.handler(async ({ input, context }) => {
 			const creator = await openAccessKeyCreator(

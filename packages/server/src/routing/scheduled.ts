@@ -106,9 +106,10 @@ import {
 	UploadedObjectNotFoundError
 } from '../errors.ts';
 import {
-	type GithubPullRequestClosedMessage,
-	githubPullRequestClosedMessageSchema
-} from '../github/pull-request-closed.ts';
+	githubHookDeletedMessageSchema,
+	githubPullRequestClosedMessageSchema,
+	type GithubWebhookMessage
+} from '../github/webhook-messages.ts';
 import {
 	blobReaperBatchSize,
 	narObjectKey,
@@ -116,7 +117,11 @@ import {
 	verifyClaimMaxNarBytes
 } from '../http/http.ts';
 import { recordMethodCost } from '../observability/logging.ts';
-import { recordActiveSpanError, withSpan } from '../observability/span.ts';
+import {
+	annotateActiveSpan,
+	recordActiveSpanError,
+	withSpan
+} from '../observability/span.ts';
 import { queueSendBatchSize } from '../policy/queues.ts';
 import { subrequestsPerInvocation } from '../policy/subrequests.ts';
 import {
@@ -162,7 +167,84 @@ type MaintenanceQueueDecision =
 			readonly delaySeconds: number;
 			readonly reason: string;
 	  };
+type ProcessGithubWebhookDelivery = (
+	env: Env,
+	message: GithubWebhookMessage,
+	attempts: number
+) => Promise<{ readonly outcome: string }>;
+
+function processGithubWebhookDelivery(
+	env: Env,
+	message: GithubWebhookMessage,
+	attempts: number
+): Promise<{ readonly outcome: string }> {
+	return tenantServer(env, message.tenant).processGithubWebhookDelivery(
+		message,
+		attempts
+	);
+}
+
+// The message records the request that received the delivery. Workers
+// tracing has no links between spans, so the consumer's span and logs record
+// the request's identifiers as attributes.
+async function executeGithubWebhookMessage(
+	logger: Logger,
+	env: Env,
+	message: GithubWebhookMessage,
+	attempts: number,
+	process: ProcessGithubWebhookDelivery
+): Promise<MaintenanceQueueDecision> {
+	const deliveryLogger = logger.with({
+		deliveryId: message.deliveryId,
+		hookId: message.hookId,
+		payloadSha256: message.payloadSha256,
+		keySlot: message.keySlot,
+		accessKeyId: message.accessKeyId,
+		requestId: message.correlation.requestId,
+		cfRay: message.correlation.cfRay,
+		originTraceId: message.correlation.traceId,
+		originSpanId: message.correlation.spanId
+	});
+
+	annotateActiveSpan({
+		'cupboard.github_webhook.delivery_id': message.deliveryId,
+		'cupboard.github_webhook.hook_id': message.hookId,
+		'cupboard.github_webhook.payload_sha256': message.payloadSha256,
+		'cupboard.github_webhook.key_slot': message.keySlot,
+		'cupboard.request_id': message.correlation.requestId,
+		'cloudflare.ray_id': message.correlation.cfRay,
+		'cupboard.origin.trace_id': message.correlation.traceId,
+		'cupboard.origin.span_id': message.correlation.spanId
+	});
+
+	const status = await tenantStatus(
+		drizzleD1(env.CUPBOARD_DB, { schema: d1Schema }),
+		message.tenant
+	);
+
+	if (status !== 'active') {
+		deliveryLogger.info('GitHub webhook delivery skipped for inactive tenant', {
+			status
+		});
+		return { action: 'ack' };
+	}
+
+	const result = await process(env, message, attempts);
+
+	deliveryLogger.info('GitHub webhook delivery processed', {
+		outcome: result.outcome
+	});
+	annotateActiveSpan({ 'cupboard.github_webhook.outcome': result.outcome });
+
+	return { action: 'ack' };
+}
+
 interface ExecuteMaintenanceQueueOptions {
+	/**
+	The attempt that this delivery of the message is, counting from 1.
+	*/
+	readonly attempts?: number;
+	readonly processGithubWebhookDelivery?: ProcessGithubWebhookDelivery;
 	readonly migrateCacheCatalogue?: MigrateCacheCatalogue;
 	readonly maintainTenant?: MaintainTenant;
 	readonly verifyTenant?: MaintainTenant;
@@ -205,7 +287,7 @@ const objectReaperPhaseSchema = z.enum([
 	'delete-collected'
 ]);
 
-const maintenanceQueueMessageSchema = z.discriminatedUnion('kind', [
+export const maintenanceQueueMessageSchema = z.discriminatedUnion('kind', [
 	z.object({
 		kind: z.literal('cache-catalogue-migration'),
 		tenant: tenantIdSchema
@@ -251,13 +333,14 @@ const maintenanceQueueMessageSchema = z.discriminatedUnion('kind', [
 	// in the queue when this build deploys. They are acknowledged without work,
 	// because each tick now enqueues `local-step` messages.
 	z.object({ kind: z.literal('local-step-sweep') }),
-	githubPullRequestClosedMessageSchema
+	githubPullRequestClosedMessageSchema,
+	githubHookDeletedMessageSchema
 ]);
 
 export type MaintenanceQueueMessage =
 	| LocalStepWakeMessage
 	| MembershipRefreshMessage
-	| GithubPullRequestClosedMessage
+	| GithubWebhookMessage
 	| { readonly kind: 'cache-catalogue-migration'; readonly tenant: TenantId }
 	| { readonly kind: 'tenant-maintenance'; readonly tenant: TenantId }
 	| { readonly kind: 'tenant-verify'; readonly tenant: TenantId }
@@ -502,7 +585,9 @@ export async function handleMaintenanceQueue(
 				withOperationCost(
 					job.kind,
 					() =>
-						executeMaintenanceQueueMessage(messageLogger, env, buffers, job),
+						executeMaintenanceQueueMessage(messageLogger, env, buffers, job, {
+							attempts: message.attempts
+						}),
 					(cost) => {
 						recordMethodCost(costLogger, cost);
 					}
@@ -636,14 +721,15 @@ export async function executeMaintenanceQueueMessage(
 			case 'local-step-sweep': {
 				return { action: 'ack' };
 			}
-			case 'github-pull-request-closed': {
-				// The tenant object does not process deliveries yet. The cache's
-				// idle lifetime closes it.
-				logger.warn('GitHub pull request closure not processed', {
-					tenant: message.tenant,
-					deliveryId: message.deliveryId
-				});
-				return { action: 'ack' };
+			case 'github-pull-request-closed':
+			case 'github-hook-deleted': {
+				return await executeGithubWebhookMessage(
+					logger,
+					env,
+					message,
+					options.attempts ?? 1,
+					options.processGithubWebhookDelivery ?? processGithubWebhookDelivery
+				);
 			}
 		}
 	} catch (error) {

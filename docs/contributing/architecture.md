@@ -106,7 +106,7 @@ serves the control surface:
 - the control-plane admin API, under `/control/`;
 - the control token endpoint, `POST /token`;
 - the first-operator claim, `POST /signup`;
-- the GitHub webhook, `POST /github/webhooks/<tenant>/<repository id>`;
+- the GitHub webhook, `POST /github/webhooks/<tenant>/<key id>/<version>`;
 - the control plane's JWKS and OAuth metadata;
 - the health and version endpoints, `/healthz`, `/_health` and `/_version`.
 
@@ -171,23 +171,49 @@ The read capability header advertises `attestation-info-v1`. Clients may use
 bounded individual list reads when this capability is absent. An authentication
 or storage failure does not permit fallback.
 
-The GitHub webhook route, in `github/webhook-handler.ts`, accepts `pull_request`
-deliveries for one repository of one tenant. It makes no D1, KV or Durable
-Object call. It validates the path parameters (404), requires an
-`X-Hub-Signature-256` header of the form `sha256=` and 64 lowercase hexadecimal
-digits (403), and reads at most 1 MiB of body with a counting reader (413). It
-then verifies the HMAC of the exact bytes in constant time, with a secret
-derived from each deployment key slot in turn, current slot first (403 when no
-slot matches). Only a verified body is parsed: the handler requires JSON (415),
-a delivery GUID and a body whose `repository.id` equals the path (400 or 403). A
-`closed` action becomes one `github-pull-request-closed` message on the
-maintenance queue (202, or 503 when the send fails). The message contains the
-signed fields that processing needs, the SHA-256 of the body, the slot that
-verified it, and the request's ID, Cloudflare ray ID and trace and span IDs.
-Workers tracing records no links between spans, so the consumer records these
-fields as attributes. The handler records its outcome and the key slot on the
-request span as `cupboard.github_webhook.outcome` and
-`cupboard.github_webhook.key_slot`.
+The GitHub webhook route, `POST /github/webhooks/<tenant>/<key id>/<version>` in
+`github/webhook-handler.ts`, accepts deliveries for one webhook access key. It
+makes no D1, KV or Durable Object call. It validates the path parameters (404),
+requires an `X-Hub-Signature-256` header of the form `sha256=` and 64 lowercase
+hexadecimal digits (403), and reads at most 1 MiB of body with a counting reader
+(413). A request whose `Content-Length` exceeds 1 MiB gets 413 before the
+handler reads any of the body. It then verifies the HMAC of the exact bytes in
+constant time. The secret is the HMAC of the canonical JSON array of a label,
+the tenant, the key ID and the version, keyed with a deployment key slot. The
+handler tries the current slot and then the other slot when it is set (403 when
+neither matches). Only a verified body is parsed: the handler requires JSON
+(415), a body that parses as UTF-8 JSON and a delivery GUID (400). A
+`pull_request` delivery with action `closed`, and a `meta` delivery with action
+`deleted`, each become one message on the maintenance queue (202, or 503 when
+the send fails). A verified delivery of any other event or action, such as
+GitHub's `ping`, gets 204. Setup's ping check relies on that answer. The message
+contains the signed fields that processing needs, the key ID and version from
+the URL, the SHA-256 of the body, the slot that verified it, and the request's
+ID, Cloudflare ray ID and trace and span IDs. Workers tracing records no links
+between spans, so the consumer records these fields on its own span and log
+records. The handler records its outcome and the key slot on the request span as
+`cupboard.github_webhook.outcome` and `cupboard.github_webhook.key_slot`.
+
+The queue consumer reads the tenant's status from D1 and passes a message for an
+active tenant to the tenant object's `processGithubWebhookDelivery`. In one
+critical section, the object loads the webhook key and refuses a delivery whose
+key is absent, whose version is older than the key's, or whose signed repository
+is not the key's actor. When the key has a recorded hook id, a `meta` deletion
+of another hook is recorded as `hook-mismatch`. Any other `meta` deletion
+deletes the key. For a closure, the object derives the cache name
+`gh-<repository id>-pr-<number>` from the signed fields, instantiates the key's
+grant template with the signed pull request number, checks the key's creator
+against the current trust rules, and authorises `caches.close` with the
+access-key principal. A closure is stale when the cache was created or one of
+its roots was written after the pull request closed, or when the cache was
+reopened at or after that time. The object writes the outcome to
+`github_webhook_delivery` in the same transaction as any close or key deletion.
+The table is keyed on the body's SHA-256 and the key ID. A later delivery of the
+same body to the same key replaces the entry, unless the entry closed a cache or
+deleted the key. A failure on the queue's last attempt is recorded as `failed`,
+with the failure's class, before it is rethrown. The
+`github-webhook-delivery-retention` maintenance pass deletes entries after 30
+days, 256 at a time.
 
 It also runs the **scheduled work**: the hourly cron trigger, and the consumer
 for the maintenance queue.

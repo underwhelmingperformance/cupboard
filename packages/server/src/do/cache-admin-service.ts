@@ -1041,7 +1041,13 @@ export class CacheAdminService {
 				.returning({ cacheId: schema.managedCacheRetirements.cacheId })
 				.all();
 			if (reopened.length > 0) {
-				await this.idleClose.resume(cache.id, new Date());
+				const now = new Date();
+				this.context.db
+					.update(schema.cacheIdentities)
+					.set({ reopenedAt: isoTimestamp(now) })
+					.where(eq(schema.cacheIdentities.id, cache.id))
+					.run();
+				await this.idleClose.resume(cache.id, now);
 			}
 			return this.cacheSummary(cache);
 		});

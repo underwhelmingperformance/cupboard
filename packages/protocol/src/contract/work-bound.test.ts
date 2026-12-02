@@ -88,6 +88,8 @@ describe('the tenant contract', () => {
 			'paths.remove.inNamedCache': 'time',
 			'gc.runAll': 'size',
 			'gc.runCache': 'size',
+			'githubWebhooks.configure': 'time',
+			'githubWebhooks.deliveries.list': 'size',
 			'verify.run': 'size',
 			'uploads.plan.inDefaultCache': 'size',
 			'uploads.plan.inNamedCache': 'size',

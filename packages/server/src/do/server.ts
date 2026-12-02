@@ -129,6 +129,7 @@ import {
 	UploadRequestTooLargeError,
 	ZstdUnavailableError
 } from '../errors.ts';
+import { type GithubWebhookMessage } from '../github/webhook-messages.ts';
 import { forbidStoring } from '../http/bounded-body.ts';
 import { hasAcceptedCapability } from '../http/capabilities.ts';
 import {
@@ -265,6 +266,10 @@ import { currentDeadlineSignal, withDeadlineBudget } from './deadline.ts';
 import { DeletionQueueService } from './deletion-queue-service.ts';
 import { DependencyStatusService } from './dependency-status-service.ts';
 import { GarbageCollectionService } from './garbage-collection-service.ts';
+import {
+	type GithubWebhookDeliveryResult,
+	GithubWebhookService
+} from './github-webhook-service.ts';
 import {
 	capturedGraceFact,
 	parseStoredGraceDecision,
@@ -475,6 +480,7 @@ type MaintenancePassKey =
 	| 'attestation-inheritance'
 	| 'cache-listing-projection'
 	| 'garbage-collection'
+	| 'github-webhook-delivery-retention'
 	| 'idle-close'
 	| 'local-step'
 	| 'managed-retirement'
@@ -683,6 +689,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	private readonly localStepRun: LocalStepRun;
 	private readonly localSchemaRun: LocalSchemaRun;
 	readonly context: ServerContext;
+	readonly githubWebhooks: GithubWebhookService;
 
 	// Called once the `webSocketClose` handler has finished. A test sets it to
 	// observe that the Durable Object has handled a client's close.
@@ -745,6 +752,11 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			this.deletionQueue,
 			this.retention,
 			this.cacheAdmin
+		);
+		this.githubWebhooks = new GithubWebhookService(
+			this.context,
+			this.cacheAdmin,
+			this.oidcTrust
 		);
 		this.rootReleases = new RootReleaseService(this.context, this.retention);
 		this.tokenExchange = new TokenExchangeService(
@@ -2739,6 +2751,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				return (key) => states.describe(key);
 			},
 			accessKeys: this.context.accessKeys,
+			githubWebhooks: this.githubWebhooks,
 			accessKeyGrants: (id) => {
 				const parsed = accessKeyIdSchema.safeParse(id);
 
@@ -3774,6 +3787,15 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 							return Promise.resolve('progressed');
 						})
 					)
+			},
+			{
+				key: 'github-webhook-delivery-retention',
+				workAt: () => Promise.resolve(this.githubWebhooks.retentionDueAt()),
+				run: () => {
+					this.githubWebhooks.deleteExpiredDeliveries(new Date());
+
+					return Promise.resolve('progressed');
+				}
 			},
 			{
 				key: 'verdict-drain',
@@ -5117,6 +5139,26 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		});
 	}
 
+	/**
+	Processes one verified GitHub webhook delivery from the maintenance
+	queue. `attempts` counts this attempt, so a failure on the queue's last
+	attempt is recorded in the delivery log before it is rethrown.
+	*/
+	async processGithubWebhookDelivery(
+		message: GithubWebhookMessage,
+		attempts: number
+	): Promise<GithubWebhookDeliveryResult> {
+		await this.initialise();
+
+		return this.metered('github-webhook-delivery', () =>
+			this.afterMutation(
+				undefined,
+				() => this.githubWebhooks.process(rootLogger(), message, attempts),
+				() => true
+			)
+		);
+	}
+
 	async enqueueNarInfoReconciliation(
 		narHash: NixSha256HashString,
 		after?: { readonly cacheId: CacheId; readonly storePathHash: StorePathHash }
@@ -5686,6 +5728,7 @@ type MeteredMethod =
 	| 'cache-teardown'
 	| 'claim-verifications'
 	| 'commit'
+	| 'github-webhook-delivery'
 	| 'configure'
 	| 'demote-attestation-references'
 	| 'demote-narinfo-objects'
