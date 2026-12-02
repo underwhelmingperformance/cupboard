@@ -140,10 +140,21 @@ class DrivenCollection {
 	async collectUnderRowBudget(rows: number): Promise<void> {
 		await runInDurableObject(currentServer(), async (instance, state) => {
 			await withRowBudget(() => instance.runGarbageCollection(), rows);
-			this.continuation = await state.storage.get(gcContinuationKey);
-			await state.storage.delete(gcContinuationKey);
-			await state.storage.deleteAlarm();
+			await this.takeContinuation(state.storage);
 		});
+	}
+
+	/**
+	Removes the continuation and the alarm that a pass armed, and keeps the
+	continuation for `restore`. Run it inside the same `runInDurableObject`
+	callback as the pass, straight after the pass, with no D1, R2 or `fetch`
+	await in between. Workerd can deliver the alarm at such an await, so the
+	alarm could then run between the pass and this method.
+	*/
+	async takeContinuation(storage: DurableObjectStorage): Promise<void> {
+		this.continuation = await storage.get(gcContinuationKey);
+		await storage.delete(gcContinuationKey);
+		await storage.deleteAlarm();
 	}
 
 	async restore(): Promise<void> {
@@ -420,16 +431,20 @@ async function seedMalformedChild(): Promise<{
 	return { parent, child, grandchild };
 }
 
+// The failed pass arms its continuation and an alarm that is already due.
+// `driven.restore` puts the continuation back for the rest of the collection.
 async function garbageCollectionRejection(): Promise<unknown> {
-	try {
-		await runInDurableObject(currentServer(), (instance) =>
-			instance.runGarbageCollection()
-		);
-	} catch (error) {
-		return error;
-	}
+	return runInDurableObject(currentServer(), async (instance, state) => {
+		try {
+			await instance.runGarbageCollection();
+		} catch (error) {
+			return error;
+		} finally {
+			await driven.takeContinuation(state.storage);
+		}
 
-	return undefined;
+		return;
+	});
 }
 
 describe('garbage collection cap', () => {
@@ -1196,6 +1211,7 @@ describe('garbage collection cap', () => {
 				child
 			);
 		});
+		await driven.restore();
 		await drainContinuation();
 		const { inputs, ...collection } = completedCollectionSchema.parse(
 			await runInDurableObject(currentServer(), (instance) =>
@@ -1254,6 +1270,10 @@ describe('garbage collection cap', () => {
 						return error;
 					} finally {
 						refusal.mockRestore();
+						// The failed pass arms its continuation and an alarm that is
+						// already due. An alarm pass that ran before `referenceWalk`
+						// would repeat the step and write the position.
+						await driven.takeContinuation(state.storage);
 					}
 
 					return;
@@ -1273,6 +1293,7 @@ describe('garbage collection cap', () => {
 				child
 			);
 		});
+		await driven.restore();
 		await drainContinuation();
 		const { inputs, ...collection } = completedCollectionSchema.parse(
 			await runInDurableObject(currentServer(), (instance) =>
