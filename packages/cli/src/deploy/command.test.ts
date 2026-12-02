@@ -1887,7 +1887,13 @@ describe('establishAuthority', () => {
 								])
 					],
 					cacheEnabled: false,
-					crossVersionCache: false
+					crossVersionCache: false,
+					logSamplingRate: 1,
+					traceSamplingRate: 1,
+					tracesEnabled: false,
+					observabilityEnabled: true,
+					logsEnabled: true,
+					invocationLogs: false
 				});
 			}
 		};
@@ -3096,7 +3102,17 @@ describe('executeDeploy plan checks', () => {
 				return Promise.resolve(
 					bindings === undefined
 						? undefined
-						: { bindings, cacheEnabled: false, crossVersionCache: false }
+						: {
+								bindings,
+								cacheEnabled: false,
+								crossVersionCache: false,
+								logSamplingRate: 1,
+								traceSamplingRate: 1,
+								tracesEnabled: false,
+								observabilityEnabled: true,
+								logsEnabled: true,
+								invocationLogs: false
+							}
 				);
 			},
 			uploadScript: write('uploadScript'),

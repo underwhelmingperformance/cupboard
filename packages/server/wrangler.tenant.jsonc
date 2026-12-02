@@ -91,13 +91,15 @@
 	},
 	"observability": {
 		"enabled": true,
-		// The root span of each invocation records what an invocation log would:
-		// the outcome, wall time, method, URL and status.
 		"logs": {
-			"invocation_logs": false
+			"invocation_logs": false,
+			// Keep this at 1. With traces sampled, the logs are the only record of a
+			// failure in an untraced invocation.
+			"head_sampling_rate": 1
 		},
 		"traces": {
-			"enabled": true
+			"enabled": true,
+			"head_sampling_rate": 0.05
 		}
 	}
 }

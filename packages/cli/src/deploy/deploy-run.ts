@@ -22,9 +22,14 @@ import type { WorkerBundle } from './bundle.ts';
 import {
 	type CloudflareApi,
 	liveD1BindingSchema,
+	type ScriptConfiguration,
 	type WorkerSecret
 } from './cloudflare-api.ts';
-import { type DeploymentConfig, deploymentD1Bindings } from './config.ts';
+import {
+	type DeploymentConfig,
+	deploymentD1Bindings,
+	type WorkerConfig
+} from './config.ts';
 import type { D1QueryApi } from './d1-query.ts';
 import {
 	type DeploymentDatabase,
@@ -543,6 +548,32 @@ export async function findHostnameZoneId(
 }
 
 /**
+Whether the live log and trace settings of a script are the ones that
+`worker` configures. An upload replaces the live log settings, and the trace
+settings when the Worker enables traces, so an unchanged build whose live
+settings differ, for example after a change in the Cloudflare dashboard, needs
+an upload. The comparison covers whether observability, logs and invocation logs
+are on, the log sampling rate, and, for a Worker that enables traces, whether
+traces are on and the trace sampling rate. The trace settings are compared only
+when the Worker enables traces, because otherwise the upload does not send
+them.
+*/
+function hasMatchingLogAndTraceSettings(
+	worker: WorkerConfig,
+	live: ScriptConfiguration
+): boolean {
+	return (
+		live.observabilityEnabled === worker.observability &&
+		live.logsEnabled === worker.observability &&
+		live.invocationLogs === worker.invocationLogs &&
+		live.logSamplingRate === worker.logSamplingRate &&
+		(!worker.tracing ||
+			(live.tracesEnabled &&
+				live.traceSamplingRate === worker.traceSamplingRate))
+	);
+}
+
+/**
 Whether the bindings that a deployed script reports match the bindings that
 this deploy would upload. The live bindings include the script's secrets,
 which persist across uploads, so `secret_text` entries are left out of the
@@ -722,12 +753,16 @@ async function performDeploy(
 					tenantLive?.buildVersion === artifact.buildVersion &&
 					hasMatchingBindings(tenantMetadata.bindings, tenantLive.bindings) &&
 					tenantLive.cacheEnabled === artifact.config.tenant.cacheEnabled &&
-					tenantLive.crossVersionCache === artifact.config.tenant.cacheEnabled,
+					tenantLive.crossVersionCache ===
+						artifact.config.tenant.cacheEnabled &&
+					hasMatchingLogAndTraceSettings(artifact.config.tenant, tenantLive),
 				control:
 					controlLive?.buildVersion === artifact.buildVersion &&
 					hasMatchingBindings(controlMetadata.bindings, controlLive.bindings) &&
 					controlLive.cacheEnabled === artifact.config.control.cacheEnabled &&
-					controlLive.crossVersionCache === artifact.config.control.cacheEnabled
+					controlLive.crossVersionCache ===
+						artifact.config.control.cacheEnabled &&
+					hasMatchingLogAndTraceSettings(artifact.config.control, controlLive)
 			};
 		},
 		{ humanLabel: 'Checking the current deployment' }

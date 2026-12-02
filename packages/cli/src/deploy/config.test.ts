@@ -40,7 +40,7 @@ const controlSource = `{
 	},
 	"vars": { "CUPBOARD_AUTH_ISSUER": "cupboard" },
 	"limits": { "cpu_ms": 300000 },
-	"observability": { "enabled": true, "traces": { "enabled": true } },
+	"observability": { "enabled": true, "logs": { "head_sampling_rate": 1 }, "traces": { "enabled": true, "head_sampling_rate": 0.05 } },
 	"triggers": { "crons": ["0 * * * *"] }
 }`;
 
@@ -94,6 +94,25 @@ describe('parseDeploymentConfig', () => {
 		}).toStrictEqual({ control: false, tenant: false });
 	});
 
+	it('samples 5% of traces and keeps every log in both production Workers', async () => {
+		const config = parseDeploymentConfig(
+			await readServerConfig('wrangler.jsonc'),
+			await readServerConfig('wrangler.tenant.jsonc')
+		);
+		const rates = { traceSamplingRate: 0.05, logSamplingRate: 1 };
+
+		expect({
+			control: {
+				traceSamplingRate: config.control.traceSamplingRate,
+				logSamplingRate: config.control.logSamplingRate
+			},
+			tenant: {
+				traceSamplingRate: config.tenant.traceSamplingRate,
+				logSamplingRate: config.tenant.logSamplingRate
+			}
+		}).toStrictEqual({ control: rates, tenant: rates });
+	});
+
 	it('matches the production rate-limit binding to the protocol limit', async () => {
 		const productionControlSource = await readFile(
 			new URL('../../../server/wrangler.jsonc', import.meta.url),
@@ -121,7 +140,9 @@ describe('parseDeploymentConfig', () => {
 				cpuMs: 300_000,
 				observability: true,
 				invocationLogs: true,
+				logSamplingRate: 1,
 				tracing: true,
+				traceSamplingRate: 0.05,
 				vars: { CUPBOARD_AUTH_ISSUER: 'cupboard' },
 				durableObjects: [
 					{
@@ -177,7 +198,9 @@ describe('parseDeploymentConfig', () => {
 				cpuMs: undefined,
 				observability: true,
 				invocationLogs: true,
+				logSamplingRate: 1,
 				tracing: false,
+				traceSamplingRate: 1,
 				vars: {},
 				durableObjects: [
 					{
@@ -223,6 +246,12 @@ function thrownBy(function_: () => void): unknown {
 	}
 
 	return thrown;
+}
+
+function issuesWithoutMessages(error: unknown) {
+	return error instanceof WranglerConfigError
+		? error.issues.map((issue) => ({ ...issue, message: '' }))
+		: [];
 }
 
 describe('wrangler config validation', () => {
@@ -369,6 +398,113 @@ describe('wrangler config validation', () => {
 		if (error instanceof WranglerConfigError) {
 			expect(error.label).toBe('control');
 		}
+	});
+
+	const samplingSettings = [
+		{
+			name: 'trace',
+			field: 'traceSamplingRate',
+			needle: '"head_sampling_rate": 0.05',
+			source: (rate: number) => `"head_sampling_rate": ${String(rate)}`,
+			path: ['observability', 'traces', 'head_sampling_rate']
+		},
+		{
+			name: 'log',
+			field: 'logSamplingRate',
+			needle: '"logs": { "head_sampling_rate": 1 }',
+			source: (rate: number) =>
+				`"logs": { "head_sampling_rate": ${String(rate)} }`,
+			path: ['observability', 'logs', 'head_sampling_rate']
+		}
+	] as const;
+
+	it.each(
+		samplingSettings.flatMap((setting) =>
+			[0, 0.5, 1].map((rate) => ({ ...setting, rate }))
+		)
+	)(
+		'accepts a $name sampling rate of $rate',
+		({ field, needle, source, rate }) => {
+			const config = controlSource.replace(needle, () => source(rate));
+
+			expect(parseDeploymentConfig(config, tenantSource).control).toStrictEqual(
+				{
+					...parseDeploymentConfig(controlSource, tenantSource).control,
+					[field]: rate
+				}
+			);
+		}
+	);
+
+	it.each(
+		samplingSettings.flatMap((setting) => [
+			{
+				...setting,
+				rate: -0.1,
+				issue: {
+					origin: 'number',
+					code: 'too_small',
+					minimum: 0,
+					inclusive: true
+				}
+			},
+			{
+				...setting,
+				rate: 1.5,
+				issue: {
+					origin: 'number',
+					code: 'too_big',
+					maximum: 1,
+					inclusive: true
+				}
+			}
+		])
+	)(
+		'rejects a $name sampling rate of $rate',
+		({ needle, source, rate, issue, path }) => {
+			const error = thrownBy(
+				withControl((config) => config.replace(needle, () => source(rate)))
+			);
+
+			expect(error).toBeInstanceOf(WranglerConfigError);
+			expect(issuesWithoutMessages(error)).toStrictEqual([
+				{ ...issue, path, message: '' }
+			]);
+		}
+	);
+
+	it.each([
+		{
+			name: 'a sampling rate beside the log and trace settings',
+			needle: '"observability": { "enabled": true,',
+			replacement:
+				'"observability": { "enabled": true, "head_sampling_rate": 0.5,',
+			key: 'head_sampling_rate',
+			path: ['observability']
+		},
+		{
+			name: 'a misspelt trace sampling rate',
+			needle: '"head_sampling_rate": 0.05',
+			replacement: '"head_sampling_rat": 0.05',
+			key: 'head_sampling_rat',
+			path: ['observability', 'traces']
+		},
+		{
+			name: 'a misspelt log sampling rate',
+			needle: '"logs": { "head_sampling_rate": 1 }',
+			replacement: '"logs": { "head_samplng_rate": 1 }',
+			key: 'head_samplng_rate',
+			path: ['observability', 'logs']
+		}
+	])('rejects $name', ({ needle, replacement, key, path }) => {
+		const error = thrownBy(
+			withControl((config) => config.replace(needle, () => replacement))
+		);
+
+		expect(error).toBeInstanceOf(WranglerConfigError);
+		expect(issuesWithoutMessages(error)).toStrictEqual([
+			{ code: 'unrecognized_keys', keys: [key], path, message: '' }
+		]);
 	});
 
 	it('accepts cron vocabulary like ranges, steps and day names', () => {

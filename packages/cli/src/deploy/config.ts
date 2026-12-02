@@ -110,7 +110,15 @@ export interface WorkerConfig {
 	Whether Workers Logs records an invocation log for each request.
 	*/
 	readonly invocationLogs: boolean;
+	/**
+	The fraction of invocations whose logs Workers Logs keeps, from 0 to 1.
+	*/
+	readonly logSamplingRate: number;
 	readonly tracing: boolean;
+	/**
+	The fraction of invocations that Workers tracing traces, from 0 to 1.
+	*/
+	readonly traceSamplingRate: number;
 	readonly vars: Readonly<Record<string, string>>;
 	readonly durableObjects: readonly DurableObjectBinding[];
 	readonly r2Buckets: readonly R2Binding[];
@@ -362,11 +370,27 @@ const durableObjectExport = z.union([
 		.strict()
 ]);
 
-const observability = z.object({
-	enabled: z.boolean(),
-	logs: z.object({ invocation_logs: z.boolean() }).partial().optional(),
-	traces: z.object({ enabled: z.boolean() }).partial().optional()
-});
+const observability = z
+	.object({
+		enabled: z.boolean(),
+		logs: z
+			.object({
+				invocation_logs: z.boolean(),
+				head_sampling_rate: z.number().min(0).max(1)
+			})
+			.partial()
+			.strict()
+			.optional(),
+		traces: z
+			.object({
+				enabled: z.boolean(),
+				head_sampling_rate: z.number().min(0).max(1)
+			})
+			.partial()
+			.strict()
+			.optional()
+	})
+	.strict();
 
 const rawWranglerSchema = z
 	.object({
@@ -449,7 +473,9 @@ function toWorkerConfig(raw: RawWrangler, mainModule: string): WorkerConfig {
 		cpuMs: raw.limits?.cpu_ms,
 		observability: raw.observability?.enabled ?? false,
 		invocationLogs: raw.observability?.logs?.invocation_logs ?? true,
+		logSamplingRate: raw.observability?.logs?.head_sampling_rate ?? 1,
 		tracing: raw.observability?.traces?.enabled ?? false,
+		traceSamplingRate: raw.observability?.traces?.head_sampling_rate ?? 1,
 		vars: raw.vars,
 		durableObjects: (raw.durable_objects?.bindings ?? []).map((binding) => ({
 			binding: binding.name,

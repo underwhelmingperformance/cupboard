@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { WorkerConfig } from './config.ts';
+import { parseDeploymentConfig, type WorkerConfig } from './config.ts';
 import {
 	databaseIdSchema,
 	kvNamespaceIdSchema,
@@ -33,7 +33,9 @@ const controlConfig: WorkerConfig = {
 	cpuMs: 300_000,
 	observability: true,
 	invocationLogs: true,
+	logSamplingRate: 1,
 	tracing: true,
+	traceSamplingRate: 0.05,
 	vars: { CUPBOARD_AUTH_ISSUER: 'cupboard' },
 	durableObjects: [
 		{
@@ -75,6 +77,12 @@ const resources: ResolvedResources = {
 	d1: new Map([['cupboard', databaseIdSchema.parse('db-id-1')]]),
 	kv: new Map([['cupboard-tenant-cache', kvNamespaceIdSchema.parse('kv-id-1')]])
 };
+
+const tracedWranglerSource = (name: string) => `{
+		"name": "${name}",
+		"compatibility_date": "2026-05-15",
+		"observability": { "enabled": true, "traces": { "enabled": true } }
+	}`;
 
 describe('buildScriptMetadata', () => {
 	it('forwards a Durable Object tombstone without adding live-class fields', () => {
@@ -120,8 +128,8 @@ describe('buildScriptMetadata', () => {
 			compatibility_flags: ['nodejs_compat'],
 			observability: {
 				enabled: true,
-				logs: { enabled: true, invocation_logs: true },
-				traces: { enabled: true }
+				logs: { enabled: true, invocation_logs: true, head_sampling_rate: 1 },
+				traces: { enabled: true, head_sampling_rate: 0.05 }
 			},
 			keep_bindings: ['secret_text', 'plain_text'],
 			cache_options: { enabled: true, cross_version_cache: true },
@@ -173,8 +181,49 @@ describe('buildScriptMetadata', () => {
 
 		expect(metadata.observability).toStrictEqual({
 			enabled: true,
-			logs: { enabled: true, invocation_logs: false },
-			traces: { enabled: true }
+			logs: { enabled: true, invocation_logs: false, head_sampling_rate: 1 },
+			traces: { enabled: true, head_sampling_rate: 0.05 }
+		});
+	});
+
+	it.each([0, 0.25, 1])('sends a trace sampling rate of %s', (rate) => {
+		const metadata = buildScriptMetadata(
+			{ ...controlConfig, traceSamplingRate: rate },
+			resources
+		);
+
+		expect(metadata.observability).toStrictEqual({
+			enabled: true,
+			logs: { enabled: true, invocation_logs: true, head_sampling_rate: 1 },
+			traces: { enabled: true, head_sampling_rate: rate }
+		});
+	});
+
+	it("sends Cloudflare's default rate for a Worker that enables traces without one", () => {
+		const { control } = parseDeploymentConfig(
+			tracedWranglerSource('cupboard'),
+			tracedWranglerSource('cupboard-tenant')
+		);
+
+		expect(buildScriptMetadata(control, resources).observability).toStrictEqual(
+			{
+				enabled: true,
+				logs: { enabled: true, invocation_logs: true, head_sampling_rate: 1 },
+				traces: { enabled: true, head_sampling_rate: 1 }
+			}
+		);
+	});
+
+	it.each([0, 0.5, 1])('sends a log sampling rate of %s', (rate) => {
+		const metadata = buildScriptMetadata(
+			{ ...controlConfig, logSamplingRate: rate },
+			resources
+		);
+
+		expect(metadata.observability).toStrictEqual({
+			enabled: true,
+			logs: { enabled: true, invocation_logs: true, head_sampling_rate: rate },
+			traces: { enabled: true, head_sampling_rate: 0.05 }
 		});
 	});
 
@@ -186,7 +235,7 @@ describe('buildScriptMetadata', () => {
 
 		expect(metadata.observability).toStrictEqual({
 			enabled: true,
-			logs: { enabled: true, invocation_logs: true }
+			logs: { enabled: true, invocation_logs: true, head_sampling_rate: 1 }
 		});
 	});
 

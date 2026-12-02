@@ -811,6 +811,7 @@ describe('parseWorkerLog', () => {
 				rpcMethod: undefined,
 				path: '/cache/pr-1/uploads/abc123def456ghij',
 				status: StatusCodes.OK,
+				level: undefined,
 				rowsRead: 22,
 				rowsWritten: 19,
 				bucket: 'PUT /cache/:cache/uploads/:id'
@@ -838,9 +839,65 @@ describe('parseWorkerLog', () => {
 			rpcMethod: 'verification',
 			path: undefined,
 			status: undefined,
+			level: undefined,
 			rowsRead: 24,
 			rowsWritten: 12,
 			bucket: 'rpc verification'
+		});
+	});
+
+	it('keeps the row counts of an event whose level is not a string', () => {
+		const event = {
+			timestamp: 3500,
+			source: {
+				level: 30,
+				msg: 'method finished',
+				method: 'verification',
+				rowsRead: 4,
+				rowsWritten: 1
+			},
+			$metadata: { requestId: 'r4' }
+		};
+
+		expect(parseWorkerLog(event)).toStrictEqual({
+			requestId: 'r4',
+			timestamp: 3500,
+			message: 'method finished',
+			httpMethod: undefined,
+			rpcMethod: 'verification',
+			path: undefined,
+			status: undefined,
+			level: undefined,
+			rowsRead: 4,
+			rowsWritten: 1,
+			bucket: 'rpc verification'
+		});
+	});
+
+	it('parses the level of a failure record that has no status', () => {
+		const event = {
+			timestamp: 3000,
+			source: {
+				level: 'error',
+				msg: 'unhandled server error',
+				method: 'PUT',
+				path: '/cache/pr-1/uploads/abc123def456ghij'
+			},
+			$metadata: { requestId: 'r3' }
+		};
+
+		expect(parseWorkerLog(event)).toStrictEqual({
+			requestId: 'r3',
+			timestamp: 3000,
+			message: 'unhandled server error',
+			httpMethod: 'PUT',
+			rpcMethod: undefined,
+			path: '/cache/pr-1/uploads/abc123def456ghij',
+			status: undefined,
+			level: 'error',
+			rowsRead: 0,
+			rowsWritten: 0,
+			bucket: 'PUT /cache/:cache/uploads/:id'
 		});
 	});
 
@@ -2067,6 +2124,7 @@ describe('analyse', () => {
 			rpcMethod: undefined,
 			path: '/cache/c/uploads/aaa111bbb222ccc3',
 			status: StatusCodes.OK,
+			level: 'debug',
 			rowsRead: 20,
 			rowsWritten: 10,
 			bucket: 'PUT /cache/:cache/uploads/:id'
@@ -2079,6 +2137,7 @@ describe('analyse', () => {
 			rpcMethod: undefined,
 			path: '/cache/c/uploads/ddd444eee555fff6',
 			status: StatusCodes.INTERNAL_SERVER_ERROR,
+			level: 'debug',
 			rowsRead: 30,
 			rowsWritten: 15,
 			bucket: 'PUT /cache/:cache/uploads/:id'
@@ -2091,6 +2150,7 @@ describe('analyse', () => {
 			rpcMethod: undefined,
 			path: '/cache/c/uploads',
 			status: StatusCodes.OK,
+			level: 'debug',
 			rowsRead: 5,
 			rowsWritten: 0,
 			bucket: 'POST /cache/:cache/uploads'
@@ -2173,26 +2233,48 @@ describe('analyse', () => {
 		expect({
 			operations: analysis.groups
 				.flatMap((group) => group.operations)
-				.map(({ bucket, rowsRead, rowsWritten }) => ({
-					bucket,
-					rowsRead,
-					rowsWritten
-				}))
+				.map(
+					({
+						bucket,
+						spanRowsRead,
+						spanRowsWritten,
+						logRowsRead,
+						logRowsWritten
+					}) => ({
+						bucket,
+						spanRowsRead,
+						spanRowsWritten,
+						logRowsRead,
+						logRowsWritten
+					})
+				)
 				.toSorted((left, right) => left.bucket.localeCompare(right.bucket)),
-			totals: {
-				rowsRead: analysis.totals.rowsRead,
-				rowsWritten: analysis.totals.rowsWritten
-			}
+			totals: analysis.totals
 		}).toStrictEqual({
 			operations: [
-				{ bucket: 'POST /cache/:cache/uploads', rowsRead: 2, rowsWritten: 0 },
+				{
+					bucket: 'POST /cache/:cache/uploads',
+					spanRowsRead: 2,
+					spanRowsWritten: 0,
+					logRowsRead: 0,
+					logRowsWritten: 0
+				},
 				{
 					bucket: 'PUT /cache/:cache/uploads/:id',
-					rowsRead: 7,
-					rowsWritten: 3
+					spanRowsRead: 7,
+					spanRowsWritten: 3,
+					logRowsRead: 0,
+					logRowsWritten: 0
 				}
 			],
-			totals: { rowsRead: 10, rowsWritten: 4 }
+			totals: {
+				spanRowsRead: 10,
+				spanRowsWritten: 4,
+				logRowsRead: 0,
+				logRowsWritten: 0,
+				logFailureRecords: 0,
+				erroredTraces: 1
+			}
 		});
 	});
 
@@ -2201,11 +2283,15 @@ describe('analyse', () => {
 
 		expect(analysis.tracingAvailable).toBe(true);
 		expect(analysis.tracedServerMs).toBe(1300);
-		expect(analysis.invocations).toBe(3);
+		expect(analysis.tracedInvocations).toBe(3);
+		expect(analysis.loggedInvocations).toBe(3);
 		expect(analysis.totals).toStrictEqual({
-			rowsRead: 55,
-			rowsWritten: 25,
-			errors: 2
+			spanRowsRead: 0,
+			spanRowsWritten: 0,
+			logRowsRead: 55,
+			logRowsWritten: 25,
+			logFailureRecords: 0,
+			erroredTraces: 1
 		});
 		expect(analysis.traceErrors).toStrictEqual([
 			{
@@ -2229,9 +2315,12 @@ describe('analyse', () => {
 						p95Ms: 800,
 						maxMs: 800,
 						logCount: 2,
-						rowsRead: 50,
-						rowsWritten: 25,
-						errors: 2,
+						spanRowsRead: 0,
+						spanRowsWritten: 0,
+						logRowsRead: 50,
+						logRowsWritten: 25,
+						logFailureRecords: 0,
+						erroredTraces: 1,
 						spanCount: 6,
 						unaccountedMs: 875,
 						spans: [
@@ -2249,9 +2338,12 @@ describe('analyse', () => {
 						p95Ms: 100,
 						maxMs: 100,
 						logCount: 1,
-						rowsRead: 5,
-						rowsWritten: 0,
-						errors: 0,
+						spanRowsRead: 0,
+						spanRowsWritten: 0,
+						logRowsRead: 5,
+						logRowsWritten: 0,
+						logFailureRecords: 0,
+						erroredTraces: 0,
 						spanCount: 2,
 						unaccountedMs: 70,
 						spans: [{ name: 'r2_put', count: 1, busyMs: 30 }]
@@ -2260,6 +2352,83 @@ describe('analyse', () => {
 			}
 		]);
 	});
+
+	const logRecord = (
+		message: string,
+		level: string,
+		status: number | undefined
+	): WorkerLog => ({
+		requestId: 'r9',
+		timestamp: 4000,
+		message,
+		httpMethod: 'PUT',
+		rpcMethod: undefined,
+		path: '/cache/c/uploads/aaa111bbb222ccc3',
+		status,
+		level,
+		rowsRead: 0,
+		rowsWritten: 0,
+		bucket: 'PUT /cache/:cache/uploads/:id'
+	});
+
+	const failureCounts = (record: WorkerLog) => {
+		const analysis = analyse('cupboard-tenant', window, [record], [], []);
+
+		return {
+			total: analysis.totals.logFailureRecords,
+			operation: analysis.groups.flatMap((group) =>
+				group.operations.map((operation) => operation.logFailureRecords)
+			)
+		};
+	};
+
+	it.each([
+		['unhandled server error', 'error', undefined],
+		['unhandled server error', 'fatal', undefined],
+		['request failed', 'error', undefined],
+		['some warning', 'warning', StatusCodes.SERVICE_UNAVAILABLE]
+	])(
+		'counts a %s record at level %s with status %s as a logged failure record',
+		(message, level, status) => {
+			expect(failureCounts(logRecord(message, level, status))).toStrictEqual({
+				total: 1,
+				operation: [1]
+			});
+		}
+	);
+
+	it.each([
+		['method finished', 'info', undefined],
+		['request finished', 'debug', StatusCodes.OK],
+		['request finished', 'debug', StatusCodes.INTERNAL_SERVER_ERROR],
+		['some warning', 'warning', undefined],
+		['some warning', 'warning', StatusCodes.TOO_MANY_REQUESTS]
+	])(
+		'does not count a %s record at level %s with status %s as a failure',
+		(message, level, status) => {
+			expect(failureCounts(logRecord(message, level, status))).toStrictEqual({
+				total: 0,
+				operation: [0]
+			});
+		}
+	);
+
+	it.each([StatusCodes.SERVICE_UNAVAILABLE, StatusCodes.GATEWAY_TIMEOUT])(
+		'reads the status %s of a warning from its event and counts it as a failure record',
+		(status) => {
+			const log = parseWorkerLog({
+				timestamp: 4000,
+				source: { level: 'warning', msg: 'any warning', status },
+				$metadata: { requestId: 'r9' }
+			});
+
+			expect(log).toBeDefined();
+			expect(log && failureCounts(log)).toStrictEqual({
+				total: 1,
+				operation: [1]
+			});
+		}
+	);
 
 	it('splits operations into one group per trigger', () => {
 		const queueTrace: TraceSummary = {
@@ -2299,26 +2468,117 @@ describe('analyse', () => {
 				busiest: {
 					bucket: 'PUT /cache/:cache/uploads/:id',
 					logCount: 2,
-					rowsRead: 50
+					logRowsRead: 50
 				}
 			}
 		});
 	});
 
-	it('leads the summary rows with the verdict', () => {
+	it('leads the summary rows with the verdict and marks the sampled figures', () => {
 		const analysis = analyse('cupboard-tenant', window, logs, traces, spans);
 		const rows = summaryRows(analysis);
 
 		expect(rows.map((row) => row.label)).toStrictEqual([
 			'Verdict',
+			'Sampling',
+			'Logged figures',
 			'Window',
-			'Invocations',
-			'Traced server time',
-			'Concurrency',
-			'Rows read/written',
-			'Errors'
+			'Invocations (sampled)',
+			'Invocations with log records',
+			'Traced server time (sampled)',
+			'Concurrency (sampled)',
+			'Span rows read/written (sampled)',
+			'Logged rows read/written',
+			'Errored traces (sampled)',
+			'Logged failure records'
 		]);
 	});
+
+	it('reports span-derived and logged row totals as separate rows', () => {
+		const analysis = analyse(
+			'cupboard-tenant',
+			window,
+			logs,
+			traces,
+			spans.map((event) =>
+				event.spanId === 's1'
+					? { ...event, cost: { rowsRead: 7, rowsWritten: 3 } }
+					: event
+			)
+		);
+
+		expect(
+			summaryRows(analysis).filter((row) => row.label.includes('rows read'))
+		).toStrictEqual([
+			{ label: 'Span rows read/written (sampled)', value: '7/3' },
+			{ label: 'Logged rows read/written', value: '55/25' }
+		]);
+	});
+
+	it('reports errored traces and logged failure records as separate rows', () => {
+		const analysis = analyse('cupboard-tenant', window, logs, traces, spans);
+
+		expect(
+			summaryRows(analysis).filter((row) =>
+				/^Errored|failure records$/.test(row.label)
+			)
+		).toStrictEqual([
+			{ label: 'Errored traces (sampled)', value: '1' },
+			{ label: 'Logged failure records', value: '0' }
+		]);
+	});
+
+	const samplingRows = [
+		{
+			label: 'Sampling',
+			value:
+				'Figures marked (sampled), and the traced figures in the operation notes, come from traces, which cover only a sampled share of invocations. Divide traced counts, span row totals, summed times (the traced server time and the first time in each operation note) and concurrency by the trace sampling rate to estimate the figure for all invocations. The division is undefined at a rate of 0, which records no traces. A span row total contains only the costs that recording spans recorded, so its estimate leaves out the costs that the Workers logged. Do not scale p95, per-call averages, percentages or individual durations.'
+		},
+		{
+			label: 'Logged figures',
+			value:
+				'Logged figures come from log records and are not scaled. Logged rows cover only the costs that no recording span records, and logged failure records cover only the records at error or fatal level and the records at warning level or above with a 5xx status. Log record counts and invocations with log records include every record that the Workers write, not only costs and failures.'
+		}
+	];
+
+	it.each([
+		['traces and logs', logs, traces, spans, samplingRows],
+		['logs only', logs, [], [], samplingRows.slice(1)],
+		[
+			'span costs without traces',
+			[],
+			[],
+			[
+				{
+					traceId: 't1',
+					spanId: 's1',
+					parentSpanId: undefined,
+					name: 'tenant-rpc',
+					startMs: 0,
+					endMs: 10,
+					cost: { rowsRead: 7, rowsWritten: 3 }
+				}
+			],
+			samplingRows
+		]
+	])(
+		'explains which summary figures are sampled and which are logged for %s',
+		(_name, windowLogs, windowTraces, windowSpans, expectedRows) => {
+			const analysis = analyse(
+				'cupboard-tenant',
+				window,
+				windowLogs,
+				windowTraces,
+				windowSpans
+			);
+
+			expect(
+				summaryRows(analysis).filter((row) =>
+					['Sampling', 'Logged figures'].includes(row.label)
+				)
+			).toStrictEqual(expectedRows);
+		}
+	);
 
 	it('renders an operation row with its span breakdown beneath it', () => {
 		const analysis = analyse('cupboard-tenant', window, logs, traces, spans);
@@ -2327,7 +2587,8 @@ describe('analyse', () => {
 		expect(operationRows(fetchGroup?.operations ?? [])).toStrictEqual([
 			{
 				label: 'PUT /cache/:cache/uploads/:id',
-				value: '1.2s · p95 800ms · 2× · 6 spans (3/call) · r/w 50/25 · 2 err'
+				value:
+					'1.2s · p95 800ms · traced 2× · 6 spans (3/call) · span r/w 0/0 · log records 2 · logged r/w 50/25 · errored traces 1'
 			},
 			{ label: '  ↳ outside traced leaf spans', value: '875ms' },
 			{ label: '  ↳ r2_head', value: '3× · 320ms busy' },
@@ -2335,7 +2596,8 @@ describe('analyse', () => {
 			{ label: '  ↳ durable_object_storage_exec', value: '1× · 0ms busy' },
 			{
 				label: 'POST /cache/:cache/uploads',
-				value: '100ms · p95 100ms · 1× · 2 spans (2/call) · r/w 5/0'
+				value:
+					'100ms · p95 100ms · traced 1× · 2 spans (2/call) · span r/w 0/0 · log records 1 · logged r/w 5/0'
 			},
 			{ label: '  ↳ outside traced leaf spans', value: '70ms' },
 			{ label: '  ↳ r2_put', value: '1× · 30ms busy' }
@@ -2367,9 +2629,12 @@ const operationStat = (
 	p95Ms: 0,
 	maxMs: 0,
 	logCount: 0,
-	rowsRead: 0,
-	rowsWritten: 0,
-	errors: 0,
+	spanRowsRead: 0,
+	spanRowsWritten: 0,
+	logRowsRead: 0,
+	logRowsWritten: 0,
+	logFailureRecords: 0,
+	erroredTraces: 0,
 	spanCount: 0,
 	unaccountedMs: 0,
 	spans: [],
@@ -2448,6 +2713,27 @@ describe('buildVerdict', () => {
 const noteBody = (rows: readonly ResultRow[]): string =>
 	rows.map((row) => `${row.label}\t${row.value}`).join('\n');
 
+describe('operationRows without traces', () => {
+	it('shows log records and logged rows without a span figure', () => {
+		expect(
+			operationRows([
+				operationStat({
+					bucket: 'queue',
+					traceCount: 0,
+					logCount: 3,
+					logRowsRead: 2,
+					logRowsWritten: 1
+				})
+			])
+		).toStrictEqual([
+			{
+				label: 'queue',
+				value: 'log records 3 · logged r/w 2/1'
+			}
+		]);
+	});
+});
+
 describe('renderAnalysis', () => {
 	const operations = [
 		operationStat({
@@ -2462,7 +2748,8 @@ describe('renderAnalysis', () => {
 	const analysis: Analysis = {
 		worker: 'cupboard-tenant',
 		window: { from: 0, to: 10_000 },
-		invocations: 1,
+		tracedInvocations: 1,
+		loggedInvocations: 0,
 		tracedServerMs: 400,
 		wallSpanMs: 10_000,
 		tracingAvailable: true,
@@ -2479,7 +2766,14 @@ describe('renderAnalysis', () => {
 			}
 		],
 		traceErrors: [],
-		totals: { rowsRead: 20, rowsWritten: 10, errors: 0 }
+		totals: {
+			spanRowsRead: 20,
+			spanRowsWritten: 10,
+			logRowsRead: 0,
+			logRowsWritten: 0,
+			logFailureRecords: 0,
+			erroredTraces: 0
+		}
 	};
 
 	it('writes the analysis alone to stdout in JSON mode', () => {
@@ -2668,13 +2962,34 @@ describe('renderAnalysis', () => {
 		]);
 		expect(captured.notes).toStrictEqual([
 			{
-				title: 'fetch · 400ms · 1 traced',
+				title: 'fetch · 400ms · 1 traced (sampled)',
 				body: noteBody(operationRows(operations))
 			},
 			{
-				title: 'Slowest invocations',
+				title: 'Slowest invocations (sampled)',
 				body: noteBody(slowestRows(analysis))
 			}
+		]);
+	});
+
+	it('marks the trace errors note as sampled', () => {
+		const { ui, captured } = fakeCliUi();
+
+		renderAnalysis(ui, ui.reporter(), 'terminal', {
+			...analysis,
+			traceErrors: [
+				{
+					bucket: 'PUT /cache/:cache/roots/:name',
+					message: 'staging object missing',
+					occurrences: 1
+				}
+			]
+		});
+
+		expect(captured.notes.map((note) => note.title)).toStrictEqual([
+			'fetch · 400ms · 1 traced (sampled)',
+			'Slowest invocations (sampled)',
+			'Trace errors (sampled)'
 		]);
 	});
 });

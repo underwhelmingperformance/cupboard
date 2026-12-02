@@ -1000,7 +1000,13 @@ it('uses Cloudflare recovery only while a real control transfer remains frozen',
 						{ type: 'd1', name: 'CONTROL_DB', database_id: target }
 					],
 					cacheEnabled: false,
-					crossVersionCache: false
+					crossVersionCache: false,
+					logSamplingRate: 1,
+					traceSamplingRate: 1,
+					tracesEnabled: false,
+					observabilityEnabled: true,
+					logsEnabled: true,
+					invocationLogs: false
 				})
 		};
 		let credentialReads = 0;

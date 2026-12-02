@@ -71,7 +71,9 @@ function worker(overrides: Partial<WorkerConfig>): WorkerConfig {
 		cpuMs: 300_000,
 		observability: true,
 		invocationLogs: true,
+		logSamplingRate: 1,
 		tracing: false,
+		traceSamplingRate: 1,
 		vars: {},
 		durableObjects: [],
 		r2Buckets: [{ binding: 'BLOBS', bucketName: 'cupboard-blobs' }],
@@ -616,7 +618,13 @@ function deployedConfiguration(
 			...(bindings ?? [])
 		],
 		cacheEnabled: config.cacheEnabled,
-		crossVersionCache: config.cacheEnabled
+		crossVersionCache: config.cacheEnabled,
+		logSamplingRate: config.logSamplingRate,
+		traceSamplingRate: config.traceSamplingRate,
+		tracesEnabled: config.tracing,
+		observabilityEnabled: config.observability,
+		logsEnabled: config.observability,
+		invocationLogs: config.invocationLogs
 	};
 }
 
@@ -1244,6 +1252,106 @@ describe('runDeploy', () => {
 		});
 	});
 
+	it.each([
+		{
+			name: 'trace sampling rate',
+			configured: { tracing: true, traceSamplingRate: 0.05 },
+			live: { tracesEnabled: true, traceSamplingRate: 1 }
+		},
+		{
+			name: 'log sampling rate',
+			configured: { logSamplingRate: 0.25 },
+			live: {}
+		},
+		{
+			name: 'traces setting',
+			configured: { tracing: true },
+			live: { tracesEnabled: false }
+		},
+		{
+			name: 'logs setting',
+			configured: {},
+			live: { logsEnabled: false }
+		},
+		{
+			name: 'observability setting',
+			configured: {},
+			live: { observabilityEnabled: false }
+		},
+		{
+			name: 'invocation logs setting',
+			configured: {},
+			live: { invocationLogs: !artifact.config.tenant.invocationLogs }
+		}
+	])(
+		'uploads a Worker whose live $name differs from the config',
+		async ({ configured, live }) => {
+			const { api, calls } = recordingApi({
+				alreadyDeployed: {
+					cupboard: artifact.buildVersion,
+					'cupboard-tenant': artifact.buildVersion
+				}
+			});
+			const liveApi: CloudflareApi = {
+				...api,
+				getScriptConfiguration: async (scriptName) => {
+					const configuration = await api.getScriptConfiguration(scriptName);
+
+					return scriptName === 'cupboard-tenant' && configuration !== undefined
+						? { ...configuration, ...live }
+						: configuration;
+				}
+			};
+
+			await runDeploy({
+				artifact: {
+					...artifact,
+					config: {
+						...artifact.config,
+						tenant: { ...artifact.config.tenant, ...configured }
+					}
+				},
+				api: liveApi,
+				reporter: silentReporter,
+				options: { domain: undefined, secrets: { control: [], tenant: [] } }
+			});
+
+			expect(calls.filter((call) => call.startsWith('upload:'))).toStrictEqual([
+				'upload:cupboard-tenant'
+			]);
+		}
+	);
+
+	it('skips a Worker whose config disables traces even when the live trace sampling rate differs', async () => {
+		const { api, calls } = recordingApi({
+			alreadyDeployed: {
+				cupboard: artifact.buildVersion,
+				'cupboard-tenant': artifact.buildVersion
+			}
+		});
+
+		await runDeploy({
+			artifact: {
+				...artifact,
+				config: {
+					...artifact.config,
+					tenant: {
+						...artifact.config.tenant,
+						tracing: false,
+						traceSamplingRate: 0.05
+					}
+				}
+			},
+			api,
+			reporter: silentReporter,
+			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+		});
+
+		expect(calls.filter((call) => call.startsWith('upload:'))).toStrictEqual(
+			[]
+		);
+	});
+
 	it('uploads only the Worker whose deployed build does not match', async () => {
 		const { api, calls } = recordingApi({
 			alreadyDeployed: {
@@ -1314,6 +1422,54 @@ describe('runDeploy', () => {
 			'cron:cupboard:0 * * * *',
 			'domain:(none)->cupboard',
 			...completedTransitions
+		]);
+	});
+
+	it('sends each Worker its own trace sampling rate', async () => {
+		const { api } = recordingApi();
+		const sent: { name: string; traces: unknown }[] = [];
+
+		await runDeploy({
+			artifact: {
+				...artifact,
+				config: {
+					control: {
+						...artifact.config.control,
+						tracing: true,
+						traceSamplingRate: 0.05
+					},
+					tenant: {
+						...artifact.config.tenant,
+						tracing: true,
+						traceSamplingRate: 0.25
+					}
+				}
+			},
+			api: {
+				...api,
+				uploadScript: (scriptName, metadata, bundle) => {
+					sent.push({
+						name: scriptName,
+						traces: metadata.observability?.traces
+					});
+
+					return api.uploadScript(scriptName, metadata, bundle);
+				}
+			},
+			now: fixedNow,
+			reporter: silentReporter,
+			options: { domain: undefined, secrets: { control: [], tenant: [] } }
+		});
+
+		expect(sent).toStrictEqual([
+			{
+				name: 'cupboard-tenant',
+				traces: { enabled: true, head_sampling_rate: 0.25 }
+			},
+			{
+				name: 'cupboard',
+				traces: { enabled: true, head_sampling_rate: 0.05 }
+			}
 		]);
 	});
 
