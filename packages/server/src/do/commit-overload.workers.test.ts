@@ -208,6 +208,20 @@ describe('commit socket overload handling', () => {
 								uploadId,
 								error
 							}
+						},
+						{
+							level: 'warning',
+							category: ['cupboard'],
+							message: 'commit refused',
+							properties: {
+								cache: cacheFields,
+								op: 'commit',
+								sessionId: stringMatcher,
+								uploadId,
+								errorName: 'DatabaseOverloadedError',
+								errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+								status: StatusCodes.SERVICE_UNAVAILABLE
+							}
 						}
 					]
 				});
@@ -264,6 +278,7 @@ describe('commit refusal logging', () => {
 							category: ['cupboard'],
 							message: 'commit refused',
 							properties: {
+								status: facts.errorStatus,
 								cache: cacheFields,
 								op,
 								sessionId: stringMatcher,

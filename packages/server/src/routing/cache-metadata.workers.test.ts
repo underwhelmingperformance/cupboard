@@ -431,6 +431,20 @@ describe('cache metadata probe', () => {
 						step: 'narinfo-reference-read',
 						error: new Error('transient D1 fault')
 					}
+				},
+				{
+					level: 'warning',
+					category: ['cupboard'],
+					message: 'server fault response',
+					properties: {
+						errorName: 'SharedFactsUnavailableError',
+						errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+						method: 'POST',
+						path: `/t/${fixtureTenant}/api/v1/path-info`,
+						requestId: stringMatcher,
+						status: StatusCodes.SERVICE_UNAVAILABLE,
+						tenant: fixtureTenant
+					}
 				}
 			]);
 		}
@@ -602,6 +616,20 @@ describe('cache metadata probe', () => {
 					step: 'canonical-narinfo-read',
 					error: outage
 				}
+			},
+			{
+				level: 'warning',
+				category: ['cupboard'],
+				message: 'server fault response',
+				properties: {
+					errorName: 'SharedFactsUnavailableError',
+					errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+					method: 'POST',
+					path: `/t/${fixtureTenant}/api/v1/path-info`,
+					requestId: stringMatcher,
+					status: StatusCodes.SERVICE_UNAVAILABLE,
+					tenant: fixtureTenant
+				}
 			}
 		]);
 	});
@@ -653,6 +681,20 @@ describe('cache metadata probe', () => {
 					tenant: fixtureTenant,
 					step: 'narinfo-object-read',
 					error: outage
+				}
+			},
+			{
+				level: 'warning',
+				category: ['cupboard'],
+				message: 'server fault response',
+				properties: {
+					errorName: 'SharedFactsUnavailableError',
+					errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+					method: 'POST',
+					path: `/t/${fixtureTenant}/api/v1/path-info`,
+					requestId: stringMatcher,
+					status: StatusCodes.SERVICE_UNAVAILABLE,
+					tenant: fixtureTenant
 				}
 			}
 		]);

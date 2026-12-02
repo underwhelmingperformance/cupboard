@@ -3,6 +3,7 @@ import { readContract } from '@cupboard/protocol/contract';
 import { implement } from '@orpc/server';
 import { type Context } from 'hono';
 
+import { type FaultOutcome } from '../http/fault-response.ts';
 import { subrequestsPerInvocation } from '../policy/subrequests.ts';
 import { answerAttestationInfo } from '../routing/attestation-info.ts';
 import { answerCacheMetadata } from '../routing/cache-metadata.ts';
@@ -22,6 +23,9 @@ export interface ReadOrpcContext {
 	readonly authorise: () => Promise<unknown>;
 	readonly logger: Logger;
 	readonly resHeaders?: Headers;
+	// Receives the FaultOutcome that the error bridge reports for a procedure
+	// that fails.
+	readonly onFaultOutcome?: (outcome: FaultOutcome) => void;
 }
 
 const os = implement(readContract)
@@ -30,7 +34,10 @@ const os = implement(readContract)
 		try {
 			return await next();
 		} catch (error) {
-			throw bridgedError(context.logger, error, context.resHeaders);
+			throw bridgedError(context.logger, error, {
+				responseHeaders: context.resHeaders,
+				onOutcome: context.onFaultOutcome
+			});
 		}
 	})
 	.use(async ({ context, next }) => {

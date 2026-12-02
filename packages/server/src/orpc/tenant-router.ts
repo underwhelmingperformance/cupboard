@@ -49,7 +49,10 @@ const os = implement(tenantContract)
 		try {
 			return await next();
 		} catch (error) {
-			throw bridgedError(context.logger, error, context.resHeaders);
+			throw bridgedError(context.logger, error, {
+				responseHeaders: context.resHeaders,
+				onOutcome: context.onFaultOutcome
+			});
 		}
 	})
 	.use(async ({ context, procedure, next }, input) => {

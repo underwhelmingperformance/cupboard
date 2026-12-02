@@ -5,7 +5,11 @@ import {
 	withDeadlineBudget,
 	withoutDeadline
 } from '../do/deadline.ts';
-import { SubrequestTimeoutError } from '../errors.ts';
+import {
+	ResponseBodyDeadlineError,
+	SubrequestTimeoutError
+} from '../errors.ts';
+import { warnOfFailure } from '../observability/refusal-log.ts';
 import { minimumBodyBudgetMs } from '../policy/streaming.ts';
 
 /**
@@ -99,19 +103,23 @@ async function pipeBody(
 			)
 		);
 	} catch (error) {
+		let reason: unknown = error;
+
 		if (
 			error instanceof SubrequestTimeoutError &&
 			error.subrequest === context.operation
 		) {
-			logger.warn('response body deadline passed', {
+			const failure = new ResponseBodyDeadlineError(error);
+			warnOfFailure(logger, 'response body deadline passed', failure, {
 				...context,
 				length,
 				deadlineMs
 			});
+			reason = failure;
 		}
 
 		try {
-			await destination.abort(error);
+			await destination.abort(reason);
 		} catch {
 			// The destination has already failed, so nothing reads the body.
 		}

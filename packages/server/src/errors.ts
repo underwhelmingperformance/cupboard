@@ -2091,6 +2091,16 @@ export class SubrequestTimeoutError extends ServerHttpError {
 	}
 }
 
+// The error that ends a response body whose deadline passed. The stream that
+// failed the body has logged `response body deadline passed` with the status,
+// so `warnOfServerFault` logs nothing for this error or for an error that
+// wraps it. It keeps the name and the status of {@link SubrequestTimeoutError}.
+export class ResponseBodyDeadlineError extends SubrequestTimeoutError {
+	constructor(timeout: SubrequestTimeoutError) {
+		super(timeout.subrequest, timeout.abandoned);
+	}
+}
+
 // A fetch on the tenant Worker's service binding ran outside a scope that
 // specifies its read and deadline. The wrapper refuses it, so every read that
 // reaches the tenant Worker has the deadline chosen by its route.

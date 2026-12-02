@@ -1,5 +1,6 @@
 import { startCapture } from '@cupboard/logger/testing';
 import { env } from 'cloudflare:workers';
+import { StatusCodes } from 'http-status-codes';
 import { describe, expect, it } from 'vitest';
 
 import { SubrequestTimeoutError } from '../errors.ts';
@@ -58,6 +59,7 @@ describe('boundedBody', () => {
 						category: ['cupboard', 'storage', 'stream'],
 						message: 'response body deadline passed',
 						properties: {
+							status: StatusCodes.SERVICE_UNAVAILABLE,
 							...context,
 							length: 100,
 							deadlineMs: minimumBodyBudgetMs

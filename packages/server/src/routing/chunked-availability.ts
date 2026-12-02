@@ -15,6 +15,7 @@ import {
 	reuseViewProbeD1CallsPerChunk
 } from '../do/reuse-view-lookup-service.ts';
 import { subrequestSliceReserve } from '../do/subrequest-slice.ts';
+import { recordForwarded } from '../http/fault-response.ts';
 import {
 	cacheProbeD1CallsPerChunk,
 	cacheProbeHeadsPerHash
@@ -22,7 +23,7 @@ import {
 
 import { tenantServer } from './durable-object.ts';
 import { type WorkerHonoEnv } from './hono-env.ts';
-import { forwardRead } from './read-forward.ts';
+import { withForwardDeadline } from './read-forward.ts';
 
 // The hashes one object request may carry: the subrequests an invocation has,
 // less the reserve its slice keeps and the D1 calls the probe makes before its
@@ -104,7 +105,7 @@ export async function answerAvailabilityInChunks(
 	const headers = forwardedHeaders(context.req.raw);
 
 	// Each chunk makes one or two R2 heads for every hash in it.
-	return forwardRead(context, 'none', () =>
+	const result = await withForwardDeadline(context, 'none', () =>
 		mergeAvailabilityChunks(
 			(hashes) =>
 				object.fetch(target, {
@@ -116,6 +117,14 @@ export async function answerAvailabilityInChunks(
 			chunkSize
 		)
 	);
+
+	// A merged answer is the Worker's own. A refusal is the object's response,
+	// and the object logs its own 5xx responses.
+	if (result.kind === 'refused') {
+		recordForwarded(context);
+	}
+
+	return result;
 }
 
 /**

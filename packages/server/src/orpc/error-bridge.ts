@@ -50,6 +50,7 @@ import {
 	MetadataScopeChangedError,
 	OidcTrustRepositoryPinRequiredError,
 	OidcTrustRuleChangedError,
+	RelayedReadRefusal,
 	RootBatchLimitExceededError,
 	ServerHttpError,
 	SigningKeyBackfillIncompleteError,
@@ -62,6 +63,7 @@ import {
 	UploadRequestLimitExceededError
 } from '../errors.ts';
 import { serverHttpErrorHeaders } from '../http/error-response.ts';
+import { type FaultOutcome } from '../http/fault-response.ts';
 
 const codeByStatus: Record<number, string> = {
 	[StatusCodes.BAD_REQUEST]: 'BAD_REQUEST',
@@ -99,17 +101,35 @@ A D1 overload that is not inside a typed error becomes a
 Existing `ORPCError` values pass through. Unexpected errors are logged with
 the request logger and returned unchanged so oRPC can mask them with its own
 500 response.
+
+`options.onOutcome` receives the {@link FaultOutcome} of the failure. The
+router's `onFaultOutcome` passes it to the Hono context, where `faultResponses`
+reads it. A `ServerHttpError` is `rendered`. A
+`RelayedReadRefusal` is `forwarded`, because the component that produced the
+refusal logs its own 5xx responses. An unexpected error is `reported`, because
+this function logs it at error level. An `ORPCError` that passes through has no
+outcome.
 */
 export function bridgedError(
 	logger: Logger,
 	caught: unknown,
-	responseHeaders?: Headers
+	options: {
+		readonly responseHeaders?: Headers;
+		readonly onOutcome?: (outcome: FaultOutcome) => void;
+	} = {}
 ): unknown {
+	const { responseHeaders, onOutcome } = options;
 	const error = isControlDatabaseMigrationPending(caught)
 		? new ControlDatabaseMigrationPendingError()
 		: isUntypedD1Overload(caught)
 			? d1OverloadRefusal(logger, caught)
 			: caught;
+
+	if (error instanceof RelayedReadRefusal) {
+		onOutcome?.({ kind: 'forwarded' });
+	} else if (error instanceof ServerHttpError) {
+		onOutcome?.({ kind: 'rendered', error });
+	}
 
 	if (responseHeaders !== undefined && error instanceof ServerHttpError) {
 		for (const [name, value] of serverHttpErrorHeaders(error)) {
@@ -344,6 +364,7 @@ export function bridgedError(
 	}
 
 	logger.error('unhandled server error', { error });
+	onOutcome?.({ kind: 'reported' });
 
 	return error;
 }

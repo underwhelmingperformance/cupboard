@@ -31,6 +31,7 @@
 		"./concurrency": "./src/concurrency.ts",
 		"./connection-attempts": "./src/connection-attempts.ts",
 		"./errors": "./src/errors.ts",
+		"./failure-record": "./src/failure-record.ts",
 		"./github-actions": "./src/github-actions.ts",
 		"./http": "./src/http.ts",
 		"./http-fields": "./src/http-fields.ts",

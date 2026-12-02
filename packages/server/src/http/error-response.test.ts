@@ -1,4 +1,8 @@
+import { rootLogger } from '@cupboard/logger';
 import { type Capture, startCapture } from '@cupboard/logger/testing';
+import { tenantIdSchema } from '@cupboard/nix-store/scalars';
+import { narInfoInvalidErrorCode } from '@cupboard/protocol/contract';
+import { uploadIdSchema } from '@cupboard/protocol/upload';
 import { Hono } from 'hono';
 import { StatusCodes } from 'http-status-codes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,15 +11,21 @@ import {
 	d1AccountThrottleMessage,
 	d1QueueOverloadMessage
 } from '../db/transient.test-support.ts';
+import { sharedFactsRefusal } from '../db/transient.ts';
 import {
 	InsufficientScopeError,
 	InvalidAccessTokenError,
+	MetadataNarInfoInvalidError,
+	PublicationResendRequiredError,
+	R2UnavailableError,
 	ServerHttpError,
 	UnauthenticatedError,
+	UploadNotFoundError,
 	UploadRequestLimitExceededError
 } from '../errors.ts';
 
 import { serverErrorHandler } from './error-response.ts';
+import { type FaultHonoEnv, faultResponses } from './fault-response.ts';
 
 class SerializedRpcError extends Error {
 	constructor(name: string) {
@@ -24,8 +34,9 @@ class SerializedRpcError extends Error {
 	}
 }
 
-function appThatThrows(error: unknown): Hono {
-	const app = new Hono();
+function appThatThrows(error: unknown): Hono<FaultHonoEnv> {
+	const app = new Hono<FaultHonoEnv>();
+	app.use(faultResponses);
 	app.onError(serverErrorHandler);
 	app.get('/', () => {
 		throw error;
@@ -141,7 +152,18 @@ describe('serverErrorHandler', () => {
 				retryAfter: '1',
 				cacheControl: 'no-store',
 				body: 'Tenant migration is still in progress; retry shortly\n',
-				logged: []
+				logged: [
+					{
+						level: 'warning',
+						category: ['cupboard'],
+						message: 'server fault response',
+						properties: {
+							errorName: 'TenantMigrationPendingError',
+							errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+							status: StatusCodes.SERVICE_UNAVAILABLE
+						}
+					}
+				]
 			});
 		}
 	);
@@ -273,9 +295,174 @@ describe('serverErrorHandler', () => {
 						category: ['cupboard'],
 						message: 'request refused: database overloaded',
 						properties: { error }
+					},
+					{
+						level: 'warning',
+						category: ['cupboard'],
+						message: 'server fault response',
+						properties: {
+							errorName: 'DatabaseOverloadedError',
+							errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+							status: StatusCodes.SERVICE_UNAVAILABLE
+						}
 					}
 				]
 			});
 		}
 	);
+});
+
+describe('serverErrorHandler for a runtime fault', () => {
+	it('returns a retryable 503 and logs the status', async () => {
+		const capture = startCapture();
+		const error = Object.assign(new Error('Durable Object reset'), {
+			retryable: true
+		});
+
+		const response = await appThatThrows(error).request('/');
+		capture.stop();
+
+		expect({ status: response.status, logs: capture.logs }).toStrictEqual({
+			status: StatusCodes.SERVICE_UNAVAILABLE,
+			logs: [
+				{
+					level: 'warning',
+					category: ['cupboard'],
+					message: 'retryable dispatch fault',
+					properties: { error }
+				},
+				{
+					level: 'warning',
+					category: ['cupboard'],
+					message: 'server fault response',
+					properties: {
+						errorName: 'TenantDispatchInterruptedError',
+						errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+						status: StatusCodes.SERVICE_UNAVAILABLE
+					}
+				}
+			]
+		});
+	});
+});
+
+describe('serverErrorHandler failure records', () => {
+	it.each([
+		{
+			name: 'an R2 503',
+			error: new R2UnavailableError(new Error('r2 down')),
+			properties: {
+				errorName: 'R2UnavailableError',
+				errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+				status: StatusCodes.SERVICE_UNAVAILABLE
+			}
+		},
+		{
+			name: 'a 500 server fault',
+			error: new MetadataNarInfoInvalidError(undefined, new Error('bad')),
+			properties: {
+				errorName: 'MetadataNarInfoInvalidError',
+				errorCode: narInfoInvalidErrorCode,
+				errorStatus: StatusCodes.INTERNAL_SERVER_ERROR,
+				status: StatusCodes.INTERNAL_SERVER_ERROR
+			}
+		}
+	])('logs one failure record for $name', async ({ error, properties }) => {
+		const capture = startCapture();
+		const response = await appThatThrows(error).request('/');
+		capture.stop();
+
+		expect({ status: response.status, logs: capture.logs }).toStrictEqual({
+			status: properties.status,
+			logs: [
+				{
+					level: 'warning',
+					category: ['cupboard'],
+					message: 'server fault response',
+					properties
+				}
+			]
+		});
+	});
+
+	it('logs one failure record for a raw control database migration error', async () => {
+		const capture = startCapture();
+		const error = new Error('trigger failed', {
+			cause: new Error('control database migration pending')
+		});
+		const response = await appThatThrows(error).request('/');
+		capture.stop();
+
+		expect({ status: response.status, logs: capture.logs }).toStrictEqual({
+			status: StatusCodes.SERVICE_UNAVAILABLE,
+			logs: [
+				{
+					level: 'warning',
+					category: ['cupboard'],
+					message: 'server fault response',
+					properties: {
+						errorName: 'ControlDatabaseMigrationPendingError',
+						errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+						status: StatusCodes.SERVICE_UNAVAILABLE
+					}
+				}
+			]
+		});
+	});
+
+	it('adds one record with the status to the warning that a site logged', async () => {
+		const capture = startCapture();
+		const cause = new Error('d1 outage');
+		const error = sharedFactsRefusal(
+			rootLogger(),
+			tenantIdSchema.parse('acme'),
+			'attestation-list-read',
+			cause
+		);
+		const response = await appThatThrows(error).request('/');
+		capture.stop();
+
+		expect({ status: response.status, logs: capture.logs }).toStrictEqual({
+			status: StatusCodes.SERVICE_UNAVAILABLE,
+			logs: [
+				{
+					level: 'warning',
+					category: ['cupboard'],
+					message: 'request refused: cache facts unavailable',
+					properties: {
+						tenant: 'acme',
+						step: 'attestation-list-read',
+						error: cause
+					}
+				},
+				{
+					level: 'warning',
+					category: ['cupboard'],
+					message: 'server fault response',
+					properties: {
+						errorName: 'SharedFactsUnavailableError',
+						errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+						status: StatusCodes.SERVICE_UNAVAILABLE
+					}
+				}
+			]
+		});
+	});
+
+	it.each([
+		{
+			name: 'an expected 503 refusal',
+			error: new PublicationResendRequiredError()
+		},
+		{
+			name: 'a 404',
+			error: new UploadNotFoundError(uploadIdSchema.parse('upload'))
+		}
+	])('logs nothing for $name', async ({ error }) => {
+		const capture = startCapture();
+		await appThatThrows(error).request('/');
+		capture.stop();
+
+		expect(capture.logs).toStrictEqual([]);
+	});
 });

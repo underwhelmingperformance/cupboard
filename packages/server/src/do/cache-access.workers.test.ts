@@ -447,6 +447,7 @@ describe("the tenant object's read deadline", () => {
 							category: ['cupboard', 'storage', 'stream'],
 							message: 'response body deadline passed',
 							properties: {
+								status: StatusCodes.SERVICE_UNAVAILABLE,
 								requestId: 'string',
 								operation,
 								objectKey: 'string',

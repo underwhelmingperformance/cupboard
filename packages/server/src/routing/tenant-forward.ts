@@ -7,6 +7,7 @@ import {
 } from '../do/deadline.ts';
 import { negotiateHintsHeader } from '../do/negotiate-hints.ts';
 import { forbidStoring } from '../http/bounded-body.ts';
+import { forwardedResponse } from '../http/fault-response.ts';
 import { tenantNarReadBudgetMs } from '../policy/streaming.ts';
 
 import { canonicalCacheRequest } from './cache-request.ts';
@@ -99,11 +100,14 @@ export async function cachedTenantRead(
 	if (service !== undefined) {
 		return withinTenantWorkerRead(
 			{ read, deadline: tenantWorkerReadDeadline(context, read) },
-			() => service.fetch(request)
+			() => forwardedResponse(context, service.fetch(request))
 		);
 	}
 
-	return tenantReadFetch(request, context.env, context.executionCtx);
+	return forwardedResponse(
+		context,
+		tenantReadFetch(request, context.env, context.executionCtx)
+	);
 }
 
 /**
