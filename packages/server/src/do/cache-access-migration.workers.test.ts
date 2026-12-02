@@ -1,3 +1,4 @@
+import { startCapture } from '@cupboard/logger/testing';
 import {
 	cacheGenerationSchema,
 	cacheNameSchema,
@@ -20,6 +21,7 @@ import {
 	CacheCatalogueMigrationPendingError,
 	LocalSchemaMigrationPendingError
 } from '../errors.ts';
+import { failureRecords } from '../http/failure-record.test-support.ts';
 import { reconcileCacheCatalogue } from '../migration/cache-access.ts';
 import {
 	beforeCacheIdentityContract,
@@ -183,12 +185,15 @@ describe('cache access migration', () => {
 				const request = new Request(
 					'https://tenant.test/cache/_default/nix-cache-info'
 				);
+				const capture = startCapture();
 				const firstResponse = await instance.fetch(request);
+				capture.stop();
 				const first = {
 					status: firstResponse.status,
 					retryAfter: firstResponse.headers.get('retry-after'),
 					cacheControl: firstResponse.headers.get('cache-control'),
-					body: await firstResponse.text()
+					body: await firstResponse.text(),
+					failureRecords: failureRecords(capture.logs)
 				};
 
 				let rpcError:
@@ -287,7 +292,21 @@ describe('cache access migration', () => {
 				status: StatusCodes.SERVICE_UNAVAILABLE,
 				retryAfter: '1',
 				cacheControl: 'no-store',
-				body: 'Durable Object migration 0043_cache_access_backfill is still running stage catalogue-cache; retry shortly\n'
+				body: 'Durable Object migration 0043_cache_access_backfill is still running stage catalogue-cache; retry shortly\n',
+				failureRecords: [
+					{
+						level: 'warning',
+						category: ['cupboard'],
+						message: 'server fault response',
+						properties: {
+							errorName: 'LocalSchemaMigrationPendingError',
+							errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+							status: StatusCodes.SERVICE_UNAVAILABLE,
+							method: 'GET',
+							path: '/cache/_default/nix-cache-info'
+						}
+					}
+				]
 			},
 			rpcError: {
 				name: 'LocalSchemaMigrationPendingError',

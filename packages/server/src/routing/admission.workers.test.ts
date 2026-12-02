@@ -883,6 +883,20 @@ describe('layered admission gate', () => {
 							step: 'tenant-status',
 							error: d1Overload
 						}
+					},
+					{
+						level: 'warning',
+						category: ['cupboard'],
+						message: 'server fault response',
+						properties: {
+							errorName: 'TenantAdmissionUnavailableError',
+							errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+							method: 'POST',
+							path: '/t/gate-public/reuse/builds/api/v1/path-info',
+							requestId: stringMatcher,
+							status: StatusCodes.SERVICE_UNAVAILABLE,
+							tenant: gateSlug
+						}
 					}
 				]
 			});

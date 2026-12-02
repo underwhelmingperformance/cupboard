@@ -57,6 +57,7 @@ import {
 	UnsupportedRequestMediaTypeError
 } from '../errors.ts';
 import { serverErrorHandler } from '../http/error-response.ts';
+import { faultResponses, forwardedResponse } from '../http/fault-response.ts';
 import {
 	notFoundResponse,
 	TextBody,
@@ -148,11 +149,20 @@ const httpsOnly = createMiddleware<WorkerHonoEnv>(async (context, next) => {
 	});
 });
 
-function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
+/**
+Builds the control Worker's app. `control` is the app for the bare-host control
+surface, which this app mounts after its own routes. A test passes a control app
+with an extra route.
+*/
+export function buildApp(
+	clock: DeadlineClock,
+	control: typeof controlApp = controlApp
+): Hono<WorkerHonoEnv> {
 	const app = new Hono<WorkerHonoEnv>();
 
 	app.onError(serverErrorHandler);
 	app.notFound(() => notFoundResponse());
+	app.use(faultResponses);
 	app.use(requestCostMiddleware);
 
 	// Initialise logging before admission so early refusals include request fields.
@@ -238,8 +248,11 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 			const inner = new URL(context.req.url);
 			inner.pathname = '/.well-known/oauth-authorization-server';
 			const response = await withinReadDeadline(deadline, () =>
-				tenantServer(context.env, tenant.data).fetch(
-					new Request(inner, context.req.raw)
+				forwardedResponse(
+					context,
+					tenantServer(context.env, tenant.data).fetch(
+						new Request(inner, context.req.raw)
+					)
 				)
 			);
 			const headers = new Headers(response.headers);
@@ -432,12 +445,7 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 			// Skip advisory hint reads when fresh admission already found an inactive
 			// tenant. The write gate still produces the authoritative refusal.
 			if (writeStatus !== undefined && writeStatus !== 'active') {
-				return dispatchTenant(
-					innerRequest(context),
-					context.env,
-					tenant,
-					writeStatus
-				);
+				return dispatchTenant(context, innerRequest(context), writeStatus);
 			}
 			const confirmedStatus =
 				writeStatus ?? (await tenantStatus(context.env, tenant));
@@ -465,9 +473,8 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 					pageTemplate ??= innerUploadRequest(context);
 
 					return dispatchTenant(
+						context,
 						uploadPageRequest(pageTemplate, body),
-						context.env,
-						tenant,
 						confirmedStatus
 					);
 				},
@@ -513,7 +520,7 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 			}
 
 			return withUploadRequestLimit(
-				await dispatchTenant(inner, context.env, tenant, confirmedStatus),
+				await dispatchTenant(context, inner, confirmedStatus),
 				maxPaths
 			);
 		}
@@ -544,7 +551,8 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 				(body) => {
 					pageTemplate ??= innerUploadRequest(context);
 
-					return tenantServer(context.env, context.get('tenant')).fetch(
+					return forwardToTenant(
+						context,
 						uploadPageRequest(pageTemplate, body)
 					);
 				},
@@ -554,7 +562,8 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 			return withUploadRequestLimit(
 				chunked.kind === 'answered'
 					? chunked.response
-					: await tenantServer(context.env, context.get('tenant')).fetch(
+					: await forwardToTenant(
+							context,
 							chunked.body === undefined
 								? innerRequest(context)
 								: innerUploadRequest(context, chunked.body.bytes)
@@ -567,15 +576,10 @@ function buildApp(clock: DeadlineClock): Hono<WorkerHonoEnv> {
 	// Keep the fallback last so specialised read routes can apply their cache
 	// policy before Durable Object dispatch.
 	app.all('/t/:tenant/*', (context) =>
-		dispatchTenant(
-			innerRequest(context),
-			context.env,
-			context.get('tenant'),
-			admittedWriteStatus(context)
-		)
+		dispatchTenant(context, innerRequest(context), admittedWriteStatus(context))
 	);
 
-	app.route('/', controlApp);
+	app.route('/', control);
 
 	return app;
 }
@@ -890,28 +894,40 @@ function parsedReuseViewAvailabilityRequest(
 	}
 }
 
+// Sends `request` to the tenant's Durable Object. The object logs its own 5xx
+// responses, so the response is marked as forwarded.
+function forwardToTenant(
+	context: Context<WorkerHonoEnv>,
+	request: Request
+): Promise<Response> {
+	return forwardedResponse(
+		context,
+		tenantServer(context.env, context.get('tenant')).fetch(request)
+	);
+}
+
 // Confirm mutable requests against authoritative D1 status before Durable
 // Object dispatch. The tenant Durable Object then applies its own authorisation.
 async function dispatchTenant(
+	context: Context<WorkerHonoEnv>,
 	inner: Request,
-	env: Env,
-	tenant: TenantId,
 	// Current admission supplies status from this request's D1 read. If an
 	// admission source cannot prove its status is authoritative, dispatch reads D1
 	// before a write.
 	admittedStatus?: TenantEntry['status']
 ): Promise<Response> {
-	if (!isTenantWrite(inner)) {
-		return tenantServer(env, tenant).fetch(inner);
+	const { env } = context;
+	const tenant = context.get('tenant');
+
+	if (isTenantWrite(inner)) {
+		const status = admittedStatus ?? (await tenantStatus(env, tenant));
+
+		if (status !== 'active' && !isRevocationWhileSuspended(inner, status)) {
+			throw new TenantWritesStoppedError(tenant, status);
+		}
 	}
 
-	const status = admittedStatus ?? (await tenantStatus(env, tenant));
-
-	if (status !== 'active' && !isRevocationWhileSuspended(inner, status)) {
-		throw new TenantWritesStoppedError(tenant, status);
-	}
-
-	return tenantServer(env, tenant).fetch(inner);
+	return forwardToTenant(context, inner);
 }
 
 // A suspended tenant can resume, so a refresh token revoked during the

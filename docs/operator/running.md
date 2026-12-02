@@ -200,9 +200,64 @@ remain disabled. Forward to origin is not needed for Worker bindings.
 
 Each request runs in a `cupboard.request` span with the request ID, Ray ID,
 method, path and response status; its duration is the request's elapsed time.
-The span is the only per-request record: the Workers log a request only when it
-fails, with `request failed`. A request that Workers tracing does not sample
-leaves no record of its own, so lowering
+Apart from the failure records and the costs below, the span is the only
+per-request record.
+
+A failed request leaves a failure record in the Workers' logs. A failure record
+is a log record at error or fatal level, or a record at warning level or above
+whose `status` is 500 or more. The debug record `request finished` has the
+status of the response too, but it is not a failure record. These places write
+failure records:
+
+- The control Worker, the tenant Worker and the tenant Durable Object each log
+  `server fault response`, with the `status` of the response, for each 5xx
+  response that a server fault produces. When the response renders an error, the
+  record also has the error's name and code. A 5xx response from an expected
+  refusal has no record. A route that returns a 5xx response without an error
+  has a record with only the `status`.
+- A Worker that returns a 5xx response from the tenant Durable Object or from
+  the tenant Worker logs no second record. The component that produced the
+  response has logged it.
+- An error that no handler maps to a response logs `unhandled server error`, and
+  an error that escapes the request handler logs `request failed`. Both are at
+  the error level.
+- In the commit socket, `commit refused` and `publication refused` have the
+  `status` of the refusal. This includes the D1 overload refusal of a commit and
+  of a publication.
+- `response body deadline passed` has the status of the error that ends the
+  body. The headers can already be sent, and then no 5xx response follows.
+
+The warnings that sites log for the same error, for example
+`request refused: database overloaded`, `tenant admission refused` and
+`transition read failed`, describe the cause and have no `status`. When the
+error that ends a body also reaches the component that serves the response, that
+component adds no second record. A 5xx response from a server fault usually
+produces one failure record, but some produce more.
+
+Telemetry that earlier releases wrote has failure records only for the failures
+that they logged at error level, such as `request failed` and
+`unhandled server error`. Those releases did not log most 5xx responses that a
+mapped error produced, such as an R2 outage, with a `status`. A diagnostic
+window that includes older telemetry can therefore contain failure records and
+still undercount the failures.
+
+When the fetch of the tenant Durable Object rejects, the Worker's record depends
+on how its error handler maps the rejection:
+
+- A rejection that reports a retryable runtime fault, such as a Durable Object
+  reset, becomes a 503. The Worker logs `retryable dispatch fault` and a
+  `server fault response`, both at the warning level.
+- A rejection that reports a D1 overload becomes a 503 in the same way. The
+  Worker logs `request refused: database overloaded` and a
+  `server fault response`.
+- Any other rejection becomes a 500, and the Worker logs
+  `unhandled server error` at the error level.
+
+The object can also log `request failed` at the error level when its own code
+throws. It logs nothing when the runtime resets it before that code fails.
+
+A request that Workers tracing does not sample leaves no record of its own
+unless it has a failure record or logs a cost, so lowering
 `observability.traces.head_sampling_rate` below the logs' rate loses those
 requests from the diagnostic report.
 

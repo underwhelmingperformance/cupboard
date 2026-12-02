@@ -272,6 +272,7 @@ describe('a narinfo body whose R2 source stalls', () => {
 							category: ['cupboard', 'storage', 'stream'],
 							message: 'response body deadline passed',
 							properties: {
+								status: StatusCodes.SERVICE_UNAVAILABLE,
 								...route.recordContext,
 								operation: 'narinfo.body',
 								objectKey: key,

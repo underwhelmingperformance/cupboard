@@ -337,6 +337,19 @@ describe('reuse-view lookup hardening', () => {
 					step: 'reuse-view-object-probe',
 					error: new Error('transient R2 fault')
 				}
+			},
+			{
+				level: 'warning',
+				category: ['cupboard'],
+				message: 'server fault response',
+				properties: {
+					errorName: 'SharedFactsUnavailableError',
+					errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+					method: 'GET',
+					path: lookupPath(path.storePathHash),
+					requestId: stringMatcher,
+					status: StatusCodes.SERVICE_UNAVAILABLE
+				}
 			}
 		]);
 		expect({

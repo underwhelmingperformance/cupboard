@@ -1,4 +1,3 @@
-import { type Logger } from '@cupboard/logger';
 import {
 	buildInputsCapabilityRequiredErrorCode,
 	uploadRequestLimitErrorCode,
@@ -29,17 +28,27 @@ import {
 	UploadRequestLimitExceededError,
 	UploadRequestTooLargeError
 } from '../errors.ts';
-import { rootLogger } from '../observability/logging.ts';
 import { isRuntimeRetryable } from '../runtime-fault.ts';
 
+import { loggerFor, recordFaultOutcome } from './fault-response.ts';
 import { oauthJsonResponse } from './oauth-response.ts';
+
+// A response that the error handler built, with the error that it renders.
+interface RenderedError {
+	readonly response: Response;
+	readonly rendered: ServerHttpError;
+}
 
 // Maps a thrown error to an HTTP response: an OAuth error to its RFC 6749 JSON
 // body, any other `ServerHttpError` to its status and message. Anything else
-// is not ours to map and returns undefined.
-function errorResponse(error: unknown): Response | undefined {
+// is not ours to map and returns undefined. The result has the error that the
+// response renders. That error differs from `error` when `error` is a raw
+// error that reports a migration in progress.
+function errorResponse(error: unknown): RenderedError | undefined {
 	if (isControlDatabaseMigrationPending(error)) {
-		return serverHttpErrorResponse(new ControlDatabaseMigrationPendingError());
+		const rendered = new ControlDatabaseMigrationPendingError();
+
+		return { response: serverHttpErrorResponse(rendered), rendered };
 	}
 
 	if (error instanceof OAuthError) {
@@ -57,11 +66,11 @@ function errorResponse(error: unknown): Response | undefined {
 			response.headers.set('retry-after', String(error.retryAfterSeconds));
 		}
 
-		return response;
+		return { response, rendered: error };
 	}
 
 	if (error instanceof ServerHttpError) {
-		return serverHttpErrorResponse(error);
+		return { response: serverHttpErrorResponse(error), rendered: error };
 	}
 
 	// RPC preserves an error's name but does not preserve its custom prototype.
@@ -70,7 +79,9 @@ function errorResponse(error: unknown): Response | undefined {
 		(error.name === 'LocalSchemaMigrationPendingError' ||
 			error.name === 'CacheCatalogueMigrationPendingError')
 	) {
-		return serverHttpErrorResponse(new TenantMigrationPendingError());
+		const rendered = new TenantMigrationPendingError();
+
+		return { response: serverHttpErrorResponse(rendered), rendered };
 	}
 
 	return undefined;
@@ -172,44 +183,35 @@ export function serverHttpErrorHeaders(error: ServerHttpError): Headers {
 }
 
 // The Hono error handler applies the same mapping. A D1 overload or a fault that
-// the runtime marks as retryable is a transient refusal, not a server fault;
-// anything else we do not model uses {@link unmappedErrorResponse}.
+// the runtime marks as retryable is a transient refusal; anything else we do
+// not model uses {@link unmappedErrorResponse}. The handler records the error
+// that it renders, and {@link faultResponses} logs it.
 export const serverErrorHandler: ErrorHandler = (error, context) => {
 	const mapped = errorResponse(error);
 
 	if (mapped !== undefined) {
-		return mapped;
+		recordFaultOutcome(context, { kind: 'rendered', error: mapped.rendered });
+
+		return mapped.response;
 	}
 
 	if (isD1Overload(error)) {
-		return serverHttpErrorResponse(
-			d1OverloadRefusal(loggerFor(context), error)
-		);
+		const refusal = d1OverloadRefusal(loggerFor(context), error);
+		recordFaultOutcome(context, { kind: 'rendered', error: refusal });
+
+		return serverHttpErrorResponse(refusal);
 	}
 
 	if (isRuntimeRetryable(error)) {
+		const refusal = new TenantDispatchInterruptedError(error);
 		loggerFor(context).warn('retryable dispatch fault', { error });
+		recordFaultOutcome(context, { kind: 'rendered', error: refusal });
 
-		return serverHttpErrorResponse(new TenantDispatchInterruptedError(error));
+		return serverHttpErrorResponse(refusal);
 	}
 
 	return unmappedErrorResponse(error, context);
 };
-
-// An error can reach this handler before the first middleware creates the
-// request logger. In that case, create a logger with the ray so Workers
-// observability still associates the error with the request.
-function loggerFor(context: Context): Logger {
-	const seeded = (context.var as { logger?: Logger }).logger;
-
-	if (seeded !== undefined) {
-		return seeded;
-	}
-
-	const ray = context.req.raw.headers.get('cf-ray') ?? undefined;
-
-	return ray === undefined ? rootLogger() : rootLogger().with({ ray });
-}
 
 // Log the full error, but return only the request ray. The ray lets an operator
 // find the corresponding Workers log without exposing the error to the client.
@@ -217,6 +219,7 @@ function unmappedErrorResponse(error: unknown, context: Context): Response {
 	const ray = context.req.raw.headers.get('cf-ray') ?? undefined;
 
 	loggerFor(context).error('unhandled server error', { error });
+	recordFaultOutcome(context, { kind: 'reported' });
 
 	return Response.json(
 		{ error: 'internal_error', ...(ray !== undefined && { ray }) },

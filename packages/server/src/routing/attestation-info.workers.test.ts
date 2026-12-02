@@ -497,6 +497,20 @@ describe('attestation discovery', () => {
 					step: 'narinfo-reference-read',
 					error: new Error('transient D1 fault')
 				}
+			},
+			{
+				level: 'warning',
+				category: ['cupboard'],
+				message: 'server fault response',
+				properties: {
+					errorName: 'SharedFactsUnavailableError',
+					errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+					method: 'POST',
+					path: `/t/${fixtureTenant}/api/v1/attestation-info`,
+					requestId: stringMatcher,
+					status: StatusCodes.SERVICE_UNAVAILABLE,
+					tenant: fixtureTenant
+				}
 			}
 		]);
 	});
@@ -540,6 +554,20 @@ describe('attestation discovery', () => {
 					tenant: fixtureTenant,
 					step: 'attestation-list-read',
 					error: outage
+				}
+			},
+			{
+				level: 'warning',
+				category: ['cupboard'],
+				message: 'server fault response',
+				properties: {
+					errorName: 'SharedFactsUnavailableError',
+					errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+					method: 'POST',
+					path: `/t/${fixtureTenant}/api/v1/attestation-info`,
+					requestId: stringMatcher,
+					status: StatusCodes.SERVICE_UNAVAILABLE,
+					tenant: fixtureTenant
 				}
 			}
 		]);

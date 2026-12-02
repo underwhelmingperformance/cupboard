@@ -1,6 +1,9 @@
 import { startCapture } from '@cupboard/logger/testing';
 import { NarInfo } from '@cupboard/nix-store/narinfo';
-import { firstCacheGeneration } from '@cupboard/nix-store/scalars';
+import {
+	firstCacheGeneration,
+	storePathHashSchema
+} from '@cupboard/nix-store/scalars';
 import {
 	tenantContract,
 	type WorkBound,
@@ -12,6 +15,7 @@ import {
 	waitOnExecutionContext
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
+import { Hono } from 'hono';
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -32,6 +36,8 @@ import {
 import { passThrough } from '../do/pass-through.ts';
 import { r2GetBudgetMs } from '../do/r2-read.ts';
 import { committedPath } from '../do/reuse-view-read.test-support.ts';
+import { failureRecordCount } from '../http/failure-record.test-support.ts';
+import { faultResponses } from '../http/fault-response.ts';
 import { narCacheControl } from '../http/http.ts';
 import { streamRecords } from '../http/stalled-body.test-support.ts';
 import {
@@ -59,7 +65,9 @@ import {
 } from '../test-support.ts';
 
 import { canonicalCacheRequest } from './cache-request.ts';
+import { answerAvailabilityInChunks } from './chunked-availability.ts';
 import { controlWorker } from './handler.ts';
+import { type WorkerHonoEnv } from './hono-env.ts';
 import { cachedTenantReadFetch } from './tenant-read-handler.ts';
 import { fixtureTenant } from './tenant-routing.test-support.ts';
 
@@ -105,6 +113,16 @@ const answered = { answered: true };
 function answerAtOnce(): Promise<Response> {
 	return Promise.resolve(Response.json(answered));
 }
+
+const laterAnswer = (): Promise<Response> =>
+	Promise.resolve(
+		new Response('later', { status: StatusCodes.SERVICE_UNAVAILABLE })
+	);
+
+const forwardedFailureLogged = {
+	status: StatusCodes.SERVICE_UNAVAILABLE,
+	failureRecords: 0
+};
 
 /**
 A stalled object's answer, as the runtime delivers it: the fetch stays
@@ -368,7 +386,8 @@ function refusalFacts(
 		status: response.status,
 		retryAfter: response.headers.get('retry-after') ?? undefined,
 		cacheControl: response.headers.get('cache-control') ?? undefined,
-		records: streamRecords(logs, variableFields)
+		records: streamRecords(logs, variableFields),
+		failureRecords: failureRecordCount(logs)
 	};
 }
 
@@ -377,6 +396,7 @@ const readRefusal = {
 	retryAfter: '5',
 	cacheControl: 'no-store',
 	records: [deadlineRecord('read', readRequestBudgetMs)],
+	failureRecords: 1,
 	requested: [readRequestBudgetMs]
 };
 
@@ -385,6 +405,7 @@ const operationTimeout = {
 	retryAfter: undefined,
 	cacheControl: undefined,
 	records: [deadlineRecord('operation', tenantOperationBudgetMs)],
+	failureRecords: 1,
 	requested: [tenantOperationBudgetMs]
 };
 
@@ -755,6 +776,36 @@ describe('a forward that has a deadline', () => {
 describe('a read that the tenant Worker forwards to the tenant object', () => {
 	beforeEach(resetTestServer);
 
+	it('adds no failure record to a 5xx response of the tenant object', async () => {
+		const url = new URL(
+			`/t/${fixtureTenant}/attestation-bundles/${'0'.repeat(64)}`,
+			currentOrigin()
+		);
+		const request = canonicalCacheRequest(new Request(url), {
+			generation: firstCacheGeneration,
+			readRevision: firstCacheReadRevision
+		});
+		const ctx = createExecutionContext();
+		const capture = startCapture();
+
+		try {
+			const response = await cachedTenantReadFetch(
+				request,
+				{ ...env, CUPBOARD_DO: tenantObjectsAnswering(laterAnswer) },
+				ctx,
+				passingClock().clock
+			);
+			await waitOnExecutionContext(ctx);
+
+			expect({
+				status: response.status,
+				failureRecords: failureRecordCount(capture.logs)
+			}).toStrictEqual(forwardedFailureLogged);
+		} finally {
+			capture.stop();
+		}
+	});
+
 	it('is refused retryably when the object returns no headers within the read budget', async () => {
 		const { clock, requested } = passingClock();
 		const url = new URL(
@@ -851,6 +902,7 @@ function tenantWorkerRefusal(
 		retryAfter: '5',
 		cacheControl: 'no-store',
 		records: [tenantWorkerDeadlineRecord(kind, deadlineMs)],
+		failureRecords: 1,
 		requested: [deadlineMs]
 	};
 }
@@ -1118,6 +1170,7 @@ describe('a public NAR read in the tenant Worker', () => {
 				retryAfter: undefined,
 				cacheControl: narCacheControl,
 				records: [],
+				failureRecords: 0,
 				requested: [tenantWorkerNarBudgetMs, r2GetBudgetMs]
 			}
 		},
@@ -1129,6 +1182,7 @@ describe('a public NAR read in the tenant Worker', () => {
 				retryAfter: '5',
 				cacheControl: 'no-store',
 				records: [narBudgetRecord],
+				failureRecords: 1,
 				requested: [tenantWorkerNarBudgetMs]
 			}
 		}
@@ -1168,6 +1222,7 @@ describe('a public NAR read in the tenant Worker', () => {
 				retryAfter: response.headers.get('retry-after') ?? undefined,
 				cacheControl: response.headers.get('cache-control') ?? undefined,
 				records: streamRecords(capture.logs),
+				failureRecords: failureRecordCount(capture.logs),
 				requested
 			}).toStrictEqual(expected);
 		} finally {
@@ -1321,3 +1376,185 @@ function outcomeOfCall(call: () => unknown): string {
 		return error instanceof Error ? error.name : 'other';
 	}
 }
+
+/**
+The status of the response and the number of failure records that the control
+Worker logs for it, while `envOverride` makes the tenant object or the tenant
+Worker answer with a 503. The answering app logs its own 5xx responses, so the
+control Worker logs none.
+*/
+async function forwardedFailure(
+	request: ForwardedRequest & { readonly isBareHostPath?: boolean },
+	envOverride: Partial<Env>
+): Promise<{ readonly status: number; readonly failureRecords: number }> {
+	const capture = startCapture();
+	const fetchPath = request.isBareHostPath === true ? handlerFetch : readFetch;
+
+	try {
+		const response = await fetchPath(request.path, {
+			init: request.init,
+			envOverride,
+			handler: controlWorker(passingClock().clock)
+		});
+
+		return {
+			status: response.status,
+			failureRecords: failureRecordCount(capture.logs)
+		};
+	} finally {
+		capture.stop();
+	}
+}
+
+describe('a 5xx response that the tenant object returns to the control Worker', () => {
+	beforeEach(async () => {
+		await resetTestServer();
+		await recordTransition('cache-identity', 'complete');
+		await initialiseViaWorker();
+		await provisionFixtureTenant({ defaultCacheAccess: 'private' });
+		await provisionFixtureReader();
+	});
+
+	it.each([
+		...reads,
+		...readsWithoutDeadline,
+		...operations.filter((request) => request !== commitUpgrade),
+		...procedures
+	])('adds no failure record to the response of $name', async (request) => {
+		expect(
+			await forwardedFailure(request, {
+				CUPBOARD_DO: tenantObjectsAnswering(laterAnswer)
+			})
+		).toStrictEqual(forwardedFailureLogged);
+	});
+});
+
+describe('a 5xx response that the tenant Worker or the tenant object returns for a public read', () => {
+	beforeEach(async () => {
+		await resetTestServer();
+		await recordTransition('cache-identity', 'complete');
+		await initialiseViaWorker();
+		await provisionFixtureTenant({ defaultCacheAccess: 'public' });
+	});
+
+	it.each([publicNarinfo, publicNar])(
+		'adds no failure record to the response of $name from the tenant Worker',
+		async (request) => {
+			expect(
+				await forwardedFailure(request, {
+					CUPBOARD_TENANT: tenantWorkerAnswering(laterAnswer)
+				})
+			).toStrictEqual(forwardedFailureLogged);
+		}
+	);
+
+	it('adds no failure record to the tenant discovery document of a tenant', async () => {
+		expect(
+			await forwardedFailure(
+				{
+					name: 'the tenant discovery document',
+					path: `/.well-known/oauth-authorization-server/t/${fixtureTenant}`,
+					init: {},
+					isBareHostPath: true
+				},
+				{ CUPBOARD_DO: tenantObjectsAnswering(laterAnswer) }
+			)
+		).toStrictEqual(forwardedFailureLogged);
+	});
+
+	it('adds no second failure record to the 500 that the tenant read app answers', async () => {
+		const stored = await committedPath('public-narinfo-fault', defaultCache(), {
+			access: 'public'
+		});
+		const unreachableBlobs = new Proxy(env.BLOBS, {
+			get(target, member) {
+				if (member === 'get' || member === 'head') {
+					return () => Promise.reject(new Error('r2 down'));
+				}
+
+				return passThrough(target, member);
+			}
+		});
+
+		expect(
+			await forwardedFailure(
+				{
+					name: 'a narinfo',
+					path: `/${stored.storePathHash}.narinfo`,
+					init: {}
+				},
+				{ BLOBS: unreachableBlobs }
+			)
+		).toStrictEqual({
+			status: StatusCodes.INTERNAL_SERVER_ERROR,
+			failureRecords: 1
+		});
+	});
+});
+
+describe('the response that the Worker returns for an availability page', () => {
+	const storePathHash = storePathHashSchema.parse('a'.repeat(32));
+
+	async function respondTo(
+		answer: () => Promise<Response>
+	): Promise<{ readonly status: number; readonly failureRecords: number }> {
+		const app = new Hono<WorkerHonoEnv>();
+		app.use(faultResponses);
+		app.use(async (context, next) => {
+			context.set('tenant', fixtureTenant);
+			context.set('tenantRest', '/api/v1/missing-paths');
+			await next();
+		});
+		app.post('/probe', async (context) => {
+			const result = await answerAvailabilityInChunks(
+				context,
+				[storePathHash],
+				1
+			);
+
+			return result.kind === 'refused' ? result.response : await laterAnswer();
+		});
+		const ctx = createExecutionContext();
+		const capture = startCapture();
+
+		try {
+			const request = new Request('https://control.test/probe', {
+				method: 'POST'
+			});
+			const response = await app.fetch(
+				request,
+				{ ...env, CUPBOARD_DO: tenantObjectsAnswering(answer) },
+				ctx
+			);
+			await waitOnExecutionContext(ctx);
+
+			return {
+				status: response.status,
+				failureRecords: failureRecordCount(capture.logs)
+			};
+		} finally {
+			capture.stop();
+		}
+	}
+
+	it.each([
+		{
+			name: 'a 5xx response that the Worker builds after every chunk succeeded',
+			answer: () =>
+				Promise.resolve(Response.json({ missingStorePathHashes: [] })),
+			failureRecords: 1,
+			expected: 'one failure record'
+		},
+		{
+			name: 'a refusal that the object returned for a chunk',
+			answer: laterAnswer,
+			failureRecords: 0,
+			expected: 'no failure record'
+		}
+	])('logs $expected for $name', async ({ answer, failureRecords }) => {
+		expect(await respondTo(answer)).toStrictEqual({
+			status: StatusCodes.SERVICE_UNAVAILABLE,
+			failureRecords
+		});
+	});
+});

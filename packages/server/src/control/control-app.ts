@@ -3,6 +3,10 @@ import { controlContract } from '@cupboard/protocol/contract';
 import { Hono } from 'hono';
 
 import { serverErrorHandler } from '../http/error-response.ts';
+import {
+	type FaultOutcome,
+	recordFaultOutcome
+} from '../http/fault-response.ts';
 import { notFoundResponse } from '../http/http.ts';
 import { loggerMiddleware } from '../observability/logging.ts';
 import {
@@ -28,13 +32,14 @@ interface ControlHonoEnv {
 	Bindings: Env;
 	Variables: {
 		logger: Logger;
+		faultOutcome: FaultOutcome | undefined;
 	};
 }
 
 // The bare-host control surface: the control plane's own OAuth issuer, entirely
 // separate from every tenant (I3). It issues global-admin tokens and publishes
 // the keys that verify them.
-function buildControlApp() {
+export function buildControlApp() {
 	const app = new Hono<ControlHonoEnv>();
 	app.onError(serverErrorHandler).notFound(() => notFoundResponse());
 
@@ -77,7 +82,10 @@ function buildControlApp() {
 					request: context.req.raw,
 					authenticate,
 					env: context.env,
-					logger: context.get('logger')
+					logger: context.get('logger'),
+					onFaultOutcome: (outcome) => {
+						recordFaultOutcome(context, outcome);
+					}
 				}
 			}
 		);

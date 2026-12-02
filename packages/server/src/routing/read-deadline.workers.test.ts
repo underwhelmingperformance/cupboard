@@ -10,6 +10,7 @@ import { tenantMemberKey } from '../control/tenant-member-key.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import { passThrough } from '../do/pass-through.ts';
 import { committedPath } from '../do/reuse-view-read.test-support.ts';
+import { failureRecordCount } from '../http/failure-record.test-support.ts';
 import { attestationListObjectKey, narInfoObjectKey } from '../http/http.ts';
 import {
 	stalledBody,
@@ -197,6 +198,7 @@ describe('a read probe whose R2 body stalls', () => {
 							category: ['cupboard', 'storage', 'stream'],
 							message: 'response body deadline passed',
 							properties: {
+								status: StatusCodes.SERVICE_UNAVAILABLE,
 								requestId: 'string',
 								operation: probe.operation,
 								objectKey: key,
@@ -650,7 +652,8 @@ function refusalFacts(
 		status: response.status,
 		retryAfter: response.headers.get('retry-after'),
 		cacheControl: response.headers.get('cache-control'),
-		records: streamRecords(logs, variableFields)
+		records: streamRecords(logs, variableFields),
+		failureRecords: failureRecordCount(logs)
 	};
 }
 
@@ -676,7 +679,8 @@ function refusedAtDeadline(
 								error: 'SubrequestTimeoutError'
 							}
 						}
-					]
+					],
+		failureRecords: 1
 	};
 }
 

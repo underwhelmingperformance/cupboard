@@ -7,6 +7,7 @@ import {
 	tenantIdSchema
 } from '@cupboard/nix-store/scalars';
 import {
+	attestationListInvalidErrorCode,
 	candidateBudgetExceededErrorCode,
 	narInfoInvalidErrorCode,
 	narInfoTooLargeErrorCode,
@@ -26,15 +27,19 @@ import {
 	AccessKeyExpiryPastError,
 	AccessKeyLimitError,
 	AccessKeyRefusedError,
+	AttestationInfoHttpError,
 	CacheAlreadyExistsError,
 	CacheClosedError,
 	CacheNotEmptyError,
 	CacheRetentionRuleLimitExceededError,
 	CommitSessionLimitError,
+	DatabaseOverloadedError,
 	MetadataCandidateBudgetExceededError,
 	MetadataNarInfoInvalidError,
 	MetadataNarInfoTooLargeError,
 	MetadataScopeChangedError,
+	R2UnavailableError,
+	RelayedReadRefusal,
 	ServerHttpError,
 	SigningKeyBackfillIncompleteError,
 	SigningKeyRotationAbortNotAllowedError,
@@ -45,6 +50,7 @@ import {
 	UploadNotFoundError,
 	UploadRequestLimitExceededError
 } from '../errors.ts';
+import { type FaultOutcome } from '../http/fault-response.ts';
 
 import { bridgedError, readProbeErrorResponse } from './error-bridge.ts';
 
@@ -110,7 +116,9 @@ describe('bridgedError', () => {
 	it('maps upload request limits to the declared nonretryable error', () => {
 		const error = new UploadRequestLimitExceededError(100);
 		const headers = new Headers();
-		const bridged = bridgedError(rootLogger(), error, headers);
+		const bridged = bridgedError(rootLogger(), error, {
+			responseHeaders: headers
+		});
 		if (!(bridged instanceof ORPCError)) {
 			throw new TypeError('Expected an oRPC error');
 		}
@@ -188,7 +196,9 @@ describe('bridgedError', () => {
 		);
 		const headers = new Headers();
 
-		const bridged = bridgedError(rootLogger(), error, headers);
+		const bridged = bridgedError(rootLogger(), error, {
+			responseHeaders: headers
+		});
 		if (!(bridged instanceof ORPCError)) {
 			throw new TypeError('Expected an oRPC error');
 		}
@@ -256,13 +266,97 @@ describe('bridgedError', () => {
 		expect(capture.logs).toStrictEqual([]);
 	});
 
+	it.each([
+		{ name: 'an R2 503', error: new R2UnavailableError(new Error('r2 down')) },
+		{
+			name: 'a 500 server fault',
+			error: new MetadataNarInfoInvalidError(undefined, new Error('bad'))
+		},
+		{
+			name: 'a 502 attestation list refusal',
+			error: new AttestationInfoHttpError(
+				attestationListInvalidErrorCode,
+				'The attestation list is invalid'
+			)
+		}
+	])('reports $name as rendered and logs nothing', ({ error }) => {
+		const outcomes: FaultOutcome[] = [];
+
+		bridgedError(rootLogger(), error, {
+			onOutcome: (outcome) => {
+				outcomes.push(outcome);
+			}
+		});
+
+		expect({ outcomes, logs: capture.logs }).toStrictEqual({
+			outcomes: [{ kind: 'rendered', error }],
+			logs: []
+		});
+	});
+
+	it('reports the DatabaseOverloadedError that it renders for a raw D1 overload', () => {
+		const outcomes: FaultOutcome[] = [];
+
+		bridgedError(rootLogger(), new Error(d1QueueOverloadMessage), {
+			onOutcome: (outcome) => {
+				outcomes.push(outcome);
+			}
+		});
+
+		expect(outcomes).toStrictEqual([
+			{
+				kind: 'rendered',
+				error: new DatabaseOverloadedError(new Error(d1QueueOverloadMessage))
+			}
+		]);
+	});
+
+	it('reports an unmapped error as reported because it logs an error-level record itself', () => {
+		const outcomes: FaultOutcome[] = [];
+
+		bridgedError(rootLogger(), new Error('boom'), {
+			onOutcome: (outcome) => {
+				outcomes.push(outcome);
+			}
+		});
+
+		expect({
+			outcomes,
+			messages: capture.logs.map((log) => log.message)
+		}).toStrictEqual({
+			outcomes: [{ kind: 'reported' }],
+			messages: ['unhandled server error']
+		});
+	});
+
+	it('reports as forwarded a refusal that a read probe relays', () => {
+		const outcomes: FaultOutcome[] = [];
+
+		bridgedError(
+			rootLogger(),
+			new RelayedReadRefusal(StatusCodes.SERVICE_UNAVAILABLE, 'later', 5),
+			{
+				onOutcome: (outcome) => {
+					outcomes.push(outcome);
+				}
+			}
+		);
+
+		expect({ outcomes, logs: capture.logs }).toStrictEqual({
+			outcomes: [{ kind: 'forwarded' }],
+			logs: []
+		});
+	});
+
 	it.each([d1QueueOverloadMessage, d1AccountThrottleMessage])(
 		'maps the D1 overload %j to a retryable 503 and logs it',
 		(message) => {
 			const headers = new Headers();
 			const overload = new Error(message);
 
-			const bridged = bridgedError(rootLogger(), overload, headers);
+			const bridged = bridgedError(rootLogger(), overload, {
+				responseHeaders: headers
+			});
 
 			expect(bridged).toBeInstanceOf(ORPCError);
 			expect({
@@ -302,7 +396,8 @@ describe('bridgedError', () => {
 				status: StatusCodes.SERVICE_UNAVAILABLE,
 				message: 'Tenant admission is temporarily unavailable',
 				data: undefined
-			}
+			},
+			logs: []
 		},
 		{
 			name: 'a defined oRPC error',
@@ -319,22 +414,28 @@ describe('bridgedError', () => {
 				status: StatusCodes.CONFLICT,
 				message: 'The cache is closed',
 				data: { cache: 'pr-1' }
-			}
+			},
+			logs: []
 		}
-	])('keeps $name whose cause is a D1 overload', ({ error, expected }) => {
-		const bridged = bridgedError(rootLogger(), error);
+	])(
+		'keeps $name whose cause is a D1 overload',
+		({ error, expected, logs }) => {
+			const bridged = bridgedError(rootLogger(), error);
 
-		expect(bridged).toBeInstanceOf(ORPCError);
-		expect({
-			bridged: bridged instanceof ORPCError ? bridged.toJSON() : bridged,
-			logs: capture.logs
-		}).toStrictEqual({ bridged: expected, logs: [] });
-	});
+			expect(bridged).toBeInstanceOf(ORPCError);
+			expect({
+				bridged: bridged instanceof ORPCError ? bridged.toJSON() : bridged,
+				logs: capture.logs
+			}).toStrictEqual({ bridged: expected, logs });
+		}
+	);
 
 	it('preserves retry metadata in the oRPC response headers', () => {
 		const headers = new Headers();
 
-		bridgedError(rootLogger(), new CommitSessionLimitError(10), headers);
+		bridgedError(rootLogger(), new CommitSessionLimitError(10), {
+			responseHeaders: headers
+		});
 
 		expect(Object.fromEntries(headers)).toStrictEqual({
 			'cache-control': 'no-store',

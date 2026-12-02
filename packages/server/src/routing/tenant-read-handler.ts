@@ -18,6 +18,11 @@ import { withSubrequestSlice } from '../do/subrequest-slice.ts';
 import { forbidStoring, keepAliveIn } from '../http/bounded-body.ts';
 import { serverErrorHandler } from '../http/error-response.ts';
 import {
+	type FaultOutcome,
+	faultResponses,
+	forwardedResponse
+} from '../http/fault-response.ts';
+import {
 	notFoundResponse,
 	parseAttestationDigestName,
 	parseNarInfoName,
@@ -58,6 +63,7 @@ interface TenantReadHonoEnv {
 		// canonical request. Object keys are built from this generation.
 		generation: CacheGeneration;
 		tenantRest: string;
+		faultOutcome: FaultOutcome | undefined;
 	};
 }
 
@@ -97,8 +103,11 @@ function forwardRead(
 	now: () => number
 ): Promise<Response> {
 	return withinReadDeadline(new SharedDeadline(readRequestBudgetMs, now), () =>
-		tenantServer(context.env, context.get('tenant')).fetch(
-			innerRequest(context)
+		forwardedResponse(
+			context,
+			tenantServer(context.env, context.get('tenant')).fetch(
+				innerRequest(context)
+			)
 		)
 	);
 }
@@ -160,12 +169,15 @@ function buildCachedReadApp(clock: DeadlineClock): Hono<TenantReadHonoEnv> {
 	return app;
 }
 
-function buildTenantReadApp(clock: DeadlineClock): Hono<TenantReadHonoEnv> {
+export function buildTenantReadApp(
+	clock: DeadlineClock
+): Hono<TenantReadHonoEnv> {
 	const cachedReadApp = buildCachedReadApp(clock);
 	const app = new Hono<TenantReadHonoEnv>();
 
 	app.onError(serverErrorHandler);
 	app.notFound(() => noStore(notFoundResponse()));
+	app.use(faultResponses);
 	app.use(requestCostMiddleware);
 	app.use(loggerMiddleware);
 	app.use('*', async (context, next) => {

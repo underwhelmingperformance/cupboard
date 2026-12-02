@@ -25,6 +25,7 @@ import type { RootsService } from '../do/roots-service.ts';
 import type { SigningKeysService } from '../do/signing-keys-service.ts';
 import type { StatsService } from '../do/stats-service.ts';
 import type { UploadsService } from '../do/uploads-service.ts';
+import type { FaultOutcome } from '../http/fault-response.ts';
 import type { RequestOrigin } from '../http/http.ts';
 
 import type {
@@ -105,4 +106,7 @@ export interface TenantOrpcContext {
 	readonly cache: CacheScope;
 	readonly logger: Logger;
 	readonly resHeaders?: Headers;
+	// Receives the FaultOutcome that the error bridge reports for a procedure
+	// that fails.
+	readonly onFaultOutcome?: (outcome: FaultOutcome) => void;
 }

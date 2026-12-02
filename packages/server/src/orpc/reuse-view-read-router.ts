@@ -10,6 +10,7 @@ import {
 } from '../do/reuse-view-admin-service.ts';
 import { type ReuseViewLookupService } from '../do/reuse-view-lookup-service.ts';
 import { MetadataScopeChangedError } from '../errors.ts';
+import { type FaultOutcome } from '../http/fault-response.ts';
 import { cacheMetadataPage } from '../read/metadata-page.ts';
 
 import { bridgedError } from './error-bridge.ts';
@@ -33,6 +34,9 @@ export interface ReuseViewReadOrpcContext {
 	readonly lookup: ReuseViewLookupService;
 	readonly logger: Logger;
 	readonly resHeaders?: Headers;
+	// Receives the FaultOutcome that the error bridge reports for a procedure
+	// that fails.
+	readonly onFaultOutcome?: (outcome: FaultOutcome) => void;
 }
 
 const os = implement(reuseViewReadContract)
@@ -41,7 +45,10 @@ const os = implement(reuseViewReadContract)
 		try {
 			return await next();
 		} catch (error) {
-			throw bridgedError(context.logger, error, context.resHeaders);
+			throw bridgedError(context.logger, error, {
+				responseHeaders: context.resHeaders,
+				onOutcome: context.onFaultOutcome
+			});
 		}
 	})
 	.use(async ({ context, next }) => {

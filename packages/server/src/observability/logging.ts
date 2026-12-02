@@ -102,8 +102,9 @@ Records the matched route of a request as `http.route` on the request's span,
 and measures the billed storage that the request uses as `cupboard.cost.*`
 attributes. A request with a cost also logs it as `request finished`: at trace
 level, which the Workers do not keep, when the span took it, and otherwise at
-debug level. Register it before every other middleware so the scope covers the
-whole request.
+debug level. Register it directly after `faultResponses`, and before every other
+middleware, so that the scope covers the whole request that `faultResponses`
+wraps.
 
 The route is the template of the last registered handler, not middleware,
 that matches the request, so a request that a middleware refuses still

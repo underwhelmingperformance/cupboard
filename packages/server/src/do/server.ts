@@ -110,7 +110,6 @@ import {
 	CommitSessionGrantsUnavailableError,
 	CommitSessionLimitError,
 	CommitUpgradeRequiredError,
-	DatabaseOverloadedError,
 	InsufficientScopeError,
 	InvalidAccessTokenError,
 	LocalSchemaMigrationPendingError,
@@ -136,6 +135,7 @@ import {
 	serverErrorHandler,
 	serverHttpErrorResponse
 } from '../http/error-response.ts';
+import { faultResponses, recordFaultOutcome } from '../http/fault-response.ts';
 import {
 	attestationListObjectPrefix,
 	maxVerificationRpcRows,
@@ -160,9 +160,13 @@ import {
 	loggerMiddleware,
 	recordMethodCost,
 	requestCostMiddleware,
+	requestLogger,
 	rootLogger
 } from '../observability/logging.ts';
-import { warnOfRefusal } from '../observability/refusal-log.ts';
+import {
+	warnOfRefusal,
+	warnOfServerFault
+} from '../observability/refusal-log.ts';
 import { withInternalRequest } from '../observability/request-context.ts';
 import {
 	annotateActiveSpan,
@@ -806,6 +810,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 
 	private routes(): void {
 		this.app.onError(serverErrorHandler);
+		this.app.use(faultResponses);
 		this.app.use(requestCostMiddleware);
 
 		// Create the request logger before any guard runs so early failures retain
@@ -888,7 +893,10 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 						authenticate,
 						services: this.rpcServices(),
 						cache: context.get('cache'),
-						logger: context.get('logger')
+						logger: context.get('logger'),
+						onFaultOutcome: (outcome) => {
+							recordFaultOutcome(context, outcome);
+						}
 					}
 				}
 			);
@@ -1248,7 +1256,10 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 							this.authoriseReuseViewRead(request, view.data, authority),
 						reuseViews: this.reuseViews,
 						lookup: this.reuseLookup,
-						logger: context.get('logger')
+						logger: context.get('logger'),
+						onFaultOutcome: (outcome) => {
+							recordFaultOutcome(context, outcome);
+						}
 					}
 				});
 
@@ -2373,6 +2384,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 					sessionLogger.with({ uploadId }),
 					error
 				);
+				warnOfRefusal(sessionLogger, 'commit refused', overload, { uploadId });
 				sendCommitSessionFrame(socket, {
 					ev: 'error',
 					uploadId,
@@ -4172,6 +4184,9 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				error instanceof CacheCatalogueMigrationPendingError ||
 				error instanceof LocalSchemaMigrationPendingError
 			) {
+				// The request ends here, before the app and its fault middleware run.
+				warnOfServerFault(requestLogger(request), error);
+
 				return serverHttpErrorResponse(error);
 			}
 
@@ -5536,13 +5551,11 @@ function refusePublication(
 			error
 		});
 	} else if (!(
-		error instanceof DatabaseOverloadedError ||
 		error instanceof CommitSessionGrantsUnavailableError ||
 		error instanceof PublicationExpiryPendingError
 	)) {
-		// `d1OverloadRefusal` logs an overload refusal, and the caller logs a
-		// grants failure once for the whole message. `expireOperation` logs a
-		// failed expiry at error level before it throws.
+		// The caller logs a grants failure once for the whole message, and
+		// `expireOperation` logs a failed expiry at error level before it throws.
 		warnOfRefusal(rootLogger(), 'publication refused', error, {
 			operationId: uploadId,
 			operation,

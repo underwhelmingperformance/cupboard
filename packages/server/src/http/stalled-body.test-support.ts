@@ -144,6 +144,7 @@ function deadlineOperation(error: unknown): string | undefined {
 }
 
 const warningLevels = new Set(['warning', 'error', 'fatal']);
+const serverFaultMessage = 'server fault response';
 
 function errorName(error: unknown): string {
 	return error instanceof Error ? error.name : typeof error;
@@ -154,14 +155,18 @@ Every warning, from any logger, written while a test reads a bounded body. A
 test asserts on all of them, so a warning from another part of the read, such
 as a cost recorded late, is visible as well. An `error` property is replaced
 by the error's name. Each property in `variable`, whose value differs from one
-run to the next, is replaced by its type.
+run to the next, is replaced by its type. Records with the message
+`server fault response` are left out. `failureRecordCount` counts them.
 */
 export function streamRecords(
 	logs: readonly CapturedLog[],
 	variable: readonly string[] = []
 ): readonly CapturedLog[] {
 	return logs
-		.filter((log) => warningLevels.has(log.level))
+		.filter(
+			(log) =>
+				warningLevels.has(log.level) && log.message !== serverFaultMessage
+		)
 		.map((log) => ({
 			...log,
 			properties: Object.fromEntries(

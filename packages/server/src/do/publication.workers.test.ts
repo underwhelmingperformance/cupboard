@@ -2474,6 +2474,20 @@ describe('publication subscriptions', () => {
 									sessionId: stringMatcher,
 									error
 								}
+							},
+							{
+								level: 'warning',
+								category: ['cupboard'],
+								message: 'publication refused',
+								properties: {
+									status: StatusCodes.SERVICE_UNAVAILABLE,
+									operationId: entry.operationId,
+									operation: op === 'publish-batch' ? 'publish' : 'subscribe',
+									sessionId: stringMatcher,
+									storePathHash: entry.metadata.storePathHash,
+									errorName: 'DatabaseOverloadedError',
+									errorStatus: StatusCodes.SERVICE_UNAVAILABLE
+								}
 							}
 						],
 						fault: [
@@ -2482,6 +2496,7 @@ describe('publication subscriptions', () => {
 								category: ['cupboard'],
 								message: 'publication refused',
 								properties: {
+									status: StatusCodes.SERVICE_UNAVAILABLE,
 									operationId: entry.operationId,
 									operation: op === 'publish-batch' ? 'publish' : 'subscribe',
 									sessionId: stringMatcher,

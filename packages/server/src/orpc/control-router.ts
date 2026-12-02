@@ -40,6 +40,7 @@ import {
 	type FilterWriteRetry,
 	rebuildMembershipFilter
 } from '../control/tenant-membership.ts';
+import { type FaultOutcome } from '../http/fault-response.ts';
 
 import { authoriseRequest } from './authorise.ts';
 import { bridgedError } from './error-bridge.ts';
@@ -52,6 +53,9 @@ export interface ControlOrpcContext {
 	readonly env: Env;
 	readonly logger: Logger;
 	readonly resHeaders?: Headers;
+	// Receives the FaultOutcome that the error bridge reports for a procedure
+	// that fails.
+	readonly onFaultOutcome?: (outcome: FaultOutcome) => void;
 	// The waits between the membership filter writes of a tenant create. A test
 	// passes waits that return at once; the worker leaves it unset.
 	readonly filterWriteRetry?: FilterWriteRetry;
@@ -65,7 +69,10 @@ const os = implement(controlContract)
 		try {
 			return await next();
 		} catch (error) {
-			throw bridgedError(context.logger, error, context.resHeaders);
+			throw bridgedError(context.logger, error, {
+				responseHeaders: context.resHeaders,
+				onOutcome: context.onFaultOutcome
+			});
 		}
 	})
 	.use(async ({ context, procedure, next }, input) => {

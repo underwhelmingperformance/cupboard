@@ -2,6 +2,7 @@ import type { Logger } from '@cupboard/logger';
 import type { CacheScope } from '@cupboard/nix-store/scalars';
 
 import type { AuthenticatedPrincipal } from '../auth/principal.ts';
+import type { FaultOutcome } from '../http/fault-response.ts';
 
 import type { RuntimeEnv } from './context.ts';
 
@@ -18,5 +19,6 @@ export interface TenantHonoEnv {
 		logger: Logger;
 		principal: AuthenticatedPrincipal;
 		cache: CacheScope;
+		faultOutcome: FaultOutcome | undefined;
 	};
 }

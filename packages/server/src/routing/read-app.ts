@@ -8,6 +8,7 @@ import { StatusCodes } from 'http-status-codes';
 import { presentedCredential } from '../auth/credential.ts';
 import { keepAliveIn } from '../http/bounded-body.ts';
 import { ByteRangeRequest } from '../http/byte-range.ts';
+import { recordFaultOutcome } from '../http/fault-response.ts';
 import {
 	notFoundResponse,
 	parseAttestationDigestName,
@@ -278,7 +279,14 @@ function serveReadProbe(authority: AuthzMeta, maximumBytes: number) {
 			contract.request,
 			{
 				prefix: `/t/${context.get('tenant')}${scope.kind === 'named' ? `/cache/${scope.name}` : ''}`,
-				context: { hono: context, authorise, logger: context.get('logger') }
+				context: {
+					hono: context,
+					authorise,
+					logger: context.get('logger'),
+					onFaultOutcome: (outcome) => {
+						recordFaultOutcome(context, outcome);
+					}
+				}
 			}
 		);
 

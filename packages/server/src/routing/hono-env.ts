@@ -4,6 +4,7 @@ import { type TenantId } from '@cupboard/nix-store/scalars';
 import { type TenantEntry } from '../control/tenant-membership.ts';
 import { type CacheLifecycleVersion } from '../db/cache-generation.ts';
 import { type DeadlineClock, type SharedDeadline } from '../do/deadline.ts';
+import { type FaultOutcome } from '../http/fault-response.ts';
 import { type ReadScope } from '../read/read.ts';
 
 import { type ReadPrincipal } from './read-verifier.ts';
@@ -40,5 +41,6 @@ export interface WorkerHonoEnv {
 		cacheVersion: CacheLifecycleVersion;
 		// The principal that authorised a cache read.
 		readPrincipal: ReadPrincipal;
+		faultOutcome: FaultOutcome | undefined;
 	};
 }
