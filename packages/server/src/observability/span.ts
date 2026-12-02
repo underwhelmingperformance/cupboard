@@ -19,9 +19,14 @@ function definedAttributes(attributes: SpanAttributes): Attributes {
 }
 
 /**
-Whether the active span records attributes. None does outside an invocation,
-in an event whose span the runtime does not expose, after the span has ended,
-or where tracing is unavailable.
+Whether the runtime reports the active span as recording. It reports false
+outside an invocation, in an event whose span the runtime does not expose,
+after the span has ended, or where tracing is unavailable.
+
+The native `isTraced` flag does not account for head sampling. A span in an
+invocation that Cloudflare does not sample can still report true, and the
+runtime discards the span. A caller that logs a cost only when this function
+returns false can therefore lose the costs of unsampled invocations.
 */
 export function isActiveSpanRecording(): boolean {
 	return trace.getActiveSpan()?.isRecording() === true;

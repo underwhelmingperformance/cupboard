@@ -268,7 +268,13 @@ describe('startingPlanLookup for a named deployment', () => {
 		const live: ScriptConfiguration = {
 			bindings: [],
 			cacheEnabled: false,
-			crossVersionCache: false
+			crossVersionCache: false,
+			logSamplingRate: 1,
+			traceSamplingRate: 1,
+			tracesEnabled: false,
+			observabilityEnabled: true,
+			logsEnabled: true,
+			invocationLogs: false
 		};
 		const api: ExistingDeploymentApi = {
 			getScriptConfiguration: (scriptName) => {

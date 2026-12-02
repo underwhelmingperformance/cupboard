@@ -150,9 +150,15 @@ export function buildScriptMetadata(
 			// invocation logs back on takes effect on an existing Worker.
 			logs: {
 				enabled: worker.observability,
-				invocation_logs: worker.invocationLogs
+				invocation_logs: worker.invocationLogs,
+				head_sampling_rate: worker.logSamplingRate
 			},
-			...(worker.tracing && { traces: { enabled: true } })
+			...(worker.tracing && {
+				traces: {
+					enabled: true,
+					head_sampling_rate: worker.traceSamplingRate
+				}
+			})
 		},
 		keep_bindings: ['secret_text', 'plain_text'],
 		bindings: bindingsFor(worker, resources),

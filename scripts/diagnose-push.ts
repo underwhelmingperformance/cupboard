@@ -8,6 +8,7 @@ import { type CliUi, createCliUi, resolveReporterMode } from '@cupboard/cli-ui';
 import type { Reporter, ReporterMode, ResultRow } from '@cupboard/reporter';
 import { chunk } from '@cupboard/shared/collections';
 import { CodedError, genericExitCode } from '@cupboard/shared/errors';
+import { isFailureRecord } from '@cupboard/shared/failure-record';
 import Cloudflare from 'cloudflare';
 import type { TelemetryQueryParams } from 'cloudflare/resources/workers/observability/telemetry';
 import { Command, InvalidArgumentError } from 'commander';
@@ -177,6 +178,10 @@ export interface WorkerLog {
 	readonly rpcMethod: string | undefined;
 	readonly path: string | undefined;
 	readonly status: number | undefined;
+	/**
+	The logger level of the record, such as `error` or `warning`.
+	*/
+	readonly level: string | undefined;
 	readonly rowsRead: number;
 	readonly rowsWritten: number;
 	readonly bucket: string;
@@ -481,9 +486,32 @@ export interface OperationStat {
 	readonly p95Ms: number;
 	readonly maxMs: number;
 	readonly logCount: number;
-	readonly rowsRead: number;
-	readonly rowsWritten: number;
-	readonly errors: number;
+	/**
+	SQL rows read, summed from the `cupboard.cost.*` attributes on the
+	operation's spans. Spans are sampled with their trace.
+	*/
+	readonly spanRowsRead: number;
+	/**
+	SQL rows written, summed from the same span attributes.
+	*/
+	readonly spanRowsWritten: number;
+	/**
+	SQL rows read, summed from the operation's log records that report a cost.
+	*/
+	readonly logRowsRead: number;
+	/**
+	SQL rows written, summed from the same log records.
+	*/
+	readonly logRowsWritten: number;
+	/**
+	Log records for this operation that `isFailureRecord` accepts. A request can
+	produce more than one such record.
+	*/
+	readonly logFailureRecords: number;
+	/**
+	Sampled traces of this operation that recorded an error.
+	*/
+	readonly erroredTraces: number;
 	readonly spanCount: number;
 	/**
 	Wall time outside the operation's traced leaf spans.
@@ -786,7 +814,10 @@ export type Verdict =
 	| {
 			readonly kind: 'traces-unavailable';
 			readonly scope: ClientTelemetrySelection['kind'];
-			readonly busiest: Pick<OperationStat, 'bucket' | 'logCount' | 'rowsRead'>;
+			readonly busiest: Pick<
+				OperationStat,
+				'bucket' | 'logCount' | 'logRowsRead'
+			>;
 	  }
 	| { readonly kind: 'no-positive-duration' }
 	| {
@@ -814,7 +845,14 @@ export interface Analysis extends DiagnosticAttachments {
 	readonly metadataProbes?: readonly MetadataProbeStat[];
 	readonly worker: string;
 	readonly window: TimeWindow;
-	readonly invocations: number;
+	/**
+	The number of sampled traces, one for each sampled invocation.
+	*/
+	readonly tracedInvocations: number;
+	/**
+	The number of distinct request IDs in the log records.
+	*/
+	readonly loggedInvocations: number;
 	readonly tracedServerMs: number;
 	readonly wallSpanMs: number;
 	readonly tracingAvailable: boolean;
@@ -823,9 +861,34 @@ export interface Analysis extends DiagnosticAttachments {
 	readonly slowest: readonly TraceSummary[];
 	readonly traceErrors: readonly TraceErrorStat[];
 	readonly totals: {
-		readonly rowsRead: number;
-		readonly rowsWritten: number;
-		readonly errors: number;
+		/**
+		SQL rows read, summed from the `cupboard.cost.*` attributes on spans.
+		Spans are sampled with their trace, so this covers only the sampled
+		invocations.
+		*/
+		readonly spanRowsRead: number;
+		/**
+		SQL rows written, summed from the same span attributes.
+		*/
+		readonly spanRowsWritten: number;
+		/**
+		SQL rows read, summed from log records that report a cost. The Workers
+		log a cost only when no recording span is active to record it.
+		*/
+		readonly logRowsRead: number;
+		/**
+		SQL rows written, summed from the same log records.
+		*/
+		readonly logRowsWritten: number;
+		/**
+		Log records that `isFailureRecord` accepts. A request can produce more than
+		one such record.
+		*/
+		readonly logFailureRecords: number;
+		/**
+		Sampled traces that recorded an error.
+		*/
+		readonly erroredTraces: number;
 	};
 }
 
@@ -992,6 +1055,7 @@ export function triggerGroup(bucket: string): string {
 }
 
 const logSourceSchema = z.object({
+	level: z.string().optional().catch(undefined),
 	message: z.string().optional(),
 	msg: z.string().optional(),
 	method: z.string().optional(),
@@ -1079,6 +1143,7 @@ export function parseWorkerLog(event: unknown): WorkerLog | undefined {
 		rpcMethod,
 		path: requestPath,
 		status: data.status,
+		level: data.level,
 		rowsRead: data.rowsRead ?? 0,
 		rowsWritten: data.rowsWritten ?? 0,
 		bucket: bucketForLog(httpMethod, rpcMethod, requestPath, message)
@@ -1242,9 +1307,12 @@ export function percentile(
 interface Bucket {
 	durations: number[];
 	logCount: number;
-	rowsRead: number;
-	rowsWritten: number;
-	errors: number;
+	spanRowsRead: number;
+	spanRowsWritten: number;
+	logRowsRead: number;
+	logRowsWritten: number;
+	logFailureRecords: number;
+	erroredTraces: number;
 	spanCount: number;
 	unaccountedMs: number;
 	spans: Map<string, { count: number; busyMs: number }>;
@@ -1312,9 +1380,12 @@ function emptyBucket(): Bucket {
 	return {
 		durations: [],
 		logCount: 0,
-		rowsRead: 0,
-		rowsWritten: 0,
-		errors: 0,
+		spanRowsRead: 0,
+		spanRowsWritten: 0,
+		logRowsRead: 0,
+		logRowsWritten: 0,
+		logFailureRecords: 0,
+		erroredTraces: 0,
 		spanCount: 0,
 		unaccountedMs: 0,
 		spans: new Map()
@@ -1322,6 +1393,10 @@ function emptyBucket(): Bucket {
 }
 
 const topSpanKinds = 8;
+
+function isLoggedFailure(log: WorkerLog): boolean {
+	return isFailureRecord({ level: log.level, status: log.status });
+}
 
 export function analyse(
 	worker: string,
@@ -1349,11 +1424,11 @@ export function analyse(
 	for (const log of logs) {
 		const bucket = bucketFor(log.bucket);
 		bucket.logCount += 1;
-		bucket.rowsRead += log.rowsRead;
-		bucket.rowsWritten += log.rowsWritten;
+		bucket.logRowsRead += log.rowsRead;
+		bucket.logRowsWritten += log.rowsWritten;
 
-		if (log.status !== undefined && log.status >= serverErrorThreshold) {
-			bucket.errors += 1;
+		if (isLoggedFailure(log)) {
+			bucket.logFailureRecords += 1;
 		}
 	}
 
@@ -1366,7 +1441,7 @@ export function analyse(
 		bucketByTrace.set(trace.traceId, trace.bucket);
 
 		if (trace.errors.length > 0) {
-			bucket.errors += 1;
+			bucket.erroredTraces += 1;
 		}
 	}
 
@@ -1390,8 +1465,8 @@ export function analyse(
 		}
 
 		const bucket = bucketFor(bucketKey);
-		bucket.rowsRead += span.cost.rowsRead;
-		bucket.rowsWritten += span.cost.rowsWritten;
+		bucket.spanRowsRead += span.cost.rowsRead;
+		bucket.spanRowsWritten += span.cost.rowsWritten;
 	}
 
 	const traceErrors = new Map<
@@ -1491,9 +1566,12 @@ export function analyse(
 				p95Ms: percentile(sorted, 95),
 				maxMs: sorted.at(-1) ?? 0,
 				logCount: value.logCount,
-				rowsRead: value.rowsRead,
-				rowsWritten: value.rowsWritten,
-				errors: value.errors,
+				spanRowsRead: value.spanRowsRead,
+				spanRowsWritten: value.spanRowsWritten,
+				logRowsRead: value.logRowsRead,
+				logRowsWritten: value.logRowsWritten,
+				logFailureRecords: value.logFailureRecords,
+				erroredTraces: value.erroredTraces,
 				spanCount: value.spanCount,
 				unaccountedMs: value.unaccountedMs,
 				spans: [...value.spans]
@@ -1543,7 +1621,8 @@ export function analyse(
 		...(metadataProbes.length > 0 && { metadataProbes }),
 		worker,
 		window,
-		invocations: Math.max(traces.length, invocationIds.size),
+		tracedInvocations: traces.length,
+		loggedInvocations: invocationIds.size,
 		tracedServerMs,
 		wallSpanMs: window.to - window.from,
 		tracingAvailable: traces.length > 0,
@@ -1560,12 +1639,15 @@ export function analyse(
 					a.message.localeCompare(b.message)
 			),
 		totals: {
-			rowsRead: logs.reduce((sum, log) => sum + log.rowsRead, spanRowsRead),
-			rowsWritten: logs.reduce(
-				(sum, log) => sum + log.rowsWritten,
-				spanRowsWritten
+			spanRowsRead,
+			spanRowsWritten,
+			logRowsRead: logs.reduce((sum, log) => sum + log.rowsRead, 0),
+			logRowsWritten: logs.reduce((sum, log) => sum + log.rowsWritten, 0),
+			logFailureRecords: operations.reduce(
+				(sum, op) => sum + op.logFailureRecords,
+				0
 			),
-			errors: operations.reduce((sum, op) => sum + op.errors, 0)
+			erroredTraces: operations.reduce((sum, op) => sum + op.erroredTraces, 0)
 		}
 	};
 }
@@ -1808,7 +1890,7 @@ export function buildVerdict(
 			busiest: {
 				bucket: busiest.bucket,
 				logCount: busiest.logCount,
-				rowsRead: busiest.rowsRead
+				logRowsRead: busiest.logRowsRead
 			}
 		};
 	}
@@ -1847,7 +1929,7 @@ function formatVerdict(verdict: Verdict): string {
 					: 'No native traces are available in the query window';
 			const busiest = verdict.busiest;
 
-			return `${coverage} (telemetry may be sampled, delayed or unavailable); the operation with the most log records is ${busiest.bucket} (${formatCount(busiest.logCount)} records, ${formatCount(busiest.rowsRead)} rows read). Requests are recorded only in traces, so log records do not count requests.`;
+			return `${coverage} (telemetry may be sampled, delayed or unavailable); the operation with the most log records is ${busiest.bucket} (${formatCount(busiest.logCount)} records, ${formatCount(busiest.logRowsRead)} rows read in those records). Most invocations write no log record, so the number of invocations with log records is not a request count.`;
 		}
 		case 'no-positive-duration': {
 			return 'No trace has a positive duration.';
@@ -1861,7 +1943,7 @@ function formatVerdict(verdict: Verdict): string {
 					? `${formatMs(cost.durationMs)} outside traced leaf spans`
 					: `${formatMs(cost.durationMs)} in ${cost.name} (${formatCount(cost.count)} calls)`;
 
-			return `${lead}: most time (${formatMs(verdict.totalMs)} over ${formatCount(verdict.traceCount)} calls, ${String(verdict.sharePercent)}% of ${verdict.group}) is ${verdict.bucket}, ${costSummary}.`;
+			return `${lead}: most time (${formatMs(verdict.totalMs)} over ${formatCount(verdict.traceCount)} sampled traces, ${String(verdict.sharePercent)}% of ${verdict.group}) is ${verdict.bucket}, ${costSummary}.`;
 		}
 	}
 }
@@ -1874,20 +1956,78 @@ export function summaryRows(analysis: Analysis): ResultRow[] {
 			? (analysis.tracedServerMs / analysis.wallSpanMs).toFixed(1)
 			: '0';
 
+	// With no trace and no span cost, every figure marked (sampled) is zero.
+	const hasSampledFigures =
+		analysis.tracingAvailable ||
+		analysis.totals.spanRowsRead + analysis.totals.spanRowsWritten > 0;
+
 	return [
 		{ label: 'Verdict', value: formatVerdict(analysis.verdict) },
+		...(hasSampledFigures
+			? [
+					{
+						label: 'Sampling',
+						value:
+							'Figures marked (sampled), and the traced figures in the operation notes, come from traces, which cover only a sampled share of invocations. Divide traced counts, span row totals, summed times (the traced server time and the first time in each operation note) and concurrency by the trace sampling rate to estimate the figure for all invocations. The division is undefined at a rate of 0, which records no traces. A span row total contains only the costs that recording spans recorded, so its estimate leaves out the costs that the Workers logged. Do not scale p95, per-call averages, percentages or individual durations.'
+					}
+				]
+			: []),
+		{
+			label: 'Logged figures',
+			value:
+				'Logged figures come from log records and are not scaled. Logged rows cover only the costs that no recording span records, and logged failure records cover only the records at error or fatal level and the records at warning level or above with a 5xx status. Log record counts and invocations with log records include every record that the Workers write, not only costs and failures.'
+		},
 		{
 			label: 'Window',
 			value: `${from} -> ${to} (${formatMs(analysis.wallSpanMs)})`
 		},
-		{ label: 'Invocations', value: formatCount(analysis.invocations) },
-		{ label: 'Traced server time', value: formatMs(analysis.tracedServerMs) },
-		{ label: 'Concurrency', value: `~${concurrency}x` },
 		{
-			label: 'Rows read/written',
-			value: `${formatCount(analysis.totals.rowsRead)}/${formatCount(analysis.totals.rowsWritten)}`
+			label: 'Invocations (sampled)',
+			value: formatCount(analysis.tracedInvocations)
 		},
-		{ label: 'Errors', value: String(analysis.totals.errors) }
+		{
+			label: 'Invocations with log records',
+			value: formatCount(analysis.loggedInvocations)
+		},
+		{
+			label: 'Traced server time (sampled)',
+			value: formatMs(analysis.tracedServerMs)
+		},
+		{ label: 'Concurrency (sampled)', value: `~${concurrency}x` },
+		{
+			label: 'Span rows read/written (sampled)',
+			value: `${formatCount(analysis.totals.spanRowsRead)}/${formatCount(analysis.totals.spanRowsWritten)}`
+		},
+		{
+			label: 'Logged rows read/written',
+			value: `${formatCount(analysis.totals.logRowsRead)}/${formatCount(analysis.totals.logRowsWritten)}`
+		},
+		{
+			label: 'Errored traces (sampled)',
+			value: String(analysis.totals.erroredTraces)
+		},
+		{
+			label: 'Logged failure records',
+			value: String(analysis.totals.logFailureRecords)
+		}
+	];
+}
+
+function tracedPartsOf(op: OperationStat): string[] {
+	if (op.traceCount === 0) {
+		return [];
+	}
+
+	const perCall = Math.round(op.spanCount / op.traceCount);
+
+	return [
+		formatMs(op.totalMs),
+		`p95 ${formatMs(op.p95Ms)}`,
+		`traced ${formatCount(op.traceCount)}×`,
+		...(op.spanCount > 0
+			? [`${formatCount(op.spanCount)} spans (${formatCount(perCall)}/call)`]
+			: []),
+		`span r/w ${formatCount(op.spanRowsRead)}/${formatCount(op.spanRowsWritten)}`
 	];
 }
 
@@ -1895,18 +2035,25 @@ export function operationRows(
 	operations: readonly OperationStat[]
 ): ResultRow[] {
 	return operations.flatMap((op) => {
-		const perCall =
-			op.traceCount > 0
-				? Math.round(op.spanCount / op.traceCount)
-				: op.spanCount;
-		const spanSummary =
-			op.spanCount > 0
-				? ` · ${formatCount(op.spanCount)} spans (${formatCount(perCall)}/call)`
-				: '';
+		const parts = [
+			...tracedPartsOf(op),
+			...(op.logCount > 0
+				? [
+						`log records ${formatCount(op.logCount)}`,
+						`logged r/w ${formatCount(op.logRowsRead)}/${formatCount(op.logRowsWritten)}`
+					]
+				: []),
+			...(op.erroredTraces > 0
+				? [`errored traces ${formatCount(op.erroredTraces)}`]
+				: []),
+			...(op.logFailureRecords > 0
+				? [`logged failure records ${formatCount(op.logFailureRecords)}`]
+				: [])
+		];
 
 		const head: ResultRow = {
 			label: op.bucket,
-			value: `${formatMs(op.totalMs)} · p95 ${formatMs(op.p95Ms)} · ${formatCount(op.traceCount || op.logCount)}×${spanSummary} · r/w ${formatCount(op.rowsRead)}/${formatCount(op.rowsWritten)}${op.errors > 0 ? ` · ${String(op.errors)} err` : ''}`
+			value: parts.join(' · ')
 		};
 
 		const costs = [
@@ -3257,13 +3404,13 @@ export function renderAnalysis(
 
 	for (const group of analysis.groups) {
 		ui.note(
-			`${group.group} · ${formatMs(group.tracedServerMs)} · ${formatCount(group.traceCount)} traced`,
+			`${group.group} · ${formatMs(group.tracedServerMs)} · ${formatCount(group.traceCount)} traced (sampled)`,
 			operationRows(group.operations)
 		);
 	}
 
 	if (analysis.slowest.length > 0) {
-		ui.note('Slowest invocations', slowestRows(analysis));
+		ui.note('Slowest invocations (sampled)', slowestRows(analysis));
 	}
 
 	const metadataProbes = analysis.metadataProbes ?? [];
@@ -3276,7 +3423,7 @@ export function renderAnalysis(
 	}
 
 	if (analysis.traceErrors.length > 0) {
-		ui.note('Trace errors', traceErrorRows(analysis));
+		ui.note('Trace errors (sampled)', traceErrorRows(analysis));
 	}
 	if (analysis.nativeReads !== undefined) {
 		ui.note('Native R2 evidence', [

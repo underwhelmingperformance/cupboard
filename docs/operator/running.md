@@ -83,9 +83,11 @@ response doesn't mean that reads and pushes are working.
 
 ### Logs
 
-Both Workers have Workers Logs turned on, without invocation logs: the root span
-of each invocation records its outcome, wall time, method, URL and response
-status instead. To follow the logs live, run:
+Both Workers have Workers Logs turned on, without invocation logs. Cloudflare
+records a root span, with the outcome, wall time, method, URL and response
+status, for a sampled share of invocations, which the trace sampling rate sets.
+An invocation that is not sampled leaves no per-invocation record, except for
+the failures and the costs that the Workers log. To follow the logs live, run:
 
 ```sh
 wrangler tail cupboard
@@ -99,6 +101,53 @@ trace identifiers, not the client's. `trace_flags` does not show whether
 Cloudflare kept the trace. A runtime without the native tracing APIs, such as an
 older `wrangler dev`, logs `Workers tracing is disabled` once per isolate and
 records no spans.
+
+The Wrangler configs set a trace sampling rate of 5% for each Worker, so
+Cloudflare records one trace in 20. Cloudflare adds a span for each SQL
+statement and bills trace ingestion and storage, so a Worker that runs many
+statements pays for many spans. Cloudflare decides at the start of each
+invocation whether to trace it, so a traced invocation records all of its spans
+in that Worker. Cloudflare's documentation does not say whether a Worker that
+another Worker calls follows the caller's decision. A trace of a control Worker
+invocation might therefore have no spans from the tenant Worker, because each
+Worker might sample on its own.
+
+`cupboard deploy` sets `observability.traces.head_sampling_rate` on each Worker
+to the value in that Worker's Wrangler config. `packages/server/wrangler.jsonc`
+and `packages/server/wrangler.tenant.jsonc` set `0.05`. When a Worker's live log
+settings differ from its config, or its live trace settings differ and the
+config enables traces, `cupboard deploy` uploads the Worker even when the build
+is unchanged, so a deploy replaces a rate that you set in the Cloudflare
+dashboard. The comparison covers the log sampling rate, whether observability,
+logs and invocation logs are on, and, when the config enables traces, whether
+traces are on and the trace sampling rate.
+
+A released CLI has these files embedded. To use another trace sampling rate,
+change `head_sampling_rate` under `observability.traces` in both files and
+deploy the working tree of a checkout of the release with
+`cupboard deploy --from-tree` or `pnpm cli deploy`. The setting accepts a number
+from 0 to 1, and 1 keeps every trace. `cupboard deploy` reads only `enabled`,
+`logs.invocation_logs`, `logs.head_sampling_rate`, `traces.enabled` and
+`traces.head_sampling_rate` under `observability`. Any other key there, such as
+a misspelt `head_sampling_rate`, Wrangler's `logs.destinations` or a top-level
+`head_sampling_rate`, is a configuration error. A released binary run without
+`--from-tree` deploys its embedded bundles, even inside a checkout.
+
+`cupboard deploy` sets `observability.logs.head_sampling_rate` in the same way.
+Both Wrangler configs set it to `1`, which keeps every log record that
+Cloudflare ingests. Leave it at `1`. With traces sampled, the logs are the only
+record of a failure in an invocation that Cloudflare does not trace. A lower log
+sampling rate would drop those records and would sample the logged figures that
+the diagnostic reports.
+
+Even at a log sampling rate of 1, Cloudflare can drop logs in two cases. On the
+Free plan, [Cloudflare stops ingesting][pricing] new telemetry when the daily
+allowance is used up, and resumes at 00:00 UTC. Data that Cloudflare ingested
+before that stays queryable until its retention period ends. On a Paid plan,
+Cloudflare keeps ingesting and bills usage beyond the allowance. On any plan,
+Workers Logs applies a 1% head-based sample to an account for the rest of the
+day after the account writes 5 billion logs in a day. Logs and failure records
+from the periods in these two cases are missing.
 
 A span whose operation throws, or whose request returns a 5xx response, records
 `error.type` and an error status; a thrown error also records an exception
@@ -239,7 +288,8 @@ that they logged at error level, such as `request failed` and
 `unhandled server error`. Those releases did not log most 5xx responses that a
 mapped error produced, such as an R2 outage, with a `status`. A diagnostic
 window that includes older telemetry can therefore contain failure records and
-still undercount the failures.
+still undercount the failures. A window in which Cloudflare dropped logs, as
+described earlier in this section, undercounts them as well.
 
 When the fetch of the tenant Durable Object rejects, the Worker's record depends
 on how its error handler maps the rejection:
@@ -257,9 +307,10 @@ The object can also log `request failed` at the error level when its own code
 throws. It logs nothing when the runtime resets it before that code fails.
 
 A request that Workers tracing does not sample leaves no record of its own
-unless it has a failure record or logs a cost, so lowering
-`observability.traces.head_sampling_rate` below the logs' rate loses those
-requests from the diagnostic report.
+unless it has a failure record or logs a cost, as described below. At a trace
+sampling rate of 5%, the trace figures in the diagnostic report below cover
+about one request in 20, and a request that is missing from them may still have
+been made.
 
 Each request, RPC, maintenance pass and queue message that used billed storage
 records it as `cupboard.cost.*` attributes on its span, such as
@@ -277,9 +328,25 @@ drain in `initialise` and `maintenance-eligibility-reconcile` spans. Any other
 RPC records its cost on the invocation's root span. When no recording span can
 take a cost, such as a scope that outlives its invocation, the Worker logs it
 instead, as `method finished` at info level or `request finished` at debug
-level. Costs on spans are sampled with the trace, so lowering the trace sampling
-rate also lowers the totals. The diagnostic report sums the rows read and
-written from these attributes and logs.
+level.
+
+In an invocation that Cloudflare does not sample, the runtime can still report
+the active span as recording. The Worker then puts the costs on that span and
+does not log them, and the runtime discards the span. If the runtime reports the
+active span of an unsampled invocation as not recording, the Worker logs the
+costs of that invocation, so some costs of unsampled invocations might appear in
+logs.
+
+The attributes are sampled with their trace, so a total that you sum from spans
+covers only the sampled invocations. It also contains only the costs that
+recording spans recorded, so a cost that the Worker logged is not in it. Divide
+a span total by the trace sampling rate to estimate the span costs of all
+invocations, which at a rate of 0.05 means multiplying by 20. The division is
+undefined at a rate of 0, which records no traces. The estimate has more error
+the fewer traces it covers. A total from logs covers only the costs that no
+recording span recorded, so it is not a total for all invocations. Do not scale
+it. The diagnostic report sums the rows read and written from spans and from
+logs separately, and scales neither.
 
 Each publication entry of a commit-socket message that reaches admission runs in
 a `publication` span with `cupboard.publication.operation_id`; the span also
@@ -352,6 +419,8 @@ replay-unsafe operations safe to repeat.
 
 [custom-spans]:
   https://developers.cloudflare.com/workers/observability/traces/custom-spans/
+[pricing]:
+  https://developers.cloudflare.com/observability/pricing/#when-you-reach-your-allowance
 
 Dependency metadata probes run in the control Worker. Their
 `cache-metadata-probe` spans record the upstream OpenTelemetry trace and span
@@ -394,12 +463,21 @@ Worker. Add `--json` to get the matching requests with their timestamps, request
 IDs and trace IDs. URLs in the report exclude credentials, query parameters and
 fragments.
 
-This mode queries the root span of each invocation, which records its response
-status, and the invocation logs of telemetry from before the Workers stopped
-writing them. `--hostname` matches the root span's `server.address` or the
-invocation log's Host header. Errors inside an open commit WebSocket or an RPC
-invocation do not necessarily produce an HTTP 500 response. Cloudflare's
-retention and trace sampling limit which responses can be found.
+This mode queries the root spans that Cloudflare keeps. Each root span has the
+response status. It also queries the invocation logs of telemetry from before
+the Workers stopped writing them. `--hostname` matches the root span's
+`server.address` or the invocation log's Host header. Errors inside an open
+commit WebSocket or an RPC invocation do not necessarily produce an HTTP 500
+response. Cloudflare's retention limits which responses can be found.
+
+The query reads root spans, and Cloudflare records root spans only for the
+traced share of invocations, 5% in the Wrangler configs, so a status query finds
+about one matching request in 20. The logs record the failures of untraced
+invocations, but this mode does not select them. To count them, run the
+diagnostic without `--status` and read the `Logged failure records` summary row,
+and `logged failure records` in each operation's row. The records themselves are
+in Workers Logs: filter on the error or fatal level, or on a warning-level
+record with a `status` of 500 or more.
 
 ### R2 read failures
 

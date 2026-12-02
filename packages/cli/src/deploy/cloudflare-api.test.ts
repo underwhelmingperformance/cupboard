@@ -356,6 +356,155 @@ describe('listDeployedVersions', () => {
 	});
 });
 
+describe('getScriptConfiguration', () => {
+	const path = '/accounts/acc-1/workers/scripts/cupboard/settings';
+	const common = {
+		annotations: { 'workers/tag': 'build-1' },
+		bindings: [{ type: 'plain_text', name: 'A', text: 'b' }],
+		cache_options: { enabled: true, cross_version_cache: true }
+	};
+	const reported = {
+		buildVersion: 'build-1',
+		bindings: [{ type: 'plain_text', name: 'A', text: 'b' }],
+		cacheEnabled: true,
+		crossVersionCache: true
+	};
+
+	it.each([
+		{
+			name: 'a log and a trace sampling rate',
+			observability: {
+				enabled: true,
+				logs: {
+					enabled: true,
+					invocation_logs: false,
+					head_sampling_rate: 0.5
+				},
+				traces: { enabled: true, head_sampling_rate: 0.05 }
+			},
+			settings: {
+				logSamplingRate: 0.5,
+				traceSamplingRate: 0.05,
+				tracesEnabled: true,
+				observabilityEnabled: true,
+				logsEnabled: true,
+				invocationLogs: false
+			}
+		},
+		{
+			name: 'null sampling rates',
+			// Cloudflare sends JSON null for a rate that has the default.
+			observability: {
+				enabled: true,
+				// eslint-disable-next-line unicorn/no-null
+				logs: { enabled: true, head_sampling_rate: null },
+				// eslint-disable-next-line unicorn/no-null
+				traces: { enabled: true, head_sampling_rate: null }
+			},
+			settings: {
+				logSamplingRate: 1,
+				traceSamplingRate: 1,
+				tracesEnabled: true,
+				observabilityEnabled: true,
+				logsEnabled: true,
+				invocationLogs: true
+			}
+		},
+		{
+			name: 'disabled traces',
+			observability: {
+				enabled: true,
+				traces: { enabled: false, head_sampling_rate: 0.05 }
+			},
+			settings: {
+				logSamplingRate: 1,
+				traceSamplingRate: 0.05,
+				tracesEnabled: false,
+				observabilityEnabled: true,
+				logsEnabled: true,
+				invocationLogs: true
+			}
+		},
+		{
+			name: 'disabled logs with invocation logs off',
+			observability: {
+				enabled: true,
+				logs: { enabled: false, invocation_logs: false }
+			},
+			settings: {
+				logSamplingRate: 1,
+				traceSamplingRate: 1,
+				tracesEnabled: false,
+				observabilityEnabled: true,
+				logsEnabled: false,
+				invocationLogs: false
+			}
+		},
+		{
+			name: 'observability off with logs on',
+			observability: { enabled: false, logs: { enabled: true } },
+			settings: {
+				logSamplingRate: 1,
+				traceSamplingRate: 1,
+				tracesEnabled: false,
+				observabilityEnabled: false,
+				logsEnabled: true,
+				invocationLogs: true
+			}
+		},
+		{
+			name: 'no observability settings',
+			observability: undefined,
+			settings: {
+				logSamplingRate: 1,
+				traceSamplingRate: 1,
+				tracesEnabled: false,
+				observabilityEnabled: false,
+				logsEnabled: false,
+				invocationLogs: true
+			}
+		},
+		{
+			name: 'the top-level rate as the log sampling rate',
+			observability: { enabled: true, head_sampling_rate: 0.2 },
+			settings: {
+				logSamplingRate: 0.2,
+				traceSamplingRate: 1,
+				tracesEnabled: false,
+				observabilityEnabled: true,
+				logsEnabled: true,
+				invocationLogs: true
+			}
+		},
+		{
+			name: 'a log rate that differs from the top-level rate',
+			observability: {
+				enabled: true,
+				head_sampling_rate: 0.2,
+				logs: { enabled: true, head_sampling_rate: 0.5 }
+			},
+			settings: {
+				logSamplingRate: 0.5,
+				traceSamplingRate: 1,
+				tracesEnabled: false,
+				observabilityEnabled: true,
+				logsEnabled: true,
+				invocationLogs: true
+			}
+		}
+	])('reads $name from the settings', async ({ observability, settings }) => {
+		const { client } = fakeCloudflare({
+			[`GET ${path}`]: { ...common, observability }
+		});
+
+		await expect(
+			createCloudflareApi(client, accountId()).getScriptConfiguration(
+				scriptName('cupboard')
+			)
+		).resolves.toStrictEqual({ ...reported, ...settings });
+	});
+});
+
 describe('rollApiTokenSecret', () => {
 	it('rotates the token without a request body and returns its secret', async () => {
 		const path = '/accounts/acc-1/tokens/token-1/value';
@@ -1524,31 +1673,6 @@ describe('setCustomDomain', () => {
 			},
 			undefined
 		]);
-	});
-});
-
-describe('getScriptConfiguration', () => {
-	it('returns live bindings and cache settings', async () => {
-		const path = '/accounts/acc-1/workers/scripts/cupboard-tenant/settings';
-		const { client } = fakeCloudflare({
-			[`GET ${path}`]: {
-				annotations: { 'workers/tag': 'abc123' },
-				bindings: [{ type: 'r2_bucket', name: 'BLOBS' }],
-				cache_options: { enabled: true, cross_version_cache: true }
-			}
-		});
-
-		const configuration = await createCloudflareApi(
-			client,
-			accountId()
-		).getScriptConfiguration(scriptName('cupboard-tenant'));
-
-		expect(configuration).toStrictEqual({
-			buildVersion: 'abc123',
-			bindings: [{ type: 'r2_bucket', name: 'BLOBS' }],
-			cacheEnabled: true,
-			crossVersionCache: true
-		});
 	});
 });
 

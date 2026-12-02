@@ -118,11 +118,77 @@ export const liveD1BindingSchema = z.union([
 		.transform(({ id, ...binding }) => ({ ...binding, database_id: id }))
 ]);
 
+const liveLogsSchema = z
+	.object({
+		enabled: z.boolean().nullish(),
+		invocation_logs: z.boolean().nullish(),
+		head_sampling_rate: z.number().nullish()
+	})
+	.nullish();
+
+const liveTracesSchema = z
+	.object({
+		enabled: z.boolean().nullish(),
+		head_sampling_rate: z.number().nullish()
+	})
+	.nullish();
+
+const liveObservabilitySchema = z
+	.object({
+		enabled: z.boolean().nullish(),
+		head_sampling_rate: z.number().nullish(),
+		logs: liveLogsSchema,
+		traces: liveTracesSchema
+	})
+	.nullish();
+
+/**
+The log and trace settings that `cupboard deploy` manages, from the
+observability settings of a script. A rate that Cloudflare does not report, or
+reports as null, has the default of 1. `observability.head_sampling_rate` is the
+log rate when `observability.logs.head_sampling_rate` is absent. An upload
+sends the same value as `observability.enabled` and `observability.logs.enabled`,
+so each is read on its own, and `observability.enabled` is the value of
+`observability.logs.enabled` when that is absent. Invocation logs are on unless
+`observability.logs.invocation_logs` is false, as the config reader assumes.
+*/
+function liveObservabilitySettings(
+	observability: z.infer<typeof liveObservabilitySchema>
+): Pick<
+	ScriptConfiguration,
+	| 'logSamplingRate'
+	| 'traceSamplingRate'
+	| 'tracesEnabled'
+	| 'observabilityEnabled'
+	| 'logsEnabled'
+	| 'invocationLogs'
+> {
+	const logRate =
+		observability?.logs?.head_sampling_rate ??
+		observability?.head_sampling_rate;
+
+	return {
+		logSamplingRate: logRate ?? 1,
+		traceSamplingRate: observability?.traces?.head_sampling_rate ?? 1,
+		tracesEnabled: observability?.traces?.enabled ?? false,
+		observabilityEnabled: observability?.enabled ?? false,
+		logsEnabled:
+			observability?.logs?.enabled ?? observability?.enabled ?? false,
+		invocationLogs: observability?.logs?.invocation_logs ?? true
+	};
+}
+
 export interface ScriptConfiguration {
 	readonly buildVersion?: string;
 	readonly bindings: readonly unknown[];
 	readonly cacheEnabled: boolean;
 	readonly crossVersionCache: boolean;
+	readonly logSamplingRate: number;
+	readonly traceSamplingRate: number;
+	readonly tracesEnabled: boolean;
+	readonly observabilityEnabled: boolean;
+	readonly logsEnabled: boolean;
+	readonly invocationLogs: boolean;
 }
 
 // One version of a script, and the share of requests its deployment sends to
@@ -1145,7 +1211,8 @@ export function createCloudflareApi(
 								enabled: z.boolean(),
 								cross_version_cache: z.boolean().optional()
 							})
-							.optional()
+							.optional(),
+						observability: liveObservabilitySchema
 					})
 					.parse(settings);
 
@@ -1155,7 +1222,8 @@ export function createCloudflareApi(
 					}),
 					bindings: parsed.bindings,
 					cacheEnabled: parsed.cache_options?.enabled ?? false,
-					crossVersionCache: parsed.cache_options?.cross_version_cache ?? false
+					crossVersionCache: parsed.cache_options?.cross_version_cache ?? false,
+					...liveObservabilitySettings(parsed.observability)
 				};
 			} catch (error) {
 				if (error instanceof NotFoundError) {
