@@ -2214,6 +2214,102 @@ export class GithubSetupOwnerRuleConflictError extends CliUsageError {
 }
 
 /**
+The GitHub repository permission "Webhooks" at the level that a request
+needs. Listing hooks and their deliveries needs `read`. Creating, updating
+and pinging a hook, and redelivering a delivery, need `write`.
+*/
+export type GithubWebhookAccess = 'read' | 'write';
+
+/**
+No GitHub token is set, or GitHub refused a request for a repository's
+hooks. GitHub answers 404 for a token that cannot see the hooks and 403 for
+a token without the permission.
+*/
+export class GithubWebhookPermissionError extends CliError {
+	constructor(
+		public readonly repository: string,
+		public readonly access: GithubWebhookAccess,
+		public readonly isTokenSet: boolean,
+		options?: ErrorOptions
+	) {
+		super(
+			isTokenSet
+				? `GitHub refused access to the webhooks of ${repository}. Set GH_TOKEN or GITHUB_TOKEN to a token with the repository permission "Webhooks: ${access}".`
+				: `No GitHub token is set. Set GH_TOKEN or GITHUB_TOKEN to a token with the repository permission "Webhooks: ${access}" for ${repository}.`,
+			options
+		);
+		this.name = 'GithubWebhookPermissionError';
+	}
+
+	override get exitCode(): number {
+		return authExitCode;
+	}
+}
+
+/**
+GitHub answered 404 for a request about one hook. Every webhook step lists
+the repository's hooks first, and a token without access to the repository
+fails there, so a later 404 means that the hook no longer exists.
+*/
+export class GithubHookNotFoundError extends CliError {
+	constructor(
+		public readonly repository: string,
+		public readonly hookId: number,
+		options?: ErrorOptions
+	) {
+		super(
+			`Hook ${String(hookId)} of ${repository} no longer exists on GitHub. Run \`cupboard github setup\` to create the hook again.`,
+			options
+		);
+		this.name = 'GithubHookNotFoundError';
+	}
+}
+
+/**
+Setup applied the tenant configuration but could not configure the
+repository's GitHub webhook. The exit status is the cause's, so a missing
+permission exits 77.
+*/
+export class GithubSetupWebhookError extends CliCausedError {
+	constructor(options: { readonly cause: unknown }) {
+		super(
+			'The tenant configuration was applied, but the GitHub webhook was not configured. ' +
+				'Re-run `cupboard github setup` once the cause is fixed, or pass --skip-webhook to close pull-request caches only through their idle lifetime.',
+			{ cause: options.cause }
+		);
+		this.name = 'GithubSetupWebhookError';
+	}
+}
+
+/**
+The server answered a request for a webhook key with a bearer key.
+*/
+export class WebhookKeyResponseError extends CliError {
+	constructor() {
+		super(
+			'The server answered the request for a webhook key with a bearer key. Upgrade the deployment to a release with webhook keys.'
+		);
+		this.name = 'WebhookKeyResponseError';
+	}
+}
+
+/**
+GitHub recorded a non-2xx status for the ping that setup sent to the hook.
+*/
+export class GithubWebhookPingFailedError extends CliError {
+	constructor(
+		public readonly hookId: number,
+		public readonly status: number
+	) {
+		super(
+			`GitHub's ping to hook ${String(hookId)} received HTTP ${String(status)}. ` +
+				'Run `cupboard github check` to see the hook and its deliveries.'
+		);
+		this.name = 'GithubWebhookPingFailedError';
+	}
+}
+
+/**
 An access-key option or variable has a value that is not an access key. These
 options accept only access keys; an access token is refused.
 */

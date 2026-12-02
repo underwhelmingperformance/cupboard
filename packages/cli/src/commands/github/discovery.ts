@@ -104,6 +104,13 @@ export interface DiscoveredPublishingJob {
 	closes the pull request's cache in `closed` runs.
 	*/
 	readonly doesClosePullRequestCache?: boolean;
+	/**
+	Set for an installable job that manages a pull-request cache, when the
+	check can read the flake workflow of the job's pinned release. It is true
+	when that flake workflow has the `close-cache` job. Such a release has a
+	CLI that cannot read a cache summary with an idle lifetime.
+	*/
+	readonly releaseHasCloseCacheJob?: boolean;
 	readonly workflowRef: string;
 	readonly workflowRefInput?: string;
 	readonly inputs: WorkflowInputs;
@@ -850,6 +857,43 @@ function accessKeyWiring(
 	return cache === 'none' && view === 'none' ? undefined : { cache, view };
 }
 
+function hasCloseCacheJob(workflow: Workflow): boolean {
+	return Object.hasOwn(workflow.jobs ?? {}, 'close-cache');
+}
+
+/**
+Whether the flake workflow at `reference`, an exact workflow reference, has
+the `close-cache` job of the releases before webhook closure. Undefined when
+GitHub refuses to show the workflow or the file is not a workflow.
+*/
+export async function pinnedWorkflowClosesPullRequestCache(
+	reference: string,
+	source: WorkflowSource
+): Promise<boolean | undefined> {
+	const selected = parseExactWorkflowReference(reference);
+
+	try {
+		const content = await source.read(
+			`${selected.owner}/${selected.repo}`,
+			selected.path,
+			selected.pin.value
+		);
+
+		return hasCloseCacheJob(
+			yamlFile(content, selected.path, workflowSchema, 'a workflow object')
+		);
+	} catch (error) {
+		if (
+			error instanceof WorkflowDiscoveryError ||
+			error instanceof GithubPermissionError
+		) {
+			return undefined;
+		}
+
+		throw error;
+	}
+}
+
 export async function discoverPublishingJobs(
 	repository: string,
 	branch: string,
@@ -938,7 +982,7 @@ export async function discoverPublishingJobs(
 			return undefined;
 		}
 
-		return Object.hasOwn(pinned.workflow.jobs ?? {}, 'close-cache');
+		return hasCloseCacheJob(pinned.workflow);
 	}
 
 	async function flakeWorkflowRecording(
@@ -1391,6 +1435,12 @@ export async function discoverPublishingJobs(
 				kind === 'flake' && isPullRequestCacheManaged
 					? await flakeWorkflowClosesPullRequestCache(workflowReference)
 					: undefined;
+			const releaseHasCloseCacheJob =
+				kind === 'installable' && isPullRequestCacheManaged
+					? await flakeWorkflowClosesPullRequestCache(
+							`${cupboardWorkflowPrefix}cupboard-flake-publish.yml${workflowReference.slice(workflowReference.lastIndexOf('@'))}`
+						)
+					: undefined;
 
 			const keys = secretKeys(job.secrets, context.secretKeys);
 			const readSecrets = accessKeyWiring(keys);
@@ -1410,6 +1460,9 @@ export async function discoverPublishingJobs(
 				}),
 				...(doesClosePullRequestCache !== undefined && {
 					doesClosePullRequestCache
+				}),
+				...(releaseHasCloseCacheJob !== undefined && {
+					releaseHasCloseCacheJob
 				}),
 				workflowRef: workflowReference,
 				...(!pin.startsWith('refs/') &&

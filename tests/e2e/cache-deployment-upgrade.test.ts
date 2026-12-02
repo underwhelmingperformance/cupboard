@@ -743,7 +743,8 @@ it('lets a pull-request token create its cache on an upgraded tenant', async () 
 		// the one the harness can sign for.
 		await owner.oidcTrust.add({
 			...githubPrAddBody(tenantUrl, repository, {
-				repo: repository.fullName
+				repo: repository.fullName,
+				closeCache: false
 			}),
 			issuer: server.issuerUrl
 		});

@@ -96,6 +96,13 @@ export function isRpcCacheAlreadyExistsError(error: unknown): boolean {
 }
 
 /**
+Whether the server refused a cache update because the cache is closed.
+*/
+export function isRpcCacheClosedError(error: unknown): boolean {
+	return error instanceof ORPCError && error.code === 'CACHE_CLOSED';
+}
+
+/**
 Whether a dependency-status request was refused because it did not declare
 its sources.
 */

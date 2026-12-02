@@ -68,6 +68,12 @@ export interface OctokitClientOptions {
 	readonly request?: OctokitRequestOptions;
 	readonly replaySafety?: ReplaySafety;
 	readonly retryBaseDelayMs?: number;
+	/**
+	Whether the throttling plugin queues requests. It sends writes at least
+	one second apart, as GitHub asks of integrations. Tests pass `false` to
+	send writes to a stub API without that wait.
+	*/
+	readonly isThrottled?: boolean;
 }
 
 /**
@@ -114,6 +120,7 @@ export function createOctokitClient(
 		...(options.baseUrl !== undefined && { baseUrl: options.baseUrl }),
 		request,
 		throttle: {
+			enabled: options.isThrottled ?? true,
 			onRateLimit: () => false,
 			onSecondaryRateLimit: () => false
 		},
