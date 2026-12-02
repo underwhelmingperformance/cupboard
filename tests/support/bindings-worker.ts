@@ -3,6 +3,7 @@ import type { z } from 'zod';
 
 import {
 	type boundStatementSchema,
+	githubWebhookDeliveryRequestSchema,
 	kvPutRequestSchema,
 	manualAlarmRequestSchema,
 	objectHeadRequestSchema,
@@ -53,6 +54,10 @@ interface ManualAlarmObject {
 	runAlarmPass(): Promise<void>;
 	endManualAlarms(): Promise<void>;
 	isManualAlarmFenceOpen(): Promise<boolean>;
+	processGithubWebhookDelivery(
+		message: unknown,
+		attempts: number
+	): Promise<unknown>;
 }
 
 interface DurableObjectBinding {
@@ -106,6 +111,18 @@ type Operation = (
 	request: Request,
 	env: BindingsEnvironment
 ) => Promise<Response>;
+
+interface QueueBatch {
+	readonly messages: readonly {
+		readonly body: unknown;
+		ack(): void;
+	}[];
+}
+
+// The maintenance queue messages that this Worker consumed and no request has
+// taken yet, and the requests that wait for the next message.
+const capturedMessages: unknown[] = [];
+const waitingRequests: ((body: unknown) => void)[] = [];
 
 const operations: Readonly<Record<string, Operation>> = {
 	// Runs each statement on its own, in order. Some migrations set `PRAGMA
@@ -185,6 +202,26 @@ const operations: Readonly<Record<string, Operation>> = {
 
 		return emptyResponse();
 	},
+	async 'POST /github-webhook-delivery'(request, env) {
+		const body = githubWebhookDeliveryRequestSchema.parse(await request.json());
+		const namespace = requiredBinding(env.CUPBOARD_DO, 'CUPBOARD_DO');
+		const stub = namespace.get(namespace.idFromName(body.tenant));
+
+		return Response.json(
+			await stub.processGithubWebhookDelivery(body.message, 1)
+		);
+	},
+	'POST /maintenance-queue/next'() {
+		if (capturedMessages.length > 0) {
+			return Promise.resolve(Response.json(capturedMessages.shift()));
+		}
+
+		return new Promise((resolve) => {
+			waitingRequests.push((body) => {
+				resolve(Response.json(body));
+			});
+		});
+	},
 	async 'POST /manual-alarms'(request, env) {
 		const body = manualAlarmRequestSchema.parse(await request.json());
 		const namespace = requiredBinding(env.CUPBOARD_DO, 'CUPBOARD_DO');
@@ -201,6 +238,19 @@ const operations: Readonly<Record<string, Operation>> = {
 };
 
 export default {
+	queue(batch: QueueBatch): void {
+		for (const message of batch.messages) {
+			const waiting = waitingRequests.shift();
+
+			if (waiting === undefined) {
+				capturedMessages.push(message.body);
+			} else {
+				waiting(message.body);
+			}
+
+			message.ack();
+		}
+	},
 	async fetch(request: Request, env: BindingsEnvironment): Promise<Response> {
 		const operation =
 			operations[`${request.method} ${new URL(request.url).pathname}`];

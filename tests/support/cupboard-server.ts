@@ -157,6 +157,13 @@ export class CupboardTestServer {
 			readonly provision?: false | TenantProvisionSpec;
 			readonly completedTransitions?: readonly TransitionId[];
 			readonly onAbandonedUpgrade?: () => void;
+			/**
+			Send maintenance queue messages to the test bindings Worker instead of
+			the control Worker, so a test can read each message with
+			`nextMaintenanceQueueMessage`, pass it to its consumer and await the
+			result.
+			*/
+			readonly isMaintenanceQueueCaptured?: boolean;
 		} = {}
 	): Promise<CupboardTestServer> {
 		const bundle =
@@ -171,6 +178,8 @@ export class CupboardTestServer {
 		const tenantBindings = {
 			CUPBOARD_LOCAL_DEV: 'true',
 			PUSH_ID_SIGNING_KEY: 'e2e-push-id-signing-key',
+			GITHUB_WEBHOOK_KEY_A: 'e2e-github-webhook-key',
+			GITHUB_WEBHOOK_KEY_CURRENT: 'A',
 			R2_ACCESS_KEY_ID: r2Credentials.accessKeyId,
 			R2_ACCOUNT_ID: r2Credentials.accountId,
 			R2_BUCKET_NAME: r2Credentials.bucketName,
@@ -219,9 +228,11 @@ export class CupboardTestServer {
 						queueProducers: {
 							MAINTENANCE_QUEUE: { queueName: 'cupboard-maintenance' }
 						},
-						queueConsumers: {
-							'cupboard-maintenance': { maxBatchSize: 1, maxBatchTimeout: 0 }
-						},
+						...(options.isMaintenanceQueueCaptured !== true && {
+							queueConsumers: {
+								'cupboard-maintenance': { maxBatchSize: 1, maxBatchTimeout: 0 }
+							}
+						}),
 						ratelimits: {
 							TOKEN_RATE_LIMITER: {
 								namespace_id: '1',
@@ -253,6 +264,11 @@ export class CupboardTestServer {
 						}
 					},
 					bindingsWorker(bindingsScript, {
+						...(options.isMaintenanceQueueCaptured === true && {
+							queueConsumers: {
+								'cupboard-maintenance': { maxBatchSize: 1, maxBatchTimeout: 0 }
+							}
+						}),
 						d1Databases: {
 							CUPBOARD_DB: 'cupboard-e2e',
 							CONTROL_DB: 'cupboard-control-e2e'
@@ -516,6 +532,23 @@ export class CupboardTestServer {
 	*/
 	dispatchGet(url: URL): Promise<MiniflareResponse> {
 		return this.worker.dispatchFetch(url.href);
+	}
+
+	/**
+	Passes a GitHub webhook message to the fixture tenant's consumer and
+	returns its result once processing finishes.
+	*/
+	processGithubWebhookDelivery(message: unknown): Promise<unknown> {
+		return this.bindings.processGithubWebhookDelivery(fixtureTenant, message);
+	}
+
+	/**
+	Returns the body of the next message that the server sent to the
+	maintenance queue, waiting until the queue delivers it. Start the server
+	with `isMaintenanceQueueCaptured`.
+	*/
+	nextMaintenanceQueueMessage(): Promise<unknown> {
+		return this.bindings.nextMaintenanceQueueMessage();
 	}
 
 	withManualAlarms<T>(

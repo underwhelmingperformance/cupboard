@@ -33,7 +33,11 @@ type MiniflareResponse = Awaited<ReturnType<Miniflare['dispatchFetch']>>;
 type BindingsWorkerBindings = Partial<
 	Pick<
 		WorkerOptions,
-		'd1Databases' | 'durableObjects' | 'kvNamespaces' | 'r2Buckets'
+		| 'd1Databases'
+		| 'durableObjects'
+		| 'kvNamespaces'
+		| 'queueConsumers'
+		| 'r2Buckets'
 	>
 >;
 
@@ -319,6 +323,33 @@ export class WorkerBindings {
 
 	async putTenantCacheValue(key: string, value: string): Promise<void> {
 		await this.client.post('/kv/put', { key, value });
+	}
+
+	/**
+	Passes a queued GitHub webhook message to the tenant object's consumer and
+	returns its result once processing finishes.
+	*/
+	async processGithubWebhookDelivery(
+		tenant: string,
+		message: unknown
+	): Promise<unknown> {
+		const response = await this.client.post('/github-webhook-delivery', {
+			tenant,
+			message
+		});
+
+		return response.json();
+	}
+
+	/**
+	Returns the body of the next maintenance queue message, waiting until the
+	queue delivers one. The server must capture the queue with
+	`isMaintenanceQueueCaptured`.
+	*/
+	async nextMaintenanceQueueMessage(): Promise<unknown> {
+		const response = await this.client.post('/maintenance-queue/next', {});
+
+		return response.json();
 	}
 
 	manualAlarms(name: string): TestManualAlarms {

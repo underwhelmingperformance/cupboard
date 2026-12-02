@@ -318,6 +318,17 @@ change. A new connection is still exposed to workerd's 15-second header timeout:
 if workerd accepts a connection and then cannot read its request for 15 seconds,
 it answers 408, and the harness reports that response as an error.
 
+The control Worker consumes the maintenance queue as it does in production. A
+test that must await the processing of one message, such as a GitHub webhook
+delivery, starts the server with `isMaintenanceQueueCaptured`. The test bindings
+Worker then consumes the queue in place of the control Worker and keeps each
+message.
+
+The test reads the next message with `nextMaintenanceQueueMessage`, which waits
+until the queue delivers one. It then passes the message to the tenant object's
+consumer with `processGithubWebhookDelivery`, which returns the consumer's
+result.
+
 [workers-sdk-16445]: https://github.com/cloudflare/workers-sdk/issues/16445
 [workers-sdk-16243]: https://github.com/cloudflare/workers-sdk/issues/16243
 
