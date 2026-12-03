@@ -4,6 +4,7 @@ export {
 	type DerivationSpec,
 	type ResourceLocation,
 	type ResourceSpec,
+	retryAfterErrorDataSchema,
 	type WorkBound,
 	workBoundOf
 } from './base.ts';

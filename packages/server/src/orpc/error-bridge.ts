@@ -22,11 +22,7 @@ import {
 import { ORPCError } from '@orpc/server';
 import { StatusCodes } from 'http-status-codes';
 
-import {
-	d1OverloadRefusal,
-	isControlDatabaseMigrationPending,
-	isD1Overload
-} from '../db/transient.ts';
+import { isControlDatabaseMigrationPending } from '../db/transient.ts';
 import {
 	AccessKeyLimitError,
 	AccessKeyRefusedError,
@@ -67,6 +63,7 @@ import {
 } from '../errors.ts';
 import { serverHttpErrorHeaders } from '../http/error-response.ts';
 import { type FaultOutcome } from '../http/fault-response.ts';
+import { serverRefusal } from '../server-refusal.ts';
 
 const codeByStatus: Record<number, string> = {
 	[StatusCodes.BAD_REQUEST]: 'BAD_REQUEST',
@@ -82,16 +79,6 @@ const codeByStatus: Record<number, string> = {
 	[StatusCodes.SERVICE_UNAVAILABLE]: 'SERVICE_UNAVAILABLE'
 };
 
-// A typed error keeps its own mapping even when a D1 overload is in its cause
-// chain, as in the Hono error handler.
-function isUntypedD1Overload(error: unknown): boolean {
-	return (
-		!(error instanceof ServerHttpError) &&
-		!(error instanceof ORPCError) &&
-		isD1Overload(error)
-	);
-}
-
 /**
 Converts cache, signing-key, tenant-removal and tenant-quota conflicts, and an
 unpublished membership after a tenant create, to the contract's typed errors.
@@ -99,8 +86,10 @@ Other `ServerHttpError` statuses in `codeByStatus` use the corresponding
 generic oRPC code. An unlisted status uses `INTERNAL_SERVER_ERROR`, while the
 original HTTP status and message remain unchanged.
 
-A D1 overload that is not inside a typed error becomes a
-`DatabaseOverloadedError`, which the client can retry, and is logged at `warn`.
+Any other error is classified by `serverRefusal`: a typed error inside a
+Drizzle query error maps as if it had been thrown on its own, a D1 overload
+that is not inside a typed error becomes a `DatabaseOverloadedError` and is
+logged at `warn`, and a transient R2 failure becomes an `R2UnavailableError`.
 Existing `ORPCError` values pass through. Unexpected errors are logged with
 the request logger and returned unchanged so oRPC can mask them with its own
 500 response.
@@ -124,9 +113,9 @@ export function bridgedError(
 	const { responseHeaders, onOutcome } = options;
 	const error = isControlDatabaseMigrationPending(caught)
 		? new ControlDatabaseMigrationPendingError()
-		: isUntypedD1Overload(caught)
-			? d1OverloadRefusal(logger, caught)
-			: caught;
+		: caught instanceof ORPCError
+			? caught
+			: (serverRefusal(logger, caught) ?? caught);
 
 	if (error instanceof RelayedReadRefusal) {
 		onOutcome?.({ kind: 'forwarded' });
@@ -233,7 +222,8 @@ export function bridgedError(
 	if (error instanceof CacheListingProjectionPendingError) {
 		return new ORPCError('CACHE_LISTING_PROJECTION_PENDING', {
 			status: error.status,
-			message: error.message
+			message: error.message,
+			...retryAfterData(error)
 		});
 	}
 
@@ -381,7 +371,7 @@ export function bridgedError(
 	if (error instanceof ServerHttpError) {
 		return new ORPCError(
 			codeByStatus[error.status] ?? 'INTERNAL_SERVER_ERROR',
-			{ status: error.status, message: error.message }
+			{ status: error.status, message: error.message, ...retryAfterData(error) }
 		);
 	}
 
@@ -395,6 +385,16 @@ export function bridgedError(
 	return error;
 }
 
+// The error data that tells a client how long to wait before it retries. The
+// response also has the delay in `Retry-After`.
+function retryAfterData(error: ServerHttpError): {
+	readonly data?: { readonly retryAfterSeconds: number };
+} {
+	return error.retryAfterSeconds === undefined
+		? {}
+		: { data: { retryAfterSeconds: error.retryAfterSeconds } };
+}
+
 /**
 Renders a read probe's refusal in the form that the read contracts' handlers
 use. A route calls it for a refusal that it decides outside a handler.
@@ -404,7 +404,8 @@ export function readProbeErrorResponse(error: ServerHttpError): Response {
 		readProbeOrpcError(error) ??
 		new ORPCError(codeByStatus[error.status] ?? 'INTERNAL_SERVER_ERROR', {
 			status: error.status,
-			message: error.message
+			message: error.message,
+			...retryAfterData(error)
 		});
 	const headers = serverHttpErrorHeaders(error);
 	headers.set('cache-control', 'no-store');

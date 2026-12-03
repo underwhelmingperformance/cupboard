@@ -35,7 +35,7 @@ import {
 	GithubWebhookKeyNotFoundError,
 	GithubWebhookSecretUnavailableError,
 	InsufficientScopeError,
-	ServerHttpError
+	knownServerError
 } from '../errors.ts';
 import { finalGithubWebhookDeliveryAttempt } from '../github/webhook-delivery-attempts.ts';
 import { currentGithubWebhookKey } from '../github/webhook-keys.ts';
@@ -563,9 +563,10 @@ function keyRefusal(
 // A failure's class, which the log records in place of its message, because
 // a message can contain internal details such as SQL.
 function failureCode(error: unknown): string {
-	return error instanceof ServerHttpError
-		? error.name.slice(0, maxDetailLength)
-		: 'unexpected-error';
+	return (
+		knownServerError(error)?.name.slice(0, maxDetailLength) ??
+		'unexpected-error'
+	);
 }
 
 interface DeliveryCursor {

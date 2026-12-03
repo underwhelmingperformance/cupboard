@@ -62,6 +62,7 @@ import * as schema from '../db/schema.ts';
 import {
 	BlobDeclarationConflictError,
 	CacheNotFoundError,
+	knownServerError,
 	NarTooLargeError,
 	QuotaExceededError,
 	SubrequestTimeoutError,
@@ -1431,11 +1432,13 @@ export class CommitPipelineService {
 			]);
 		} catch (error) {
 			// A batch that outlasts its bound can still reach D1.
+			const timeout = knownServerError(error);
+
 			if (
-				error instanceof SubrequestTimeoutError &&
-				error.abandoned !== undefined
+				timeout instanceof SubrequestTimeoutError &&
+				timeout.abandoned !== undefined
 			) {
-				void error.abandoned.finally(record);
+				void timeout.abandoned.finally(record);
 			}
 			throw error;
 		} finally {

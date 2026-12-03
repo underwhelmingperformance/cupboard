@@ -1,4 +1,4 @@
-import { SubrequestTimeoutError } from '../errors.ts';
+import { knownServerError, SubrequestTimeoutError } from '../errors.ts';
 import { type R2ObjectKey } from '../http/http.ts';
 
 import { boundedSubrequest } from './deadline.ts';
@@ -89,11 +89,13 @@ export class ObjectWriteOrder {
 		try {
 			return await mutate();
 		} catch (error) {
+			const timeout = knownServerError(error);
+
 			if (
-				error instanceof SubrequestTimeoutError &&
-				error.abandoned !== undefined
+				timeout instanceof SubrequestTimeoutError &&
+				timeout.abandoned !== undefined
 			) {
-				this.registerAbandoned(keys, error.abandoned);
+				this.registerAbandoned(keys, timeout.abandoned);
 			}
 
 			throw error;

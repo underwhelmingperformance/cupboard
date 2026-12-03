@@ -23,6 +23,7 @@ import {
 	publicationRefusalReasonsCapability,
 	pushCredentialSchema,
 	type PushId,
+	refusalRetryAfterCapability,
 	uploadCapabilitiesHeader,
 	type UploadId,
 	type UploadPathNegotiation,
@@ -58,6 +59,7 @@ import {
 import { PushCredentialIssuer } from '../blob/push-credential.ts';
 import { resumeTenant } from '../control/tenant-registry.ts';
 import * as d1Schema from '../db/d1-schema.ts';
+import { D1StatementFault } from '../db/d1-statement-fault.test-support.ts';
 import { rootIncarnationSchema } from '../db/root-incarnation.ts';
 import * as schema from '../db/schema.ts';
 import {
@@ -2514,6 +2516,78 @@ describe('publication subscriptions', () => {
 				fault.mockRestore();
 				await closeSessionAndWait(session.socket);
 			}
+		}
+	);
+
+	it.each([
+		{ client: 'an earlier client', accepted: publicationSession },
+		{
+			client: 'a client that accepts retry delays',
+			accepted: `${publicationSession},${refusalRetryAfterCapability}`,
+			retryAfterSeconds: 5
+		}
+	])(
+		'refuses an entry as retryable for $client when a D1 query in its admission times out',
+		async ({ accepted, retryAfterSeconds }) => {
+			const token = await initialise();
+			const [entry] = await plannedEntries(token, '/uploads/plan', [
+				distinctPath('9')
+			]);
+			if (entry === undefined) {
+				throw new Error('Expected a planned entry');
+			}
+			// The timeout happens inside the binding, so Drizzle wraps it.
+			const fault = new D1StatementFault(
+				env.CUPBOARD_DB,
+				/from "blob_state" where "blob_state"\."nar_hash" in/,
+				new SubrequestTimeoutError('d1.raw')
+			);
+			const capture = startCapture();
+			const session = await openCommitSession(token, undefined, accepted);
+			let frame;
+			try {
+				session.send({
+					op: 'publish-batch',
+					pushId: testPushId,
+					entries: [entry]
+				});
+				frame = refusalFacts(await session.nextFrame());
+			} finally {
+				capture.stop();
+				fault.restore();
+				await closeSessionAndWait(session.socket);
+			}
+			expect({
+				frame,
+				failures: fault.failures,
+				logged: atWarningOrAbove(capture.logs)
+			}).toStrictEqual({
+				frame: {
+					ev: 'publication-refused',
+					uploadId: entry.operationId,
+					reason: 'temporary-failure',
+					status: StatusCodes.SERVICE_UNAVAILABLE,
+					...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
+					hasMessage: true
+				},
+				failures: 1,
+				logged: [
+					{
+						level: 'warning',
+						category: ['cupboard'],
+						message: 'publication refused',
+						properties: {
+							status: StatusCodes.SERVICE_UNAVAILABLE,
+							operationId: entry.operationId,
+							operation: 'publish',
+							sessionId: stringMatcher,
+							storePathHash: entry.metadata.storePathHash,
+							errorName: 'SubrequestTimeoutError',
+							errorStatus: StatusCodes.SERVICE_UNAVAILABLE
+						}
+					}
+				]
+			});
 		}
 	);
 

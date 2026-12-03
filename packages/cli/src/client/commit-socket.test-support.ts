@@ -49,6 +49,8 @@ export class FakeCommitSocket
 	implements CommitSocket
 {
 	private isOpen = false;
+	private readonly listening = Promise.withResolvers<undefined>();
+	private sendWaiters: ((data: string) => void)[] = [];
 	readonly sent: string[] = [];
 	closed = false;
 
@@ -61,6 +63,27 @@ export class FakeCommitSocket
 			error: [],
 			'unexpected-response': []
 		});
+	}
+
+	override on<E extends keyof CommitSocketEvents>(
+		event: E,
+		listener: (...eventArguments: CommitSocketEvents[E]) => void
+	): this {
+		super.on(event, listener);
+
+		if (event === 'open') {
+			this.listening.resolve(undefined);
+		}
+
+		return this;
+	}
+
+	/**
+	Resolves once the session listens for `open` on this socket, so a test can
+	emit `open` on a connection that the session dials later.
+	*/
+	async connected(): Promise<void> {
+		await this.listening.promise;
 	}
 
 	override emit<E extends keyof CommitSocketEvents>(
@@ -76,6 +99,21 @@ export class FakeCommitSocket
 
 	send(data: string): void {
 		this.sent.push(data);
+		const waiters = this.sendWaiters;
+		this.sendWaiters = [];
+
+		for (const waiter of waiters) {
+			waiter(data);
+		}
+	}
+
+	/**
+	Resolves with the next message that the session sends on this socket.
+	*/
+	nextSend(): Promise<string> {
+		return new Promise((resolve) => {
+			this.sendWaiters.push(resolve);
+		});
 	}
 
 	/**

@@ -744,6 +744,13 @@ export const publicationRefusalReasonsCapability =
 // token.
 export const cacheRemovedVerdictCapability = 'cache-removed-verdict';
 
+// A client accepts this token when it waits for `retryAfterSeconds` before it
+// retries an entry refused by an `error` frame or by a `publication-refused`
+// frame with reason `temporary-failure`. Older clients fail the whole session
+// on a frame with a field that they do not know, so the server includes the
+// field only for a client that accepts this token.
+export const refusalRetryAfterCapability = 'refusal-retry-after';
+
 export const commitCapabilitiesValue = `${commitBatchCapabilityToken},${subscribeIdentityCapabilityToken},${uploadRenewalCapability},${publicationCapability}`;
 
 export function commitCapabilitiesValueWithCredit(
@@ -899,7 +906,8 @@ const commitSessionEventFrameSchema = z.discriminatedUnion('ev', [
 			'temporary-failure'
 		]),
 		status: z.number().int(),
-		message: z.string()
+		message: z.string(),
+		retryAfterSeconds: z.number().int().nonnegative().optional()
 	}),
 	// The optional `grace` fields below are sent only for an upload whose
 	// negotiation accepted the upload-grace-facts capability. A client that did
@@ -927,7 +935,8 @@ const commitSessionEventFrameSchema = z.discriminatedUnion('ev', [
 		ev: z.literal('error'),
 		uploadId: uploadIdSchema,
 		status: z.number().int(),
-		message: z.string()
+		message: z.string(),
+		retryAfterSeconds: z.number().int().nonnegative().optional()
 	}),
 	// Answers a well-formed op this server does not know, naming it, so a newer
 	// client degrades one message at a time, whereas a close would drop the whole

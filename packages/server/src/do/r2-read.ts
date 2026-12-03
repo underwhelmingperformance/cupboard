@@ -3,7 +3,11 @@ import { type RandomSource } from '@cupboard/shared/backoff';
 import { abortableSleep, transientRetryBackoff } from '@cupboard/shared/retry';
 import type { Span } from '@opentelemetry/api';
 
-import { R2ReadUnavailableError, SubrequestTimeoutError } from '../errors.ts';
+import {
+	knownServerError,
+	R2ReadUnavailableError,
+	SubrequestTimeoutError
+} from '../errors.ts';
 import { withSpan } from '../observability/span.ts';
 
 import {
@@ -130,7 +134,7 @@ export function getR2Object(
 				return result;
 			} catch (error) {
 				const disposition =
-					error instanceof SubrequestTimeoutError
+					knownServerError(error) instanceof SubrequestTimeoutError
 						? 'timeout'
 						: error instanceof R2ReadUnavailableError
 							? 'exhausted'

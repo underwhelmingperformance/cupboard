@@ -3,6 +3,7 @@ import { type Capture, startCapture } from '@cupboard/logger/testing';
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
 import { narInfoInvalidErrorCode } from '@cupboard/protocol/contract';
 import { uploadIdSchema } from '@cupboard/protocol/upload';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { Hono } from 'hono';
 import { StatusCodes } from 'http-status-codes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,12 +14,14 @@ import {
 } from '../db/transient.test-support.ts';
 import { sharedFactsRefusal } from '../db/transient.ts';
 import {
+	CommitSessionGrantsUnavailableError,
 	InsufficientScopeError,
 	InvalidAccessTokenError,
 	MetadataNarInfoInvalidError,
 	PublicationResendRequiredError,
 	R2UnavailableError,
 	ServerHttpError,
+	SubrequestTimeoutError,
 	UnauthenticatedError,
 	UploadNotFoundError,
 	UploadRequestLimitExceededError
@@ -347,6 +350,55 @@ describe('serverErrorHandler for a runtime fault', () => {
 });
 
 describe('serverErrorHandler failure records', () => {
+	it.each([
+		{
+			name: 'a subrequest timeout inside a Drizzle query error',
+			error: new DrizzleQueryError(
+				'select 1',
+				[],
+				new SubrequestTimeoutError('d1.raw')
+			),
+			retryAfter: '5',
+			errorName: 'SubrequestTimeoutError'
+		},
+		{
+			name: 'a typed error whose cause is a subrequest timeout',
+			error: new CommitSessionGrantsUnavailableError(
+				new SubrequestTimeoutError('d1.raw')
+			),
+			retryAfter: undefined,
+			errorName: 'CommitSessionGrantsUnavailableError'
+		}
+	])(
+		'renders the outermost typed error for $name',
+		async ({ error, retryAfter, errorName }) => {
+			const capture = startCapture();
+			const response = await appThatThrows(error).request('/');
+			capture.stop();
+
+			expect({
+				status: response.status,
+				retryAfter: response.headers.get('retry-after') ?? undefined,
+				logs: capture.logs
+			}).toStrictEqual({
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				retryAfter,
+				logs: [
+					{
+						level: 'warning',
+						category: ['cupboard'],
+						message: 'server fault response',
+						properties: {
+							errorName,
+							errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
+							status: StatusCodes.SERVICE_UNAVAILABLE
+						}
+					}
+				]
+			});
+		}
+	);
+
 	it.each([
 		{
 			name: 'an R2 503',

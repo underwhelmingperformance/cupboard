@@ -2027,6 +2027,14 @@ semaphore, so these entries exceed the tenant's credit budget by at most the
 semaphore's size. A changed declaration and changed parameters are refused with
 `invalid-publication` and status 409.
 
+An `error` frame, and a `publication-refused` frame with the reason
+`temporary-failure`, include `retryAfterSeconds` when the refusal has a retry
+delay and the client accepts `refusal-retry-after`. The client waits for that
+delay, up to 60 seconds, before it sends the entry again. Without the field, it
+uses its own backoff. An earlier client fails the whole session on a frame with
+a field that it does not know, so the server sends it the frame without the
+field.
+
 The server answers every subscription, and a `publish-batch` entry for a
 concluded operation, as follows. A `publish-batch` entry whose operation needs
 work goes through admission and never receives `resend`.
@@ -2818,6 +2826,15 @@ which the tenant object serves. A few endpoints handle raw requests outside the
 contracts: the OAuth endpoints, the Nix binary-cache protocol, the commit
 WebSocket, endpoints that stream objects, and the GitHub webhook. GitHub is the
 webhook's client, and its signature covers the raw body bytes.
+
+A refusal that the client can retry has its delay in `Retry-After`. The admin
+APIs also put the delay in the error's `data.retryAfterSeconds`, unless the
+error is a contract error with data of its own. The CLI's transport retries a
+replay-safe request after the delay, up to five seconds, and the CLI's error
+message gives the delay. Drizzle wraps an error that the D1 binding throws
+during a query in an error of its own, and the server classifies the typed error
+inside that wrapper. A D1 call that misses its deadline therefore produces a 503
+with `Retry-After: 5`, whether or not Drizzle made the call.
 
 ## Deployments and upgrades
 

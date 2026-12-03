@@ -948,7 +948,8 @@ describe('cache metadata probe', () => {
 				defined: false,
 				code: 'SERVICE_UNAVAILABLE',
 				status: StatusCodes.SERVICE_UNAVAILABLE,
-				message: stringMatcher
+				message: stringMatcher,
+				data: { retryAfterSeconds: 5 }
 			},
 			authorityAttempts: 2,
 			canonicalCalls: []
@@ -1182,7 +1183,12 @@ describe('cache metadata probe', () => {
 					})
 				),
 			StatusCodes.SERVICE_UNAVAILABLE,
-			{ code: 'SERVICE_UNAVAILABLE', defined: false, isPathKnown: false }
+			{
+				code: 'SERVICE_UNAVAILABLE',
+				defined: false,
+				isPathKnown: false,
+				retryAfterSeconds: 5
+			}
 		],
 		[
 			'authentication refusal',
@@ -1191,7 +1197,11 @@ describe('cache metadata probe', () => {
 					status: StatusCodes.UNAUTHORIZED
 				}),
 			StatusCodes.UNAUTHORIZED,
-			{ code: 'UNAUTHORIZED', defined: true, isPathKnown: false }
+			{
+				code: 'UNAUTHORIZED',
+				defined: true,
+				isPathKnown: false
+			}
 		],
 		[
 			'backend refusal',
@@ -1200,7 +1210,11 @@ describe('cache metadata probe', () => {
 					status: StatusCodes.SERVICE_UNAVAILABLE
 				}),
 			StatusCodes.SERVICE_UNAVAILABLE,
-			{ code: 'SERVICE_UNAVAILABLE', defined: false, isPathKnown: false }
+			{
+				code: 'SERVICE_UNAVAILABLE',
+				defined: false,
+				isPathKnown: false
+			}
 		]
 	] as const)(
 		'does not report %s as missing metadata',
@@ -1241,7 +1255,10 @@ describe('cache metadata probe', () => {
 					code: error.code,
 					status,
 					message: stringMatcher,
-					...(error.isPathKnown && { data: { storePath: path.storePath } })
+					...(error.isPathKnown && { data: { storePath: path.storePath } }),
+					...('retryAfterSeconds' in error && {
+						data: { retryAfterSeconds: error.retryAfterSeconds }
+					})
 				}
 			});
 		}

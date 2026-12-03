@@ -60,6 +60,7 @@ import {
 	publicationResultSchema,
 	type PushId,
 	pushRootWritesCapability,
+	refusalRetryAfterCapability,
 	type SessionId,
 	sessionIdSchema,
 	uploadCapabilitiesHeader,
@@ -101,7 +102,6 @@ import { sha256Hex } from '../crypto/crypto.ts';
 import { type CacheId, type ResolvedCache } from '../db/cache.ts';
 import { summariseLocalStepError } from '../db/local-step-attempts.ts';
 import * as schema from '../db/schema.ts';
-import { d1OverloadRefusal, isD1Overload } from '../db/transient.ts';
 import {
 	CacheCatalogueMigrationPendingError,
 	CacheNotFoundError,
@@ -112,6 +112,7 @@ import {
 	CommitUpgradeRequiredError,
 	InsufficientScopeError,
 	InvalidAccessTokenError,
+	knownServerError,
 	LocalSchemaMigrationPendingError,
 	PublicationConflictError,
 	PublicationExpiryPendingError,
@@ -121,7 +122,6 @@ import {
 	PublicationResendRequiredError,
 	PublicationStateChangedError,
 	R2PresignConfigurationMissingError,
-	R2UnavailableError,
 	ServerHttpError,
 	SubrequestTimeoutError,
 	TenantNotConfiguredError,
@@ -209,6 +209,7 @@ import {
 	narAuthorityForView,
 	serveNar
 } from '../read/read.ts';
+import { serverRefusal } from '../server-refusal.ts';
 
 import {
 	armAlarmNoLaterThan,
@@ -314,9 +315,9 @@ import {
 import { PathReadAuthorityService } from './path-read-authority-service.ts';
 import { PrincipalAuthenticator } from './principal-authenticator.ts';
 import { publicationFailure, PublicationStore } from './publication-store.ts';
-import { isTransientR2Error } from './r2-read.ts';
 import { ReconcileQueueService } from './reconcile-queue-service.ts';
 import { RefreshSessionsService } from './refresh-sessions-service.ts';
+import { refusalRetryAfter } from './refusal-retry-after.ts';
 import { RetentionService } from './retention-service.ts';
 import { RetryClockService } from './retry-clock-service.ts';
 import {
@@ -1372,6 +1373,10 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			request,
 			cacheRemovedVerdictCapability
 		);
+		const hasRefusalRetryAfter = hasAcceptedCapability(
+			request,
+			refusalRetryAfterCapability
+		);
 		if (!hasPublication) {
 			this.context.cacheRepository.require(cache);
 		}
@@ -1403,7 +1408,8 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				reuseGrantsStored: true,
 				...(hasPublication && { publication: true as const }),
 				...(hasRefusalReasons && { publicationRefusalReasons: true as const }),
-				...(hasCacheRemovedVerdicts && { cacheRemovedVerdicts: true })
+				...(hasCacheRemovedVerdicts && { cacheRemovedVerdicts: true }),
+				...(hasRefusalRetryAfter && { refusalRetryAfter: true })
 			},
 			hasNegotiatedCredit,
 			Date.now()
@@ -1563,7 +1569,8 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 								ev: 'error',
 								uploadId,
 								status: error.status,
-								message: error.message
+								message: error.message,
+								...refusalRetryAfter(socket, error)
 							}
 				);
 			}
@@ -2393,41 +2400,33 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				return;
 			}
 
-			if (!(error instanceof ServerHttpError) && isD1Overload(error)) {
-				const overload = d1OverloadRefusal(
-					sessionLogger.with({ uploadId }),
-					error
-				);
-				warnOfRefusal(sessionLogger, 'commit refused', overload, { uploadId });
+			const known = serverRefusal(sessionLogger.with({ uploadId }), error);
+
+			// Preserve client-facing errors, but never expose an internal exception
+			// over the socket.
+			if (known === undefined) {
+				sessionLogger
+					.with({ uploadId })
+					.error('commit failed with an internal error', { error });
 				sendCommitSessionFrame(socket, {
 					ev: 'error',
 					uploadId,
-					status: overload.status,
-					message: overload.message
+					status: StatusCodes.INTERNAL_SERVER_ERROR,
+					message: 'internal error'
 				});
 				return;
 			}
 
-			// Preserve client-facing errors, but never expose an internal exception
-			// over the socket.
-			const isKnown = error instanceof ServerHttpError;
-
-			if (isKnown) {
-				warnOfRefusal(sessionLogger, 'commit refused', error, {
-					uploadId,
-					...(storePathHash !== undefined && { storePathHash })
-				});
-			} else {
-				sessionLogger
-					.with({ uploadId })
-					.error('commit failed with an internal error', { error });
-			}
-
+			warnOfRefusal(sessionLogger, 'commit refused', known, {
+				uploadId,
+				...(storePathHash !== undefined && { storePathHash })
+			});
 			sendCommitSessionFrame(socket, {
 				ev: 'error',
 				uploadId,
-				status: isKnown ? error.status : StatusCodes.INTERNAL_SERVER_ERROR,
-				message: isKnown ? error.message : 'internal error'
+				status: known.status,
+				message: known.message,
+				...refusalRetryAfter(socket, known)
 			});
 		}
 	}
@@ -4423,7 +4422,8 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 						ev: 'error',
 						uploadId: request.uploadId,
 						status: unavailable.status,
-						message: unavailable.message
+						message: unavailable.message,
+						...refusalRetryAfter(socket, unavailable)
 					});
 					return;
 				}
@@ -4475,7 +4475,12 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			const answered = new Set<UploadId>();
 
 			try {
-				const authority = await this.sessionReuseAuthority(cache, attachment);
+				let authority: ReuseAuthority;
+				try {
+					authority = await this.sessionReuseAuthority(cache, attachment);
+				} catch (error) {
+					throw new CommitSessionGrantsUnavailableError(error);
+				}
 				await mapWithConcurrency(
 					request.commits,
 					maxOutgoingConnections,
@@ -4522,25 +4527,38 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				);
 			} catch (error) {
 				// An escaped entry failure can prevent later entries from starting.
-				// Return a retryable result for every entry without a frame and keep the
-				// internal exception in server logs.
+				// Answer every entry without a frame and keep the internal exception in
+				// server logs. A refusal that the server models keeps its status and
+				// retry delay. The server cannot tell whether a retry would clear any
+				// other error, so it answers 500, which the client does not retry.
 				logger.error(
 					'commit batch stopped after an error escaped per-entry handling',
 					{ error }
 				);
+				const known = serverRefusal(logger, error);
 
 				for (const entry of request.commits) {
 					if (answered.has(entry.uploadId)) {
 						continue;
 					}
 
-					sendCommitSessionFrame(socket, {
-						ev: 'error',
-						uploadId: entry.uploadId,
-						status: StatusCodes.SERVICE_UNAVAILABLE,
-						message:
-							'The server stopped processing the commit batch before it produced a result for this entry.'
-					});
+					sendCommitSessionFrame(
+						socket,
+						known === undefined
+							? {
+									ev: 'error',
+									uploadId: entry.uploadId,
+									status: StatusCodes.INTERNAL_SERVER_ERROR,
+									message: 'internal error'
+								}
+							: {
+									ev: 'error',
+									uploadId: entry.uploadId,
+									status: known.status,
+									message: known.message,
+									...refusalRetryAfter(socket, known)
+								}
+					);
 				}
 			} finally {
 				const abandoned = request.commits.length - released;
@@ -4801,7 +4819,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 
 			return { kind: 'claimed', batch };
 		} catch (error) {
-			if (!(error instanceof SubrequestTimeoutError)) {
+			if (!(knownServerError(error) instanceof SubrequestTimeoutError)) {
 				throw error;
 			}
 
@@ -5031,7 +5049,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 
 			return { kind: 'recorded', applied };
 		} catch (error) {
-			if (error instanceof SubrequestTimeoutError) {
+			if (knownServerError(error) instanceof SubrequestTimeoutError) {
 				return {
 					kind: 'timed-out',
 					unheld: this.verification.unheldClaims(
@@ -5597,14 +5615,10 @@ function refusePublication(
 	const uploadId = entry.operationId;
 	const error = isSubrequestSliceRefusal(failure)
 		? new CommitEntrySubrequestsExhaustedError()
-		: !(failure instanceof ServerHttpError) && isD1Overload(failure)
-			? d1OverloadRefusal(
-					rootLogger().with({ operationId: uploadId, operation }),
-					failure
-				)
-			: isTransientR2Error(failure)
-				? new R2UnavailableError(failure)
-				: failure;
+		: (serverRefusal(
+				rootLogger().with({ operationId: uploadId, operation }),
+				failure
+			) ?? failure);
 	if (error instanceof CommitEntrySubrequestsExhaustedError) {
 		recordRefusedUnit();
 	}
@@ -5651,7 +5665,8 @@ function refusePublication(
 				? reason
 				: releasedRefusalReason(reason),
 		status: isKnown ? error.status : StatusCodes.INTERNAL_SERVER_ERROR,
-		message: isKnown ? error.message : 'internal error'
+		message: isKnown ? error.message : 'internal error',
+		...(isKnown && refusalRetryAfter(socket, error))
 	});
 }
 
@@ -5666,7 +5681,8 @@ function answerExhaustedEntry(socket: WebSocket, uploadId: UploadId): void {
 		ev: 'error',
 		uploadId,
 		status: exhausted.status,
-		message: exhausted.message
+		message: exhausted.message,
+		...refusalRetryAfter(socket, exhausted)
 	});
 }
 

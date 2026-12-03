@@ -4,6 +4,7 @@ import {
 	type SubrequestHold
 } from '../do/subrequest-slice.ts';
 import {
+	knownServerError,
 	StoredObjectInconsistentError,
 	SubrequestTimeoutError,
 	UploadedObjectNotFoundError
@@ -589,16 +590,17 @@ class StoredNarChunks implements StoredNarChunkSource {
 			buffer = await range.filled;
 		} catch (error) {
 			this.signal.throwIfAborted();
+			const timeout = knownServerError(error);
 
 			if (
-				!(error instanceof SubrequestTimeoutError) ||
-				error.subrequest !== 'r2.get'
+				!(timeout instanceof SubrequestTimeoutError) ||
+				timeout.subrequest !== 'r2.get'
 			) {
 				throw error;
 			}
 
 			// The queued ranges share one reserved head get. Use it to read to EOF.
-			this.stopPrefetch.abort(error);
+			this.stopPrefetch.abort(timeout);
 			for (const queued of this.ahead.splice(0)) {
 				void queued.stop();
 			}

@@ -142,7 +142,9 @@ function requestError(
 	}
 
 	if (error instanceof errors.AdminApiTransientError) {
-		return 'The server is temporarily unavailable or busy. Wait a moment, then retry the command.';
+		return error.retryAfterSeconds === undefined
+			? 'The server is temporarily unavailable or busy. Wait a moment, then retry the command.'
+			: `The server is temporarily unavailable or busy. Wait ${String(error.retryAfterSeconds)} seconds, then retry the command.`;
 	}
 
 	if (error instanceof errors.CupboardHttpError) {

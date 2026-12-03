@@ -4,6 +4,7 @@ import {
 	accessKeyRefusedErrorCode,
 	accessKeyRefusedErrorDataSchema
 } from '@cupboard/protocol/access-keys';
+import { retryAfterErrorDataSchema } from '@cupboard/protocol/contract';
 import { dependencySourcesRequiredErrorCode } from '@cupboard/protocol/dependency-status';
 import {
 	tenantMembershipUnpublishedErrorDataSchema,
@@ -291,11 +292,18 @@ export function translateRpcError(
 				(status) => status === error.status
 			);
 
-			return transientStatus === undefined
-				? error
-				: new AdminApiTransientError(transientStatus, String(error.code), {
-						cause: error
-					});
+			if (transientStatus === undefined) {
+				return error;
+			}
+
+			const retry = retryAfterErrorDataSchema.safeParse(error.data);
+
+			return new AdminApiTransientError(transientStatus, String(error.code), {
+				cause: error,
+				...(retry.success && {
+					retryAfterSeconds: retry.data.retryAfterSeconds
+				})
+			});
 		}
 	}
 }

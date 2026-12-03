@@ -22,6 +22,7 @@ import { type RandomSource } from '@cupboard/shared/backoff';
 import { StatusCodes } from 'http-status-codes';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ManualClock } from '../../../../tests/support/manual-clock.ts';
 import { cliExitCode } from '../cli.ts';
 import {
 	CacheRemovedError,
@@ -45,6 +46,7 @@ import {
 	type CommitSessionTarget,
 	type CommitSocket,
 	type CommitSocketCredentials,
+	type EntryRetryClock,
 	parseCapabilities,
 	runCommitSession
 } from './commit-socket.ts';
@@ -121,6 +123,7 @@ interface SessionTestOptions {
 	readonly pushId?: () => Promise<PushId>;
 	// Record each connection time so tests can measure reconnect delays.
 	readonly connectedAt?: number[];
+	readonly entryRetryClock?: EntryRetryClock;
 }
 
 function fixedAttempt(
@@ -172,7 +175,8 @@ function openSessionOver(
 			random: options.random,
 			onFailure: options.onFailure,
 			onWaiting: options.onWaiting,
-			pushId: options.pushId
+			pushId: options.pushId,
+			entryRetryClock: options.entryRetryClock
 		}
 	);
 }
@@ -5046,4 +5050,164 @@ describe('publication operations', () => {
 			session.close();
 		}
 	);
+});
+
+describe('runCommitSession retry delays', () => {
+	it.each([
+		{ name: 'the delay that the frame states', seconds: 12, delayMs: 12_000 },
+		{ name: 'at most the Retry-After cap', seconds: 600, delayMs: 60_000 }
+	])(
+		'waits for $name before it sends a refused entry again',
+		async ({ seconds, delayMs }) => {
+			const clock = new ManualClock();
+			const requested = Promise.withResolvers<number>();
+			const socket = new FakeCommitSocket();
+			const session = openSession(socket, {
+				entryRetryClock: {
+					now: clock.now,
+					wait: (milliseconds, signal) => {
+						requested.resolve(milliseconds);
+
+						return clock.wait(milliseconds, signal);
+					}
+				}
+			});
+			const commit = session.commit(target);
+
+			socket.emit('open');
+			const [original] = socket.sent;
+			socket.emit(
+				'message',
+				frame({
+					ev: 'error',
+					uploadId,
+					status: StatusCodes.SERVICE_UNAVAILABLE,
+					message: 'busy',
+					retryAfterSeconds: seconds
+				})
+			);
+			const requestedMs = await requested.promise;
+			const resent = socket.nextSend();
+			clock.advanceTo(requestedMs);
+			const retried = await resent;
+			socket.emit(
+				'message',
+				frame({
+					ev: 'settled',
+					uploadId,
+					response: { storePathHash, narHash, status: 'committed' }
+				})
+			);
+
+			expect({
+				requestedMs,
+				retried,
+				acknowledged: await ackOf(commit)
+			}).toStrictEqual({
+				requestedMs: delayMs,
+				retried: original,
+				acknowledged: { storePathHash, narHash, status: 'committed' }
+			});
+		}
+	);
+
+	it('waits for the rest of the delay when it reconnects inside the delay', async () => {
+		const clock = new ManualClock();
+		const waits: number[] = [];
+		const first = new FakeCommitSocket();
+		const second = new FakeCommitSocket();
+		const session = openSessionOver([first, second], {
+			reconnectBackoffMs: 0,
+			entryRetryClock: {
+				now: clock.now,
+				wait: (milliseconds, signal) => {
+					waits.push(milliseconds);
+
+					return clock.wait(milliseconds, signal);
+				}
+			}
+		});
+		const commit = session.commit(target);
+
+		first.emit('open');
+		first.emit(
+			'message',
+			frame({
+				ev: 'error',
+				uploadId,
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				message: 'busy',
+				retryAfterSeconds: 12
+			})
+		);
+		clock.advanceTo(5000);
+		first.emit('close', 1006, '');
+		await second.connected();
+		second.emit('open');
+
+		expect({ waits, sentOnReconnect: [...second.sent] }).toStrictEqual({
+			waits: [12_000, 7000],
+			sentOnReconnect: []
+		});
+
+		const resent = second.nextSend();
+		clock.advanceTo(12_000);
+		const retried = await resent;
+		second.emit(
+			'message',
+			frame({
+				ev: 'settled',
+				uploadId,
+				response: { storePathHash, narHash, status: 'committed' }
+			})
+		);
+
+		expect({
+			first: first.sent,
+			retried,
+			acknowledged: await ackOf(commit)
+		}).toStrictEqual({
+			first: [commitOp(uploadId)],
+			retried: commitOp(uploadId),
+			acknowledged: { storePathHash, narHash, status: 'committed' }
+		});
+	});
+
+	it('aborts the wait for a retry when the session fails during it', async () => {
+		const clock = new ManualClock();
+		const waitSignals: AbortSignal[] = [];
+		const controller = new AbortController();
+		const reason = new Error('push cancelled');
+		const socket = new FakeCommitSocket();
+		const session = openSession(socket, {
+			signal: controller.signal,
+			entryRetryClock: {
+				now: clock.now,
+				wait: (milliseconds, signal) => {
+					waitSignals.push(signal);
+
+					return clock.wait(milliseconds, signal);
+				}
+			}
+		});
+		const failure = rejectedBy(session.commit(target), Error);
+
+		socket.emit('open');
+		socket.emit(
+			'message',
+			frame({
+				ev: 'error',
+				uploadId,
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				message: 'busy',
+				retryAfterSeconds: 12
+			})
+		);
+		controller.abort(reason);
+
+		expect({
+			failure: await failure,
+			waitsAborted: waitSignals.map((signal) => signal.aborted)
+		}).toStrictEqual({ failure: reason, waitsAborted: [true] });
+	});
 });

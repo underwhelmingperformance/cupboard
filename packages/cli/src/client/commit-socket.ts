@@ -189,6 +189,23 @@ export interface CommitSessionOptions {
 	the session sends no renewals.
 	*/
 	readonly pushId?: () => Promise<PushId>;
+	/**
+	Times the retry of an entry that the server refused with a retryable
+	status. The default uses `performance.now()` and a timer that does not keep
+	the process alive.
+	*/
+	readonly entryRetryClock?: EntryRetryClock;
+}
+
+/**
+The clock for entry retries. `wait` ends early when `signal` aborts.
+*/
+export interface EntryRetryClock {
+	/**
+	Returns milliseconds from an arbitrary origin.
+	*/
+	readonly now: () => number;
+	readonly wait: (milliseconds: number, signal: AbortSignal) => Promise<void>;
 }
 
 /**
@@ -245,7 +262,12 @@ interface SessionEntry {
 	isSubscribed?: boolean;
 	deadline?: NodeJS.Timeout;
 	retryAttempts: number;
-	retryTimer?: NodeJS.Timeout;
+	// When the retry delay that the server stated for the entry ends, on the
+	// entry retry clock. A reconnect keeps it, so the replay waits for the rest
+	// of the delay.
+	retryAfterDeadline?: number;
+	// Aborts the wait before the entry's scheduled retry.
+	retryWait?: AbortController;
 	// Whether the entry was the first entry of the last message that contained
 	// it.
 	ledMessage?: boolean;
@@ -516,6 +538,7 @@ export function runCommitSession(
 	const sessionContext = context.active();
 	const outstanding = new Map<UploadId, SessionEntry>();
 	const maxReconnects = options.maxReconnects ?? defaultMaxReconnects;
+	const entryRetryClock = options.entryRetryClock ?? systemEntryRetryClock;
 	const reconnectBackoff = new ExponentialBackoff(
 		{
 			baseMs: options.reconnectBackoffMs ?? defaultReconnectBackoffMs,
@@ -1103,6 +1126,14 @@ export function runCommitSession(
 		refusalDrainTimer = undefined;
 	};
 
+	const stopEntryTimers = (entry: SessionEntry): void => {
+		if (entry.deadline !== undefined) {
+			clearTimeout(entry.deadline);
+		}
+
+		entry.retryWait?.abort();
+	};
+
 	const teardown = (): void => {
 		clearKeepalive();
 		clearCapacityDeadline();
@@ -1113,13 +1144,7 @@ export function runCommitSession(
 		updateCapacityWait();
 
 		for (const entry of outstanding.values()) {
-			if (entry.deadline !== undefined) {
-				clearTimeout(entry.deadline);
-			}
-
-			if (entry.retryTimer !== undefined) {
-				clearTimeout(entry.retryTimer);
-			}
+			stopEntryTimers(entry);
 		}
 
 		options.signal?.removeEventListener('abort', onAbort);
@@ -1153,6 +1178,11 @@ export function runCommitSession(
 		isClosed = true;
 		failure = error;
 		const entries = outstanding.values().toArray();
+
+		for (const entry of entries) {
+			stopEntryTimers(entry);
+		}
+
 		outstanding.clear();
 		teardown();
 
@@ -1181,14 +1211,7 @@ export function runCommitSession(
 			return;
 		}
 
-		if (entry.deadline !== undefined) {
-			clearTimeout(entry.deadline);
-		}
-
-		if (entry.retryTimer !== undefined) {
-			clearTimeout(entry.retryTimer);
-		}
-
+		stopEntryTimers(entry);
 		outstanding.delete(uploadId);
 
 		if (!entry.acked) {
@@ -1326,7 +1349,10 @@ export function runCommitSession(
 							ev: 'error',
 							uploadId: frame.uploadId,
 							status: frame.status,
-							message: frame.message
+							message: frame.message,
+							...(frame.retryAfterSeconds !== undefined && {
+								retryAfterSeconds: frame.retryAfterSeconds
+							})
 						})
 					);
 					return;
@@ -1485,10 +1511,9 @@ export function runCommitSession(
 				// Sending a refused first entry again gives it no more calls, so that
 				// refusal takes the counted retries below.
 				if (status === commitEntryResendStatus && entry.ledMessage !== true) {
-					if (entry.retryTimer !== undefined) {
-						clearTimeout(entry.retryTimer);
-						entry.retryTimer = undefined;
-					}
+					entry.retryWait?.abort();
+					entry.retryWait = undefined;
+					entry.retryAfterDeadline = undefined;
 
 					inFlightEntries.delete(errorUploadId);
 					sendCommitsFirst([entry.target]);
@@ -1502,21 +1527,18 @@ export function runCommitSession(
 					entry.retryAttempts < maxEntryRetries
 				) {
 					entry.retryAttempts += 1;
-					const attempt = entry.retryAttempts;
-					const delay = entryRetryBackoff.delayMs(attempt);
+					const now = entryRetryClock.now();
 
-					if (entry.retryTimer !== undefined) {
-						clearTimeout(entry.retryTimer);
+					if (frame.retryAfterSeconds === undefined) {
+						scheduleEntryRetry(
+							entry,
+							now + entryRetryBackoff.delayMs(entry.retryAttempts)
+						);
+					} else {
+						entry.retryAfterDeadline =
+							now + Math.min(frame.retryAfterSeconds * 1000, maxRetryAfterMs);
+						scheduleEntryRetry(entry, entry.retryAfterDeadline);
 					}
-
-					entry.retryTimer = setTimeout(() => {
-						entry.retryTimer = undefined;
-
-						if (isOpened && !isClosed && outstanding.has(errorUploadId)) {
-							sendCommits([entry.target]);
-						}
-					}, delay);
-					entry.retryTimer.unref();
 
 					// The error is the first response for this attempt. Remove the entry
 					// from the in-flight set before its retry returns to the queue.
@@ -1603,6 +1625,36 @@ export function runCommitSession(
 		}
 	};
 
+	// Sends the entry again at `retryAt`. A later retry, a reconnect or the end
+	// of the session aborts the wait.
+	const scheduleEntryRetry = (entry: SessionEntry, retryAt: number): void => {
+		entry.retryWait?.abort();
+		const retryWait = new AbortController();
+		entry.retryWait = retryWait;
+
+		void (async () => {
+			try {
+				await entryRetryClock.wait(
+					Math.max(retryAt - entryRetryClock.now(), 0),
+					retryWait.signal
+				);
+			} catch {
+				return;
+			}
+
+			if (entry.retryWait !== retryWait) {
+				return;
+			}
+
+			entry.retryWait = undefined;
+			entry.retryAfterDeadline = undefined;
+
+			if (isOpened && !isClosed && outstanding.has(entry.target.uploadId)) {
+				sendCommits([entry.target]);
+			}
+		})();
+	};
+
 	// Replay unacknowledged entries as commits. Resume acknowledged entries with
 	// `subscribe`, or with `subscribe-identity` when the server supports recovery
 	// after a settled row has been cleared. Batched commits include path identity
@@ -1612,6 +1664,16 @@ export function runCommitSession(
 		const unacked: CommitSessionTarget[] = [];
 
 		for (const [, entry] of outstanding) {
+			if (
+				entry.retryAfterDeadline !== undefined &&
+				entry.retryAfterDeadline > entryRetryClock.now()
+			) {
+				scheduleEntryRetry(entry, entry.retryAfterDeadline);
+				continue;
+			}
+
+			entry.retryAfterDeadline = undefined;
+
 			if (entry.acked || entry.accepted === true) {
 				ackedTargets.push(entry.target);
 				entry.isSubscribed = entry.target.publication !== undefined;
@@ -1789,16 +1851,12 @@ export function runCommitSession(
 		inFlightEntries.clear();
 		updateCapacityWait();
 
-		// `replayOutstanding` re-sends every un-acked entry on the fresh
-		// connection, so a retry armed on the old one would send its entry a
-		// second time.
+		// `replayOutstanding` sends or schedules every outstanding entry on the
+		// fresh connection, so a retry armed on the old one would send its entry a
+		// second time. The entry keeps its `retryAfterDeadline`.
 		for (const entry of outstanding.values()) {
-			if (entry.retryTimer === undefined) {
-				continue;
-			}
-
-			clearTimeout(entry.retryTimer);
-			entry.retryTimer = undefined;
+			entry.retryWait?.abort();
+			entry.retryWait = undefined;
 		}
 
 		// An idle close with no outstanding entries loses no work. Leave the
@@ -2271,6 +2329,32 @@ function requestedRetryDelayMs(failure: UpgradeFailure): number | undefined {
 
 	return delay === undefined ? undefined : Math.min(delay, maxRetryAfterMs);
 }
+
+// Waits on a timer that does not keep the process alive, so a pending retry
+// cannot delay the exit of a command that has finished.
+function unreferencedWait(
+	milliseconds: number,
+	signal: AbortSignal
+): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			signal.removeEventListener('abort', onAbort);
+			resolve();
+		}, milliseconds);
+		const onAbort = (): void => {
+			clearTimeout(timer);
+			reject(abortReason(signal));
+		};
+
+		timer.unref();
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
+}
+
+const systemEntryRetryClock: EntryRetryClock = {
+	now: () => performance.now(),
+	wait: unreferencedWait
+};
 
 function safeJsonParse(text: string): unknown {
 	try {

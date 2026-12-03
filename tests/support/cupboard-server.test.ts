@@ -339,7 +339,8 @@ it('preserves an explicitly incomplete deployment', async () => {
 							code: 'SERVICE_UNAVAILABLE',
 							status: 503,
 							message:
-								'Reference changes are unavailable until both Workers use path read revocation. Complete cupboard deploy, then retry the request.'
+								'Reference changes are unavailable until both Workers use path read revocation. Complete cupboard deploy, then retry the request.',
+							data: { retryAfterSeconds: 1 }
 						})
 					)
 				);

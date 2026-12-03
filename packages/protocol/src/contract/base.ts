@@ -1,5 +1,6 @@
 import { type ReplaySafety } from '@cupboard/shared/retry';
 import { oc } from '@orpc/contract';
+import { z } from 'zod';
 
 import { type Operation } from '../grants.ts';
 
@@ -141,3 +142,12 @@ export const baseProcedure = oc
 		UNAUTHORIZED: {},
 		FORBIDDEN: {}
 	});
+
+/**
+The data of a refusal that the client can retry. The client waits
+`retryAfterSeconds` before it retries. The response also has the delay in
+`Retry-After`.
+*/
+export const retryAfterErrorDataSchema = z.object({
+	retryAfterSeconds: z.number().int().nonnegative()
+});

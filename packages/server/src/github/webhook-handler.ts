@@ -13,6 +13,7 @@ import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
 import { sha256HexBytes } from '../crypto/crypto.ts';
+import { GithubWebhookQueueUnavailableError } from '../errors.ts';
 import { annotateActiveSpan } from '../observability/span.ts';
 
 import { type GithubWebhookKey } from './webhook-keys.ts';
@@ -275,8 +276,13 @@ export async function handleGithubWebhook(
 
 	try {
 		await dependencies.queue.send(message.message);
-	} catch {
-		return answer(StatusCodes.SERVICE_UNAVAILABLE, 'enqueue-failed', delivery);
+	} catch (error) {
+		annotateActiveSpan({
+			'cupboard.github_webhook.outcome': 'enqueue-failed',
+			...delivery
+		});
+
+		throw new GithubWebhookQueueUnavailableError(error);
 	}
 
 	return answer(StatusCodes.ACCEPTED, 'enqueued', delivery);

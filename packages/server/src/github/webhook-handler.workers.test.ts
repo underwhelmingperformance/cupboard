@@ -1,3 +1,4 @@
+import { startCapture } from '@cupboard/logger/testing';
 import { tenantIdSchema } from '@cupboard/nix-store/scalars';
 import { accessKeyIdSchema } from '@cupboard/protocol/access-keys';
 import { StatusCodes } from 'http-status-codes';
@@ -290,6 +291,38 @@ describe('GitHub webhook endpoint', () => {
 			status: StatusCodes.REQUEST_TOO_LONG,
 			sent: [],
 			reads: []
+		});
+	});
+
+	it('records a failure when the queue refuses a verified delivery', async () => {
+		const capture = startCapture();
+		let result;
+		try {
+			result = await deliver(await deliveryInit({}), { isQueueRefusing: true });
+		} finally {
+			capture.stop();
+		}
+
+		expect({
+			status: result.status,
+			retryAfter: result.response.headers.get('retry-after') ?? undefined,
+			faults: capture.logs
+				.filter((log) => log.message === 'server fault response')
+				.map((log) => ({
+					level: log.level,
+					errorName: log.properties.errorName,
+					status: log.properties.status
+				}))
+		}).toStrictEqual({
+			status: StatusCodes.SERVICE_UNAVAILABLE,
+			retryAfter: undefined,
+			faults: [
+				{
+					level: 'warning',
+					errorName: 'GithubWebhookQueueUnavailableError',
+					status: StatusCodes.SERVICE_UNAVAILABLE
+				}
+			]
 		});
 	});
 

@@ -870,10 +870,12 @@ describe('commit session credit', () => {
 			grants
 		}).toStrictEqual({
 			queued: { ev: 'queued', ahead: 0 },
+			// The injected R2 failure has no transient R2 error code, so the server
+			// does not model it and answers 500.
 			answers: commits.map((entry) => ({
 				ev: 'error',
 				uploadId: entry.uploadId,
-				status: StatusCodes.SERVICE_UNAVAILABLE
+				status: StatusCodes.INTERNAL_SERVER_ERROR
 			})),
 			grants: [
 				...Array.from({ length: startedEntries }, () => ({
