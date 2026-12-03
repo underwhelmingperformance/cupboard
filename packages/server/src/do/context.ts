@@ -68,7 +68,11 @@ import { boundedBlobs, boundedD1 } from './bounded-io.ts';
 import { type CandidateBudget } from './candidate-budget.ts';
 import { observeCriticalSection } from './critical-section-telemetry.ts';
 import { DatabaseCostMeter, meteredStorage } from './database-cost-meter.ts';
-import { criticalSectionBudgetMs } from './deadline.ts';
+import {
+	criticalSectionBudgetMs,
+	type DeadlineClock,
+	systemClock
+} from './deadline.ts';
 import { boundedSubrequest } from './deadline.ts';
 import { NarInfoDemotionWatches } from './narinfo-demotion-watches.ts';
 import { NegotiateHintStore } from './negotiate-hints.ts';
@@ -208,6 +212,11 @@ export class ServerContext {
 	readonly accessKeys: AccessKeyStore;
 	readonly cacheRepository: CacheRepository;
 	readonly subrequestsPerInvocation: number;
+	// The wall clock for the verification retry schedule. Verification writes
+	// `settleRetryAfter` and `claimedAt` from it. Claiming, recorded-verdict
+	// application, exhausted-upload cleanup and the retry alarm compare those
+	// times with it.
+	settleClock: Pick<DeadlineClock, 'now'> = systemClock;
 	gateBudgetMs = criticalSectionBudgetMs;
 	readonly dbCost = new DatabaseCostMeter();
 	readonly stagingDeletes = new StagingDeletes();

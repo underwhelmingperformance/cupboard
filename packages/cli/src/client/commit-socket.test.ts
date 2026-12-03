@@ -5211,3 +5211,48 @@ describe('runCommitSession retry delays', () => {
 		}).toStrictEqual({ failure: reason, waitsAborted: [true] });
 	});
 });
+
+describe('runCommitSession conceded verdicts', () => {
+	const cacheNarHash = nixSha256HashSchema.parse(`sha256:${'2'.repeat(52)}`);
+
+	it.each([
+		{ verdict: 'after the deferral', isDeferred: true },
+		{ verdict: 'before the deferral', isDeferred: false }
+	])(
+		"settles the entry with the cache's NAR hash for a verdict $verdict",
+		async ({ isDeferred }) => {
+			const socket = new FakeCommitSocket();
+			const session = openSession(socket);
+			const committed = session.commit(target);
+
+			socket.emit('open');
+			if (isDeferred) {
+				socket.emit(
+					'message',
+					frame({ ev: 'deferred', uploadId, storePathHash, narHash })
+				);
+			}
+			socket.emit(
+				'message',
+				frame({
+					ev: 'verdict',
+					uploadId,
+					status: 'already-present',
+					narHash: cacheNarHash
+				})
+			);
+			const outcome = await committed;
+			await outcome.settled;
+
+			expect({
+				acknowledged: await ackOf(committed),
+				verdictNarHash: outcome.verdictNarHash?.()
+			}).toStrictEqual({
+				acknowledged: isDeferred
+					? { storePathHash, narHash, status: 'pending' }
+					: { storePathHash, narHash: cacheNarHash, status: 'already-present' },
+				verdictNarHash: cacheNarHash
+			});
+		}
+	);
+});

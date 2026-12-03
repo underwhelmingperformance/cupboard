@@ -5,6 +5,7 @@ import {
 } from '@cupboard/nix';
 import { implicitPinName } from '@cupboard/nix-store/retention';
 import {
+	type NixSha256HashString,
 	type RootName,
 	type StorePathHash,
 	type StorePathString
@@ -1329,7 +1330,8 @@ async function runPushFlow(
 						pending.push({
 							decision,
 							storePathHash: outcome.storePathHash,
-							settled: outcome.settled
+							settled: outcome.settled,
+							verdictNarHash: outcome.verdictNarHash
 						});
 						void outcome.settled.catch((error: unknown) => {
 							if (error instanceof CacheRemovedError) {
@@ -2115,7 +2117,8 @@ function committedOrPendingPath(
 		storePathHash,
 		storePath: storePathByHash.get(storePathHash),
 		outcome:
-			outcome.status === 'already-present'
+			outcome.status === 'already-present' ||
+			(isFinal && outcome.verdictNarHash?.() !== undefined)
 				? 'already-present'
 				: isFinal
 					? 'committed'
@@ -2750,19 +2753,24 @@ interface PendingCommit {
 	readonly decision: UploadDecisionOf<'upload' | 'commit'>;
 	readonly storePathHash: StorePathHash;
 	readonly settled: Promise<void>;
+	readonly verdictNarHash?: () => NixSha256HashString | undefined;
 }
 
 // After an `absent` verdict, replace the expired commit and wait for its new
 // verdict. Retention already refers to the store path, so the replacement row
 // needs no additional root update. A second loss propagates to the wait phase.
+// A verdict that reports another upload's copy is compared like a commit's
+// `already-present` answer.
 async function awaitDeferredVerdict(
 	entry: PendingCommit,
 	context: CommitContext,
 	outcomes: Map<StorePathHash, CommitOutcome>,
 	noteCommitOutcome: (
-		outcome: CommitOutcome
+		outcome: Pick<CommitOutcome, 'storePathHash' | 'narHash'>
 	) => BuildOutputDivergedError | undefined
 ): Promise<void> {
+	let settled: Pick<PendingCommit, 'storePathHash' | 'verdictNarHash'> = entry;
+
 	try {
 		await entry.settled;
 	} catch (error) {
@@ -2779,6 +2787,22 @@ async function awaitDeferredVerdict(
 		}
 
 		await redriven.settled;
+		settled = redriven;
+	}
+
+	const cacheNarHash = settled.verdictNarHash?.();
+
+	if (cacheNarHash === undefined) {
+		return;
+	}
+
+	const refusal = noteCommitOutcome({
+		storePathHash: settled.storePathHash,
+		narHash: cacheNarHash
+	});
+
+	if (refusal !== undefined) {
+		throw refusal;
 	}
 }
 

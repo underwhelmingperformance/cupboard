@@ -495,6 +495,15 @@ with both NAR hashes. Publication doesn't establish that the two copies are
 interchangeable. Attestation doesn't sign these paths, because the cohort didn't
 produce the contents that the cache serves.
 
+The same applies when the cohorts upload the path at the same time. The cache
+waits until it has verified the first upload. It then stores that upload, and
+the later cohorts keep its copy as described above. If the first upload fails
+verification, the cache stores a later upload instead, and the other cohorts
+keep that upload's copy. An earlier `cupboard` release receives no NAR hash in
+the verdict, so it can report a later upload as a failed upload. By then the
+cache serves the copy of the upload that it stored, so running the job again
+behaves as described above.
+
 To fail the cohort instead, set `fail-on-divergence: true`. The cohort then
 fails for each such path that it built in the runner's own store. A path that
 the cohort didn't build, and every path of a cohort with `store` set, still

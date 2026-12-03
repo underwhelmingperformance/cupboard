@@ -9,6 +9,7 @@ import {
 import { type RuntimeEnv } from './do/context.ts';
 import { wrapDispatchedMethods } from './do/dispatch-scope.ts';
 import { CupboardServer as ProductionCupboardServer } from './do/server.ts';
+import { settleClockFor } from './settle-clock.test-support.ts';
 import TenantWorker, {
 	CachedTenantReads as ProductionCachedTenantReads
 } from './tenant-worker.ts';
@@ -25,7 +26,8 @@ export class CupboardServer extends ProductionCupboardServer {
 	readonly #testState: DurableObjectState;
 	/**
 	Installs the test alarm controls from `alarm-fence.test-support.ts` before
-	construction.
+	construction, and the settle clock from `settle-clock.test-support.ts`
+	after it.
 	*/
 	constructor(ctx: DurableObjectState, env: RuntimeEnv) {
 		controlAlarms(ctx);
@@ -33,6 +35,7 @@ export class CupboardServer extends ProductionCupboardServer {
 		Reflect.deleteProperty(tenantEnv, 'TEST_CONTROL_DATABASE');
 		super(ctx, tenantEnv);
 		this.#testState = ctx;
+		this.context.settleClock = settleClockFor(ctx);
 	}
 
 	async beginManualAlarms(): Promise<void> {

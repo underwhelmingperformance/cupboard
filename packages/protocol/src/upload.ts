@@ -744,6 +744,14 @@ export const publicationRefusalReasonsCapability =
 // token.
 export const cacheRemovedVerdictCapability = 'cache-removed-verdict';
 
+// A client accepts this token when it handles a `verdict` frame with the status
+// `already-present` and a `narHash`. The server sends that frame for an
+// upload whose path another upload published first, and `narHash` is the NAR
+// hash of the copy that the cache keeps. Older clients fail the whole session
+// on a frame that they cannot parse, so the server sends any other client the
+// `absent` verdict.
+export const concededVerdictCapability = 'conceded-verdict';
+
 // A client accepts this token when it waits for `retryAfterSeconds` before it
 // retries an entry refused by an `error` frame or by a `publication-refused`
 // frame with reason `temporary-failure`. Older clients fail the whole session
@@ -990,9 +998,22 @@ const cacheRemovedVerdictSchema = z.strictObject({
 	grace: uploadGraceFactSchema.optional()
 });
 
+// The verdict for an upload whose path another upload published first. The
+// cache keeps the other upload's copy, whose NAR hash is `narHash`, and applies
+// this upload's retention to it. Only a session that accepted
+// `conceded-verdict` receives this frame.
+const concededVerdictSchema = z.strictObject({
+	ev: z.literal('verdict'),
+	uploadId: uploadIdSchema,
+	status: z.literal('already-present'),
+	narHash: nixSha256HashSchema,
+	grace: uploadGraceFactSchema.optional()
+});
+
 export const commitSessionFrameSchema = z.union([
 	commitSessionEventFrameSchema,
-	cacheRemovedVerdictSchema
+	cacheRemovedVerdictSchema,
+	concededVerdictSchema
 ]);
 export type CommitSessionFrame = z.output<typeof commitSessionFrameSchema>;
 export type CommitSessionFrameInput = z.input<typeof commitSessionFrameSchema>;

@@ -18,6 +18,7 @@ import {
 	type CommitBlobDeclaration,
 	narInfoAvailabilitySubrequests,
 	type SessionId,
+	type UploadGraceFact,
 	type UploadId,
 	uploadIdSchema,
 	type UploadPathNegotiation,
@@ -92,6 +93,7 @@ import {
 	type PrefetchedMaterialisationFacts,
 	type ReservationRead
 } from './commit-pipeline-service.ts';
+import { contendedRetryDelayMs } from './contended-retry.ts';
 import { type SchemaDatabase, type ServerContext } from './context.ts';
 import { type DeletionQueueService } from './deletion-queue-service.ts';
 import { confirmGrace, parseStoredGraceDecision } from './grace-decision.ts';
@@ -135,6 +137,7 @@ import {
 } from './upload-state-service.ts';
 import {
 	sendCacheRemovedVerdict,
+	sendConcededVerdict,
 	sendUploadVerdict,
 	uploadVerdictFrame
 } from './upload-verdict.ts';
@@ -947,10 +950,13 @@ interface ReadyRecordedVerdict {
 	readonly settle: PreparedSettle;
 }
 
+// `contended` leaves the upload pending until another upload's reservation of
+// its path commits or fails.
 type PreparedVerdict =
 	| { readonly kind: 'ready'; readonly settle: PreparedSettle }
 	| { readonly kind: 'applied' }
-	| { readonly kind: 'ignored' };
+	| { readonly kind: 'ignored' }
+	| { readonly kind: 'contended' };
 
 type PreparedWithoutDecode =
 	PreparedVerdict | { readonly kind: 'requires-decode' };
@@ -962,7 +968,8 @@ type PendingReservation =
 			readonly replacement?: NarInfoReplacement;
 	  }
 	| { readonly kind: 'applied' }
-	| { readonly kind: 'ignored' };
+	| { readonly kind: 'ignored' }
+	| { readonly kind: 'contended' };
 
 type FinaliseCommittedResult = 'continue' | 'applied' | 'ignored';
 type PromotionResult = 'ready' | 'applied' | 'ignored';
@@ -1116,6 +1123,10 @@ export class VerificationService {
 		private readonly retention: RetentionService,
 		private readonly attestations: AttestationsService
 	) {}
+
+	private settleNow(): Date {
+		return new Date(this.context.settleClock.now());
+	}
 
 	private async finishExhaustedUpload(
 		logger: Logger,
@@ -1314,7 +1325,7 @@ export class VerificationService {
 		rows: readonly PendingUploadRow[],
 		clock: EligibleRetryClock
 	): PendingUploadRow[] {
-		const now = Date.now();
+		const now = this.context.settleClock.now();
 		const eligible: PendingUploadRow[] = [];
 		const awaitingFilter = or(
 			eq(schema.pendingUploads.verdict, 'pending'),
@@ -1458,6 +1469,21 @@ export class VerificationService {
 		}
 
 		sendUploadVerdict(this.context, sessionId, pending, status);
+	}
+
+	// A session that did not accept `conceded-verdict` receives `absent`.
+	private notifyConceded(
+		pending: PendingUploadRow,
+		narHash: NixSha256HashString,
+		grace: UploadGraceFact
+	): void {
+		const sessionId = this.currentSessionId(pending);
+
+		if (sessionId === null) {
+			return;
+		}
+
+		sendConcededVerdict(this.context, sessionId, pending, narHash, grace);
 	}
 
 	// A session that did not accept `cache-removed-verdict` receives `absent`.
@@ -1680,10 +1706,52 @@ export class VerificationService {
 
 				return 0;
 			}
+			case 'contended': {
+				this.deferContended(pending, owner);
+
+				return 0;
+			}
 			case 'ignored': {
 				return 0;
 			}
 		}
+	}
+
+	/**
+	Leaves an upload pending while another upload's reservation of its path
+	has not committed, and retries it after {@link contendedRetryDelayMs}. An
+	upload with a recorded verdict keeps its claim, so the retry applies the
+	verdict without decoding the NAR again. Any other upload releases its
+	claim.
+	*/
+	private deferContended(pending: PendingUploadRow, owner: string): void {
+		const awaitingFilter = or(
+			eq(schema.pendingUploads.verdict, 'pending'),
+			eq(schema.pendingUploads.verdict, 'committing')
+		);
+		const hasRecordedVerdict = pending.recordedVerdictJson !== null;
+		const now = this.context.settleClock.now();
+		const delayMs = contendedRetryDelayMs(Date.parse(pending.createdAt), now);
+		const retryAt = isoTimestamp(new Date(now + delayMs));
+		this.context.db
+			.update(schema.pendingUploads)
+			.set({
+				settleRetryAfter: retryAt,
+				...(!hasRecordedVerdict && {
+					claimedAt: sql`null`,
+					claimOwner: sql`null`
+				})
+			})
+			.where(
+				and(
+					eq(schema.pendingUploads.id, pending.id),
+					eq(schema.pendingUploads.claimOwner, owner),
+					sql`(${schema.pendingUploads.recoveryDeadline} IS NULL OR ${schema.pendingUploads.recoveryDeadline} > ${new Date().toISOString()})`,
+					this.recordedVerdictFilter(pending),
+					awaitingFilter
+				)
+			)
+			.run();
 	}
 
 	// `isVerified` is whether the upload's bytes are valid. Only valid bytes
@@ -1726,6 +1794,10 @@ export class VerificationService {
 			};
 		}
 
+		if (isVerified && reserved.kind === 'lost') {
+			return this.concedeToWinner(logger, pending, metadata, owner);
+		}
+
 		if (reserved.kind === 'lost' || reserved.kind === 'cache-removed') {
 			const cleared = await this.uploadState.clearPendingUploadAndStaging(
 				pending.id,
@@ -1749,6 +1821,48 @@ export class VerificationService {
 		}
 
 		return { kind: 'reserved', generation: reserved.generation };
+	}
+
+	/**
+	Gives way to another upload of the path that reserved the path's row first.
+	The concession waits until that upload is committed, because until then it
+	can still fail verification and release the row. The session receives the
+	winner's NAR hash in the verdict.
+	*/
+	private async concedeToWinner(
+		logger: Logger,
+		pending: PendingUploadRow,
+		metadata: UploadPathNegotiation,
+		owner: string
+	): Promise<PendingReservation> {
+		const concession = await this.commitPipeline.concedeToCommittedWinner(
+			logger,
+			this.cache(pending.cacheId),
+			{
+				uploadId: pending.id,
+				metadata,
+				stagingKey: pending.r2Key,
+				graceDecision: parseStoredGraceDecision(pending.graceDecisionJson),
+				attachRootName: pending.attachRootName ?? undefined,
+				owner
+			}
+		);
+
+		if (concession.kind === 'contended') {
+			return concession;
+		}
+
+		if (concession.cleared === undefined) {
+			return { kind: 'ignored' };
+		}
+
+		this.notifyConceded(
+			concession.cleared,
+			concession.narHash,
+			concession.grace
+		);
+
+		return { kind: 'applied' };
 	}
 
 	/**
@@ -3450,7 +3564,7 @@ export class VerificationService {
 		signal?: AbortSignal
 	): VerifyClaim {
 		signal?.throwIfAborted();
-		const now = new Date();
+		const now = this.settleNow();
 		const page = {
 			now,
 			limit: limit + 1,
@@ -3512,7 +3626,7 @@ export class VerificationService {
 				.update(schema.pendingUploads)
 				.set({
 					settleExhaustion: 'attempt-limit',
-					settleRetryAfter: isoTimestamp(new Date()),
+					settleRetryAfter: isoTimestamp(this.settleNow()),
 					lastSettleError: 'stored-metadata-invalid'
 				})
 				.where(
@@ -3666,7 +3780,7 @@ export class VerificationService {
 	}> {
 		return this.context.criticalSection(async () => {
 			signal?.throwIfAborted();
-			const now = new Date();
+			const now = this.settleNow();
 			const owner = crypto.randomUUID();
 			const storedCursor = await raceVerificationOperation(
 				this.context.ctx.storage.get(pendingDecodeFreeCursorKey),
@@ -3827,7 +3941,9 @@ export class VerificationService {
 		);
 		if (error instanceof ObjectIncarnationReservationContendedError) {
 			const retryAt = isoTimestamp(
-				new Date(Date.now() + error.retryAfterSeconds * 1000)
+				new Date(
+					this.context.settleClock.now() + error.retryAfterSeconds * 1000
+				)
 			);
 			const owned = and(
 				eq(schema.pendingUploads.id, pending.id),
@@ -3854,7 +3970,7 @@ export class VerificationService {
 			return;
 		}
 
-		const now = new Date();
+		const now = this.settleNow();
 		const current = this.context.db
 			.select()
 			.from(schema.pendingUploads)
@@ -4130,7 +4246,7 @@ export class VerificationService {
 			return;
 		}
 
-		const now = isoTimestamp(new Date());
+		const now = isoTimestamp(this.settleNow());
 		const readyAt = sql`COALESCE(${schema.pendingUploads.settleRetryAfter}, '')`;
 		const awaitingFilter = or(
 			eq(schema.pendingUploads.verdict, 'pending'),
@@ -4171,7 +4287,7 @@ export class VerificationService {
 		limit: number,
 		through?: ReadinessCursor
 	): ReadyPendingUploadRow[] {
-		const now = isoTimestamp(new Date());
+		const now = isoTimestamp(this.settleNow());
 		const readyAt = sql<string>`COALESCE(${schema.pendingUploads.settleRetryAfter}, '')`;
 		const filter = and(
 			isNotNull(schema.pendingUploads.recordedVerdictJson),
@@ -4396,7 +4512,7 @@ export class VerificationService {
 		for (const ids of jsonValueLists(distinctIds)) {
 			renewed += this.context.db
 				.update(schema.pendingUploads)
-				.set({ claimedAt: isoTimestamp(new Date()) })
+				.set({ claimedAt: isoTimestamp(this.settleNow()) })
 				.where(
 					and(
 						inArray(schema.pendingUploads.id, ids),
@@ -4869,7 +4985,7 @@ export class VerificationService {
 	// keeps failing for that operation.
 	hasPendingUploads(): boolean {
 		const first = sql`(SELECT ${schema.pendingUploads.id} FROM ${schema.pendingUploads} INDEXED BY pending_upload_fresh_ready_idx
-			WHERE ${claimableFilter(new Date(), this.commitPipeline.runningUploads())} LIMIT 1)`;
+			WHERE ${claimableFilter(this.settleNow(), this.commitPipeline.runningUploads())} LIMIT 1)`;
 		return (
 			this.context.db
 				.select({ id: schema.pendingUploads.id })
@@ -5160,7 +5276,7 @@ export class VerificationService {
 		signal?: AbortSignal,
 		clockSnapshot?: EligibleRetryClock
 	): Promise<number> {
-		const now = Date.now();
+		const now = this.context.settleClock.now();
 		const awaitingFilter = or(
 			eq(schema.pendingUploads.verdict, 'pending'),
 			eq(schema.pendingUploads.verdict, 'committing')
@@ -5222,7 +5338,9 @@ export class VerificationService {
 				}
 			} catch {
 				signal?.throwIfAborted();
-				const retryAfter = isoTimestamp(new Date(Date.now() + 10 * 60_000));
+				const retryAfter = isoTimestamp(
+					new Date(this.context.settleClock.now() + 10 * 60_000)
+				);
 				this.context.db
 					.update(schema.pendingUploads)
 					.set({
@@ -5413,6 +5531,13 @@ export class VerificationService {
 					if (prepared.kind === 'applied') {
 						applied += 1;
 						this.clearRecordedVerdict(pending);
+						return;
+					}
+
+					// Rescheduling a contended verdict is progress, so the drain does
+					// not count it as unresolved.
+					if (prepared.kind === 'contended') {
+						this.deferContended(pending, owner);
 						return;
 					}
 

@@ -159,6 +159,35 @@ export type CommitOutcome =
 			readonly grace?: UploadGraceFact;
 	  };
 
+/**
+An upload that gives way to another upload of the same path.
+*/
+export interface ConcedingUpload {
+	readonly uploadId: UploadId;
+	readonly metadata: UploadPathNegotiation;
+	readonly stagingKey: R2ObjectKey;
+	readonly graceDecision?: GraceDecision;
+	readonly attachRootName?: RootName;
+	// The verification claim that must still own the upload's row when the
+	// row is cleared.
+	readonly owner?: string;
+}
+
+/**
+The result of {@link CommitPipelineService.concedeToCommittedWinner}. A
+`conceded` upload gave way to the committed winner, whose NAR hash is
+`narHash`. `cleared` is the upload's row, or undefined when the row was gone
+or another claim owned it. A `contended` upload stays pending.
+*/
+export type Concession =
+	| {
+			readonly kind: 'conceded';
+			readonly narHash: NixSha256HashString;
+			readonly grace: UploadGraceFact;
+			readonly cleared: typeof schema.pendingUploads.$inferSelect | undefined;
+	  }
+	| { readonly kind: 'contended' };
+
 export interface TenantAccount {
 	readonly status: (typeof d1Schema.tenant.$inferSelect)['status'];
 	// Null when the tenant has no `tenant_usage` row.
@@ -2283,10 +2312,8 @@ export class CommitPipelineService {
 		]);
 	}
 
-	// Do not concede until the winning generation has both a committed edge and
-	// a narinfo object. Until then, keep this upload available for verification.
 	// The global reaper owns any promoted canonical blob left without an edge;
-	// this path clears only the losing upload's private staging object.
+	// conceding clears only the losing upload's private staging object.
 	async concedeToWinner(
 		logger: Logger,
 		cache: ResolvedCache,
@@ -2308,6 +2335,52 @@ export class CommitPipelineService {
 			);
 		}
 
+		const concession = await this.concedeToCommittedWinner(logger, cache, {
+			uploadId,
+			metadata,
+			stagingKey,
+			graceDecision,
+			attachRootName
+		});
+
+		if (concession.kind === 'contended') {
+			return {
+				kind: 'deferred',
+				storePathHash: metadata.storePathHash,
+				narHash: metadata.narHash,
+				...(graceDecision?.reportsGrace === true && {
+					grace: capturedGraceFact(graceDecision)
+				})
+			};
+		}
+
+		return {
+			kind: 'settled',
+			response: {
+				storePathHash: metadata.storePathHash,
+				narHash: concession.narHash,
+				status: 'already-present'
+			},
+			...(graceDecision?.reportsGrace === true && { grace: concession.grace })
+		};
+	}
+
+	/**
+	Gives way to the committed winner of the upload's path. The upload's
+	retention decision and root apply to the winner, and the upload's row and
+	staging object are cleared with outcome `servable`.
+
+	Do not concede until the winning generation has both a committed edge and a
+	narinfo object. Until then the winner can still fail, so the result is
+	`contended` and the upload stays available for verification.
+	*/
+	async concedeToCommittedWinner(
+		logger: Logger,
+		cache: ResolvedCache,
+		upload: ConcedingUpload
+	): Promise<Concession> {
+		const { uploadId, metadata, graceDecision } = upload;
+
 		// A recommit can replace the winner while its object is repaired. Retry a
 		// bounded number of times, then leave the upload for verification so churn
 		// cannot pin this request indefinitely.
@@ -2328,14 +2401,7 @@ export class CommitPipelineService {
 			// and while the winner has lost its NAR. Verification resolves both
 			// contenders, and it replaces a winner whose NAR is missing.
 			if (winner === undefined || confirmed === undefined) {
-				return {
-					kind: 'deferred',
-					storePathHash: metadata.storePathHash,
-					narHash: metadata.narHash,
-					...(graceDecision?.reportsGrace === true && {
-						grace: capturedGraceFact(graceDecision)
-					})
-				};
+				return { kind: 'contended' };
 			}
 
 			// The winner can change while its object is repaired. Confirm its
@@ -2346,41 +2412,31 @@ export class CommitPipelineService {
 
 			this.attachRootTarget(
 				cache,
-				attachRootName,
+				upload.attachRootName,
 				winner.storePathHash,
 				winner.storePath,
 				graceDecision?.retentionEpoch ?? 0
 			);
 
-			await this.uploadState.clearPendingUploadAndStaging(
+			const cleared = await this.uploadState.clearPendingUploadAndStaging(
 				uploadId,
-				stagingKey,
+				upload.stagingKey,
 				metadata.narHash,
-				{ logger, outcome: 'servable' }
+				{ logger, outcome: 'servable' },
+				upload.owner
 			);
 
 			return {
-				kind: 'settled',
-				response: {
-					storePathHash: metadata.storePathHash,
-					narHash: winner.narHash,
-					status: 'already-present'
-				},
-				...(graceDecision?.reportsGrace === true && { grace: confirmed.fact })
+				kind: 'conceded',
+				narHash: winner.narHash,
+				grace: confirmed.fact,
+				cleared
 			};
 		}
 
 		// Preserve the pending row and its retention decision after repeated
 		// generation changes. Verification can arbitrate after the churn subsides.
-
-		return {
-			kind: 'deferred',
-			storePathHash: metadata.storePathHash,
-			narHash: metadata.narHash,
-			...(graceDecision?.reportsGrace === true && {
-				grace: capturedGraceFact(graceDecision)
-			})
-		};
+		return { kind: 'contended' };
 	}
 
 	/**

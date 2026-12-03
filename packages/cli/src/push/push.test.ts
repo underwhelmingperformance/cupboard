@@ -561,6 +561,62 @@ describe('runPush', () => {
 		}
 	);
 
+	it.each([{ refuses: false }, { refuses: true }])(
+		'reports a conceded verdict as a commit that finds another copy (refusing divergence: $refuses)',
+		async ({ refuses }) => {
+			const cacheNarHash = digest(9, 999).narHash;
+			const grace = { retainUntil: '2026-01-01T02:00:00.000Z' };
+			const presentClient: PushClient = {
+				...skipClient([], []),
+				publicationFor: () => publicationUpload(),
+				commit: () =>
+					Promise.resolve({
+						...fallbackCommitResponse(),
+						narHash: cacheNarHash.value,
+						status: 'already-present',
+						grace
+					})
+			};
+			const concededClient: PushClient = {
+				...presentClient,
+				commit: () =>
+					Promise.resolve({
+						...fallbackCommitResponse(),
+						status: 'pending',
+						verdictGrace: () => grace,
+						verdictNarHash: () => cacheNarHash.value
+					})
+			};
+			const publish = async (client: PushClient) => {
+				const payloads: ResultPayload[] = [];
+				let result: unknown;
+				try {
+					result = await runPush(
+						publication([appPath]),
+						reporter([], [], payloads),
+						{
+							command: 'cupboard push',
+							credential: 'cupboard-login',
+							retain: false,
+							attest: false,
+							buildStore: autoBuildStore,
+							nix: nixStore({ [appPath]: pathInfo(appPath, appDigest, []) }),
+							refuseDivergence: () => refuses,
+							client
+						}
+					);
+				} catch (error) {
+					result = error instanceof PushIncompleteError ? error.push : error;
+				}
+				return { result, summary: payloads.at(-1)?.data };
+			};
+
+			expect(await publish(concededClient)).toStrictEqual(
+				await publish(presentClient)
+			);
+		}
+	);
+
 	it.each([
 		{ action: 'skip', refusesRetry: false },
 		{ action: 'commit', refusesRetry: false },

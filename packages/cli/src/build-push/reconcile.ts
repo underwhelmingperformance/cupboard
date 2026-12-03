@@ -387,6 +387,7 @@ interface AcknowledgedPath {
 }
 
 async function verdictOf(
+	info: NixValidPathInfo,
 	outcome: CommitOutcome,
 	ledger: PublicationLedger
 ): Promise<Verdict> {
@@ -397,6 +398,17 @@ async function verdictOf(
 			ledger.removal ??= error;
 		}
 		return { kind: 'failed', error };
+	}
+
+	// The cache can keep another upload's copy of the path.
+	const cacheNarHash = outcome.verdictNarHash?.();
+
+	if (cacheNarHash !== undefined) {
+		try {
+			ledger.divergences.compare(info, cacheNarHash);
+		} catch (error) {
+			return { kind: 'failed', error };
+		}
 	}
 
 	return { kind: 'servable' };
@@ -488,7 +500,7 @@ async function uploadAndAcknowledge(
 		return undefined;
 	}
 
-	return { info, verdict: verdictOf(outcome, ledger) };
+	return { info, verdict: verdictOf(info, outcome, ledger) };
 }
 
 // Record an acknowledged path's verdict. An absent verdict can mean that

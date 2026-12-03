@@ -610,9 +610,11 @@ describe('reconcileBuild', () => {
 		}
 	);
 
+	// A `conceded` commit is deferred, and its verdict reports the copy that
+	// the cache keeps.
 	it.each(
 		(['concede', 'fail'] as const).flatMap((policy) =>
-			(['already-present', 'committed'] as const).map((status) => ({
+			(['already-present', 'committed', 'conceded'] as const).map((status) => ({
 				policy,
 				status
 			}))
@@ -631,12 +633,22 @@ describe('reconcileBuild', () => {
 				client: {
 					...fixture.client,
 					commit: (target) =>
-						Promise.resolve({
-							storePathHash: target.storePathHash,
-							narHash: divergentNarHash.value,
-							status,
-							settled: Promise.resolve()
-						})
+						Promise.resolve(
+							status === 'conceded'
+								? {
+										storePathHash: target.storePathHash,
+										narHash: target.narHash,
+										status: 'pending',
+										settled: Promise.resolve(),
+										verdictNarHash: () => divergentNarHash.value
+									}
+								: {
+										storePathHash: target.storePathHash,
+										narHash: divergentNarHash.value,
+										status,
+										settled: Promise.resolve()
+									}
+						)
 				}
 			});
 			expect({

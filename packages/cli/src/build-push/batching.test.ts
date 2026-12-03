@@ -426,6 +426,47 @@ describe('BuildOutputBatcher', () => {
 			});
 		}
 	);
+	it.each(divergenceCases)(
+		'handles a deferred verdict that concedes to another copy under the $policy policy',
+		async ({ policy, outcomes: expectedOutcomes, failures: expected }) => {
+			const divergences = new BuildOutputDivergences(policy);
+			const { batcher, failures } = harness({
+				actions: new Map([[pathA, 'commit']]),
+				divergences,
+				maxEntries: 1,
+				commitSession: {
+					commit: (target) =>
+						Promise.resolve({
+							storePathHash: target.storePathHash,
+							narHash: target.narHash,
+							status: 'pending',
+							settled: Promise.resolve(),
+							verdictNarHash: () => divergentNarHash.value
+						}),
+					close: vi.fn()
+				}
+			});
+			batcher.enqueue(pathA);
+			await batcher.settled();
+			await batcher.settleCommits();
+			expect({
+				outcomes: batcher.outcomes.values().toArray(),
+				candidates: batcher.candidates,
+				failures: failures.map((failure) => ({
+					storePath: failure.storePath,
+					name:
+						failure.reason instanceof Error ? failure.reason.name : undefined
+				})),
+				diverged: divergences.list()
+			}).toStrictEqual({
+				outcomes: expectedOutcomes,
+				candidates: expected.length === 0 ? [] : [pathA],
+				failures: expected,
+				diverged: policy === 'concede' ? [divergenceOfA] : []
+			});
+		}
+	);
+
 	it.each([
 		{ action: 'skip', refusals: 0, succeeds: true, transfers: 0, attempts: 1 },
 		{ action: 'skip', refusals: 1, succeeds: true, transfers: 1, attempts: 2 },
