@@ -711,7 +711,11 @@ export class AttestationsService {
 				object.body,
 				object.size,
 				remainingReadBudgetMs(),
-				{ operation: served.operation, objectKey: key },
+				{
+					operation: served.operation,
+					objectKey: key,
+					reader: { kind: 'client', status: StatusCodes.OK }
+				},
 				keepAliveIn(this.context.ctx)
 			),
 			{ headers }

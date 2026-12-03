@@ -1371,12 +1371,15 @@ pipes to `waitUntil`, which has no effect in a Durable Object. A HEAD response
 keeps the stored body unbounded, because Hono discards it.
 
 The server logs one warning, `response body deadline passed`, for each body that
-misses its deadline. Any other early end writes no record. After a native pipe
-fails, a probe in the test pool found both streams in the same state whichever
-side had failed, and the scratch deployment found that a client disconnect
-rejects the pipe with a generic `Network connection lost.` error. The server
-therefore does not tell a failed source from a disconnected client, and Workers
-Logs already show both, as an exception or a cancelled invocation.
+misses its deadline. Any other early end of a body that a client receives logs
+`response body ended early` at the error level, with the object, the declared
+length and the response's status. A probe that reads a body itself receives the
+failure, and its own response records it. After a native pipe fails, a probe in
+the test pool found both streams in the same state whichever side had failed,
+and the scratch deployment found that a client disconnect rejects the pipe with
+a generic `Network connection lost.` error. The record therefore does not tell a
+failed source from a disconnected client. The Workers do not write invocation
+logs, so this record is the only trace of a failed source.
 
 A bounded response declares its length in `Content-Length` and includes
 `no-transform` in `Cache-Control`. A client can detect a body that ended early

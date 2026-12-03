@@ -14,12 +14,21 @@ import { warnOfFailure } from '../observability/refusal-log.ts';
 import { minimumBodyBudgetMs } from '../policy/streaming.ts';
 
 /**
+Who reads a bounded body: a client, through a response with `status`, or the
+server itself.
+*/
+export type BodyReader =
+	| { readonly kind: 'client'; readonly status: number }
+	| { readonly kind: 'server' };
+
+/**
 Identifies a response body in the record of its truncation. `operation` is
 also the `subrequest` of the `SubrequestTimeoutError` that ends the body.
 */
 export interface BodyContext {
 	readonly operation: string;
 	readonly objectKey?: string;
+	readonly reader: BodyReader;
 }
 
 /**
@@ -50,13 +59,17 @@ Returns a stream of exactly `length` bytes, piped natively from `body`. The
 pipe stops when `deadlineMs` passes.
 
 A body that misses its deadline, or whose source fails, errors the stream,
-and the client receives fewer bytes than the declared length. Only a missed
-deadline writes a record. After a native pipe fails, workerd leaves both
-streams in the same state whichever side failed, and a client that
-disconnects rejects the pipe with a generic error, so the pipe does not tell
-a failed source from a client that has gone. Workers Logs already show both,
-as an exception or a cancelled invocation. Build the response's headers with
-{@link boundedBodyHeaders}.
+and the reader receives fewer bytes than the declared length. A missed
+deadline writes a warning with the error's status. Any other early end of a
+body that a client receives writes `response body ended early` at error
+level, with the object and the response's status. After a native pipe
+fails, workerd leaves both streams in the same state whichever side failed,
+and a client that disconnects rejects the pipe with a generic error, so the
+record cannot tell a failed source from a client that has gone. The Workers
+do not write invocation logs, so this record is the only trace of a failed
+source. A body that the server reads itself writes no such record, because
+its reader receives the error and records the failure. Build the response's
+headers with {@link boundedBodyHeaders}.
 
 Throws `SubrequestTimeoutError`, after cancelling `body`, when `deadlineMs` is
 less than `minimumBodyBudgetMs`. The route then returns a retryable 503
@@ -106,6 +119,10 @@ async function pipeBody(
 	} catch (error) {
 		let reason: unknown = error;
 		const timeout = knownServerError(error);
+		const object = {
+			operation: context.operation,
+			...(context.objectKey !== undefined && { objectKey: context.objectKey })
+		};
 
 		if (
 			timeout instanceof SubrequestTimeoutError &&
@@ -113,11 +130,18 @@ async function pipeBody(
 		) {
 			const failure = new ResponseBodyDeadlineError(timeout);
 			warnOfFailure(logger, 'response body deadline passed', failure, {
-				...context,
+				...object,
 				length,
 				deadlineMs
 			});
 			reason = failure;
+		} else if (context.reader.kind === 'client') {
+			logger.error('response body ended early', {
+				...object,
+				status: context.reader.status,
+				length,
+				error
+			});
 		}
 
 		try {
