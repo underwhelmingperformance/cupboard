@@ -133,6 +133,28 @@ describe('translateRpcError', () => {
 		}
 	);
 
+	it('keeps the retry delay of a transient oRPC error', () => {
+		const error = new ORPCError('SERVICE_UNAVAILABLE', {
+			status: 503,
+			data: { retryAfterSeconds: 5 }
+		});
+		const translated = translateRpcError(error);
+
+		expect({
+			translated,
+			retryAfterSeconds:
+				translated instanceof AdminApiTransientError
+					? translated.retryAfterSeconds
+					: undefined
+		}).toStrictEqual({
+			translated: new AdminApiTransientError(503, 'SERVICE_UNAVAILABLE', {
+				cause: error,
+				retryAfterSeconds: 5
+			}),
+			retryAfterSeconds: 5
+		});
+	});
+
 	it('converts a 507 without an oRPC error envelope into a quota error', () => {
 		const error = new ORPCError('MALFORMED_ORPC_ERROR_RESPONSE', {
 			status: 507

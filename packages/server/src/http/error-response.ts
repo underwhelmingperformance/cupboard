@@ -1,3 +1,4 @@
+import { type Logger } from '@cupboard/logger';
 import {
 	buildInputsCapabilityRequiredErrorCode,
 	uploadRequestLimitErrorCode,
@@ -8,18 +9,14 @@ import { ORPCError } from '@orpc/server';
 import type { Context, ErrorHandler } from 'hono';
 import { StatusCodes } from 'http-status-codes';
 
-import {
-	d1OverloadRefusal,
-	isControlDatabaseMigrationPending,
-	isD1Overload
-} from '../db/transient.ts';
+import { isControlDatabaseMigrationPending } from '../db/transient.ts';
 import {
 	BuildInputsCapabilityRequiredError,
 	ControlDatabaseMigrationPendingError,
 	InsufficientScopeError,
 	InvalidAccessTokenError,
 	OAuthError,
-	ServerHttpError,
+	type ServerHttpError,
 	TenantDispatchInterruptedError,
 	TenantMigrationPendingError,
 	UnauthenticatedError,
@@ -29,6 +26,7 @@ import {
 	UploadRequestTooLargeError
 } from '../errors.ts';
 import { isRuntimeRetryable } from '../runtime-fault.ts';
+import { serverRefusal } from '../server-refusal.ts';
 
 import { loggerFor, recordFaultOutcome } from './fault-response.ts';
 import { oauthJsonResponse } from './oauth-response.ts';
@@ -40,37 +38,45 @@ interface RenderedError {
 }
 
 // Maps a thrown error to an HTTP response: an OAuth error to its RFC 6749 JSON
-// body, any other `ServerHttpError` to its status and message. Anything else
-// is not ours to map and returns undefined. The result has the error that the
-// response renders. That error differs from `error` when `error` is a raw
-// error that reports a migration in progress.
-function errorResponse(error: unknown): RenderedError | undefined {
+// body, and any other refusal that `serverRefusal` returns to its status and
+// message. `serverRefusal` also maps a D1 overload, which it logs, and a
+// transient R2 failure. Any other error is not ours to map and returns
+// undefined. The result has the error that the response renders. That error
+// differs from `error` when `error` is a raw error that reports a migration in
+// progress, a Drizzle query error around a typed error, a D1 overload or a
+// transient R2 failure.
+function errorResponse(
+	error: unknown,
+	logger: Logger
+): RenderedError | undefined {
 	if (isControlDatabaseMigrationPending(error)) {
 		const rendered = new ControlDatabaseMigrationPendingError();
 
 		return { response: serverHttpErrorResponse(rendered), rendered };
 	}
 
-	if (error instanceof OAuthError) {
+	const known = serverRefusal(logger, error);
+
+	if (known instanceof OAuthError) {
 		const response = oauthJsonResponse(
 			{
-				error: error.error,
-				error_description: error.message,
-				...(error.problem !== undefined && { problem: error.problem }),
-				...(error.detail !== undefined && { detail: error.detail })
+				error: known.error,
+				error_description: known.message,
+				...(known.problem !== undefined && { problem: known.problem }),
+				...(known.detail !== undefined && { detail: known.detail })
 			},
-			{ status: error.status }
+			{ status: known.status }
 		);
 
-		if (error.retryAfterSeconds !== undefined) {
-			response.headers.set('retry-after', String(error.retryAfterSeconds));
+		if (known.retryAfterSeconds !== undefined) {
+			response.headers.set('retry-after', String(known.retryAfterSeconds));
 		}
 
-		return { response, rendered: error };
+		return { response, rendered: known };
 	}
 
-	if (error instanceof ServerHttpError) {
-		return { response: serverHttpErrorResponse(error), rendered: error };
+	if (known !== undefined) {
+		return { response: serverHttpErrorResponse(known), rendered: known };
 	}
 
 	// RPC preserves an error's name but does not preserve its custom prototype.
@@ -182,24 +188,18 @@ export function serverHttpErrorHeaders(error: ServerHttpError): Headers {
 	return headers;
 }
 
-// The Hono error handler applies the same mapping. A D1 overload or a fault that
-// the runtime marks as retryable is a transient refusal; anything else we do
-// not model uses {@link unmappedErrorResponse}. The handler records the error
-// that it renders, and {@link faultResponses} logs it.
+// The Hono error handler applies the same mapping. A D1 overload, a transient R2
+// failure or a fault that the runtime marks as retryable is a transient
+// refusal; anything else we do not model uses {@link unmappedErrorResponse}.
+// The handler records the error that it renders, and {@link faultResponses}
+// logs it.
 export const serverErrorHandler: ErrorHandler = (error, context) => {
-	const mapped = errorResponse(error);
+	const mapped = errorResponse(error, loggerFor(context));
 
 	if (mapped !== undefined) {
 		recordFaultOutcome(context, { kind: 'rendered', error: mapped.rendered });
 
 		return mapped.response;
-	}
-
-	if (isD1Overload(error)) {
-		const refusal = d1OverloadRefusal(loggerFor(context), error);
-		recordFaultOutcome(context, { kind: 'rendered', error: refusal });
-
-		return serverHttpErrorResponse(refusal);
 	}
 
 	if (isRuntimeRetryable(error)) {

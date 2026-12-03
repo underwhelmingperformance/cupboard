@@ -981,16 +981,27 @@ The admin API responded with 408, 429 or 503, so the same request may succeed
 later.
 */
 export class AdminApiTransientError extends CliError {
+	/**
+	How long the server asked the client to wait before it retries, when the
+	refusal stated a delay.
+	*/
+	public readonly retryAfterSeconds: number | undefined;
+
 	constructor(
 		public readonly status: AdminApiTransientStatus,
 		public readonly code: string,
-		options?: ErrorOptions
+		options?: ErrorOptions & { readonly retryAfterSeconds?: number }
 	) {
 		super(
-			`The admin API responded with ${String(status)} (${code}). Run the command again later.`,
+			`The admin API responded with ${String(status)} (${code}). ${
+				options?.retryAfterSeconds === undefined
+					? 'Run the command again later.'
+					: `Run the command again in ${String(options.retryAfterSeconds)} seconds.`
+			}`,
 			options
 		);
 		this.name = 'AdminApiTransientError';
+		this.retryAfterSeconds = options?.retryAfterSeconds;
 	}
 
 	override get exitCode(): number {

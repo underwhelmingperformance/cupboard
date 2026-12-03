@@ -8,14 +8,17 @@ import { narInfoInvalidErrorCode } from '@cupboard/protocol/contract';
 import {
 	commitAcceptCapabilitiesHeader,
 	type CommitSessionFrame,
+	refusalRetryAfterCapability,
 	type UploadId,
 	uploadIdSchema
 } from '@cupboard/protocol/upload';
+import { CountingSemaphore } from '@cupboard/shared/concurrency';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { D1StatementFault } from '../db/d1-statement-fault.test-support.ts';
 import {
 	d1AccountThrottleMessage,
 	d1QueueOverloadMessage
@@ -28,7 +31,8 @@ import {
 	PublicationResendRequiredError,
 	PublicationStateChangedError,
 	QuotaExceededError,
-	SharedFactsUnavailableError
+	SharedFactsUnavailableError,
+	SubrequestTimeoutError
 } from '../errors.ts';
 import {
 	commitSocketCeiling,
@@ -174,7 +178,7 @@ describe('commit socket overload handling', () => {
 		'sends a 503 error frame and logs the overload when the commit is rejected with $name',
 		async ({ error }) => {
 			const token = await initialise();
-			const { uploadId } = await stageCommit(token);
+			const { uploadId, storePathHash } = await stageCommit(token);
 			const batchSpy = vi
 				.spyOn(env.CUPBOARD_DB, 'batch')
 				.mockRejectedValue(error);
@@ -218,6 +222,7 @@ describe('commit socket overload handling', () => {
 								op: 'commit',
 								sessionId: stringMatcher,
 								uploadId,
+								storePathHash,
 								errorName: 'DatabaseOverloadedError',
 								errorStatus: StatusCodes.SERVICE_UNAVAILABLE,
 								status: StatusCodes.SERVICE_UNAVAILABLE
@@ -293,6 +298,87 @@ describe('commit refusal logging', () => {
 			} finally {
 				capture.stop();
 				batchSpy.mockRestore();
+			}
+		}
+	);
+
+	// A `commit-batch` message reads the tenant's account once for the batch,
+	// and each entry reads it again when that read fails.
+	it.each([
+		{ op: 'commit', reads: 1, client: 'an earlier client' },
+		{ op: 'commit-batch', reads: 2, client: 'an earlier client' },
+		{
+			op: 'commit',
+			reads: 1,
+			client: 'a client that accepts retry delays',
+			accepted: refusalRetryAfterCapability,
+			retryAfterSeconds: 5
+		}
+	] as const)(
+		'sends a retryable 503 for a $op entry from $client when a D1 query inside Drizzle times out',
+		async ({ op, reads, client: _client, ...negotiated }) => {
+			const accepted =
+				'accepted' in negotiated ? negotiated.accepted : undefined;
+			const token = await initialise();
+			const staged = await stageCommit(token);
+			// The timeout happens inside the binding, so Drizzle wraps it.
+			const fault = new D1StatementFault(
+				env.CUPBOARD_DB,
+				/from "tenant" left join "tenant_usage"/,
+				new SubrequestTimeoutError('d1.raw')
+			);
+			const capture = startCapture();
+
+			try {
+				const session = await openCommitSession(
+					token,
+					defaultCache(),
+					accepted
+				);
+				session.send(
+					op === 'commit'
+						? { op, uploadId: staged.uploadId }
+						: { op, commits: [staged] }
+				);
+				const frame = await session.nextFrame();
+				session.socket.close();
+
+				expect({
+					frame: frameFacts(frame),
+					failures: fault.failures,
+					logged: atWarningOrAbove(capture.logs)
+				}).toStrictEqual({
+					frame: {
+						ev: 'error',
+						uploadId: staged.uploadId,
+						status: StatusCodes.SERVICE_UNAVAILABLE,
+						...('retryAfterSeconds' in negotiated && {
+							retryAfterSeconds: negotiated.retryAfterSeconds
+						}),
+						hasMessage: true
+					},
+					failures: reads,
+					logged: [
+						{
+							level: 'warning',
+							category: ['cupboard'],
+							message: 'commit refused',
+							properties: {
+								status: StatusCodes.SERVICE_UNAVAILABLE,
+								cache: cacheFields,
+								op,
+								sessionId: stringMatcher,
+								uploadId: staged.uploadId,
+								storePathHash: staged.storePathHash,
+								errorName: 'SubrequestTimeoutError',
+								errorStatus: StatusCodes.SERVICE_UNAVAILABLE
+							}
+						}
+					]
+				});
+			} finally {
+				capture.stop();
+				fault.restore();
 			}
 		}
 	);
@@ -479,4 +565,100 @@ describe('commit socket ceiling', () => {
 
 		closeAll([creditedSession, ...unpaced]);
 	});
+});
+
+describe('commit batch failures outside entry handling', () => {
+	beforeEach(resetTestServer);
+
+	it.each([
+		{
+			name: 'a typed error',
+			error: new SubrequestTimeoutError('do.storage.get'),
+			frame: {
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				retryAfterSeconds: 5
+			},
+			warnings: []
+		},
+		{
+			name: 'an untyped D1 overload',
+			error: new Error(d1QueueOverloadMessage),
+			frame: {
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				retryAfterSeconds: 5
+			},
+			warnings: [
+				{
+					level: 'warning',
+					message: 'request refused: database overloaded'
+				}
+			]
+		},
+		{
+			name: 'a transient R2 failure',
+			error: new Error(
+				'head: We encountered an internal error. Please try again. (10001)'
+			),
+			frame: {
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				retryAfterSeconds: 5
+			},
+			warnings: []
+		},
+		{
+			name: 'an internal error',
+			error: new Error('boom'),
+			frame: { status: StatusCodes.INTERNAL_SERVER_ERROR },
+			warnings: []
+		}
+	])(
+		'answers every entry of the batch from $name',
+		async ({ error, frame, warnings }) => {
+			const token = await initialise();
+			const staged = await stageCommit(token);
+			// The entry's wait for the commit entry semaphore is outside the entry's
+			// own error handling.
+			const acquire = vi
+				.spyOn(CountingSemaphore.prototype, 'acquire')
+				.mockRejectedValueOnce(error);
+			const capture = startCapture();
+
+			try {
+				const session = await openCommitSession(
+					token,
+					defaultCache(),
+					refusalRetryAfterCapability
+				);
+				session.send({ op: 'commit-batch', commits: [staged] });
+				const answer = await session.nextFrame();
+				session.socket.close();
+
+				expect({
+					answer: frameFacts(answer),
+					logged: atWarningOrAbove(capture.logs).map((log) => ({
+						level: log.level,
+						message: log.message
+					}))
+				}).toStrictEqual({
+					answer: {
+						ev: 'error',
+						uploadId: staged.uploadId,
+						...frame,
+						hasMessage: true
+					},
+					logged: [
+						{
+							level: 'error',
+							message:
+								'commit batch stopped after an error escaped per-entry handling'
+						},
+						...warnings
+					]
+				});
+			} finally {
+				capture.stop();
+				acquire.mockRestore();
+			}
+		}
+	);
 });

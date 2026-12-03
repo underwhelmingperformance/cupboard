@@ -42,6 +42,7 @@ import {
 	commitEntryResendStatus,
 	type UploadId
 } from '@cupboard/protocol/upload';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
@@ -642,6 +643,18 @@ export class GithubWebhookKeyNotFoundError extends ServerHttpError {
 	constructor() {
 		super('No webhook key has this id.');
 		this.name = 'GithubWebhookKeyNotFoundError';
+	}
+}
+
+// The maintenance queue refused a verified GitHub webhook delivery. GitHub
+// does not retry a failed delivery, so a person redelivers it from the hook's
+// delivery log, and the response has no `Retry-After`.
+export class GithubWebhookQueueUnavailableError extends ServerHttpError {
+	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
+
+	constructor(public override readonly cause: unknown) {
+		super('The delivery could not be queued. Redeliver it later.');
+		this.name = 'GithubWebhookQueueUnavailableError';
 	}
 }
 
@@ -2402,6 +2415,32 @@ export function causedBy<T>(
 		}
 
 		current = current.cause;
+	}
+
+	return undefined;
+}
+
+/**
+Returns the typed error that the server renders for `error`: `error`
+itself when it is a `ServerHttpError`, or the `ServerHttpError` inside a
+Drizzle query error. Returns undefined for any other error.
+
+Drizzle wraps whatever the D1 binding throws, so a refusal from the bounded
+binding, such as {@link SubrequestTimeoutError}, reaches the caller as the
+cause of a `DrizzleQueryError`. That wrapper adds only the SQL text. Other
+wrappers can give their cause a different meaning, so the search does not
+look inside them.
+*/
+export function knownServerError(error: unknown): ServerHttpError | undefined {
+	if (error instanceof ServerHttpError) {
+		return error;
+	}
+
+	if (
+		error instanceof DrizzleQueryError &&
+		error.cause instanceof ServerHttpError
+	) {
+		return error.cause;
 	}
 
 	return undefined;

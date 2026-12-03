@@ -38,6 +38,7 @@ import {
 	type PublicationEntry,
 	publicationRefusalReasonsCapability,
 	type PushId,
+	refusalRetryAfterCapability,
 	type UploadId
 } from '@cupboard/protocol/upload';
 import { type RandomSource } from '@cupboard/shared/backoff';
@@ -241,7 +242,7 @@ export class CupboardClient {
 		// declaration even if an intermediary strips the response capability. An
 		// `unsupported` frame is the only signal that permits the local window.
 		const headers = {
-			[commitAcceptCapabilitiesHeader]: `${commitBatchCapability},${commitCreditCapability},${publicationCapability},${publicationRefusalReasonsCapability},${cacheRemovedVerdictCapability}`
+			[commitAcceptCapabilitiesHeader]: `${commitBatchCapability},${commitCreditCapability},${publicationCapability},${publicationRefusalReasonsCapability},${cacheRemovedVerdictCapability},${refusalRetryAfterCapability}`
 		};
 		const authorise = () => bearerAttempt(credential, headers);
 

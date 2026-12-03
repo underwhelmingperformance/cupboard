@@ -4,7 +4,7 @@ import { getLogger } from '@cupboard/logger';
 import { abortableSleep } from '@cupboard/shared/retry';
 import { withDeadline } from '@cupboard/shared/timeout';
 
-import { SubrequestTimeoutError } from '../errors.ts';
+import { knownServerError, SubrequestTimeoutError } from '../errors.ts';
 
 // A `blockConcurrencyWhile` callback that runs for about 30 seconds resets the
 // Durable Object. Keep the collective critical-section budget below that limit
@@ -113,7 +113,7 @@ export async function withDeadlineBudget<T>(
 	} catch (error) {
 		if (
 			controller.signal.aborted &&
-			!(error instanceof SubrequestTimeoutError)
+			!(knownServerError(error) instanceof SubrequestTimeoutError)
 		) {
 			throw new SubrequestTimeoutError(subrequest);
 		}
@@ -452,14 +452,16 @@ export async function boundedSubrequest<T>(
 	} catch (error) {
 		const failure =
 			deadline?.signal.aborted === true &&
-			!(error instanceof SubrequestTimeoutError)
+			!(knownServerError(error) instanceof SubrequestTimeoutError)
 				? new SubrequestTimeoutError(subrequest)
 				: error;
 		logger.debug('storage request failed', {
 			...fields,
 			elapsedMs: performance.now() - started,
 			disposition:
-				failure instanceof SubrequestTimeoutError ? 'timeout' : 'failed',
+				knownServerError(failure) instanceof SubrequestTimeoutError
+					? 'timeout'
+					: 'failed',
 			error: failure
 		});
 

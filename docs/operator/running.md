@@ -272,7 +272,13 @@ failure records:
   the error level.
 - In the commit socket, `commit refused` and `publication refused` have the
   `status` of the refusal. This includes the D1 overload refusal of a commit and
-  of a publication.
+  of a publication, and a D1 call that missed its deadline.
+- When an error escapes the handling of the entries of a `commit-batch` message,
+  the tenant object logs
+  `commit batch stopped after an error escaped per-entry handling` at the error
+  level. It answers each unanswered entry with the error's status, or with
+  status 500 for an error that it does not model. The frame has the error's
+  retry delay only when the session negotiated `refusal-retry-after`.
 - `response body deadline passed` has the status of the error that ends the
   body. The headers can already be sent, and then no 5xx response follows.
 
@@ -300,6 +306,8 @@ on how its error handler maps the rejection:
 - A rejection that reports a D1 overload becomes a 503 in the same way. The
   Worker logs `request refused: database overloaded` and a
   `server fault response`.
+- A rejection that reports a transient R2 failure becomes a 503 with
+  `Retry-After: 5`, and the Worker logs a `server fault response`.
 - Any other rejection becomes a 500, and the Worker logs
   `unhandled server error` at the error level.
 

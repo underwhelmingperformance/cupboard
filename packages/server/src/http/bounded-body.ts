@@ -6,6 +6,7 @@ import {
 	withoutDeadline
 } from '../do/deadline.ts';
 import {
+	knownServerError,
 	ResponseBodyDeadlineError,
 	SubrequestTimeoutError
 } from '../errors.ts';
@@ -104,12 +105,13 @@ async function pipeBody(
 		);
 	} catch (error) {
 		let reason: unknown = error;
+		const timeout = knownServerError(error);
 
 		if (
-			error instanceof SubrequestTimeoutError &&
-			error.subrequest === context.operation
+			timeout instanceof SubrequestTimeoutError &&
+			timeout.subrequest === context.operation
 		) {
-			const failure = new ResponseBodyDeadlineError(error);
+			const failure = new ResponseBodyDeadlineError(timeout);
 			warnOfFailure(logger, 'response body deadline passed', failure, {
 				...context,
 				length,

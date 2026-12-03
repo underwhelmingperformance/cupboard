@@ -4,15 +4,19 @@ import {
 	tenantIdSchema
 } from '@cupboard/nix-store/scalars';
 import { type TenantStatus } from '@cupboard/protocol/tenants';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { StatusCodes } from 'http-status-codes';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
+	CommitSessionGrantsUnavailableError,
 	ControlSubjectTokenUntrustedError,
+	knownServerError,
 	OAuthError,
 	RefreshTokenRequiredError,
 	RootTargetsUnavailableError,
+	type ServerHttpError,
 	StaleRefreshTokenError,
 	SubjectTokenAudienceInvalidError,
 	SubjectTokenIssuerInvalidError,
@@ -20,6 +24,7 @@ import {
 	SubjectTokenRequiredError,
 	SubjectTokenSubjectMissingError,
 	SubjectTokenVerificationFailedError,
+	SubrequestTimeoutError,
 	TenantSubjectTokenUntrustedError,
 	TenantWritesStoppedError,
 	TokenRequestBodyInvalidError,
@@ -190,5 +195,40 @@ describe('tenant write and root errors', () => {
 			targets,
 			status: StatusCodes.CONFLICT
 		});
+	});
+});
+
+describe('knownServerError', () => {
+	const timeout = new SubrequestTimeoutError('d1.raw');
+	const grants = new CommitSessionGrantsUnavailableError(timeout);
+
+	it.each<{
+		readonly name: string;
+		readonly error: unknown;
+		readonly known: ServerHttpError | undefined;
+	}>([
+		{ name: 'a typed error', error: timeout, known: timeout },
+		{
+			name: 'a typed error inside a Drizzle query error',
+			error: new DrizzleQueryError('select 1', [], timeout),
+			known: timeout
+		},
+		{
+			name: 'an untyped error inside a Drizzle query error',
+			error: new DrizzleQueryError('select 1', [], new Error('disk')),
+			known: undefined
+		},
+		{
+			name: 'a typed error inside an untyped wrapper',
+			error: new Error('wrapped', { cause: timeout }),
+			known: undefined
+		},
+		{
+			name: 'a typed error inside another typed error',
+			error: grants,
+			known: grants
+		}
+	])('finds the expected error for $name', ({ error, known }) => {
+		expect(knownServerError(error)).toBe(known);
 	});
 });

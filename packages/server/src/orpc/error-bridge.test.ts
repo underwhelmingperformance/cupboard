@@ -15,6 +15,7 @@ import {
 } from '@cupboard/protocol/contract';
 import { uploadIdSchema } from '@cupboard/protocol/upload';
 import { ORPCError } from '@orpc/server';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { StatusCodes } from 'http-status-codes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -44,6 +45,7 @@ import {
 	SigningKeyBackfillIncompleteError,
 	SigningKeyRotationAbortNotAllowedError,
 	SigningKeyRotationInProgressError,
+	SubrequestTimeoutError,
 	TenantAdmissionUnavailableError,
 	TenantMembershipUnpublishedError,
 	TenantOffboardingError,
@@ -369,7 +371,7 @@ describe('bridgedError', () => {
 					code: 'SERVICE_UNAVAILABLE',
 					status: StatusCodes.SERVICE_UNAVAILABLE,
 					message: 'Database is temporarily overloaded',
-					data: undefined
+					data: { retryAfterSeconds: 5 }
 				},
 				headers: { 'cache-control': 'no-store', 'retry-after': '5' },
 				logs: [
@@ -395,7 +397,7 @@ describe('bridgedError', () => {
 				code: 'SERVICE_UNAVAILABLE',
 				status: StatusCodes.SERVICE_UNAVAILABLE,
 				message: 'Tenant admission is temporarily unavailable',
-				data: undefined
+				data: { retryAfterSeconds: 5 }
 			},
 			logs: []
 		},
@@ -429,6 +431,39 @@ describe('bridgedError', () => {
 			}).toStrictEqual({ bridged: expected, logs });
 		}
 	);
+
+	it('renders a subrequest timeout inside a Drizzle query error as a retryable 503', () => {
+		const timeout = new SubrequestTimeoutError('d1.raw');
+		const headers = new Headers();
+		const outcomes: FaultOutcome[] = [];
+
+		const bridged = bridgedError(
+			rootLogger(),
+			new DrizzleQueryError('select 1', [], timeout),
+			{
+				responseHeaders: headers,
+				onOutcome: (outcome) => {
+					outcomes.push(outcome);
+				}
+			}
+		);
+
+		expect({
+			bridged,
+			headers: Object.fromEntries(headers),
+			outcomes,
+			logs: capture.logs
+		}).toStrictEqual({
+			bridged: new ORPCError('SERVICE_UNAVAILABLE', {
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				message: timeout.message,
+				data: { retryAfterSeconds: timeout.retryAfterSeconds }
+			}),
+			headers: { 'cache-control': 'no-store', 'retry-after': '5' },
+			outcomes: [{ kind: 'rendered', error: timeout }],
+			logs: []
+		});
+	});
 
 	it('preserves retry metadata in the oRPC response headers', () => {
 		const headers = new Headers();
@@ -568,4 +603,25 @@ describe('readProbeErrorResponse', () => {
 			});
 		}
 	);
+
+	it('renders a retryable refusal with its delay in the data and the header', async () => {
+		const error = new SubrequestTimeoutError('path-info.body');
+		const response = readProbeErrorResponse(error);
+
+		expect({
+			status: response.status,
+			retryAfter: response.headers.get('retry-after'),
+			body: await response.json()
+		}).toStrictEqual({
+			status: StatusCodes.SERVICE_UNAVAILABLE,
+			retryAfter: '5',
+			body: {
+				defined: false,
+				code: 'SERVICE_UNAVAILABLE',
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				message: error.message,
+				data: { retryAfterSeconds: 5 }
+			}
+		});
+	});
 });
