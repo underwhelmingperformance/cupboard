@@ -26,6 +26,7 @@ import {
 	commitBatchCapability,
 	commitCreditCapability,
 	type CommitSessionFrame,
+	concededVerdictCapability,
 	publicationCapability,
 	publicationRefusalReasonsCapability,
 	refusalRetryAfterCapability,
@@ -1616,7 +1617,7 @@ interface CapturedConnection {
 	readonly capabilities: string | undefined;
 }
 
-const acceptedCommitCapabilities = `${commitBatchCapability},${commitCreditCapability},${publicationCapability},${publicationRefusalReasonsCapability},${cacheRemovedVerdictCapability},${refusalRetryAfterCapability}`;
+const acceptedCommitCapabilities = `${commitBatchCapability},${commitCreditCapability},${publicationCapability},${publicationRefusalReasonsCapability},${cacheRemovedVerdictCapability},${refusalRetryAfterCapability},${concededVerdictCapability}`;
 
 // A client whose commit sockets are scripted: the nth connection plays the nth
 // script against its listeners once they are attached.
@@ -1712,18 +1713,18 @@ describe('CupboardClient.commit', () => {
 			{ kind: 'default' }
 		);
 
-		const { settled, verdictGrace, ...result } = await client.commit(
-			'write-token',
-			target('upload-app')
-		);
+		const { settled, verdictGrace, verdictNarHash, ...result } =
+			await client.commit('write-token', target('upload-app'));
 
 		expect({
 			result,
 			verdictGraceKind: typeof verdictGrace,
+			verdictNarHashKind: typeof verdictNarHash,
 			connections: connections()
 		}).toStrictEqual({
 			result: response,
 			verdictGraceKind: 'function',
+			verdictNarHashKind: 'function',
 			connections: [
 				{
 					url: 'wss://cupboard.test/commit',
@@ -1783,18 +1784,18 @@ describe('CupboardClient.commit', () => {
 			refresh: () => Promise.resolve('fresh-token')
 		};
 
-		const { settled, verdictGrace, ...result } = await client.commit(
-			provider,
-			target('upload-app')
-		);
+		const { settled, verdictGrace, verdictNarHash, ...result } =
+			await client.commit(provider, target('upload-app'));
 
 		expect({
 			result,
 			verdictGraceKind: typeof verdictGrace,
+			verdictNarHashKind: typeof verdictNarHash,
 			connections: connections()
 		}).toStrictEqual({
 			result: response,
 			verdictGraceKind: 'function',
+			verdictNarHashKind: 'function',
 			connections: [
 				{
 					url: 'wss://cupboard.test/commit',
@@ -1839,20 +1840,20 @@ describe('CupboardClient.commit', () => {
 		const refresh = vi.fn(() => Promise.resolve('forced-token'));
 		const provider: TokenProvider = { get, refresh };
 
-		const { settled, verdictGrace, ...result } = await client.commit(
-			provider,
-			target('upload-app')
-		);
+		const { settled, verdictGrace, verdictNarHash, ...result } =
+			await client.commit(provider, target('upload-app'));
 
 		expect({
 			result,
 			verdictGraceKind: typeof verdictGrace,
+			verdictNarHashKind: typeof verdictNarHash,
 			connections: connections(),
 			getCalls: get.mock.calls.length,
 			refreshCalls: refresh.mock.calls.length
 		}).toStrictEqual({
 			result: response,
 			verdictGraceKind: 'function',
+			verdictNarHashKind: 'function',
 			connections: [
 				{
 					url: 'wss://cupboard.test/commit',

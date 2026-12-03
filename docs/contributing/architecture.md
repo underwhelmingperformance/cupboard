@@ -1938,6 +1938,22 @@ committed goes on with its own bytes and defers to verification, which restores
 the NAR. A commit that lost the reservation leaves its upload for verification.
 Neither reports the path as `already-present`.
 
+Verification of an upload that lost the reservation follows the same rule. While
+the winning upload has no committed reference, the verified upload stays
+pending, and a later pass tries it again without decoding the NAR again. The
+wait before that pass is a quarter of the time since the upload was created,
+between 10 seconds and 10 minutes, so an upload whose winner stays uncommitted
+checks less often the longer it waits. The winner can still fail verification,
+which releases the row, and the waiting upload then reserves the row and is
+stored. Once the cache serves the winner, the pass applies the upload's grace
+and root decisions to the winner's generation and clears the upload. A session
+that accepted `conceded-verdict` receives a `verdict` frame with the status
+`already-present` and the winner's NAR hash, and the client applies the
+divergence rules to that hash. An earlier client fails the whole session on a
+frame that it cannot parse, so any other session receives `absent`. An upload
+whose bytes fail verification receives `absent` when it has lost the
+reservation.
+
 A reuse commit can fail to materialise after another commit of the same
 reservation was charged, for example when deletion has removed the tenant's
 ownership record for the NAR. The commit then applies its grace and root

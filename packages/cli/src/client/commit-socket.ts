@@ -226,6 +226,10 @@ export interface CommitOutcome {
 	// Reads the final grace fact after `settled`. Deferred paths receive their
 	// deadline in the verdict rather than the acknowledgement.
 	readonly verdictGrace?: () => UploadGraceFact | undefined;
+	// Reads, after `settled`, the NAR hash of the copy that the cache keeps when
+	// another upload of the path was published first. Undefined when the cache
+	// keeps this upload's copy.
+	readonly verdictNarHash?: () => NixSha256HashString | undefined;
 }
 
 export interface CommitSession {
@@ -274,6 +278,9 @@ interface SessionEntry {
 	// The grace fact of the last `settled` or `verdict` frame, exposed through
 	// the outcome's `verdictGrace` once the entry has its verdict.
 	verdictGrace?: UploadGraceFact;
+	// The NAR hash of the `already-present` verdict, exposed through the
+	// outcome's `verdictNarHash`.
+	verdictNarHash?: NixSha256HashString;
 }
 
 type DropCause =
@@ -1392,7 +1399,8 @@ export function runCommitSession(
 						status: frame.response.status,
 						settled: entry.settled,
 						...(frame.grace !== undefined && { grace: frame.grace }),
-						verdictGrace: () => entry.verdictGrace
+						verdictGrace: () => entry.verdictGrace,
+						verdictNarHash: () => entry.verdictNarHash
 					});
 				});
 
@@ -1421,7 +1429,8 @@ export function runCommitSession(
 					status: 'pending',
 					settled: entry.settled,
 					...(frame.grace !== undefined && { grace: frame.grace }),
-					verdictGrace: () => entry.verdictGrace
+					verdictGrace: () => entry.verdictGrace,
+					verdictNarHash: () => entry.verdictNarHash
 				});
 
 				if (isFirstDeferral) {
@@ -1469,7 +1478,32 @@ export function runCommitSession(
 								status: 'committed',
 								settled: settling.settled,
 								...(frame.grace !== undefined && { grace: frame.grace }),
-								verdictGrace: () => settling.verdictGrace
+								verdictGrace: () => settling.verdictGrace,
+								verdictNarHash: () => settling.verdictNarHash
+							});
+						}
+					});
+
+					return;
+				}
+
+				// Another upload of the path was published first, and the cache keeps
+				// its copy. The caller applies the divergence rules to the NAR hash.
+				if (frame.status === 'already-present') {
+					finishEntry(frame.uploadId, (settling) => {
+						settling.verdictGrace = frame.grace;
+						settling.verdictNarHash = frame.narHash;
+						settling.settleServable();
+
+						if (!settling.acked) {
+							settling.resolveAck({
+								storePathHash: settling.target.storePathHash,
+								narHash: frame.narHash,
+								status: 'already-present',
+								settled: settling.settled,
+								...(frame.grace !== undefined && { grace: frame.grace }),
+								verdictGrace: () => settling.verdictGrace,
+								verdictNarHash: () => settling.verdictNarHash
 							});
 						}
 					});

@@ -115,8 +115,11 @@ export interface BuildOutputBatcherOptions {
 	readonly onFailure?: (failure: BatchPathFailure) => void;
 }
 
+// `conceded` is the verdict for a path that the cache serves from another
+// upload's copy.
 type CommitVerdict =
 	| { readonly kind: 'servable' }
+	| { readonly kind: 'conceded' }
 	| { readonly kind: 'failed'; readonly reason: unknown };
 
 type PublishableDecision = Extract<
@@ -393,7 +396,15 @@ export class BuildOutputBatcher {
 				(async (): Promise<CommitVerdict> => {
 					try {
 						await outcome.settled;
-						return { kind: 'servable' };
+						const cacheNarHash = outcome.verdictNarHash?.();
+
+						if (cacheNarHash === undefined) {
+							return { kind: 'servable' };
+						}
+
+						this.divergences.compare(item.path, cacheNarHash);
+
+						return { kind: 'conceded' };
 					} catch (error) {
 						if (error instanceof CacheRemovedError) {
 							this.removal ??= error;
@@ -495,6 +506,11 @@ export class BuildOutputBatcher {
 					if (verdict.kind === 'failed') {
 						this.recorded.delete(storePath);
 						this.recordFailure(storePath, verdict.reason);
+					} else if (verdict.kind === 'conceded') {
+						this.recorded.set(storePath, {
+							outcome: 'destination-served',
+							storePath
+						});
 					}
 					onSettled?.();
 				})

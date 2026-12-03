@@ -52,6 +52,7 @@ import {
 	type CommitSessionFrameInput,
 	type CommitSessionRequest,
 	commitSessionRequestSchema,
+	concededVerdictCapability,
 	confirmPresentCapability,
 	publicationCapability,
 	type PublicationEntry,
@@ -1373,6 +1374,10 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			request,
 			cacheRemovedVerdictCapability
 		);
+		const hasConcededVerdicts = hasAcceptedCapability(
+			request,
+			concededVerdictCapability
+		);
 		const hasRefusalRetryAfter = hasAcceptedCapability(
 			request,
 			refusalRetryAfterCapability
@@ -1409,6 +1414,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				...(hasPublication && { publication: true as const }),
 				...(hasRefusalReasons && { publicationRefusalReasons: true as const }),
 				...(hasCacheRemovedVerdicts && { cacheRemovedVerdicts: true }),
+				...(hasConcededVerdicts && { concededVerdicts: true }),
 				...(hasRefusalRetryAfter && { refusalRetryAfter: true })
 			},
 			hasNegotiatedCredit,

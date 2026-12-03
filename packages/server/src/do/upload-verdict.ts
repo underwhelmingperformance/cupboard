@@ -1,3 +1,4 @@
+import { type NixSha256HashString } from '@cupboard/nix-store/scalars';
 import {
 	type CommitSessionFrameInput,
 	type SessionId,
@@ -138,6 +139,50 @@ export function sendCacheRemovedVerdict(
 		if (frame !== undefined) {
 			sendCommitSessionFrame(socket, frame);
 		}
+	}
+}
+
+/**
+The verdict that tells a session that another upload of the path was published
+first. The cache keeps that upload's copy, whose NAR hash is `narHash`. The
+frame includes `grace` only when the upload accepted grace facts. Send it only
+to a session that accepted `conceded-verdict`.
+*/
+function concededVerdictFrame(
+	upload: Pick<VerdictUpload, 'id' | 'graceDecisionJson'>,
+	narHash: NixSha256HashString,
+	grace: UploadGraceFact
+): CommitSessionFrameInput {
+	const graceDecision = parseStoredGraceDecision(upload.graceDecisionJson);
+
+	return {
+		ev: 'verdict',
+		uploadId: upload.id,
+		status: 'already-present',
+		narHash,
+		...(graceDecision?.reportsGrace === true && { grace })
+	};
+}
+
+/**
+Tells every socket of a commit session that another upload of the path was
+published first. A socket whose session accepted `conceded-verdict` receives
+{@link concededVerdictFrame}, and any other socket receives the `absent`
+verdict.
+*/
+export function sendConcededVerdict(
+	context: ServerContext,
+	sessionId: SessionId,
+	upload: Pick<VerdictUpload, 'id' | 'graceDecisionJson'>,
+	narHash: NixSha256HashString,
+	grace: UploadGraceFact
+): void {
+	for (const socket of context.ctx.getWebSockets(sessionId)) {
+		const frame =
+			readCommitSessionAttachment(socket)?.concededVerdicts === true
+				? concededVerdictFrame(upload, narHash, grace)
+				: unservableVerdictFrame(upload.id, upload.graceDecisionJson, 'absent');
+		sendCommitSessionFrame(socket, frame);
 	}
 }
 

@@ -30,9 +30,8 @@ export class UploadRetrySchedule {
 		if (row === undefined) {
 			return undefined;
 		}
-		return row.readyAt === ''
-			? Date.now()
-			: Math.max(Date.now(), Date.parse(row.readyAt));
+		const now = this.context.settleClock.now();
+		return row.readyAt === '' ? now : Math.max(now, Date.parse(row.readyAt));
 	}
 
 	projectedAt(): number | undefined {
