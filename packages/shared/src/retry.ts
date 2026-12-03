@@ -17,6 +17,7 @@ import { parseHttpDate } from './http-fields.ts';
 
 const firstErrorStatus: number = StatusCodes.BAD_REQUEST;
 const rateLimitStatus: number = StatusCodes.TOO_MANY_REQUESTS;
+const requestTimeoutStatus: number = StatusCodes.REQUEST_TIMEOUT;
 
 const logger = getLogger(['cupboard', 'fetch']);
 
@@ -80,6 +81,12 @@ export interface RetryingFetcherOptions extends FetchObservationOptions {
 	*/
 	readonly retriesRateLimits?: boolean;
 	/**
+	Whether a `replay-safe` request is retried after a 408 response. Defaults
+	to false. A probe sets it to true to treat a 408 as a timeout, as Nix
+	does for a substituter.
+	*/
+	readonly retriesRequestTimeouts?: boolean;
+	/**
 	The random source for the backoff between attempts. The default is
 	`Math.random`.
 	*/
@@ -114,13 +121,15 @@ export function retryingFetcher(
 	const {
 		retriesConnectionFailures = true,
 		retriesRateLimits = true,
+		retriesRequestTimeouts = false,
 		random,
 		...observation
 	} = options;
 	const isRetryableResponse = (response: Response): boolean =>
 		replaySafety === 'replay-safe' &&
-		isTransientResponse(response) &&
-		(retriesRateLimits || response.status !== rateLimitStatus);
+		((isTransientResponse(response) &&
+			(retriesRateLimits || response.status !== rateLimitStatus)) ||
+			(retriesRequestTimeouts && response.status === requestTimeoutStatus));
 	const backoff = transientRetryBackoff(random);
 
 	const retrying: typeof fetch = async (input, init) => {

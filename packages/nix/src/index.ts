@@ -14,15 +14,31 @@ export {
 	readActivityLog
 } from './activity-log-file.ts';
 export type {
+	CacheAccess,
+	ConsumerSubstituters,
+	ConsumerSubstitutersOptions
+} from './consumer-substituters.ts';
+export {
+	cacheAccess,
+	CacheProbeFailedError,
+	consumerSubstituters,
+	isConsumerUpstream
+} from './consumer-substituters.ts';
+export type {
 	DependencyGraph,
 	DependencyOutput,
-	DependencyOutputOptions
+	DependencyOutputOptions,
+	LocalBuildGraph,
+	LocalBuildGraphOptions
 } from './dependency-outputs.ts';
 export {
 	buildInputBasenames,
 	buildInputsAlgorithmVersion,
+	consumerBuildInputs,
 	dependencyGraph,
-	dependencyOutputs
+	dependencyOutputs,
+	hasUnresolvedLocalBuild,
+	localBuildGraph
 } from './dependency-outputs.ts';
 export { NarFileTooLargeError, UnexpectedNarShapeError } from './nar-file.ts';
 export type { NetrcCredential } from './netrc.ts';

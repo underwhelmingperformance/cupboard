@@ -356,6 +356,7 @@ describe.skipIf(!isDaemonSocketPresent || !isCompilerPresent)(
 						client: runClient,
 						credential: 'cupboard-login',
 						store: nix,
+						upstreamServed: () => Promise.resolve(new Map()),
 						batchStore: {
 							withProtectedPaths: (use) =>
 								daemon.withConnection((session) =>

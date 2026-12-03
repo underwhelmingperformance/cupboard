@@ -7,6 +7,7 @@ import { setImmediate } from 'node:timers/promises';
 
 import {
 	NixStorePathNotFoundError,
+	type NixSubstitutablePathInfo,
 	type NixValidPathInfo
 } from '@cupboard/nix';
 import { Derivation, derivationPathOf } from '@cupboard/nix-store/derivation';
@@ -82,6 +83,7 @@ import { classifyPublicationFailures, errorExitCode } from '../exit-code.ts';
 import { formatHumanError } from '../human-errors.ts';
 import type { NarCompressionFacts } from '../nix/blob.ts';
 import { type NarSource, SequentialNarSource } from '../nix/nar-source.ts';
+import { consumerSubstitutable } from '../nix/substitutable.ts';
 import { capacityWaitReporter } from '../push/capacity-wait.ts';
 import type {
 	NarTransferFacts,
@@ -434,6 +436,19 @@ interface FlowConfig {
 	readonly phaseFacts?: { phase: string; label: string; value: string }[];
 	readonly tenantDependency?: boolean;
 	readonly tenantDependencySource?: string;
+	/**
+	The references in the destination's narinfo for each path. Every other
+	path's narinfo has no references.
+	*/
+	readonly destinationCopyReferences?: ReadonlyMap<
+		StorePathString,
+		readonly StorePathString[]
+	>;
+	readonly tenantReferenceSources?: (readonly string[])[];
+	/**
+	The paths whose narinfo the destination does not return.
+	*/
+	readonly destinationMissing?: readonly StorePathString[];
 	readonly requireReferenceAuthority?: boolean;
 	readonly referenceClientFailure?: Error;
 	readonly recordedDeriver?: string;
@@ -474,6 +489,32 @@ interface FlowConfig {
 	readonly runtimeRemovalFailure?: Error;
 	readonly options?: Partial<BuildPushRunOptions>;
 	readonly externallyServed?: readonly StorePathString[];
+	/**
+	The runtime references that the store records for each path. Other paths
+	have none.
+	*/
+	readonly references?: ReadonlyMap<
+		StorePathString,
+		readonly StorePathString[]
+	>;
+	/**
+	The paths that each substituter in the runner's Nix configuration offers,
+	by its URL.
+	*/
+	readonly substituterOffers?: ReadonlyMap<string, readonly StorePathString[]>;
+	/**
+	Derivations that set `allowSubstitutes = false`.
+	*/
+	readonly localBuildDerivations?: readonly string[];
+	/**
+	Whether the tenant dependency's output has a path that is known only after
+	its build.
+	*/
+	readonly isDependencyFloating?: boolean;
+	/**
+	Whether the store has realised the floating tenant dependency.
+	*/
+	readonly isDependencyRealised?: boolean;
 }
 
 interface FlowRun extends RecordedRun {
@@ -814,6 +855,7 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 		hasBuilt() ? valid : alreadyValid;
 	const infoFor = (storePath: StorePathString): NixValidPathInfo => ({
 		...pathInfo(storePath, ultimatePaths.has(storePath)),
+		references: config.references?.get(storePath) ?? [],
 		deriver:
 			config.recordedDeriver ??
 			config.constructed?.targets?.find((target) =>
@@ -851,8 +893,14 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 				paths.filter((candidate) => holds.has(storePathSchema.parse(candidate)))
 			);
 		},
-		queryDerivationOutputPaths: () => {
+		queryDerivationOutputPaths: (derivations) => {
 			recordCall('queryDerivationOutputPaths');
+
+			if (config.isDependencyFloating === true && derivations.includes(drvB)) {
+				return Promise.resolve(
+					config.isDependencyRealised === true ? [pathC] : []
+				);
+			}
 
 			return Promise.resolve([...(config.declaredOutputs ?? [])]);
 		},
@@ -874,9 +922,16 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 				)
 				.join(',');
 
+			const environment =
+				config.localBuildDerivations?.includes(derivation) === true
+					? '("allowSubstitutes","")'
+					: '';
+			const isFloating =
+				derivation === drvB && config.isDependencyFloating === true;
+
 			return Promise.resolve(
 				Derivation.parse(
-					`Derive([${outputs}],[${derivation === drvA && config.tenantDependency === true ? `("${drvB}",["out"])` : ''}],[],"aarch64-darwin","/bin/sh",[],[])`
+					`Derive([${isFloating ? '("out","","r:sha256","")' : outputs}],[${derivation === drvA && config.tenantDependency === true ? `("${drvB}",["out"])` : ''}],[],"aarch64-darwin","/bin/sh",[],[${environment}])`
 				)
 			);
 		},
@@ -896,8 +951,49 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 		narFromPath: () => emptyNar
 	};
 
+	const offers: ReadonlyMap<string, readonly StorePathString[]> =
+		config.substituterOffers ?? new Map();
+	const flowTenantUrl =
+		config.options?.tenantUrl ?? new URL('https://cache.example/t/acme');
 	const dependencies: BuildPushDependencies = {
 		...(config.signal !== undefined && { signal: config.signal }),
+		// The daemon offers a path from each substituter that the override
+		// lists, as a daemon that applies client settings does.
+		upstreamServed: consumerSubstitutable({
+			substituters: offers.keys().toArray(),
+			tenantUrl: flowTenantUrl,
+			destination: flowTenantUrl,
+			// The private cache answers only with the runner's netrc credentials.
+			anonymousAccess: (cache) =>
+				Promise.resolve(
+					cache.hostname === 'acme-private.cachix.org' ? 'refused' : 'readable'
+				),
+			openStore: (overrides) => {
+				const listed = (overrides.substituters ?? '').split(' ');
+
+				return {
+					honoursSubstituterSettings: () =>
+						Promise.resolve({ isHonoured: true }),
+					querySubstitutablePathInfos: (paths) =>
+						Promise.resolve(
+							paths
+								.map((candidate) => storePathSchema.parse(candidate))
+								.filter((candidate) =>
+									listed.some((substituter) =>
+										offers.get(substituter)?.includes(candidate)
+									)
+								)
+								.map((candidate): NixSubstitutablePathInfo => ({
+									source: 'daemon',
+									storePath: candidate,
+									references: [],
+									narSize: 4,
+									downloadSize: 4
+								}))
+						)
+				};
+			}
+		}),
 		selectPublicationPaths: (candidates, options) => {
 			const leftUpstream = (config.externallyServed ?? []).filter(
 				(storePath) =>
@@ -928,6 +1024,9 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 			),
 		tenantDependencyReferences: (paths, options) => {
 			config.dependencyTenantUrls?.push(options.tenantUrl?.href);
+			config.tenantReferenceSources?.push(
+				options.sources.map((source) => source.url.href)
+			);
 			options.onProgress?.({
 				traceId: '0123456789abcdef0123456789abcdef',
 				source: 'https://cache.example/t/acme',
@@ -940,13 +1039,24 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 				elapsedMs: 2500
 			});
 			return Promise.resolve(
-				paths.map((storePath) => ({
-					storePath,
-					source:
-						config.tenantDependencySource ?? options.sources[0]?.url.href ?? '',
-					kind: 'intermediate' as const,
-					narinfo: `StorePath: ${storePath}\nURL: nar/file.nar\nCompression: zstd\nFileHash: ${narHash.toString()}\nFileSize: 4\nNarHash: ${narHash.toString()}\nNarSize: 4\nReferences: \n`
-				}))
+				paths
+					.filter(
+						(storePath) =>
+							config.destinationMissing?.includes(storePath) !== true
+					)
+					.map((storePath) => ({
+						storePath,
+						source:
+							config.tenantDependencySource ??
+							options.sources[0]?.url.href ??
+							'',
+						kind: 'intermediate' as const,
+						narinfo: `StorePath: ${storePath}\nURL: nar/file.nar\nCompression: zstd\nFileHash: ${narHash.toString()}\nFileSize: 4\nNarHash: ${narHash.toString()}\nNarSize: 4\nReferences: ${(
+							config.destinationCopyReferences?.get(storePath) ?? []
+						)
+							.map((reference) => StorePath.basename(reference))
+							.join(' ')}\n`
+					}))
 			);
 		},
 		client:
@@ -2020,6 +2130,224 @@ describe('runBuildPush', () => {
 			error: {
 				name: 'BuildPublicationFailedError',
 				exitCode: 74,
+				failedPaths: [StorePath.basename(pathB)]
+			},
+			divergence: []
+		});
+	});
+
+	it("follows the references of the destination's copy of an output that the main publication published and the destination kept", async () => {
+		const run = await runFlow({
+			constructed: { succeedOn: 1, installables: [`${drvA}^out`] },
+			declaredOutputs: [pathA],
+			outPaths: [pathA],
+			ultimatePaths: [pathA],
+			valid: [pathA, pathB, pathC],
+			references: new Map([[pathA, [pathB]]]),
+			destinationCopyReferences: new Map([[pathA, [pathC]]]),
+			publicationClient: {
+				negotiate: (body) =>
+					Promise.resolve({
+						uploads: body.paths.map((candidate) =>
+							uploadDecisionSchema.parse({
+								action: 'skip',
+								storePathHash: candidate.storePathHash,
+								narHash:
+									candidate.storePath === pathA
+										? cacheNarHash.toString()
+										: narHash.toString()
+							})
+						)
+					}),
+				commit: () => Promise.reject(new Error('a skip needs no commit'))
+			},
+			options: {
+				publicationScope: 'built',
+				referenceDependencies: false,
+				tenantUrl: new URL('https://cache.example/t/acme')
+			}
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			paths: receipt.paths,
+			divergence: divergenceSummaries(run.results)
+		}).toStrictEqual({
+			error: undefined,
+			paths: [pathA, pathC],
+			divergence: [
+				{
+					diverged: [
+						{
+							storePath: pathA,
+							localNarHash: narHash.toString(),
+							cacheNarHash: cacheNarHash.toString()
+						}
+					]
+				}
+			]
+		});
+	});
+
+	it("follows the references of the destination's copy of a runtime reference that it publishes and the destination kept", async () => {
+		const tenantReferenceSources: (readonly string[])[] = [];
+		const run = await runFlow({
+			constructed: {
+				succeedOn: 1,
+				suppressEvent: true,
+				installables: [`${drvA}^out`],
+				dependencyPaths: [pathB]
+			},
+			declaredOutputs: [pathA],
+			outPaths: [pathA],
+			ultimatePaths: [pathA, pathB],
+			valid: [pathA, pathB, pathC],
+			references: new Map([[pathA, [pathB]]]),
+			destinationCopyReferences: new Map([[pathB, [pathC]]]),
+			tenantReferenceSources,
+			publicationClient: {
+				negotiate: (body) =>
+					Promise.resolve({
+						uploads: body.paths.map((candidate) =>
+							uploadDecisionSchema.parse({
+								action: 'skip',
+								storePathHash: candidate.storePathHash,
+								narHash:
+									candidate.storePath === pathB
+										? cacheNarHash.toString()
+										: narHash.toString()
+							})
+						)
+					}),
+				commit: () => Promise.reject(new Error('a skip needs no commit'))
+			},
+			options: {
+				publicationScope: 'built',
+				referenceDependencies: false,
+				tenantUrl: new URL('https://cache.example/t/acme'),
+				destinationUrl: new URL('https://cache.example/t/acme/c/main')
+			}
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			paths: receipt.paths,
+			tenantReferenceSources
+		}).toStrictEqual({
+			error: undefined,
+			paths: [pathA, pathB, pathC],
+			tenantReferenceSources: [['https://cache.example/t/acme/c/main']]
+		});
+	});
+
+	it('warns and follows the local references of a runtime reference that the destination kept but returns no narinfo for', async () => {
+		const run = await runFlow({
+			constructed: {
+				succeedOn: 1,
+				suppressEvent: true,
+				installables: [`${drvA}^out`],
+				dependencyPaths: [pathB]
+			},
+			declaredOutputs: [pathA],
+			outPaths: [pathA],
+			ultimatePaths: [pathA, pathB],
+			valid: [pathA, pathB, pathC],
+			references: new Map([
+				[pathA, [pathB]],
+				[pathB, [pathC]]
+			]),
+			destinationMissing: [pathB],
+			publicationClient: {
+				negotiate: (body) =>
+					Promise.resolve({
+						uploads: body.paths.map((candidate) =>
+							uploadDecisionSchema.parse({
+								action: 'skip',
+								storePathHash: candidate.storePathHash,
+								narHash:
+									candidate.storePath === pathB
+										? cacheNarHash.toString()
+										: narHash.toString()
+							})
+						)
+					}),
+				commit: () => Promise.reject(new Error('a skip needs no commit'))
+			},
+			options: {
+				publicationScope: 'built',
+				referenceDependencies: false,
+				tenantUrl: new URL('https://cache.example/t/acme')
+			}
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			paths: receipt.paths,
+			warnings: run.warnings.filter(
+				(warning) => warning.label === "cannot read the destination's copy"
+			)
+		}).toStrictEqual({
+			error: undefined,
+			paths: [pathA, pathB, pathC],
+			warnings: [
+				{
+					label: "cannot read the destination's copy",
+					value: `1 path differs from the destination's copy, and the destination returned no narinfo for it, so build-push checked the references of the local copy: ${pathB}`
+				}
+			]
+		});
+	});
+
+	it('refuses a diverged runtime reference that the build log shows was built when it publishes the required paths', async () => {
+		const run = await runFlow({
+			constructed: {
+				succeedOn: 1,
+				suppressEvent: true,
+				installables: [`${drvA}^out`],
+				dependencyPaths: [pathB]
+			},
+			declaredOutputs: [pathA],
+			outPaths: [pathA],
+			ultimatePaths: [pathA, pathB],
+			valid: [pathA, pathB],
+			references: new Map([[pathA, [pathB]]]),
+			publicationClient: {
+				negotiate: (body) =>
+					Promise.resolve({
+						uploads: body.paths.map((candidate) =>
+							uploadDecisionSchema.parse({
+								action: 'skip',
+								storePathHash: candidate.storePathHash,
+								narHash:
+									candidate.storePath === pathB
+										? cacheNarHash.toString()
+										: narHash.toString()
+							})
+						)
+					}),
+				commit: () => Promise.reject(new Error('a skip needs no commit'))
+			},
+			options: {
+				publicationScope: 'built',
+				referenceDependencies: false,
+				divergencePolicy: 'fail'
+			}
+		});
+
+		const error = z.instanceof(BuildPublicationFailedError).parse(run.error);
+		const cause = z.instanceof(PushIncompleteError).parse(error.cause);
+
+		expect({
+			error: { name: error.name, exitCode: error.exitCode },
+			cause: { name: cause.name, failedPaths: cause.failedPaths },
+			divergence: divergenceSummaries(run.results)
+		}).toStrictEqual({
+			error: { name: 'BuildPublicationFailedError', exitCode: 74 },
+			cause: {
+				name: 'PushIncompleteError',
 				failedPaths: [StorePath.basename(pathB)]
 			},
 			divergence: []
@@ -3280,6 +3608,206 @@ describe('runBuildPush', () => {
 					value
 				}))
 			]
+		});
+	});
+
+	it.each([
+		{
+			name: 'built and reported by the hook',
+			fixture: {
+				dependencyPaths: [pathC],
+				valid: [pathA, pathC],
+				ultimatePaths: [pathA, pathC]
+			},
+			expected: { paths: [pathA, pathC], built: [pathA, pathC] }
+		},
+		{
+			name: 'substituted from a cache that consumers cannot reach',
+			fixture: {
+				valid: [pathA, pathC],
+				substituterOffers: new Map([['http://10.0.0.5:5000', [pathC]]]),
+				ultimatePaths: [pathA]
+			},
+			expected: { paths: [pathA, pathC], built: [pathA] }
+		},
+		{
+			name: 'substituted from a cache that answers only with credentials',
+			fixture: {
+				valid: [pathA, pathC],
+				substituterOffers: new Map([
+					['https://acme-private.cachix.org', [pathC]]
+				]),
+				ultimatePaths: [pathA]
+			},
+			expected: { paths: [pathA, pathC], built: [pathA] }
+		},
+		{
+			name: 'already valid',
+			fixture: {
+				valid: [pathA, pathC],
+				alreadyValid: [pathC],
+				ultimatePaths: [pathA]
+			},
+			expected: { paths: [pathA, pathC], built: [pathA] }
+		},
+		{
+			name: 'served by an upstream cache',
+			fixture: {
+				valid: [pathA, pathC],
+				substituterOffers: new Map([['https://cache.nixos.org', [pathC]]]),
+				ultimatePaths: [pathA]
+			},
+			expected: { paths: [pathA], built: [pathA] }
+		}
+	])(
+		'publishes a build input of a local build that was $name only when no cache serves it',
+		async ({ fixture, expected }) => {
+			const { dependencyPaths, ...store } = fixture;
+			const run = await runFlow({
+				tenantDependency: true,
+				localBuildDerivations: [drvA],
+				constructed: {
+					succeedOn: 1,
+					installables: [`${drvA}^out`],
+					...(dependencyPaths !== undefined && { dependencyPaths })
+				},
+				declaredOutputs: [pathA],
+				outPaths: [pathA],
+				action: 'upload',
+				...store,
+				options: {
+					publicationScope: 'built',
+					referenceDependencies: false
+				}
+			});
+			const receipt = await parseReceipt(run.receiptFile);
+
+			expect({
+				error: run.error,
+				paths: receipt.paths,
+				built: receipt.subjects
+					.filter((subject) => subject.origin === 'built')
+					.map((subject) => subject.storePath)
+			}).toStrictEqual({ error: undefined, ...expected });
+		}
+	);
+
+	it.each([
+		{ name: 'has realised it', isDependencyRealised: true },
+		{ name: 'has not realised it', isDependencyRealised: false }
+	])(
+		'warns about a local-build target with a build input of unknown path and does not publish the input when the store $name',
+		async ({ isDependencyRealised }) => {
+			const run = await runFlow({
+				tenantDependency: true,
+				isDependencyFloating: true,
+				isDependencyRealised,
+				localBuildDerivations: [drvA],
+				constructed: { succeedOn: 1, installables: [`${drvA}^out`] },
+				declaredOutputs: [pathA],
+				outPaths: [pathA],
+				valid: [pathA, pathC],
+				ultimatePaths: [pathA],
+				action: 'upload',
+				options: { publicationScope: 'built', referenceDependencies: false }
+			});
+			const receipt = await parseReceipt(run.receiptFile);
+
+			expect({
+				error: run.error,
+				paths: receipt.paths,
+				warnings: run.warnings.filter(
+					(warning) => warning.label === 'cannot check every build input'
+				)
+			}).toStrictEqual({
+				error: undefined,
+				paths: [pathA],
+				warnings: [
+					{
+						label: 'cannot check every build input',
+						value: `1 target that refuses substitution needs a local build that has a build input or output whose path is known only after a build. Cupboard serves no realisations, so consumers build such a path themselves, and build-push checks none of the build inputs of such a local build, including the ones whose paths are known: ${drvA}`
+					}
+				]
+			});
+		}
+	);
+
+	it('counts a required path that it uploads in the build summary', async () => {
+		const run = await runFlow({
+			tenantDependency: true,
+			localBuildDerivations: [drvA],
+			constructed: { succeedOn: 1, installables: [`${drvA}^out`] },
+			declaredOutputs: [pathA],
+			outPaths: [pathA],
+			valid: [pathA, pathC],
+			ultimatePaths: [pathA],
+			action: 'upload',
+			options: { publicationScope: 'built', referenceDependencies: false }
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+		const summary = z
+			.object({ uploadedPaths: z.number(), skipped: z.number() })
+			.parse(
+				run.results.find((result) => result.kind === 'build-summary')?.data
+			);
+
+		expect({
+			error: run.error,
+			uploaded: receipt.uploaded,
+			summary
+		}).toStrictEqual({
+			error: undefined,
+			uploaded: [pathA, pathC],
+			summary: { uploadedPaths: 2, skipped: 0 }
+		});
+	});
+
+	it('publishes a build input of a local-build target that the destination already has', async () => {
+		const run = await runFlow({
+			tenantDependency: true,
+			localBuildDerivations: [drvA],
+			constructed: { succeedOn: 1, installables: [`${drvA}^out`] },
+			declaredOutputs: [pathA],
+			outPaths: [pathA],
+			valid: [pathA, pathC],
+			ultimatePaths: [pathA],
+			action: 'skip',
+			options: { publicationScope: 'built', referenceDependencies: false }
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			paths: receipt.paths,
+			negotiated: run.negotiatedPaths.at(-1)
+		}).toStrictEqual({
+			error: undefined,
+			paths: [pathA, pathC],
+			negotiated: [pathC]
+		});
+	});
+
+	it('publishes a runtime reference of an uploaded path that no cache serves', async () => {
+		const run = await runFlow({
+			constructed: { succeedOn: 1, installables: [`${drvA}^out`] },
+			declaredOutputs: [pathA],
+			outPaths: [pathA],
+			valid: [pathA, pathB, pathC],
+			references: new Map([[pathA, [pathB, pathC]]]),
+			substituterOffers: new Map([['https://cache.nixos.org', [pathC]]]),
+			action: 'upload',
+			options: { publicationScope: 'built', referenceDependencies: false }
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			paths: receipt.paths,
+			uploaded: receipt.uploaded
+		}).toStrictEqual({
+			error: undefined,
+			paths: [pathA, pathB],
+			uploaded: [pathA, pathB]
 		});
 	});
 

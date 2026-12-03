@@ -95,11 +95,19 @@ export class BuildOutputDivergences {
 	*/
 	refuses(info: NixValidPathInfo, cacheNarHash: string): boolean {
 		return (
-			this.policy === 'fail' &&
-			this.isBuilt(info) &&
+			this.isUnderFailPolicy(info) &&
 			narDivergence(info.storePath, info.narHash.toString(), cacheNarHash) !==
 				undefined
 		);
+	}
+
+	/**
+	Whether the `fail` policy applies to the path: the policy is `fail` and
+	this run built the path. {@link refuses} also requires the copies to
+	differ.
+	*/
+	isUnderFailPolicy(info: NixValidPathInfo): boolean {
+		return this.policy === 'fail' && this.isBuilt(info);
 	}
 
 	has(storePath: StorePathString): boolean {

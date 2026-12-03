@@ -82,6 +82,7 @@ import {
 } from '../errors.ts';
 import { NarArchive } from '../nix/nar.ts';
 import { reportUnknownSettings } from '../nix/settings.ts';
+import { runnerConsumerSubstitutable } from '../nix/substitutable.ts';
 import { parseBuildInputsDocument } from '../plan/publish-plan-file.ts';
 import { pushClientFor } from '../push/push-client.ts';
 import { parseRootName } from '../root-name.ts';
@@ -710,6 +711,13 @@ export function registerBuildPushCommand(
 				};
 				const nix = Nix.open();
 				const createNarArchive = createNarArchiveForStore(nix);
+				const upstreamServed = runnerConsumerSubstitutable({
+					tenantUrl: target.tenantUrl,
+					destination: cacheUrl(target.tenantUrl, cache),
+					...(programOptions.signal !== undefined && {
+						signal: programOptions.signal
+					})
+				});
 
 				reportUnknownSettings(reporter, nix.unknownSettings);
 				const sequenceDirectory =
@@ -801,6 +809,7 @@ export function registerBuildPushCommand(
 									: Promise.resolve(pushClient),
 							credential: pushCredentialKind(options, accessKey),
 							store: nix,
+							upstreamServed,
 							batchStore: {
 								withProtectedPaths: (use) =>
 									openDaemon().withConnection((session) =>

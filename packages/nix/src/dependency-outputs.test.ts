@@ -9,8 +9,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	buildInputBasenames,
 	buildInputsAlgorithmVersion,
+	consumerBuildInputs,
 	dependencyGraph,
-	dependencyOutputs
+	dependencyOutputs,
+	hasUnresolvedLocalBuild,
+	localBuildGraph
 } from './dependency-outputs.ts';
 import { RealisationWalkOverCapError } from './realisation-partition.ts';
 
@@ -128,7 +131,8 @@ function derivation(
 	kind: OutputKind,
 	outputs: readonly (readonly [string, StorePathString | undefined])[],
 	inputs: readonly (readonly [StorePathString, readonly string[]])[] = [],
-	sources: readonly StorePathString[] = []
+	sources: readonly StorePathString[] = [],
+	environment: readonly (readonly [string, string])[] = []
 ): Derivation {
 	const [hashAlgorithm, hash] = (
 		{
@@ -147,9 +151,12 @@ function derivation(
 			`("${input}",[${names.map((name) => `"${name}"`).join(',')}])`
 	);
 	const sourceTerms = sources.map((source) => `"${source}"`);
+	const environmentTerms = environment.map(
+		([name, value]) => `("${name}","${value}")`
+	);
 
 	return Derivation.parse(
-		`Derive([${outputTerms.join(',')}],[${inputTerms.join(',')}],[${sourceTerms.join(',')}],"x86_64-linux","/bin/sh",[],[])`
+		`Derive([${outputTerms.join(',')}],[${inputTerms.join(',')}],[${sourceTerms.join(',')}],"x86_64-linux","/bin/sh",[],[${environmentTerms.join(',')}])`
 	);
 }
 
@@ -281,5 +288,196 @@ describe('dependencyGraph', () => {
 	});
 	it('computes build inputs with version 1 of its algorithm', () => {
 		expect(buildInputsAlgorithmVersion).toBe(1);
+	});
+});
+
+describe('localBuildGraph', () => {
+	const check = path('a', 'check.drv');
+	const tool = path('b', 'tool.drv');
+	const library = path('c', 'library.drv');
+	const source = path('d', 'source.drv');
+	const wrapper = path('f', 'wrapper.drv');
+	const floating = path('g', 'floating.drv');
+	const floatingCheck = path('m', 'floating-check.drv');
+	const floatingCheckOut = path('n', 'floating-check');
+	const checkOut = path('h', 'check');
+	const toolOut = path('i', 'tool');
+	const libraryOut = path('j', 'library');
+	const sourceOut = path('k', 'source');
+	const wrapperOut = path('l', 'wrapper');
+	const local: readonly (readonly [string, string])[] = [
+		['allowSubstitutes', '']
+	];
+	// The check builds the tool, the wrapper and the library. The tool builds
+	// the library too, and the library builds the source. The check, the tool
+	// and the wrapper refuse substitution, and the wrapper needs an output whose
+	// path is known only after the build.
+	const graph = new Map([
+		[
+			check,
+			derivation(
+				'input-addressed',
+				[['out', checkOut]],
+				[
+					[tool, ['out']],
+					[wrapper, ['out']],
+					[library, ['out']]
+				],
+				[],
+				local
+			)
+		],
+		[
+			tool,
+			derivation(
+				'input-addressed',
+				[['out', toolOut]],
+				[[library, ['out']]],
+				[],
+				local
+			)
+		],
+		[
+			wrapper,
+			derivation(
+				'input-addressed',
+				[['out', wrapperOut]],
+				[[floating, ['out']]],
+				[],
+				local
+			)
+		],
+		[floating, derivation('floating', [['out', undefined]])],
+		[
+			floatingCheck,
+			derivation(
+				'floating',
+				[['out', undefined]],
+				[[library, ['out']]],
+				[],
+				local
+			)
+		],
+		[
+			library,
+			derivation('input-addressed', [['out', libraryOut]], [[source, ['out']]])
+		],
+		[source, derivation('input-addressed', [['out', sourceOut]])]
+	]);
+
+	async function walk(
+		roots: readonly StorePathString[],
+		realised?: ReadonlyMap<StorePathString, readonly StorePathString[]>
+	) {
+		const reads: StorePathString[] = [];
+		const result = await localBuildGraph(roots, {
+			...(realised !== undefined && {
+				realisedOutputs: (derivationPath: StorePathString) =>
+					Promise.resolve(realised.get(derivationPath) ?? [])
+			}),
+			readDerivation: (derivationPath) => {
+				reads.push(derivationPath);
+				const term = graph.get(derivationPath);
+
+				return term === undefined
+					? Promise.reject(new Error(`unexpected read of ${derivationPath}`))
+					: Promise.resolve(term);
+			}
+		});
+
+		return { result, reads: reads.toSorted(byCodeUnit) };
+	}
+
+	it('walks the local builds of the roots and reads no input of a substitutable dependency', async () => {
+		const { result, reads } = await walk([check]);
+
+		expect({
+			graph: result,
+			consumerInputs: [...consumerBuildInputs(checkOut, result)],
+			hasUnresolved: {
+				check: hasUnresolvedLocalBuild(check, result),
+				tool: hasUnresolvedLocalBuild(tool, result)
+			}
+		}).toStrictEqual({
+			graph: {
+				buildInputs: new Map([
+					[checkOut, [toolOut, wrapperOut, libraryOut].toSorted(byCodeUnit)],
+					[toolOut, [libraryOut]]
+				]),
+				localBuilds: new Set([checkOut, toolOut]),
+				localInputs: new Map([
+					[check, [tool, wrapper]],
+					[tool, []]
+				]),
+				unresolved: new Set([wrapper])
+			},
+			consumerInputs: [libraryOut, wrapperOut].toSorted(byCodeUnit),
+			hasUnresolved: { check: true, tool: false }
+		});
+		expect(reads).toStrictEqual(
+			[check, tool, wrapper, floating, library].toSorted(byCodeUnit)
+		);
+	});
+
+	it('enters nothing for a root that allows substitution', async () => {
+		expect(await walk([library])).toStrictEqual({
+			result: {
+				buildInputs: new Map(),
+				localBuilds: new Set(),
+				localInputs: new Map(),
+				unresolved: new Set()
+			},
+			reads: [library]
+		});
+	});
+
+	it.each([
+		{
+			name: 'keys the build inputs of a floating local build by its realised output',
+			realised: new Map([[floatingCheck, [floatingCheckOut]]]),
+			expected: {
+				buildInputs: new Map([[floatingCheckOut, [libraryOut]]]),
+				localBuilds: new Set([floatingCheckOut]),
+				localInputs: new Map([[floatingCheck, []]]),
+				unresolved: new Set()
+			}
+		},
+		{
+			name: 'marks a floating local build unresolved when nothing realises it',
+			realised: undefined,
+			expected: {
+				buildInputs: new Map(),
+				localBuilds: new Set(),
+				localInputs: new Map([[floatingCheck, []]]),
+				unresolved: new Set([floatingCheck])
+			}
+		}
+	])('$name', async ({ realised, expected }) => {
+		const { result } = await walk([floatingCheck], realised);
+
+		expect(result).toStrictEqual(expected);
+	});
+
+	it('leaves out a local build with a build input of unknown path even when the input is realised', async () => {
+		const floatingOut = path('p', 'floating');
+		const { result } = await walk(
+			[wrapper],
+			new Map([[floating, [floatingOut]]])
+		);
+
+		expect({
+			graph: result,
+			consumerInputs: [...consumerBuildInputs(wrapperOut, result)],
+			hasUnresolved: hasUnresolvedLocalBuild(wrapper, result)
+		}).toStrictEqual({
+			graph: {
+				buildInputs: new Map(),
+				localBuilds: new Set(),
+				localInputs: new Map(),
+				unresolved: new Set([wrapper])
+			},
+			consumerInputs: [],
+			hasUnresolved: true
+		});
 	});
 });

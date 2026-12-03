@@ -1,4 +1,4 @@
-import { isReachableElsewhere, substituterBaseUrl } from '@cupboard/nix';
+import { isConsumerUpstream, substituterBaseUrl } from '@cupboard/nix';
 import type { Derivation } from '@cupboard/nix-store/derivation';
 import {
 	type RootName,
@@ -262,39 +262,21 @@ function directBuildInputs(
 }
 
 /**
-Returns the substituters that a consumer outside the tenant can also use:
-HTTP caches on reachable hosts whose URLs contain no credentials and are not
-under `tenantUrl`. Each URL appears once, without a trailing slash.
+Returns the substituters that a consumer outside the tenant can also use, as
+{@link isConsumerUpstream} decides. Each URL appears once, without its
+parameters or a trailing slash.
 */
 export function upstreamSubstituters(
 	substituters: readonly string[],
 	tenantUrl: URL
 ): readonly string[] {
 	const upstreams = substituters
+		.filter((substituter) => isConsumerUpstream(substituter, tenantUrl))
 		.map((substituter) => URL.parse(substituter))
 		.filter((url) => url !== null)
-		.filter((url) => isUpstream(url, tenantUrl))
 		.map((url) => canonicalHref(substituterBaseUrl(url)));
 
 	return [...new Set(upstreams)];
-}
-
-function isUpstream(url: URL, tenantUrl: URL): boolean {
-	if (
-		!isReachableElsewhere(url.href) ||
-		url.username !== '' ||
-		url.password !== ''
-	) {
-		return false;
-	}
-
-	const tenantPath = tenantUrl.pathname.replace(/\/+$/u, '');
-	const path = url.pathname.replace(/\/+$/u, '');
-
-	return (
-		url.origin !== tenantUrl.origin ||
-		(path !== tenantPath && !path.startsWith(`${tenantPath}/`))
-	);
 }
 
 /**

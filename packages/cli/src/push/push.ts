@@ -254,6 +254,11 @@ export interface PushDependencies {
 	By default, every path keeps the cache's copy.
 	*/
 	readonly refuseDivergence?: (info: NixValidPathInfo) => boolean;
+	/**
+	Receives each local path for which the push kept the cache's different
+	copy. The push calls it once per path, after the publication succeeds.
+	*/
+	readonly onConceded?: (storePath: StorePathString) => void;
 }
 
 // Compress and upload several NARs concurrently so zstd work can overlap R2
@@ -551,6 +556,7 @@ interface PushRuntimeDependencies {
 	readonly claimable?: readonly string[];
 	readonly copiedFrom?: ReadonlyMap<StorePathString, readonly NixStoreUri[]>;
 	readonly refuseDivergence?: (info: NixValidPathInfo) => boolean;
+	readonly onConceded?: (storePath: StorePathString) => void;
 }
 
 // Keep the publication kind so local collection is reported differently for
@@ -1656,6 +1662,10 @@ async function runPushFlow(
 				credential: dependencies.credential,
 				recordsRetention: retention.kind !== 'none'
 			});
+		}
+
+		for (const skip of divergent.values()) {
+			dependencies.onConceded?.(skip.storePath);
 		}
 
 		if (dependencies.referenceReceipt === true) {

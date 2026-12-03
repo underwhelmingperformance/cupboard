@@ -5,9 +5,12 @@ import path from 'node:path';
 import {
 	copySources,
 	defaultNixConfigEnvironment,
-	dependencyOutputs,
+	type DependencyGraph,
+	dependencyGraph,
 	discoverNixStoreConfig,
 	firstBuildFailure,
+	hasUnresolvedLocalBuild,
+	localBuildGraph,
 	type Nix,
 	type NixValidPathInfo,
 	type PublicationSelection,
@@ -33,7 +36,11 @@ import {
 	type VerifiedBuildOutput,
 	waitForProtection
 } from '@cupboard/nix/build-observation';
-import { derivationPathOf } from '@cupboard/nix-store/derivation';
+import {
+	type Derivation,
+	derivationPathOf
+} from '@cupboard/nix-store/derivation';
+import { NarInfo } from '@cupboard/nix-store/narinfo';
 import {
 	type RootName,
 	type StoreDirectory,
@@ -96,6 +103,9 @@ import {
 import { classifyPublicationFailures } from '../exit-code.ts';
 import { formatHumanError } from '../human-errors.ts';
 import type { NarSource } from '../nix/nar-source.ts';
+import { storeRealisedOutputs } from '../nix/realised-outputs.ts';
+import type { ConsumerSubstitutable } from '../nix/substitutable.ts';
+import { warnUncheckedBuildInputs } from '../nix/unchecked-build-inputs.ts';
 import { capacityWaitReporter } from '../push/capacity-wait.ts';
 import {
 	compressionRows,
@@ -138,6 +148,7 @@ import {
 	type ReconcileResult,
 	type ReconcileTarget
 } from './reconcile.ts';
+import { publishRequiredPaths } from './required-paths.ts';
 import {
 	type ChildCommand,
 	type ChildExit,
@@ -229,6 +240,12 @@ export interface BuildPushDependencies {
 	readonly client: PushClient;
 	readonly credential: PushCredential;
 	readonly store: BuildPushStore;
+	/**
+	Reports which paths the substituters selected by `consumerSubstituters`
+	serve. A `built` publication leaves those paths there and publishes every
+	other path that consumers need.
+	*/
+	readonly upstreamServed: ConsumerSubstitutable;
 	readonly batchStore: BatchStore;
 	readonly storeDirectory: StoreDirectory;
 	readonly invocationId: InvocationId;
@@ -306,6 +323,13 @@ class BuiltPublicationObservationUnsupportedError extends CliUsageError {
 			'Publication scope built cannot observe all build intermediates without a supported post-build hook. Use a trusted local daemon or select outputs or closure.'
 		);
 		this.name = 'BuiltPublicationObservationUnsupportedError';
+	}
+}
+
+class RequiredPathPublicationMissingError extends Error {
+	constructor() {
+		super('The publication of required paths did not return a receipt');
+		this.name = 'RequiredPathPublicationMissingError';
 	}
 }
 
@@ -785,6 +809,7 @@ async function runInvocation(
 			};
 		}
 	}
+
 	const target =
 		invocation.build.rebuild === true
 			? await runRebuild(
@@ -1650,6 +1675,10 @@ async function publishRealised(
 	const builtPaths = new BuiltPaths();
 	builtPaths.addDerivations(built.observedDerivations);
 	builtPaths.addPaths(builtSubjectPaths(built.subjects));
+	const divergences = new BuildOutputDivergences(
+		options.divergencePolicy,
+		(info) => builtPaths.has(info)
+	);
 
 	try {
 		const shouldRetainTargets = exit.status === 0 && options.root !== undefined;
@@ -1693,9 +1722,8 @@ async function publishRealised(
 			...(dependencies.compressNar !== undefined && {
 				compressNar: dependencies.compressNar
 			}),
-			...(options.divergencePolicy === 'fail' && {
-				refuseDivergence: (info: NixValidPathInfo) => builtPaths.has(info)
-			})
+			refuseDivergence: (info: NixValidPathInfo) =>
+				divergences.isUnderFailPolicy(info)
 		});
 	} catch (error) {
 		if (isAbortError(error) || error instanceof BuildPublicationFailedError) {
@@ -1804,36 +1832,44 @@ function requireCompleteProvenance(
 	}
 }
 
-async function publishTenantDependencies(
-	options: BuildPushRunOptions,
+interface TargetRoots {
+	readonly roots: readonly StorePathString[];
+	readonly read: (path: StorePathString) => Promise<Derivation>;
+}
+
+/**
+The derivations of the published targets, and a reader that reads each
+derivation once. A target whose derivation the run evaluates but whose output
+the run did not publish does not contribute.
+*/
+async function targetRoots(
+	build: ConstructedBuild,
 	dependencies: BuildPushDependencies,
-	reporter: Reporter,
 	targets: readonly StorePathString[],
 	receipt: BuildReceiptV3
-): Promise<BuildReceiptV3> {
-	if (
-		options.referenceDependencies === false ||
-		options.publicationScope !== 'built' ||
-		options.tenantUrl === undefined ||
-		options.invocation.kind !== 'constructed'
-	) {
-		return receipt;
-	}
+): Promise<TargetRoots> {
 	const roots = new Set<StorePathString>();
-	const terms = new Map<
-		StorePathString,
-		Awaited<ReturnType<BuildPushStore['readDerivation']>>
-	>();
+	const terms = new Map<StorePathString, Promise<Derivation>>();
+	const read = (path: StorePathString): Promise<Derivation> => {
+		const known = terms.get(path);
+
+		if (known !== undefined) {
+			return known;
+		}
+
+		const term = dependencies.store.readDerivation(path);
+		terms.set(path, term);
+
+		return term;
+	};
 	const evaluated = await (dependencies.targetDerivations ?? targetDerivations)(
-		options.invocation.build.installables,
+		build.installables,
 		dependencies.environment ?? process.env,
 		dependencies.signal
 	);
 	for (const [installable, paths] of evaluated) {
 		for (const path of paths) {
-			const term =
-				terms.get(path) ?? (await dependencies.store.readDerivation(path));
-			terms.set(path, term);
+			const term = await read(path);
 			const selection = installable.split('^', 2)[1];
 			const names =
 				selection === undefined || selection === '*'
@@ -1855,25 +1891,55 @@ async function publishTenantDependencies(
 			}
 		}
 	}
-	const outputs = await reporter.phase(
-		'Discovering dependency outputs',
-		(phase) => {
-			let checked = 0;
-			return dependencyOutputs([...roots], {
-				readDerivation: async (path) => {
-					const term =
-						terms.get(path) ?? (await dependencies.store.readDerivation(path));
-					checked += 1;
-					phase.fact('derivations', checked);
-					return term;
-				},
-				...(dependencies.signal !== undefined && {
-					signal: dependencies.signal
-				})
-			});
-		}
+
+	return { roots: [...roots], read };
+}
+
+/**
+The dependency graph of the derivations of the published targets.
+*/
+function targetDependencyGraph(
+	roots: TargetRoots,
+	dependencies: BuildPushDependencies,
+	reporter: Reporter
+): Promise<DependencyGraph> {
+	return reporter.phase('Discovering dependency outputs', (phase) => {
+		let checked = 0;
+		return dependencyGraph(roots.roots, {
+			readDerivation: async (path) => {
+				const term = await roots.read(path);
+				checked += 1;
+				phase.fact('derivations', checked);
+				return term;
+			},
+			...(dependencies.signal !== undefined && {
+				signal: dependencies.signal
+			})
+		});
+	});
+}
+
+async function publishTenantDependencies(
+	options: BuildPushRunOptions,
+	dependencies: BuildPushDependencies,
+	reporter: Reporter,
+	roots: () => Promise<TargetRoots>,
+	receipt: BuildReceiptV3
+): Promise<BuildReceiptV3> {
+	if (
+		options.referenceDependencies === false ||
+		options.publicationScope !== 'built' ||
+		options.tenantUrl === undefined ||
+		options.invocation.kind !== 'constructed'
+	) {
+		return receipt;
+	}
+	const { dependencyOutputs } = await targetDependencyGraph(
+		await roots(),
+		dependencies,
+		reporter
 	);
-	const paths = outputs
+	const paths = dependencyOutputs
 		.map((output) => output.storePath)
 		.filter((path) => !receipt.paths.includes(path));
 	const tenantUrl = options.tenantUrl;
@@ -1936,6 +2002,13 @@ async function publishTenantDependencies(
 	if (publication === undefined) {
 		throw new Error('Reference publication did not return a receipt');
 	}
+	return mergedReceipt(receipt, publication);
+}
+
+function mergedReceipt(
+	receipt: BuildReceiptV3,
+	publication: BuildReceiptV3
+): BuildReceiptV3 {
 	return buildReceiptV3Schema.parse({
 		...receipt,
 		paths: [...receipt.paths, ...publication.paths].toSorted(byCodeUnit),
@@ -1947,6 +2020,223 @@ async function publishTenantDependencies(
 			...(publication.uploaded ?? [])
 		].toSorted(byCodeUnit)
 	});
+}
+
+/**
+Publishes, from the local store, the paths that consumers of the run's
+publication need when no cache that they can use serves them: the runtime
+closure of each published path that the local store has, and the build
+inputs of each published target that is a local build. `publishRequiredPaths`
+decides which paths consumers need.
+*/
+async function publishUnservedRequiredPaths(
+	options: BuildPushRunOptions,
+	dependencies: BuildPushDependencies,
+	reporter: Reporter,
+	publication: {
+		readonly roots: () => Promise<TargetRoots>;
+		readonly targets: readonly StorePathString[];
+		readonly uploaded: readonly StorePathString[];
+		readonly uploads: BuildUploadTotals;
+		readonly divergences: BuildOutputDivergences;
+	},
+	receipt: BuildReceiptV3
+): Promise<BuildReceiptV3> {
+	if (
+		options.publicationScope !== 'built' ||
+		options.invocation.kind !== 'constructed' ||
+		(publication.uploaded.length === 0 && publication.targets.length === 0)
+	) {
+		return receipt;
+	}
+
+	const { store } = dependencies;
+	const roots = await publication.roots();
+	const graph = await localBuildGraph(roots.roots, {
+		readDerivation: roots.read,
+		realisedOutputs: storeRealisedOutputs(store),
+		...(dependencies.signal !== undefined && { signal: dependencies.signal })
+	});
+	warnUncheckedBuildInputs(reporter, {
+		actor: 'build-push',
+		noun: 'target',
+		targets: roots.roots.filter((root) => hasUnresolvedLocalBuild(root, graph))
+	});
+
+	let merged = receipt;
+	const result = await reporter.phase(
+		'Publishing required paths that no cache serves',
+		async (phase) => {
+			const found = await publishRequiredPaths(
+				{
+					uploaded: publication.uploaded,
+					targets: publication.targets,
+					graph,
+					published: new Set(receipt.paths),
+					diverged: new Set(
+						publication.divergences
+							.list()
+							.map((divergence) => divergence.storePath)
+					)
+				},
+				{
+					references: async (storePath) => {
+						const info = await store.queryPathInfo(storePath);
+
+						return info.references;
+					},
+					destinationReferences: (paths) =>
+						destinationReferences(paths, options, dependencies),
+					upstreamServed: dependencies.upstreamServed,
+					validPaths: async (paths) => {
+						const valid = await store.queryValidPaths(paths);
+
+						return new Set(
+							valid.map((storePath) => storePathSchema.parse(storePath))
+						);
+					},
+					publish: async (paths) => {
+						const conceded = new Set<StorePathString>();
+						const pushed = await runPush(
+							PublicationCollection.of({
+								targets: [],
+								intermediatePaths: [...paths]
+							}),
+							reporter,
+							{
+								command: 'cupboard build-push',
+								credential: dependencies.credential,
+								client: dependencies.client,
+								nix: store,
+								buildStore: autoBuildStore,
+								retain: false,
+								onUploaded: (storePath, upload) => {
+									publication.uploads.record(storePath, upload.blob.fileSize);
+								},
+								refuseDivergence: (info: NixValidPathInfo) =>
+									publication.divergences.isUnderFailPolicy(info),
+								onConceded: (storePath) => {
+									conceded.add(storePath);
+								},
+								...(options.runRoot !== undefined && {
+									runRoot: options.runRoot
+								}),
+								...(options.wait !== undefined && { wait: options.wait }),
+								...(options.waitTimeoutSeconds !== undefined && {
+									waitTimeoutSeconds: options.waitTimeoutSeconds
+								}),
+								...(options.uploadConcurrency !== undefined && {
+									uploadConcurrency: options.uploadConcurrency
+								}),
+								...(dependencies.createNarArchive !== undefined && {
+									createNarArchive: dependencies.createNarArchive
+								}),
+								...(dependencies.compressNar !== undefined && {
+									compressNar: dependencies.compressNar
+								})
+							}
+						);
+
+						if (pushed === undefined) {
+							throw new RequiredPathPublicationMissingError();
+						}
+
+						merged = mergedReceipt(merged, pushed);
+
+						return conceded;
+					}
+				}
+			);
+
+			phase.fact('published', formatCount(found.published.length), {
+				humanLabel: 'Paths published'
+			});
+			phase.fact('upstream', formatCount(found.upstream.length), {
+				humanLabel: 'Paths on upstream caches'
+			});
+
+			return found;
+		}
+	);
+
+	if (result.unavailable.length > 0) {
+		reporter.warn('cannot publish every required path', {
+			value: unavailableMessage(result.unavailable)
+		});
+	}
+
+	if (result.undescribed.length > 0) {
+		reporter.warn("cannot read the destination's copy", {
+			value: undescribedMessage(result.undescribed)
+		});
+	}
+
+	return merged;
+}
+
+/**
+The most paths that a required-path warning lists by name.
+*/
+const listedPaths = 10;
+
+/**
+The runtime references of the destination's copy of each path, read from its
+narinfo in the destination.
+*/
+async function destinationReferences(
+	paths: readonly StorePathString[],
+	options: BuildPushRunOptions,
+	dependencies: BuildPushDependencies
+): Promise<ReadonlyMap<StorePathString, readonly StorePathString[]>> {
+	const destination = options.destinationUrl ?? options.tenantUrl;
+
+	if (destination === undefined) {
+		return new Map();
+	}
+
+	const copies = await (
+		dependencies.tenantDependencyReferences ?? tenantDependencyReferences
+	)(paths, {
+		sources: [{ url: destination, paths: [] }],
+		...(options.tenantUrl !== undefined && { tenantUrl: options.tenantUrl }),
+		...(dependencies.signal !== undefined && { signal: dependencies.signal })
+	});
+
+	return new Map(
+		copies.map((copy) => {
+			const narInfo = NarInfo.parse(copy.narinfo);
+			const storeDirectory = narInfo.storePath.storeDirectory;
+
+			return [
+				copy.storePath,
+				narInfo.references.map((reference) =>
+					storePathSchema.parse(`${storeDirectory}/${reference}`)
+				)
+			];
+		})
+	);
+}
+
+function undescribedMessage(paths: readonly StorePathString[]): string {
+	const subject =
+		paths.length === 1
+			? "1 path differs from the destination's copy, and the destination returned no narinfo for it, so build-push checked the references of the local copy"
+			: `${formatCount(paths.length)} paths differ from the destination's copies, and the destination returned no narinfo for them, so build-push checked the references of the local copies`;
+	const listed = paths.slice(0, listedPaths).join(' ');
+	const others = paths.length - listedPaths;
+
+	return `${subject}: ${listed}${others > 0 ? `, and ${formatCount(others)} more` : ''}`;
+}
+
+function unavailableMessage(paths: readonly StorePathString[]): string {
+	const subject =
+		paths.length === 1
+			? '1 path that consumers need is'
+			: `${formatCount(paths.length)} paths that consumers need are`;
+	const listed = paths.slice(0, listedPaths).join(' ');
+	const others = paths.length - listedPaths;
+
+	return `${subject} in no cache and not in the local store: ${listed}${others > 0 ? `, and ${formatCount(others)} more` : ''}`;
 }
 
 async function settleRun(
@@ -2105,7 +2395,6 @@ async function settleRun(
 
 		if (
 			options.publicationScope === 'built' &&
-			options.tenantUrl !== undefined &&
 			options.invocation.kind === 'constructed'
 		) {
 			await writeReceiptFile(options.receiptFile, {
@@ -2116,14 +2405,47 @@ async function settleRun(
 			});
 		}
 
+		const { invocation } = options;
+		const reconciledReceipt = result.receipt;
+		let roots: Promise<TargetRoots> | undefined;
+		const rootsOfTargets = (): Promise<TargetRoots> => {
+			roots ??=
+				invocation.kind === 'constructed'
+					? targetRoots(
+							invocation.build,
+							dependencies,
+							publishedTargets,
+							reconciledReceipt
+						)
+					: Promise.resolve({
+							roots: [],
+							read: (path) => dependencies.store.readDerivation(path)
+						});
+
+			return roots;
+		};
+		const withReferences = await publishTenantDependencies(
+			options,
+			dependencies,
+			reporter,
+			rootsOfTargets,
+			reconciledReceipt
+		);
+
 		result = {
 			...result,
-			receipt: await publishTenantDependencies(
+			receipt: await publishUnservedRequiredPaths(
 				options,
 				dependencies,
 				reporter,
-				publishedTargets,
-				result.receipt
+				{
+					roots: rootsOfTargets,
+					targets: publishedTargets,
+					uploaded: reconciledReceipt.uploaded ?? [],
+					uploads: facts.uploads,
+					divergences: facts.divergences
+				},
+				withReferences
 			)
 		};
 

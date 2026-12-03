@@ -318,6 +318,32 @@ describe('retryingFetcher', () => {
 		}
 	);
 
+	it.each([
+		{ retriesRequestTimeouts: false, attempts: 1 },
+		{ retriesRequestTimeouts: true, attempts: 2 }
+	])(
+		'makes $attempts attempts after a 408 when retriesRequestTimeouts is $retriesRequestTimeouts',
+		async ({ retriesRequestTimeouts, attempts }) => {
+			const { fetcher, attempts: attempted } = scriptedFetcher([
+				status(StatusCodes.REQUEST_TIMEOUT),
+				ok
+			]);
+
+			const response = await makeRetryingFetcher(fetcher, 'replay-safe', {
+				retriesRequestTimeouts,
+				random: () => 0
+			})('https://x.test');
+
+			expect({
+				status: response.status,
+				attempts: attempted()
+			}).toStrictEqual({
+				status: attempts === 1 ? StatusCodes.REQUEST_TIMEOUT : StatusCodes.OK,
+				attempts
+			});
+		}
+	);
+
 	it('returns the last transient response once the retry budget is spent', async () => {
 		vi.useFakeTimers();
 

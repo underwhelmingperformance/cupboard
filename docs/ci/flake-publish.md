@@ -396,22 +396,22 @@ workflow][simpler-workflow].
 | ------------- | ------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `build`       | `missing`, `rebuild`                  | `missing`    | `missing` uses an available output and builds it otherwise. `rebuild` builds each requested output again in the selected Nix store, even if it is already available. Dependencies may still be substituted.                                                                                                                                                               |
 | `substituter` | `leave`, `copy`                       | `leave`      | `copy` selects outputs available from external substituters for publication. `leave` keeps an output upstream only if external consumers can obtain matching NARs for the output and all its runtime references under the configured signature policy. Outputs built in this run remain selected. A reference source belongs to this tenant and can publish by reference. |
-| `publish`     | `none`, `outputs`, `built`, `closure` | `built`      | `none` publishes no paths; `outputs` publishes selected output paths; `built` also publishes observed build intermediates and required dependency outputs available from configured tenant caches; `closure` also publishes all their runtime references.                                                                                                                 |
+| `publish`     | `none`, `outputs`, `built`, `closure` | `built`      | `none` publishes no paths; `outputs` publishes selected output paths; `built` also publishes observed build intermediates and required dependency outputs available from configured tenant caches, and publishes paths from the run's store when consumers need them and no cache serves them; `closure` also publishes the runtime references of the published paths.    |
 | `attest`      | `true`, `false`                       | `true`       | Sign build provenance for builds observed on the runner and attach the bundles to published paths. Reused and substituted outputs receive no new build claim.                                                                                                                                                                                                             |
 
 `push: false` is a compatibility alias that disables publication, even when
 `publish` selects outputs, built intermediates or a closure. It also disables
 signing.
 
-| Build     | Substituter | Publish                         | Attest  | Result                                                                                                                                                                                                                                                                                                              |
-| --------- | ----------- | ------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `missing` | `leave`     | `built`                         | `true`  | The defaults reuse available outputs, publish selected outputs, observed build intermediates and required tenant dependencies, and sign build provenance for builds observed on the runner. Eligible outputs from external substituters stay upstream. Paths from a reference source can be published by reference. |
-| `missing` | `copy`      | `closure`                       | `true`  | The published path set includes substituted outputs and runtime references. Only builds observed on the runner receive new build provenance.                                                                                                                                                                        |
-| `rebuild` | `leave`     | `outputs`                       | `true`  | Each requested output is built again in the selected Nix store. The workflow publishes selected outputs and signs build provenance for builds observed on the runner. Dependencies may still be substituted.                                                                                                        |
-| `rebuild` | `copy`      | `closure`                       | `true`  | Each requested output is built again and its runtime closure is published. Builds observed on the runner receive build provenance. Dependencies may still be substituted.                                                                                                                                           |
-| Any       | Any         | `outputs`, `built` or `closure` | `false` | The workflow publishes the selected paths without signing new build provenance.                                                                                                                                                                                                                                     |
-| `missing` | Any         | `none`                          | Any     | The workflow publishes no paths or attestations. Available requested outputs can be reused.                                                                                                                                                                                                                         |
-| `rebuild` | Any         | `none`                          | Any     | The workflow builds each requested output again but publishes no paths or attestations.                                                                                                                                                                                                                             |
+| Build     | Substituter | Publish                         | Attest  | Result                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------- | ----------- | ------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `missing` | `leave`     | `built`                         | `true`  | The defaults reuse available outputs, publish selected outputs, observed build intermediates and required tenant dependencies, publish paths from the run's store when consumers need them and no cache serves them, and sign build provenance for builds observed on the runner. Eligible outputs from external substituters stay upstream. Paths from a reference source can be published by reference. |
+| `missing` | `copy`      | `closure`                       | `true`  | The published path set includes substituted outputs and runtime references. Only builds observed on the runner receive new build provenance.                                                                                                                                                                                                                                                              |
+| `rebuild` | `leave`     | `outputs`                       | `true`  | Each requested output is built again in the selected Nix store. The workflow publishes selected outputs and signs build provenance for builds observed on the runner. Dependencies may still be substituted.                                                                                                                                                                                              |
+| `rebuild` | `copy`      | `closure`                       | `true`  | Each requested output is built again and its runtime closure is published. Builds observed on the runner receive build provenance. Dependencies may still be substituted.                                                                                                                                                                                                                                 |
+| Any       | Any         | `outputs`, `built` or `closure` | `false` | The workflow publishes the selected paths without signing new build provenance.                                                                                                                                                                                                                                                                                                                           |
+| `missing` | Any         | `none`                          | Any     | The workflow publishes no paths or attestations. Available requested outputs can be reused.                                                                                                                                                                                                                                                                                                               |
+| `rebuild` | Any         | `none`                          | Any     | The workflow builds each requested output again but publishes no paths or attestations.                                                                                                                                                                                                                                                                                                                   |
 
 For outputs already in the destination cache or a reuse view, `publish: closure`
 reads narinfos to discover their runtime references. It publishes cached
@@ -441,13 +441,58 @@ The flake workflow defaults to `publish: built`. It publishes selected requested
 outputs, intermediates reported by the post-build hook, and required dependency
 outputs already available from the destination, configured tenant read caches or
 reuse views. This selection includes transitive build-only dependencies and
-applies when the target is reused without a build. Dependencies absent from
-those tenant sources cause no additional build or download. Other substituted
-intermediates are excluded. The run root protects the published intermediates;
-only requested outputs enter target roots. A remote store or an untrusted local
-daemon cannot report and protect every intermediate, so select
-`publish: outputs` or `publish: closure` for those stores. To build each
-requested output again and publish its runtime closure, set:
+applies when the target is reused without a build.
+
+The run also publishes paths from its own store when consumers need them and no
+cache that consumers can use serves them. Consumers need the runtime closure of
+each path that they fetch. A copy of a path in the destination or on an upstream
+cache does not show that its references are there too. The run's walk therefore
+starts from the published paths that the runner's store has, including ones that
+the destination already had. When the destination kept its own, different copy
+of a published path, consumers fetch that copy, so the walk reads its references
+from the destination. This applies both to the publication's paths and to the
+paths that the walk publishes. When the destination returns no narinfo for such
+a path, the walk reads the references of the local copy and warns. With
+`fail-on-divergence`, the run refuses such a copy of a path that it built, as it
+does for its other publications. It also reads the references of each required
+path that it publishes and of each required path that an upstream serves.
+Consumers build a target of a derivation with `allowSubstitutes = false`
+themselves, so they also need its build inputs, and the build inputs of each
+build input that also sets `allowSubstitutes = false`. The run checks those
+build inputs for every published target, including a target that the destination
+already had. It doesn't check the build inputs of an intermediate, because
+consumers fetch it. The rule applies however the path became valid on the
+runner: the run built it, substituted it from a cache that consumers can't
+reach, or found it already in the store. A local build with a build input whose
+path is known only after that input is built, such as an output of a floating
+content-addressed derivation, is left out, as the closure check leaves it out.
+Cupboard serves no realisations, so consumers build such an input themselves.
+The run checks none of the build inputs of the local build that it leaves out,
+including the ones whose paths are known, and it warns about each target that
+needs such a build.
+
+A cache that consumers can use is the destination, or an upstream substituter of
+the runner's Nix configuration that answers without credentials, has no
+credential in its URL, and is not on a loopback or private network. The run asks
+the runner's Nix daemon about those caches only, so it publishes a path that
+only a private, netrc-authenticated or local substituter serves. When the daemon
+doesn't apply the client's settings, the run counts no path as served by a cache
+and publishes every path that consumers need. A path that neither a cache nor
+the runner's store has causes a warning. Other substituted intermediates are
+excluded.
+
+The run asks each upstream substituter for its `nix-cache-info` and retries a
+network error, a 408, a 429 and a 502, 503 or 504 status. An upstream that
+answers with any other client error, such as 404, is not a binary cache and
+doesn't count. When an upstream gives no answer after the retries or answers
+with a server error, the run fails, because it would otherwise publish every
+path that the upstream serves.
+
+The run root protects the published intermediates; only requested outputs enter
+target roots. A remote store or an untrusted local daemon cannot report and
+protect every intermediate, so select `publish: outputs` or `publish: closure`
+for those stores. To build each requested output again and publish its runtime
+closure, set:
 
 ```yaml
 with:

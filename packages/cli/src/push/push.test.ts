@@ -618,6 +618,46 @@ describe('runPush', () => {
 	);
 
 	it.each([
+		{
+			name: 'a different',
+			cacheNarHash: digest(9, 999).narHash,
+			conceded: [appPath]
+		},
+		{ name: 'the same', cacheNarHash: appDigest.narHash, conceded: [] }
+	])(
+		"reports the paths that it publishes by keeping the cache's copy when the cache has $name copy",
+		async ({ cacheNarHash, conceded }) => {
+			const reported: string[] = [];
+			const client: PushClient = {
+				...skipClient([], []),
+				publicationFor: () => publicationUpload(),
+				commit: () =>
+					Promise.resolve({
+						...fallbackCommitResponse(),
+						narHash: cacheNarHash.value,
+						status: 'already-present',
+						grace: { retainUntil: '2026-01-01T02:00:00.000Z' }
+					})
+			};
+
+			await runPush(publication([appPath]), reporter([]), {
+				command: 'cupboard push',
+				credential: 'cupboard-login',
+				retain: false,
+				attest: false,
+				buildStore: autoBuildStore,
+				nix: nixStore({ [appPath]: pathInfo(appPath, appDigest, []) }),
+				onConceded: (storePath) => {
+					reported.push(storePath);
+				},
+				client
+			});
+
+			expect(reported).toStrictEqual(conceded);
+		}
+	);
+
+	it.each([
 		{ action: 'skip', refusesRetry: false },
 		{ action: 'commit', refusesRetry: false },
 		{ action: 'skip', refusesRetry: true },

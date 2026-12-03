@@ -377,6 +377,7 @@ function daemonlessDependencies(options: {
 		client: options.client,
 		credential: 'cupboard-login',
 		store: options.nix,
+		upstreamServed: () => Promise.resolve(new Map()),
 		batchStore: {
 			withProtectedPaths: () =>
 				Promise.reject(
