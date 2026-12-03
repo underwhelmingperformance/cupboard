@@ -66,7 +66,7 @@ const os = implement(tenantContract)
 				pathCache: { scope: context.cache, isAbsent: false },
 				publicGrants: context.services.publicGrants,
 				pendingCache: context.services.pendingCache,
-				accessKeyGrants: context.services.accessKeyGrants
+				accessKeyAuthority: context.services.accessKeyAuthority
 			}
 		);
 
@@ -251,7 +251,6 @@ export const tenantRouter = os.router({
 			if (input.kind === 'webhook') {
 				return context.services.accessKeys.createWebhook(
 					creator,
-					principalGrants(context.principal),
 					input,
 					context.services.webhookKeyStates(context.logger)
 				);

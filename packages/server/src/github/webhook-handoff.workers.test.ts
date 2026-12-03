@@ -84,7 +84,6 @@ async function setUp(): Promise<Tenant> {
 						identity: testTokenIdentity('alice'),
 						ruleId: testAccessKeyRule
 					},
-					[{ type: 'cupboard_wildcard' }],
 					webhookAccessKeyCreateRequestSchema.parse({
 						kind: 'webhook',
 						actor: { kind: 'github-repository-webhook', repositoryId: '1234' },

@@ -85,7 +85,6 @@ function createKey(templateRepository = '1234'): Promise<AccessKeyId> {
 				identity: testTokenIdentity('alice'),
 				ruleId: testAccessKeyRule
 			},
-			[{ type: 'cupboard_wildcard' }],
 			webhookRequest(templateRepository),
 			testWebhookKeyState
 		).id;

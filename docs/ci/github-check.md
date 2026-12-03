@@ -501,7 +501,8 @@ caches, in a separate `github-check-webhook` result:
 
 | Check                       | Passes when                                                                                                                                                                                                                           |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webhook key`               | The repository has a webhook key, and the key's status is `valid`.                                                                                                                                                                    |
+| `webhook key`               | The repository has a webhook key with the template that setup creates, and the key's status is `valid`.                                                                                                                               |
+| `ignored webhook key`       | Always, as a warning. The row names each webhook key that acts for the repository with a template that setup doesn't create. Setup and the check ignore such a key.                                                                   |
 | `orphaned webhook`          | No hook points at this tenant's webhook route with a key that no longer exists. Such a hook's deliveries fail.                                                                                                                        |
 | `GitHub webhook`            | A hook has the key's current URL, is active, subscribes to `pull_request` and `meta`, sends JSON and verifies TLS.                                                                                                                    |
 | `GitHub webhook deliveries` | The hook's latest delivery received a 2xx status. A 403 means that the hook's secret doesn't match or is missing.                                                                                                                     |
@@ -542,9 +543,10 @@ setup. For any other refusal, it tells you to read `cupboard github deliveries`.
 A `hook-mismatch` entry records a `meta` deletion of a hook other than the key's
 hook, and it doesn't fail the row.
 
-The tenant lists webhook keys and the delivery log only to a caller with the
-wildcard grant. When the tenant refuses either listing, the check reports the
-`webhook key` row as unverified, skips the other webhook rows and exits 69.
+The tenant lists the webhook keys that setup creates, and the delivery log, only
+to a caller with the wildcard grant. When the tenant refuses either listing, the
+check reports the `webhook key` row as unverified, skips the other webhook rows
+and exits 69.
 
 The GitHub part needs `GH_TOKEN` or `GITHUB_TOKEN` with the repository
 permission "Webhooks: read". Without it, the check reports the hook as

@@ -24,8 +24,7 @@ import {
 } from '@cupboard/protocol/access-keys';
 import {
 	type AuthorizationDetails,
-	grantsWithoutRetiredOperationsSchema,
-	isAccessKeyCovered
+	grantsWithoutRetiredOperationsSchema
 } from '@cupboard/protocol/grants';
 import { type OidcSubject, type TrustRuleId } from '@cupboard/protocol/oidc';
 import { type VerifiedOidcClaims } from '@cupboard/protocol/oidc-trust-match';
@@ -69,6 +68,10 @@ import {
 	AccessKeyRefusedError,
 	InvalidAccessTokenError
 } from '../errors.ts';
+import {
+	type AccessKeyAuthority,
+	isAccessKeyAuthorityCovered
+} from '../orpc/authorise.ts';
 
 import { type SchemaWriter } from './context.ts';
 import { jsonValueList } from './json-list.ts';
@@ -385,21 +388,16 @@ export class AccessKeyStore {
 	}
 
 	/**
-	Stores a new webhook key for a creator whose grants include the wildcard.
-	A webhook key's templates select an unbounded family of caches, which no
-	concrete grant covers. The key has no secret and does not expire, and its
-	secret version starts at 1.
+	Stores a new webhook key. It refuses a parent that no longer exists and a
+	key beyond the depth, child or tenant limit. The key has no secret and
+	does not expire, and its secret version starts at 1. The caller's
+	authority over the templates is checked before the store is called.
 	*/
 	createWebhook(
 		creator: AccessKeyCreator,
-		creatorGrants: AuthorizationDetails,
 		request: WebhookAccessKeyCreateRequest,
 		describe: DescribeWebhookKey
 	): WebhookAccessKeySummary {
-		if (creatorGrants.every((grant) => grant.type !== 'cupboard_wildcard')) {
-			throw new AccessKeyRefusedError('grants-not-covered');
-		}
-
 		const now = this.now();
 		const id = accessKeyIdSchema.parse(crypto.randomUUID());
 		const summary = {
@@ -498,9 +496,9 @@ export class AccessKeyStore {
 
 	/**
 	Lists one page of the unexpired keys that `grants` can list, in ID order.
-	See {@link isAccessKeyCovered}. When this release cannot read a key's
-	grants, the key is listed in `unreadableAccessKeys`, and only to a caller
-	whose grants cover {@link unreadableKeyAuthority}.
+	See {@link isAccessKeyAuthorityCovered}. When this release cannot read a
+	key's grants, the key is listed in `unreadableAccessKeys`, and only to a
+	caller whose grants cover {@link unreadableKeyAuthority}.
 	*/
 	list(
 		grants: AuthorizationDetails,
@@ -532,10 +530,14 @@ export class AccessKeyStore {
 					return stored === undefined ? [] : [stored];
 				})
 				.filter((key) =>
-					isAccessKeyCovered(grants, 'access-key:list', keyAuthority(key))
+					isAccessKeyAuthorityCovered(
+						grants,
+						'access-key:list',
+						keyAuthority(key)
+					)
 				)
 				.map((key) => keySummary(key, describe)),
-			unreadableAccessKeys: isAccessKeyCovered(
+			unreadableAccessKeys: isAccessKeyAuthorityCovered(
 				grants,
 				'access-key:list',
 				unreadableKeyAuthority
@@ -580,11 +582,11 @@ export class AccessKeyStore {
 	}
 
 	/**
-	Returns the grants against which the authoriser checks a caller's authority
-	over a key, or undefined when no key has the id. For a key whose grants this
-	release cannot read, they are {@link unreadableKeyAuthority}.
+	Returns the authority of a key, which the authoriser checks the caller
+	against, or undefined when no key has the id. For a key whose grants this
+	release cannot read, it is {@link unreadableKeyAuthority}.
 	*/
-	grantsOf(id: AccessKeyId): AuthorizationDetails | undefined {
+	authorityOf(id: AccessKeyId): AccessKeyAuthority | undefined {
 		const row = this.database
 			.select()
 			.from(accessKeys)
@@ -602,8 +604,8 @@ export class AccessKeyStore {
 
 	/**
 	Deletes a key and every key below it in one transaction. The authoriser
-	checks the caller against {@link grantsOf}, so an id without a row deletes
-	nothing.
+	checks the caller against {@link authorityOf}, so an id without a row
+	deletes nothing.
 	*/
 	delete(id: AccessKeyId): AccessKeyDeleteResponse {
 		return this.database.transaction((transaction) => {
@@ -885,13 +887,13 @@ function storedGrants(
 }
 
 /**
-The grants against which a caller's authority over a key with unreadable
-grants is checked. No other grant can be checked against such a key, so only
-a wildcard holder can list it or delete it.
+The authority of a key with unreadable grants. No other grant can be checked
+against such a key, so only a wildcard holder can list it or delete it.
 */
-const unreadableKeyAuthority: AuthorizationDetails = [
-	{ type: 'cupboard_wildcard' }
-];
+const unreadableKeyAuthority: AccessKeyAuthority = {
+	kind: 'grants',
+	grants: [{ type: 'cupboard_wildcard' }]
+};
 
 function unreadableAccessKey(row: AccessKeyRow): UnreadableAccessKey {
 	return {
@@ -1011,17 +1013,17 @@ function storedAccessKey(row: AccessKeyRow): StoredAccessKey | undefined {
 }
 
 /**
-The grants against which the authoriser checks a caller's authority over a
-key. A webhook key's templates select an unbounded family of caches, so only
-a wildcard holder can list or delete it.
+The authority of a readable key: a bearer key's grants, or a webhook key's
+grant templates. {@link isAccessKeyAuthorityCovered} decides whether a
+caller's grants cover it.
 */
-function keyAuthority(key: StoredAccessKey): AuthorizationDetails {
+function keyAuthority(key: StoredAccessKey): AccessKeyAuthority {
 	switch (key.kind) {
 		case 'bearer': {
-			return key.key.grants;
+			return { kind: 'grants', grants: key.key.grants };
 		}
 		case 'webhook': {
-			return unreadableKeyAuthority;
+			return { kind: 'templates', templates: key.grantTemplates };
 		}
 		default: {
 			const unknown: never = key;

@@ -184,9 +184,10 @@ export const bearerAccessKeyCreateRequestSchema = z.strictObject({
 });
 
 /**
-A request for a webhook key. A webhook key does not expire. No concrete
-grant covers a template, so only a creator with the wildcard grant can
-create one.
+A request for a webhook key. A webhook key does not expire. The creator's
+grants must cover every template. A creator with an expiry also needs
+`access-key:create` on every resource that the templates select, as
+`DerivationSpec` in `contract/base.ts` describes.
 */
 export const webhookAccessKeyCreateRequestSchema = z.strictObject({
 	kind: z.literal('webhook'),

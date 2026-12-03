@@ -787,11 +787,13 @@ Setup:
 
 1. Finds the repository's webhook key, or creates one. The key may close only
    the repository's pull-request caches. [Webhook keys][webhook-keys] explains
-   what else it can and can't do. A grant on every cache, the wildcard grant, is
-   the only grant that covers a webhook key's grant templates, so only a tenant
-   administrator with the wildcard grant can create, list or delete a webhook
-   key. Setup lists and creates webhook keys, so its webhook steps need the
-   wildcard grant.
+   what else it can and can't do. The key's grant template selects every
+   pull-request cache of the repository. Only the wildcard grant covers such a
+   template, so only a tenant administrator with the wildcard grant can create,
+   list or delete the key. Setup lists and creates webhook keys, so its webhook
+   steps need the wildcard grant. Setup uses only a key with this template. It
+   ignores any other webhook key that acts for the repository, and
+   `cupboard github check` reports such a key.
 2. Creates the repository's hook, or updates the hook that has the key's URL,
    the URL of an earlier secret version, or the URL of a deleted webhook key of
    the same tenant. The hook subscribes to `pull_request` and `meta` events,

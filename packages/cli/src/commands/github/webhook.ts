@@ -21,6 +21,7 @@ import { type CallOptions, procedureDeadline } from '../../client/orpc.ts';
 import { type AccessKeyClient } from '../access-key.ts';
 
 import { pullRequestCacheName } from './convention.ts';
+import { isDeepEqual } from './deep-equal.ts';
 import { type GithubHook } from './webhook-api.ts';
 
 /**
@@ -94,22 +95,62 @@ export async function listWebhookKeys(
 	);
 }
 
+function isSetupTemplate(
+	key: WebhookAccessKeySummary,
+	repositoryId: number
+): boolean {
+	return isDeepEqual(key.grantTemplates, [
+		pullRequestCloseTemplate(repositoryId)
+	]);
+}
+
+function oldestFirst(
+	keys: readonly WebhookAccessKeySummary[]
+): WebhookAccessKeySummary[] {
+	return keys.toSorted(
+		(left, right) =>
+			left.createdAt.localeCompare(right.createdAt) ||
+			left.id.localeCompare(right.id)
+	);
+}
+
 /**
-Returns the oldest of the repository's webhook keys. Setup creates one key for
-each repository, so there is normally exactly one.
+Returns the oldest webhook key that acts for the repository and has only
+{@link pullRequestCloseTemplate} as its template. Setup creates one such key
+for each repository, so there is normally exactly one.
+
+A caller with grants on one cache can create a webhook key with any
+repository as its actor, so the actor alone does not identify the key that
+setup created.
 */
 export function repositoryWebhookKey(
 	keys: readonly WebhookAccessKeySummary[],
 	repositoryId: number
 ): WebhookAccessKeySummary | undefined {
-	return keys
-		.filter((key) => key.actor.repositoryId === String(repositoryId))
-		.toSorted(
-			(left, right) =>
-				left.createdAt.localeCompare(right.createdAt) ||
-				left.id.localeCompare(right.id)
+	return oldestFirst(
+		keys.filter(
+			(key) =>
+				key.actor.repositoryId === String(repositoryId) &&
+				isSetupTemplate(key, repositoryId)
 		)
-		.at(0);
+	).at(0);
+}
+
+/**
+Returns the webhook keys that act for the repository but have other
+templates, oldest first. Setup and `github check` ignore them.
+*/
+export function ignoredWebhookKeys(
+	keys: readonly WebhookAccessKeySummary[],
+	repositoryId: number
+): WebhookAccessKeySummary[] {
+	return oldestFirst(
+		keys.filter(
+			(key) =>
+				key.actor.repositoryId === String(repositoryId) &&
+				!isSetupTemplate(key, repositoryId)
+		)
+	);
 }
 
 /**

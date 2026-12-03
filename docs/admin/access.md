@@ -160,10 +160,18 @@ domain grant. A cache or view grant covers the keys whose grants select that
 cache or view. A domain grant covers only the keys whose grants are all domain
 grants, so it doesn't cover a key that reads a cache or a view. You can list or
 delete a key only when your grants include `access-key:list` or
-`access-key:delete` for every resource in the key's grants. A webhook key's
-grants are templates that select a family of caches, and only the wildcard grant
-covers them, so only a tenant administrator with the wildcard grant can create,
-list or delete a webhook key.
+`access-key:delete` for every resource in the key's grants.
+
+The grants of a [webhook key][webhook-keys] are templates. A template with a
+substitution or a pattern selects a family of caches, and only the wildcard
+grant covers it. The template that `cupboard github setup` creates has the
+substitution `{pr}`, so only a tenant administrator with the wildcard grant can
+create, list or delete such a key. A template without a substitution or a
+pattern selects one cache. To create a key with such a template, you need the
+template's operations on that cache. To list or delete the key, you need
+`access-key:list` or `access-key:delete` on that cache. A webhook key doesn't
+expire, so a credential that expires can create one only with
+`access-key:create` for every cache that the templates select.
 
 A key can create keys of its own, so keys form chains. A chain is at most three
 keys long. The keys below one sign-in session, at any depth, belong to one
@@ -272,10 +280,11 @@ the key's deliveries, such as `identity-not-allowed` after the creator's trust
 rule was removed, disabled or changed.
 
 Only a tenant administrator with the wildcard grant can create, list or delete
-webhook keys, read their delivery log with `cupboard github deliveries`, or get
-a hook's secret. Deleting a webhook key stops its hook's deliveries from closing
-anything. `cupboard access-key delete` doesn't change the hook in GitHub, so the
-hook keeps sending deliveries, which the tenant refuses. `cupboard github check`
+the webhook keys that `cupboard github setup` creates, read the delivery log
+with `cupboard github deliveries`, or get a hook's secret. Deleting a webhook
+key stops its hook's deliveries from closing anything.
+`cupboard access-key delete` doesn't change the hook in GitHub, so the hook
+keeps sending deliveries, which the tenant refuses. `cupboard github check`
 reports such a hook as orphaned. Delete the hook in GitHub, or run
 `cupboard github setup`, which creates a new key and points the hook at it.
 

@@ -28,6 +28,7 @@ import {
 	GithubWebhookRoute,
 	type GithubWebhookTenantClient,
 	hookForKey,
+	ignoredWebhookKeys,
 	listWebhookKeys,
 	orphanedHooks,
 	repositoryWebhookKey
@@ -85,10 +86,28 @@ export class WebhookKeyFinding extends CheckFinding {
 }
 
 /**
-The tenant lists webhook keys only to a caller whose grants include the
-wildcard. For any other caller, the tenant leaves webhook keys out of the
-listing. The delivery log needs the wildcard too, so the tenant refuses it,
-and the check cannot tell whether the repository has a webhook key.
+A webhook key that acts for the repository but has templates other than
+`pullRequestCloseTemplate`. Setup does not adopt it, and the check does not
+use it, so the finding passes the check.
+*/
+export class IgnoredWebhookKeyFinding extends CheckFinding {
+	readonly status = 'warning';
+
+	constructor(public readonly keyId: string) {
+		super('ignored webhook key');
+	}
+
+	detail(): string {
+		return `${this.keyId} acts for the repository, but its grant templates differ from the template that setup creates, so setup and this check ignore it; delete it with cupboard access-key delete if nothing uses it`;
+	}
+}
+
+/**
+The tenant lists the webhook keys that setup creates only to a caller whose
+grants include the wildcard, because only the wildcard covers their
+templates. The delivery log needs the wildcard too, so the tenant refuses it
+to any other caller, and the check cannot tell whether the repository has a
+webhook key.
 */
 export class WebhookKeyUnverifiedFinding extends CheckFinding {
 	readonly status = 'unverified';
@@ -98,7 +117,7 @@ export class WebhookKeyUnverifiedFinding extends CheckFinding {
 	}
 
 	detail(): string {
-		return 'the tenant shows webhook keys and the delivery log only to a caller with the wildcard grant; run the check as a tenant administrator with the wildcard grant';
+		return 'the tenant shows the webhook keys that setup creates, and the delivery log, only to a caller with the wildcard grant; run the check as a tenant administrator with the wildcard grant';
 	}
 }
 
@@ -535,6 +554,9 @@ async function webhookFindings(
 
 	return [
 		keyFinding(key),
+		...ignoredWebhookKeys(keys, identity.repositoryId).map(
+			(ignored) => new IgnoredWebhookKeyFinding(ignored.id)
+		),
 		...github.findings,
 		deliveryLogFinding(log, key?.keySlot, github.hook?.updatedAt)
 	];

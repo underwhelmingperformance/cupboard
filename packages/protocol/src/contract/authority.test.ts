@@ -1,5 +1,6 @@
 import { isContractProcedure } from '@orpc/contract';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { operationSchema, publicOperations } from '../grants.ts';
 
@@ -78,7 +79,96 @@ function publiclyAuthorised(
 	);
 }
 
+const derivationSpecSchema = z.object({
+	grantsIn: z.string(),
+	expiresAtIn: z.string(),
+	templatesIn: z.string().optional()
+});
+
+// The object shapes that an input schema accepts: its own shape, or the
+// shapes of its union variants.
+function inputShapes(schema: unknown): Record<string, unknown>[] {
+	if (schema instanceof z.ZodUnion) {
+		return schema.options.flatMap((option) => inputShapes(option));
+	}
+
+	if (schema instanceof z.ZodObject) {
+		return [schema.shape];
+	}
+
+	return [];
+}
+
+/**
+The procedures of `contract` that declare `derives`, each with the fields
+that the declaration specifies and the input does not have. `grantsIn` and
+`expiresAtIn` must be in one variant of the input, and `templatesIn` must be
+in a variant without `grantsIn`.
+*/
+function derivationFieldsMissing(
+	contract: object,
+	prefix: readonly string[] = []
+): [string, string[]][] {
+	return Object.entries(contract).flatMap(
+		([key, value]: [string, unknown]): [string, string[]][] => {
+			const path = [...prefix, key];
+
+			if (!isContractProcedure(value)) {
+				return typeof value === 'object' && value !== null
+					? derivationFieldsMissing(value, path)
+					: [];
+			}
+
+			const spec = derivationSpecSchema.safeParse(
+				Reflect.get(value['~orpc'].meta, 'derives')
+			).data;
+
+			if (spec === undefined) {
+				return [];
+			}
+
+			const shapes = inputShapes(value['~orpc'].inputSchema);
+			const grantShapes = shapes.filter((shape) =>
+				Object.hasOwn(shape, spec.grantsIn)
+			);
+			const missing = [
+				...(grantShapes.length === 0 ? ['grantsIn'] : []),
+				...(grantShapes.some((shape) => Object.hasOwn(shape, spec.expiresAtIn))
+					? []
+					: ['expiresAtIn']),
+				...(spec.templatesIn === undefined ||
+				shapes.some(
+					(shape) =>
+						spec.templatesIn !== undefined &&
+						Object.hasOwn(shape, spec.templatesIn) &&
+						!Object.hasOwn(shape, spec.grantsIn)
+				)
+					? []
+					: ['templatesIn'])
+			];
+
+			return [[path.join('.'), missing]];
+		}
+	);
+}
+
 describe('procedure authority', () => {
+	it.each([
+		{
+			name: 'tenant',
+			contract: tenantContract,
+			expected: [['accessKeys.create', []]]
+		},
+		{ name: 'control', contract: controlContract, expected: [] },
+		{ name: 'read', contract: readContract, expected: [] },
+		{ name: 'reuse-view read', contract: reuseViewReadContract, expected: [] }
+	])(
+		'finds every field of each derivation in the $name procedure inputs',
+		({ contract, expected }) => {
+			expect(derivationFieldsMissing(contract)).toStrictEqual(expected);
+		}
+	);
+
 	it.each([
 		{ name: 'tenant', contract: tenantContract },
 		{ name: 'control', contract: controlContract },

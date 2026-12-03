@@ -33,7 +33,7 @@ import type { FaultOutcome } from '../http/fault-response.ts';
 import type { RequestOrigin } from '../http/http.ts';
 
 import type {
-	AccessKeyGrantsResolver,
+	AccessKeyAuthorityResolver,
 	PendingCacheResolver,
 	PublicGrantsResolver
 } from './authorise.ts';
@@ -67,8 +67,8 @@ export interface TenantRpcServices {
 	webhookKeyStates(logger: Logger): DescribeWebhookKey;
 	readonly accessKeys: AccessKeyStore;
 	readonly githubWebhooks: GithubWebhookService;
-	// The grants of a stored access key, for procedures that act on one.
-	readonly accessKeyGrants: AccessKeyGrantsResolver;
+	// The authority of a stored access key, for procedures that act on one.
+	readonly accessKeyAuthority: AccessKeyAuthorityResolver;
 	// The key context that opens the sealed identity of the caller's token.
 	accessIdentityKeys(): AccessIdentityKeyContext;
 	readonly retention: RetentionService;
