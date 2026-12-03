@@ -7,6 +7,7 @@ import { SubrequestTimeoutError } from '../errors.ts';
 import { minimumBodyBudgetMs } from '../policy/streaming.ts';
 
 import {
+	type BodyContext,
 	boundedBody,
 	boundedBodyHeaders,
 	forbidStoring
@@ -17,7 +18,11 @@ import {
 	streamRecords
 } from './stalled-body.test-support.ts';
 
-const context = { operation: 'test.body', objectKey: 'test/object' };
+const object = { operation: 'test.body', objectKey: 'test/object' };
+const context: BodyContext = {
+	...object,
+	reader: { kind: 'client', status: StatusCodes.OK }
+};
 
 async function storedBody(bytes: number): Promise<ReadableStream<Uint8Array>> {
 	const key = `test/bounded-body/${crypto.randomUUID()}`;
@@ -59,8 +64,8 @@ describe('boundedBody', () => {
 						category: ['cupboard', 'storage', 'stream'],
 						message: 'response body deadline passed',
 						properties: {
+							...object,
 							status: StatusCodes.SERVICE_UNAVAILABLE,
-							...context,
 							length: 100,
 							deadlineMs: minimumBodyBudgetMs
 						}
@@ -69,13 +74,25 @@ describe('boundedBody', () => {
 			}
 		},
 		{
-			name: 'ends a body whose source fails without a record',
+			name: 'ends a body whose source fails with one error record',
 			source: () => stalledBody(4, 50),
 			length: 100,
 			deadlineMs: 5000,
 			expected: {
 				drained: { bytes: 4, ending: { kind: 'failed', error: 'Error' } },
-				records: []
+				records: [
+					{
+						level: 'error',
+						category: ['cupboard', 'storage', 'stream'],
+						message: 'response body ended early',
+						properties: {
+							...object,
+							status: StatusCodes.OK,
+							length: 100,
+							error: 'Error'
+						}
+					}
+				]
 			}
 		}
 	])('$name', async ({ source, length, deadlineMs, expected }) => {
@@ -100,7 +117,39 @@ describe('boundedBody', () => {
 		}
 	});
 
-	it('ends a body without a record when the client cancels it', async () => {
+	it('ends a body that the server reads itself without a record when its source fails', async () => {
+		const capture = startCapture();
+		const kept: Promise<void>[] = [];
+
+		try {
+			const drained = await drain(
+				boundedBody(
+					await stalledBody(4, 50),
+					100,
+					5000,
+					{ ...object, reader: { kind: 'server' } },
+					(settled) => {
+						kept.push(settled);
+					}
+				)
+			);
+			await Promise.all(kept);
+
+			expect({
+				drained,
+				records: streamRecords(capture.logs)
+			}).toStrictEqual({
+				drained: { bytes: 4, ending: { kind: 'failed', error: 'Error' } },
+				records: []
+			});
+		} finally {
+			capture.stop();
+		}
+	});
+
+	// The pipe cannot tell a client that disconnects from a source that fails,
+	// so both write the same record.
+	it('ends a body with one error record when the client cancels it', async () => {
 		const capture = startCapture();
 		const kept: Promise<void>[] = [];
 
@@ -122,7 +171,23 @@ describe('boundedBody', () => {
 				isFirstChunkRead: !first.done,
 				kept: kept.length,
 				records: streamRecords(capture.logs)
-			}).toStrictEqual({ isFirstChunkRead: true, kept: 1, records: [] });
+			}).toStrictEqual({
+				isFirstChunkRead: true,
+				kept: 1,
+				records: [
+					{
+						level: 'error',
+						category: ['cupboard', 'storage', 'stream'],
+						message: 'response body ended early',
+						properties: {
+							...object,
+							status: StatusCodes.OK,
+							length: 1_000_000,
+							error: 'Error'
+						}
+					}
+				]
+			});
 		} finally {
 			capture.stop();
 		}

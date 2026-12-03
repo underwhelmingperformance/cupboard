@@ -493,7 +493,11 @@ export async function serveNarInfo(
 					object.body,
 					object.size,
 					remainingReadBudgetMs(),
-					{ operation: 'narinfo.body', objectKey: key },
+					{
+						operation: 'narinfo.body',
+						objectKey: key,
+						reader: { kind: 'client', status: StatusCodes.OK }
+					},
 					keepAlive
 				),
 			isServable: (object) => isNarInfoObjectOfCommit(object, current)

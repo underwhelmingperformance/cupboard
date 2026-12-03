@@ -111,7 +111,11 @@ async function* entriesFor(
 								object.body,
 								object.size,
 								remainingReadBudgetMs(),
-								{ operation: 'attestation-info.body', objectKey: key },
+								{
+									operation: 'attestation-info.body',
+									objectKey: key,
+									reader: { kind: 'server' }
+								},
 								keepAliveIn(context.executionCtx)
 							)
 						).arrayBuffer();

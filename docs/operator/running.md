@@ -281,6 +281,12 @@ failure records:
   retry delay only when the session negotiated `refusal-retry-after`.
 - `response body deadline passed` has the status of the error that ends the
   body. The headers can already be sent, and then no 5xx response follows.
+- `response body ended early` is at the error level. A narinfo or attestation
+  body that the server sends to a client ended before its declared length,
+  because the object's stream failed or the client disconnected. The headers
+  have been sent, so no 5xx response follows. When a probe reads a narinfo or
+  attestation body itself and the stream fails, the probe's 503 response has the
+  failure record.
 
 The warnings that sites log for the same error, for example
 `request refused: database overloaded`, `tenant admission refused` and
@@ -512,9 +518,12 @@ arriving and the deadline passes, the server ends the body early, and the
 `response body deadline passed` with the operation, the object key, the declared
 length and `deadlineMs`, the time in milliseconds that remained for the body
 when it started. The Workers runtime also logs an uncaught exception for that
-invocation. The server writes no record for any other early end of a body, such
-as a client that disconnects. A read whose earlier steps leave its body less
-than a second returns 503 with `Retry-After` before the body starts.
+invocation. Any other early end of such a body, a failed object stream or a
+client that disconnects, makes the same logger write `response body ended early`
+at the error level, with the operation, the object key, the declared length, the
+response's status and the error. The record cannot tell those two causes apart.
+A read whose earlier steps leave its body less than a second returns 503 with
+`Retry-After` before the body starts.
 
 The `path-info` and `attestation-info` probes of a default or named cache have
 the same 20-second deadline, which covers every narinfo or attestation list that

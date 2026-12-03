@@ -10,7 +10,10 @@ import { tenantMemberKey } from '../control/tenant-member-key.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import { passThrough } from '../do/pass-through.ts';
 import { committedPath } from '../do/reuse-view-read.test-support.ts';
-import { failureRecordCount } from '../http/failure-record.test-support.ts';
+import {
+	failureRecordCount,
+	failureRecords
+} from '../http/failure-record.test-support.ts';
 import { attestationListObjectKey, narInfoObjectKey } from '../http/http.ts';
 import {
 	stalledBody,
@@ -38,10 +41,12 @@ const variableFields = ['requestId'];
 /**
 A bucket whose read of `key` returns a body that delivers `sentBytes` bytes
 and then stalls. `stalled` resolves when the read has returned that body.
+With `releaseMs`, the body fails after that time.
 */
 function stallingReadOf(
 	bucket: R2Bucket,
-	key: string
+	key: string,
+	releaseMs?: number
 ): { readonly blobs: R2Bucket; readonly stalled: Promise<undefined> } {
 	const stalled = Promise.withResolvers<undefined>();
 	const blobs = new Proxy(bucket, {
@@ -58,7 +63,7 @@ function stallingReadOf(
 				}
 
 				await object.body.cancel();
-				const body = await stalledBody(sentBytes);
+				const body = await stalledBody(sentBytes, releaseMs);
 				stalled.resolve(undefined);
 
 				return new Proxy(object, {
@@ -226,6 +231,44 @@ describe('a read probe whose R2 body stalls', () => {
 			}
 		}
 	);
+});
+
+describe('a read probe whose R2 body fails', () => {
+	beforeEach(async () => {
+		await resetTestServer();
+		await recordTransition('cache-identity', 'complete');
+	});
+
+	it.each(probes)('records one failure for $name', async (probe) => {
+		const { key, init } = await probe.store();
+		const { blobs } = stallingReadOf(env.BLOBS, key, 50);
+		const capture = startCapture();
+
+		try {
+			const response = await readFetch(probe.path, {
+				init,
+				envOverride: { BLOBS: blobs }
+			});
+
+			expect({
+				status: response.status,
+				failures: failureRecords(capture.logs).map((log) => ({
+					message: log.message,
+					status: log.properties.status
+				}))
+			}).toStrictEqual({
+				status: StatusCodes.SERVICE_UNAVAILABLE,
+				failures: [
+					{
+						message: 'server fault response',
+						status: StatusCodes.SERVICE_UNAVAILABLE
+					}
+				]
+			});
+		} finally {
+			capture.stop();
+		}
+	});
 });
 
 const unpublishedHash = '0'.repeat(32);

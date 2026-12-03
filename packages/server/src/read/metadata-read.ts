@@ -104,7 +104,11 @@ async function boundedNarInfoText(
 				object.body,
 				object.size,
 				remainingReadBudgetMs(),
-				{ operation: 'path-info.body', objectKey: key },
+				{
+					operation: 'path-info.body',
+					objectKey: key,
+					reader: { kind: 'server' }
+				},
 				keepAlive
 			)
 		).arrayBuffer()
