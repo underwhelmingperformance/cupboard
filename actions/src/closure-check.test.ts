@@ -381,6 +381,7 @@ function record(fields: Partial<ClosureRecord> = {}): ClosureRecord {
 
 const noPaths = {
 	destination: 0,
+	'read-cache': 0,
 	upstream: 0,
 	'local-build': 0,
 	'evaluation-source': 0,
@@ -435,6 +436,37 @@ describe('checkClosures', () => {
 				unpublishedRoots: [],
 				upstreamStatuses: [],
 				paths: { ...noPaths, destination: 3, upstream: 1 },
+				gaps: []
+			},
+			upstreamRequests: [[glibcPath]]
+		});
+	});
+
+	it('counts a path that a read cache serves and asks upstreams only about the rest', async () => {
+		const upstreamRequests: StorePathString[][] = [];
+		const availability: ClosureAvailability = {
+			destination: lookup(
+				new Map([
+					[appPath, [libraryPath, glibcPath]],
+					[profilePath, []]
+				])
+			),
+			readCaches: [lookup(new Map([[libraryPath, []]]))],
+			upstreams: [
+				upstream(new Map([[glibcPath, []]]), { requests: upstreamRequests })
+			]
+		};
+
+		expect({
+			report: await checkClosures(record(), availability),
+			upstreamRequests
+		}).toStrictEqual({
+			report: {
+				checkedRoots: 2,
+				uncheckedRoots: [],
+				unpublishedRoots: [],
+				upstreamStatuses: [],
+				paths: { ...noPaths, destination: 2, 'read-cache': 1, upstream: 1 },
 				gaps: []
 			},
 			upstreamRequests: [[glibcPath]]

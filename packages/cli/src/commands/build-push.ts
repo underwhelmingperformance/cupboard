@@ -88,6 +88,7 @@ import { pushClientFor } from '../push/push-client.ts';
 import { parseRootName } from '../root-name.ts';
 import { tenantUrlArgument } from '../url-argument.ts';
 
+import { consumerReadCacheOption } from './consumer-read-cache.ts';
 import { parsePathFile, validateRetentionChoice } from './push.ts';
 import { rootRetentionChoice } from './retention-choice.ts';
 
@@ -122,6 +123,7 @@ interface BuildPushOptions extends AccessKeyOptions {
 	readonly buildInputsFile?: string;
 	readonly gcBetweenCohorts?: boolean;
 	readonly keepGoingCohorts?: boolean;
+	readonly consumerReadCache: readonly URL[];
 }
 
 function divergencePolicyFor(
@@ -584,6 +586,7 @@ export function registerBuildPushCommand(
 			'--gc-between-cohorts',
 			'run garbage collection on the local Nix store between cohorts, so that a later cohort downloads shared outputs of earlier cohorts from the cache (off by default; there is no collection after the last cohort)'
 		)
+		.addOption(consumerReadCacheOption())
 		.option(
 			'--keep-going-cohorts',
 			'run the remaining builds after one fails. A setup, publishing or command failure takes precedence over a failure to build the requested targets.'
@@ -721,6 +724,8 @@ export function registerBuildPushCommand(
 				const upstreamServed = runnerConsumerSubstitutable({
 					tenantUrl: target.tenantUrl,
 					destination: cacheUrl(target.tenantUrl, cache),
+					readCaches: options.consumerReadCache,
+					reporter,
 					...(programOptions.signal !== undefined && {
 						signal: programOptions.signal
 					})

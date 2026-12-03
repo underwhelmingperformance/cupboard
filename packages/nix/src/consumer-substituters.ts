@@ -46,21 +46,123 @@ export function isConsumerUpstream(
 	);
 }
 
-export interface ConsumerSubstitutersOptions {
-	/**
-	The substituters of the run's Nix configuration.
-	*/
-	readonly substituters: readonly string[];
-	readonly tenantUrl: URL;
+export interface ConsumerReadCachesOptions {
 	/**
 	The cache that the run publishes to.
 	*/
 	readonly destination: URL;
 	/**
+	The read caches that the workflow declares, such as the flake workflow's
+	`read-caches`. Other caches and reuse views of the tenant, such as the
+	reference source, are not read caches.
+	*/
+	readonly readCaches: readonly URL[];
+	/**
 	Asks a cache for its `nix-cache-info` without credentials, as
 	{@link cacheAccess} does.
 	*/
 	readonly anonymousAccess: (cache: URL) => Promise<CacheAccess>;
+	/**
+	Asks a cache for its `nix-cache-info` with the job's own credentials.
+	*/
+	readonly sessionAccess: (cache: URL) => Promise<CacheAccess>;
+}
+
+/**
+The declared read caches, grouped by whether a path in them counts as served
+to consumers of the destination. Each URL is without its parameters.
+*/
+export interface ConsumerReadCaches {
+	readonly counted: readonly URL[];
+	/**
+	The read caches that refused the job's own credentials.
+	*/
+	readonly refused: readonly URL[];
+	/**
+	The read caches whose `nix-cache-info` answered with another client error,
+	such as 404.
+	*/
+	readonly unusable: readonly URL[];
+	/**
+	The probes of the read caches that threw {@link CacheProbeFailedError}.
+	*/
+	readonly unanswered: readonly CacheProbeFailedError[];
+}
+
+/**
+Selects the declared read caches that count as serving a path to consumers of
+the destination.
+
+Whether a read cache counts depends on the destination. When the destination
+is public, a read cache counts if it answers without credentials, because
+consumers may have none. When the destination is private, a read cache counts
+if the job's own credentials can read it. The run assumes that consumers of a
+private destination configure the declared read caches and have keys that can
+read them.
+
+A read cache that gives no answer does not count. When the destination gives
+no answer, the function throws {@link CacheProbeFailedError}, because the
+destination's readability decides how each read cache is probed.
+*/
+export async function consumerReadCaches(
+	options: ConsumerReadCachesOptions
+): Promise<ConsumerReadCaches> {
+	const destination = canonicalHref(options.destination);
+	const candidates = new Map(
+		options.readCaches
+			.map((url) => substituterBaseUrl(url))
+			.filter((url) => canonicalHref(url) !== destination)
+			.map((url) => [canonicalHref(url), url])
+	)
+		.values()
+		.toArray();
+	const counted: URL[] = [];
+	const refused: URL[] = [];
+	const unusable: URL[] = [];
+	const unanswered: CacheProbeFailedError[] = [];
+
+	if (candidates.length === 0) {
+		return { counted, refused, unusable, unanswered };
+	}
+
+	const isDestinationPublic =
+		(await options.anonymousAccess(options.destination)) === 'readable';
+	const access = isDestinationPublic
+		? options.anonymousAccess
+		: options.sessionAccess;
+
+	for (const candidate of candidates) {
+		const answer = await probeAnswer(access, candidate);
+
+		if (answer instanceof CacheProbeFailedError) {
+			unanswered.push(answer);
+			continue;
+		}
+
+		if (answer === 'readable') {
+			counted.push(candidate);
+			continue;
+		}
+
+		if (answer === 'unusable') {
+			unusable.push(candidate);
+			continue;
+		}
+
+		if (!isDestinationPublic) {
+			refused.push(candidate);
+		}
+	}
+
+	return { counted, refused, unusable, unanswered };
+}
+
+export interface ConsumerSubstitutersOptions extends ConsumerReadCachesOptions {
+	/**
+	The substituters of the run's Nix configuration.
+	*/
+	readonly substituters: readonly string[];
+	readonly tenantUrl: URL;
 }
 
 /**
@@ -71,16 +173,18 @@ export interface ConsumerSubstituters {
 	/**
 	The entries of the run's configuration that count, as they are
 	configured: the upstreams that {@link isConsumerUpstream} accepts and that
-	answer without credentials, and the destination.
+	answer without credentials, the destination, and the counted read caches.
 	*/
 	readonly configured: readonly string[];
+	readonly readCaches: ConsumerReadCaches;
 }
 
 /**
 Selects the substituters that count as serving a path to consumers of the
 destination. Consumers read an upstream without credentials, so an upstream
 counts when {@link isConsumerUpstream} accepts it and it answers without
-credentials. The destination counts too.
+credentials. The destination counts, and so do the read caches that
+{@link consumerReadCaches} counts.
 
 When an upstream gives no answer, the function throws
 {@link CacheProbeFailedError}. Leaving the upstream out would make a caller
@@ -93,7 +197,11 @@ count.
 export async function consumerSubstituters(
 	options: ConsumerSubstitutersOptions
 ): Promise<ConsumerSubstituters> {
-	const destination = canonicalHref(options.destination);
+	const readCaches = await consumerReadCaches(options);
+	const tenantCaches = new Set([
+		canonicalHref(options.destination),
+		...readCaches.counted.map((url) => canonicalHref(url))
+	]);
 	const configured: string[] = [];
 
 	for (const substituter of options.substituters) {
@@ -105,14 +213,14 @@ export async function consumerSubstituters(
 
 		const isCounted = isConsumerUpstream(substituter, options.tenantUrl)
 			? (await options.anonymousAccess(url)) === 'readable'
-			: canonicalHref(substituterBaseUrl(url)) === destination;
+			: tenantCaches.has(canonicalHref(substituterBaseUrl(url)));
 
 		if (isCounted) {
 			configured.push(substituter);
 		}
 	}
 
-	return { configured };
+	return { configured, readCaches };
 }
 
 /**
@@ -208,6 +316,21 @@ const refusalStatuses: ReadonlySet<number> = new Set([
 	StatusCodes.UNAUTHORIZED,
 	StatusCodes.FORBIDDEN
 ]);
+
+async function probeAnswer(
+	access: (cache: URL) => Promise<CacheAccess>,
+	cache: URL
+): Promise<CacheAccess | CacheProbeFailedError> {
+	try {
+		return await access(cache);
+	} catch (error) {
+		if (error instanceof CacheProbeFailedError) {
+			return error;
+		}
+
+		throw error;
+	}
+}
 
 /**
 Removes the slashes at the end of a URL path. A loop keeps the cost linear for

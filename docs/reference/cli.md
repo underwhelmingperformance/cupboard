@@ -835,6 +835,17 @@ Options:
                                     cohorts from the cache (off by default;
                                     there is no collection after the last
                                     cohort)
+  --consumer-read-cache <url>       a read cache of the tenant that consumers of
+                                    the destination also substitute from, such
+                                    as one in the flake workflow's read-caches.
+                                    When the destination is public, a path in it
+                                    counts as available if the cache answers
+                                    without credentials. When the destination is
+                                    private, a path in it counts if the job's
+                                    credentials can read the cache (repeatable;
+                                    the environment variable lists URLs
+                                    separated by white space) (default: [], env:
+                                    CUPBOARD_CONSUMER_READ_CACHES)
   --keep-going-cohorts              run the remaining builds after one fails. A
                                     setup, publishing or command failure takes
                                     precedence over a failure to build the
@@ -2867,6 +2878,7 @@ Options:
   --cohort-split-possible                       record in the plan that this cohort could still be split into smaller build and publish attempts
   --remote-store-configured                     record in the plan that the workflow uses a remote store
   --component-publication-applicable            record in the plan that component publication applies to this cohort
+  --consumer-read-cache <url>                   a read cache of the tenant that consumers of the destination also substitute from, such as one in the flake workflow's read-caches. When the destination is public, a path in it counts as available if the cache answers without credentials. When the destination is private, a path in it counts if the job's credentials can read the cache (repeatable; the environment variable lists URLs separated by white space) (default: [], env: CUPBOARD_CONSUMER_READ_CACHES)
   -h, --help                                    display help for command
 ```
 
@@ -2881,38 +2893,48 @@ cache of the tenant has, record the build inputs of the ones that the cache has,
 and attach the ones whose build inputs cannot be recorded to the run root.
 
 Arguments:
-  url                        tenant URL (e.g.
-                             https://cupboard.example.workers.dev/t/<slug>)
-  cache                      cache name, if the URL is a tenant URL
+  url                          tenant URL (e.g.
+                               https://cupboard.example.workers.dev/t/<slug>)
+  cache                        cache name, if the URL is a tenant URL
 
 Options:
-  --graph-file <path>        JSON dependency graph document, version 1, as
-                             dependencyGraphDocumentSchema in @cupboard/protocol
-                             defines it
-  --run-root <name>          run root for the copied paths and for the paths
-                             whose build inputs cannot be recorded
-  --run-root-ttl <duration>  expire the run root after this duration (e.g. 7d,
-                             12h)
-  --run-root-permanent       keep the run root permanently
-  --record-build-inputs      record build inputs on the paths that the cache
-                             already has, which needs the build-inputs:record
-                             grant. Without this option, the run root keeps
-                             those paths.
-  --reference-source <url>   cache URL or reuse view URL to copy absent
-                             dependency outputs from, read with the view access
-                             key
-  --read-cache <url>         another cache of the tenant to copy absent
-                             dependency outputs from, read with the run's read
-                             session (repeatable) (default: [])
-  --access-key <key>         access key for a private cache (default:
-                             $CUPBOARD_ACCESS_KEY)
-  --view-access-key <key>    access key for a private reference source (default:
-                             $CUPBOARD_VIEW_ACCESS_KEY)
-  --github-oidc              sign in with the job's GitHub Actions OIDC token
-                             instead of your saved `cupboard login` session
-  --audience <audience>      OIDC audience to request with --github-oidc
-                             (default: the tenant URL)
-  -h, --help                 display help for command
+  --graph-file <path>          JSON dependency graph document, version 1, as
+                               dependencyGraphDocumentSchema in
+                               @cupboard/protocol defines it
+  --run-root <name>            run root for the copied paths and for the paths
+                               whose build inputs cannot be recorded
+  --run-root-ttl <duration>    expire the run root after this duration (e.g. 7d,
+                               12h)
+  --run-root-permanent         keep the run root permanently
+  --record-build-inputs        record build inputs on the paths that the cache
+                               already has, which needs the build-inputs:record
+                               grant. Without this option, the run root keeps
+                               those paths.
+  --reference-source <url>     cache URL or reuse view URL to copy absent
+                               dependency outputs from, read with the view
+                               access key
+  --read-cache <url>           another cache of the tenant to copy absent
+                               dependency outputs from, read with the run's read
+                               session (repeatable) (default: [])
+  --consumer-read-cache <url>  a read cache of the tenant that consumers of the
+                               destination also substitute from, such as one in
+                               the flake workflow's read-caches. When the
+                               destination is public, a path in it counts as
+                               available if the cache answers without
+                               credentials. When the destination is private, a
+                               path in it counts if the job's credentials can
+                               read the cache (repeatable; the environment
+                               variable lists URLs separated by white space)
+                               (default: [], env: CUPBOARD_CONSUMER_READ_CACHES)
+  --access-key <key>           access key for a private cache (default:
+                               $CUPBOARD_ACCESS_KEY)
+  --view-access-key <key>      access key for a private reference source
+                               (default: $CUPBOARD_VIEW_ACCESS_KEY)
+  --github-oidc                sign in with the job's GitHub Actions OIDC token
+                               instead of your saved `cupboard login` session
+  --audience <audience>        OIDC audience to request with --github-oidc
+                               (default: the tenant URL)
+  -h, --help                   display help for command
 ```
 
 #### cupboard plan measure

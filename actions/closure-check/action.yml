@@ -1,14 +1,15 @@
 name: Check the closures of published roots
 description:
   Checks that every path in the closure of each root that a flake publish run
-  sets is in the destination cache or on an upstream substituter. With mode
-  record, it runs in a job that has evaluated the target manifest and writes the
-  closure record from the evaluated derivations. With mode check, it runs after
-  every cohort has published, reads the record, and reports each path that no
-  cache serves. A path of a derivation with allowSubstitutes = false that no
-  cache serves is not a gap, and the check requires the build inputs of such a
-  derivation when consumers build it. A path that evaluation adds to the store
-  is not a gap either.
+  sets is in the destination cache, in a read cache of the tenant that counts
+  for the destination, or on an upstream substituter that answers without
+  credentials. With mode record, it runs in a job that has evaluated the target
+  manifest and writes the closure record from the evaluated derivations. With
+  mode check, it runs after every cohort has published, reads the record, and
+  reports each path that no cache serves. A path of a derivation with
+  allowSubstitutes = false that no cache serves is not a gap, and the check
+  requires the build inputs of such a derivation when consumers build it. A path
+  that evaluation adds to the store is not a gap either.
 inputs:
   mode:
     description: record or check.
@@ -54,6 +55,14 @@ inputs:
     required: false
   read-session-view:
     description: Pass the read-session-view output from actions/setup.
+    required: false
+  read-caches:
+    description:
+      With mode check, the read caches that the run declares, one URL per line,
+      as the flake workflow's read-caches input. When the destination is public,
+      a path in a read cache counts if the cache answers without credentials.
+      When the destination is private, a path in it counts if the job's
+      credentials can read the cache.
     required: false
   audience:
     description:
@@ -122,6 +131,7 @@ runs:
         READ_SESSION_AUDIENCE: ${{ inputs.audience }}
         READ_SESSION_CACHES: ${{ inputs.read-session-caches }}
         READ_SESSION_VIEW: ${{ inputs.read-session-view }}
+        READ_CACHES: ${{ inputs.read-caches }}
         ACCESS_KEY: ${{ inputs.access-key }}
       run: |
         action=(node --experimental-transform-types
@@ -143,6 +153,7 @@ runs:
                 --record-file "$RECORD_FILE" \
                 --url "$URL" \
                 --cache "$CACHE" \
+                --read-caches "$READ_CACHES" \
                 --enforce "$ENFORCE"
             ;;
           *)

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { CacheProbeFailedError } from '@cupboard/nix';
 import { CachedClosureSourceUnavailableError } from '@cupboard/nix/cache-metadata';
 import { Derivation } from '@cupboard/nix-store/derivation';
 import { NixSha256Hash } from '@cupboard/nix-store/hash';
@@ -16,6 +17,7 @@ import {
 	cacheMetadataCapabilityHeader,
 	cacheMetadataRequestSchema
 } from '@cupboard/protocol/cache-metadata';
+import { formatErrorWithCauses } from '@cupboard/shared/errors';
 import { StatusCodes } from 'http-status-codes';
 import { describe, expect, it } from 'vitest';
 
@@ -200,6 +202,8 @@ const record: ClosureRecord = {
 interface CheckOptions {
 	readonly isEnforced: boolean;
 	readonly fetcher: typeof fetch;
+	readonly readCaches?: string;
+	readonly anonymousFetcher?: typeof fetch;
 	readonly environment?: Record<string, string>;
 	readonly record?: string;
 }
@@ -219,7 +223,10 @@ async function check(workspace: Workspace, options: CheckOptions) {
 				recordFile: workspace.recordFile,
 				url: tenantUrl,
 				enforce: String(options.isEnforced),
-				resultFile
+				resultFile,
+				...(options.readCaches !== undefined && {
+					readCaches: options.readCaches
+				})
 			},
 			{
 				environment: {
@@ -229,6 +236,9 @@ async function check(workspace: Workspace, options: CheckOptions) {
 				reporter: recording.reporter,
 				dependencies: {
 					fetcher: options.fetcher,
+					...(options.anonymousFetcher !== undefined && {
+						anonymousFetcher: options.anonymousFetcher
+					}),
 					createArtifactName: () => 'cupboard-closure-check-test'
 				}
 			}
@@ -285,6 +295,7 @@ describe('closureCheckAction', () => {
 					upstreamStatuses: [],
 					paths: {
 						destination: 3,
+						'read-cache': 0,
 						upstream: 1,
 						'local-build': 1,
 						'evaluation-source': 0,
@@ -305,6 +316,7 @@ describe('closureCheckAction', () => {
 							['Roots not checked', 0],
 							['Best-effort roots left unchanged', 0],
 							['Paths in the destination cache', 3],
+							["Paths in the tenant's read caches", 0],
 							['Paths from upstream substituters', 1],
 							['Paths that consumers build locally', 1],
 							['Paths that evaluation creates', 0],
@@ -339,6 +351,7 @@ describe('closureCheckAction', () => {
 						upstreamStatuses: [],
 						paths: {
 							destination: 1,
+							'read-cache': 0,
 							upstream: 1,
 							'local-build': 1,
 							'evaluation-source': 0,
@@ -350,7 +363,7 @@ describe('closureCheckAction', () => {
 					},
 					outputs: outputs(workspace),
 					warnings: [
-						`::warning::${toolPath} is in neither the destination cache nor an upstream substituter. Consumers of github:acme/app/main/home would build it.`
+						`::warning::${toolPath} is in no cache that the check counts: the destination, the read caches or an upstream substituter. Consumers of github:acme/app/main/home would build it.`
 					],
 					summary: [
 						[
@@ -363,6 +376,7 @@ describe('closureCheckAction', () => {
 								['Roots not checked', 0],
 								['Best-effort roots left unchanged', 0],
 								['Paths in the destination cache', 1],
+								["Paths in the tenant's read caches", 0],
 								['Paths from upstream substituters', 1],
 								['Paths that consumers build locally', 1],
 								['Paths that evaluation creates', 0],
@@ -425,6 +439,7 @@ describe('closureCheckAction', () => {
 						upstreamStatuses: [{ upstream: bucketUrl, status, paths: 2 }],
 						paths: {
 							destination: 1,
+							'read-cache': 0,
 							upstream: 4,
 							'local-build': 1,
 							'evaluation-source': 0,
@@ -445,6 +460,7 @@ describe('closureCheckAction', () => {
 								['Roots not checked', 0],
 								['Best-effort roots left unchanged', 0],
 								['Paths in the destination cache', 1],
+								["Paths in the tenant's read caches", 0],
 								['Paths from upstream substituters', 4],
 								['Paths that consumers build locally', 1],
 								['Paths that evaluation creates', 0],
@@ -454,6 +470,190 @@ describe('closureCheckAction', () => {
 							''
 						].join('\n')
 					]
+				});
+			});
+		}
+	);
+
+	// Answers each cache's `nix-cache-info` with its status, and sends every
+	// other request to `fetcher`.
+	function cacheInfo(
+		statuses: ReadonlyMap<string, number>,
+		fetcher: typeof fetch
+	): typeof fetch {
+		return (input, init) => {
+			const href = requestUrl(input);
+			const status = statuses
+				.entries()
+				.find(([cache]) => href === `${cache}/nix-cache-info`)?.[1];
+
+			return status === undefined
+				? fetcher(input, init)
+				: Promise.resolve(new Response('', { status }));
+		};
+	}
+
+	const readCacheUrl = `${tenantUrl}/cache/falcon`;
+	const readCacheGap = {
+		paths: { 'read-cache': 0, upstream: 0, missing: 1 },
+		gaps: [{ storePath: libraryPath, roots: ['github:acme/app/main/app'] }]
+	};
+	const readCacheSource = {
+		paths: { 'read-cache': 1, upstream: 1, missing: 0 },
+		gaps: []
+	};
+
+	it.each([
+		{
+			name: 'a read cache that answers without credentials when the destination is public',
+			role: 'a source',
+			anonymous: { destination: 200, readCache: 200 },
+			expected: readCacheSource
+		},
+		{
+			name: 'a read cache that answers only with credentials when the destination is public',
+			role: 'no source',
+			anonymous: { destination: 200, readCache: 401 },
+			expected: readCacheGap
+		},
+		{
+			name: "a read cache that the job's credentials can read when the destination is private",
+			role: 'a source',
+			anonymous: { destination: 401, readCache: 401 },
+			expected: readCacheSource
+		}
+	])('treats $name as $role', async ({ anonymous, expected }) => {
+		await withWorkspace(async (workspace) => {
+			const destinationAndUpstream = caches(
+				new Map([
+					[appPath, [libraryPath]],
+					[toolPath, []]
+				]),
+				new Map([[glibcPath, []]])
+			);
+			const fetcher = cacheInfo(
+				new Map([[readCacheUrl, 200]]),
+				serving(
+					readCacheUrl,
+					new Map([[libraryPath, [glibcPath]]]),
+					404,
+					destinationAndUpstream
+				)
+			);
+			const anonymousFetcher: typeof fetch = (input) =>
+				Promise.resolve(
+					new Response('', {
+						status: requestUrl(input).startsWith(`${readCacheUrl}/`)
+							? anonymous.readCache
+							: anonymous.destination
+					})
+				);
+			const run = await check(workspace, {
+				isEnforced: false,
+				fetcher,
+				anonymousFetcher,
+				readCaches: readCacheUrl
+			});
+
+			expect({ outcome: run.outcome, result: run.result }).toStrictEqual({
+				outcome: undefined,
+				result: {
+					mode: 'warn',
+					checkedRoots: 2,
+					uncheckedRoots: [],
+					unpublishedRoots: [],
+					upstreamStatuses: [],
+					paths: {
+						destination: 2,
+						'local-build': 1,
+						'evaluation-source': 0,
+						...expected.paths
+					},
+					gaps: expected.gaps
+				}
+			});
+		});
+	});
+
+	const readCacheServerError = new CacheProbeFailedError(
+		new URL(readCacheUrl),
+		500
+	);
+
+	it.each([
+		{
+			name: "refuses the job's credentials",
+			status: 401,
+			warning: `${readCacheUrl} refused the job's read credentials, so the check does not count the paths in it.`
+		},
+		{
+			name: 'answers 404',
+			status: 404,
+			warning: `${readCacheUrl} does not serve a nix-cache-info, so the check does not count the paths in it.`
+		},
+		{
+			name: 'answers 500',
+			status: 500,
+			warning: `${formatErrorWithCauses(readCacheServerError)}%0AThe check does not count the paths in that read cache.`
+		}
+	])(
+		'skips a read cache that $name after one request',
+		async ({ status, warning }) => {
+			await withWorkspace(async (workspace) => {
+				const readCacheRequests: string[] = [];
+				const served = caches(
+					new Map([
+						[appPath, [libraryPath, glibcPath]],
+						[toolPath, []]
+					]),
+					new Map([[glibcPath, []]])
+				);
+				const fetcher: typeof fetch = (input, init) => {
+					const href = requestUrl(input);
+
+					if (!href.startsWith(`${readCacheUrl}/`)) {
+						return served(input, init);
+					}
+
+					readCacheRequests.push(href);
+
+					return Promise.resolve(new Response('', { status }));
+				};
+				const run = await check(workspace, {
+					isEnforced: false,
+					fetcher,
+					anonymousFetcher: () =>
+						Promise.resolve(new Response('', { status: 401 })),
+					readCaches: readCacheUrl
+				});
+
+				expect({
+					readCacheRequests,
+					result: run.result,
+					warnings: run.warnings.filter((warning) =>
+						warning.includes(readCacheUrl)
+					)
+				}).toStrictEqual({
+					readCacheRequests: [`${readCacheUrl}/nix-cache-info`],
+					result: {
+						mode: 'warn',
+						checkedRoots: 2,
+						uncheckedRoots: [],
+						unpublishedRoots: [],
+						upstreamStatuses: [],
+						paths: {
+							destination: 2,
+							'read-cache': 0,
+							upstream: 1,
+							'local-build': 1,
+							'evaluation-source': 0,
+							missing: 1
+						},
+						gaps: [
+							{ storePath: libraryPath, roots: ['github:acme/app/main/app'] }
+						]
+					},
+					warnings: [`::warning::${warning}`]
 				});
 			});
 		}
@@ -547,6 +747,7 @@ describe('closureCheckAction', () => {
 					upstreamStatuses: [],
 					paths: {
 						destination: 3,
+						'read-cache': 0,
 						upstream: 0,
 						'local-build': 0,
 						'evaluation-source': 0,

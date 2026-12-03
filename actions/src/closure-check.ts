@@ -312,6 +312,11 @@ before it do not serve.
 */
 export interface ClosureAvailability {
 	readonly destination: ReferenceLookup;
+	/**
+	The other caches of the tenant that the run reads, such as the flake
+	workflow's `read-caches`, as `consumerSubstituters` selects them.
+	*/
+	readonly readCaches?: readonly ReferenceLookup[];
 	readonly upstreams: readonly UpstreamLookup[];
 }
 
@@ -333,7 +338,12 @@ themselves: a derivation with `allowSubstitutes = false`, or a path that
 evaluation adds to the store.
 */
 export type ClosurePathState =
-	'destination' | 'upstream' | 'local-build' | 'evaluation-source' | 'missing';
+	| 'destination'
+	| 'read-cache'
+	| 'upstream'
+	| 'local-build'
+	| 'evaluation-source'
+	| 'missing';
 
 /**
 A path that no cache serves and that consumers would have to build, with the
@@ -369,18 +379,18 @@ export const maximumClosureCheckPaths = 250_000;
 /**
 Walks the closure of every recorded root and accounts for each path.
 
-A path that the destination or an upstream substituter serves contributes
-the references from that cache's narinfo. Nix builds a local build from its
-build inputs, even when a cache serves the output, when the local build is a
-root's target or a build input of another local build that the consumer
-builds. The walk follows the build inputs of those local builds and of every
-local build that no cache serves, and attributes a served local build's build
-inputs only to the roots that need it through a derivation goal. A path that
-no cache serves is a gap, with two exceptions: a local build, which consumers
-build, and an evaluation source, which consumers create when they evaluate
-the flake. When an unserved local build is a target of best-effort roots
-alone, those roots failed, so the walk follows its build inputs only after
-another path reaches it.
+A path that the destination, a read cache of the tenant or an upstream
+substituter serves contributes the references from that cache's narinfo. Nix
+builds a local build from its build inputs, even when a cache serves the
+output, when the local build is a root's target or a build input of another
+local build that the consumer builds. The walk follows the build inputs of
+those local builds and of every local build that no cache serves, and
+attributes a served local build's build inputs only to the roots that need it
+through a derivation goal. A path that no cache serves is a gap, with two
+exceptions: a local build, which consumers build, and an evaluation source,
+which consumers create when they evaluate the flake. When an unserved local
+build is a target of best-effort roots alone, those roots failed, so the walk
+follows its build inputs only after another path reaches it.
 
 The walk does not model one fallback in Nix. When a consumer substitutes a
 target and a local build in the target's closure has no substitute, Nix
@@ -391,9 +401,10 @@ derivations that allow substitution, so the walk sees such a local build only
 as a runtime reference and does not require its build inputs.
 
 The walk visits each path once. It asks the destination about every path,
-and asks each upstream only about the paths that the caches before it do not
-serve. The upstream lookups decide which narinfo responses count as unserved,
-and the walk asks the next upstream about those paths.
+and asks each read cache and then each upstream only about the paths that the
+caches before it do not serve. The upstream lookups decide which narinfo
+responses count as unserved, and the walk asks the next upstream about those
+paths.
 */
 export async function checkClosures(
 	record: ClosureRecord,
@@ -517,7 +528,9 @@ class ClosureWalk {
 	#isServed(storePath: StorePathString): boolean {
 		const state = this.#states.get(storePath);
 
-		return state === 'destination' || state === 'upstream';
+		return (
+			state === 'destination' || state === 'read-cache' || state === 'upstream'
+		);
 	}
 
 	#isBestEffortTargetAlone(storePath: StorePathString): boolean {
@@ -582,21 +595,22 @@ class ClosureWalk {
 		return this.#served(paths, page.answers, 'upstream');
 	}
 
-	async #servedByDestination(
+	async #servedByCache(
 		paths: readonly StorePathString[],
-		lookup: ReferenceLookup
+		lookup: ReferenceLookup,
+		state: 'destination' | 'read-cache'
 	): Promise<readonly StorePathString[]> {
 		if (paths.length === 0) {
 			return paths;
 		}
 
-		return this.#served(paths, await lookup(paths), 'destination');
+		return this.#served(paths, await lookup(paths), state);
 	}
 
 	#served(
 		paths: readonly StorePathString[],
 		answers: readonly (readonly StorePathString[] | undefined)[],
-		state: 'destination' | 'upstream'
+		state: 'destination' | 'read-cache' | 'upstream'
 	): readonly StorePathString[] {
 		const unserved: StorePathString[] = [];
 
@@ -638,10 +652,17 @@ class ClosureWalk {
 		paths: readonly StorePathString[],
 		availability: ClosureAvailability
 	): Promise<readonly StorePathString[]> {
-		let unserved = await this.#servedByDestination(
+		let unserved = await this.#servedByCache(
 			paths,
-			availability.destination
+			availability.destination,
+			'destination'
 		);
+
+		const readCaches = availability.readCaches ?? [];
+
+		for (const readCache of readCaches) {
+			unserved = await this.#servedByCache(unserved, readCache, 'read-cache');
+		}
 
 		for (const upstream of availability.upstreams) {
 			unserved = await this.#servedByUpstream(unserved, upstream);
@@ -697,6 +718,7 @@ class ClosureWalk {
 			.toSorted((left, right) => byCodeUnit(left.storePath, right.storePath));
 		const counts: Record<ClosurePathState, number> = {
 			destination: 0,
+			'read-cache': 0,
 			upstream: 0,
 			'local-build': 0,
 			'evaluation-source': 0,

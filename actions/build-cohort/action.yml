@@ -29,6 +29,15 @@ inputs:
   read-session-view:
     description: Pass the read-session-view output from actions/setup.
     required: false
+  read-caches:
+    description:
+      The read caches that the run declares, one URL per line, as the flake
+      workflow's read-caches input. When the destination is public, a path in a
+      read cache counts as available to consumers if the cache answers without
+      credentials. When the destination is private, a path in it counts if the
+      job's credentials can read the cache. The action passes the read caches to
+      cupboard in CUPBOARD_CONSUMER_READ_CACHES.
+    required: false
   cache:
     description:
       Named cache to check and publish to. Leave empty for the default cache.
@@ -256,6 +265,7 @@ runs:
         READ_SESSION_AUDIENCE: ${{ inputs.audience }}
         READ_SESSION_CACHES: ${{ inputs.read-session-caches }}
         READ_SESSION_VIEW: ${{ inputs.read-session-view }}
+        CUPBOARD_CONSUMER_READ_CACHES: ${{ inputs.read-caches }}
         CACHE: ${{ inputs.cache }}
         REFERENCE_SOURCE: ${{ inputs.reference-source }}
         REUSE_VIEW: ${{ inputs.reuse-view }}

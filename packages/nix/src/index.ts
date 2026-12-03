@@ -15,12 +15,15 @@ export {
 } from './activity-log-file.ts';
 export type {
 	CacheAccess,
+	ConsumerReadCaches,
+	ConsumerReadCachesOptions,
 	ConsumerSubstituters,
 	ConsumerSubstitutersOptions
 } from './consumer-substituters.ts';
 export {
 	cacheAccess,
 	CacheProbeFailedError,
+	consumerReadCaches,
 	consumerSubstituters,
 	isConsumerUpstream
 } from './consumer-substituters.ts';

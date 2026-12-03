@@ -255,7 +255,7 @@ it('passes additional runner cache reads to setup in every flake build job', asy
 			{ job: 'plan', readCaches: '${{ inputs.read-caches }}' },
 			{ job: 'cohort', readCaches: '${{ inputs.read-caches }}' },
 			{ job: 'closure-record', readCaches: '${{ inputs.read-caches }}' },
-			{ job: 'closure-check', readCaches: undefined }
+			{ job: 'closure-check', readCaches: '${{ inputs.read-caches }}' }
 		]
 	});
 });
@@ -990,6 +990,7 @@ describe('cohort planning and publication', () => {
 					mode: 'check',
 					url: '${{ inputs.url }}',
 					cache: '${{ needs.configure.outputs.cache }}',
+					'read-caches': '${{ inputs.read-caches }}',
 					'record-file':
 						'${{ runner.temp }}/closure/cupboard-closure-record.json',
 					enforce: "${{ needs.configure.outputs.permanent == 'true' }}",
@@ -1159,6 +1160,7 @@ describe('cohort planning and publication', () => {
 				'read-session-view': '${{ steps.setup.outputs.read-session-view }}',
 				'read-session-caches': '${{ steps.setup.outputs.read-session-caches }}',
 				audience: '${{ steps.setup.outputs.read-session-audience }}',
+				'read-caches': '${{ inputs.read-caches }}',
 				cache: '${{ needs.configure.outputs.cache }}',
 				'reuse-view': '${{ needs.configure.outputs.reuse-view }}',
 				'reference-source': '${{ steps.setup.outputs.reference-source }}',

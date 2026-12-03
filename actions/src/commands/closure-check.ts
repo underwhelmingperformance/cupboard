@@ -5,6 +5,8 @@ import { env } from 'node:process';
 
 import {
 	absentStatuses,
+	cacheAccess,
+	consumerReadCaches,
 	discoverNixStoreConfig,
 	Nix,
 	withReadAuthentication
@@ -22,6 +24,7 @@ import {
 	type Reporter,
 	ResultTable
 } from '@cupboard/reporter';
+import { formatErrorWithCauses } from '@cupboard/shared/errors';
 import type { Command } from 'commander';
 import { StatusCodes } from 'http-status-codes';
 
@@ -45,7 +48,12 @@ import {
 	ClosureRecordMissingError,
 	MissingInputError
 } from '../errors.ts';
-import { type Environment, requireEnvironment, setOutput } from '../inputs.ts';
+import {
+	type Environment,
+	parseLines,
+	requireEnvironment,
+	setOutput
+} from '../inputs.ts';
 import {
 	accessKeyCredential,
 	isEnabled,
@@ -81,6 +89,7 @@ export interface ClosureCheckOptions {
 	readonly recordFile?: string;
 	readonly url?: string;
 	readonly cache?: string;
+	readonly readCaches?: string;
 	readonly enforce?: string;
 	readonly resultFile?: string;
 }
@@ -91,6 +100,11 @@ export interface ClosureCheckDependencies {
 	credentials to requests for the tenant's caches.
 	*/
 	readonly fetcher?: typeof fetch;
+	/**
+	Fetches without credentials, to read whether a cache is public. The default
+	is `fetch`.
+	*/
+	readonly anonymousFetcher?: typeof fetch;
 	readonly createArtifactName?: () => string;
 	readonly signal?: AbortSignal;
 }
@@ -139,6 +153,10 @@ export function registerClosureCheckCommand(
 		)
 		.requiredOption('--url <url>', 'tenant URL of the destination')
 		.option('--cache <name>', 'named destination cache')
+		.option(
+			'--read-caches <urls>',
+			'read caches that the run declares, one URL per line'
+		)
 		.option(
 			'--enforce <value>',
 			'fail when a path is in no cache: true or false',
@@ -226,11 +244,11 @@ export async function closureRecordAction(
 }
 
 /**
-Checks the closure of every root in a closure record against the
-destination cache and the record's upstream substituters. It writes the
-report to the result file and the job summary, and warns about each path that
-no cache serves. With `enforce`, such a path fails the step with
-{@link ClosureGapsError}.
+Checks the closure of every root in a closure record against the destination
+cache, the declared read caches that `consumerReadCaches` counts, and the
+record's upstream substituters. It writes the report to the result file and
+the job summary, and warns about each path that no cache serves. With
+`enforce`, such a path fails the step with {@link ClosureGapsError}.
 */
 export async function closureCheckAction(
 	options: ClosureCheckOptions,
@@ -270,6 +288,41 @@ export async function closureCheckAction(
 	const readerOptions =
 		dependencies.signal === undefined ? {} : { signal: dependencies.signal };
 	const destination = cacheUrlFor(url, providedCacheSelection(options.cache));
+	const anonymousFetch = dependencies.anonymousFetcher ?? fetch;
+	const readCaches = await consumerReadCaches({
+		destination,
+		readCaches: parseLines(options.readCaches ?? '').map(
+			(line) => new URL(line)
+		),
+		anonymousAccess: (cache) =>
+			cacheAccess(cache, { fetch: anonymousFetch, ...readerOptions }),
+		sessionAccess: (cache) =>
+			cacheAccess(cache, { fetch: fetcher, ...readerOptions })
+	});
+
+	for (const refused of readCaches.refused) {
+		reporter.warn('closure-read-cache-refused', {
+			value: refused.href,
+			humanMessage: `${refused.href} refused the job's read credentials, so the check does not count the paths in it.`
+		});
+	}
+
+	for (const unusable of readCaches.unusable) {
+		reporter.warn('closure-read-cache-unusable', {
+			value: unusable.href,
+			humanMessage: `${unusable.href} does not serve a nix-cache-info, so the check does not count the paths in it.`
+		});
+	}
+
+	for (const failure of readCaches.unanswered) {
+		const reason = formatErrorWithCauses(failure);
+
+		reporter.warn('closure-read-cache-unanswered', {
+			value: reason,
+			humanMessage: `${reason}\nThe check does not count the paths in that read cache.`
+		});
+	}
+
 	const availability: ClosureAvailability = {
 		destination: referenceLookup(
 			{
@@ -279,6 +332,13 @@ export async function closureCheckAction(
 			},
 			fetcher,
 			readerOptions
+		),
+		readCaches: readCaches.counted.map((readCache) =>
+			referenceLookup(
+				{ url: readCache, paths: [] },
+				unservedAsAbsent(fetcher, { isNarInfoOnly: false }),
+				readerOptions
+			)
 		),
 		upstreams: record.upstreams.map((upstream) =>
 			upstreamLookup(upstream, fetcher, readerOptions)
@@ -369,10 +429,41 @@ function isUnservedStatus(status: number): boolean {
 }
 
 /**
-Looks up paths on one upstream substituter. The reader treats any status other
-than a success or 404 as an error, so this lookup gives it a 404 for every
-other status that {@link isUnservedStatus} accepts, and reports that status
-for the path.
+Returns a fetcher that answers 404 in place of every other status that
+{@link isUnservedStatus} accepts, for a narinfo or, unless `isNarInfoOnly`,
+for any request. The cache reader treats any status other than a success or
+404 as an error. A read cache that refuses the job's read session therefore
+serves no path, as an upstream that refuses a consumer serves none.
+*/
+function unservedAsAbsent(
+	fetcher: typeof fetch,
+	options: {
+		readonly isNarInfoOnly: boolean;
+		readonly onConverted?: (pathname: string, status: number) => void;
+	}
+): typeof fetch {
+	return async (input, init) => {
+		const response = await fetcher(input, init);
+		const { pathname } = new URL(input instanceof Request ? input.url : input);
+		const isConverted =
+			response.status !== notFoundStatus &&
+			isUnservedStatus(response.status) &&
+			(!options.isNarInfoOnly || pathname.endsWith(narInfoSuffix));
+
+		if (!isConverted) {
+			return response;
+		}
+
+		await response.body?.cancel();
+		options.onConverted?.(pathname, response.status);
+
+		return new Response(undefined, { status: StatusCodes.NOT_FOUND });
+	};
+}
+
+/**
+Looks up paths on one upstream substituter, and reports for each path the
+status that the lookup converted to a 404.
 */
 function upstreamLookup(
 	upstream: string,
@@ -380,29 +471,14 @@ function upstreamLookup(
 	options: CachedClosureReaderOptions
 ): UpstreamLookup {
 	const statusOfHash = new Map<string, number>();
-	const unservedAsAbsent: typeof fetch = async (input, init) => {
-		const response = await fetcher(input, init);
-		const { pathname } = new URL(input instanceof Request ? input.url : input);
-		const isConverted =
-			response.status !== notFoundStatus &&
-			isUnservedStatus(response.status) &&
-			pathname.endsWith(narInfoSuffix);
-
-		if (!isConverted) {
-			return response;
-		}
-
-		await response.body?.cancel();
-		statusOfHash.set(
-			path.posix.basename(pathname, narInfoSuffix),
-			response.status
-		);
-
-		return new Response(undefined, { status: StatusCodes.NOT_FOUND });
-	};
 	const lookup = referenceLookup(
 		{ url: new URL(upstream), paths: [] },
-		unservedAsAbsent,
+		unservedAsAbsent(fetcher, {
+			isNarInfoOnly: true,
+			onConverted: (pathname, status) => {
+				statusOfHash.set(path.posix.basename(pathname, narInfoSuffix), status);
+			}
+		}),
 		options
 	);
 
@@ -500,6 +576,10 @@ function reportClosureCheck(
 				value: formatCount(report.paths.destination)
 			},
 			{
+				label: "Paths in the tenant's read caches",
+				value: formatCount(report.paths['read-cache'])
+			},
+			{
 				label: 'Paths from upstream substituters',
 				value: formatCount(report.paths.upstream)
 			},
@@ -549,7 +629,7 @@ function reportClosureCheck(
 	for (const gap of report.gaps) {
 		reporter.warn('closure-gap', {
 			value: gap.storePath,
-			humanMessage: `${gap.storePath} is in neither the destination cache nor an upstream substituter. Consumers of ${listedRoots(gap.roots)} would build it.`
+			humanMessage: `${gap.storePath} is in no cache that the check counts: the destination, the read caches or an upstream substituter. Consumers of ${listedRoots(gap.roots)} would build it.`
 		});
 	}
 }

@@ -109,6 +109,7 @@ import {
 import { parseRootName } from '../root-name.ts';
 import { tenantUrlArgument } from '../url-argument.ts';
 
+import { consumerReadCacheOption } from './consumer-read-cache.ts';
 import { cacheAccessFetcher, cacheReadCapabilitiesFetcher } from './github.ts';
 import { rootRetentionChoice } from './retention-choice.ts';
 
@@ -709,6 +710,7 @@ interface PlanDependenciesOptions {
 	readonly recordBuildInputs?: boolean;
 	readonly referenceSource?: URL;
 	readonly readCache: readonly URL[];
+	readonly consumerReadCache: readonly URL[];
 	readonly accessKey?: AccessKeySecret;
 	readonly viewAccessKey?: AccessKeySecret;
 	readonly githubOidc?: boolean;
@@ -1218,6 +1220,7 @@ export function registerPlanDependenciesCommand(
 			],
 			[]
 		)
+		.addOption(consumerReadCacheOption())
 		.option(
 			'--access-key <key>',
 			'access key for a private cache (default: $CUPBOARD_ACCESS_KEY)',
@@ -1322,6 +1325,8 @@ export function registerPlanDependenciesCommand(
 						upstreamServed: runnerConsumerSubstitutable({
 							tenantUrl: target.tenantUrl,
 							destination: cacheUrl(target.tenantUrl, cache),
+							readCaches: options.consumerReadCache,
+							reporter,
 							...(signal !== undefined && { signal })
 						})
 					}

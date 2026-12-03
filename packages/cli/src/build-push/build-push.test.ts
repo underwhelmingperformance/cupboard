@@ -115,6 +115,10 @@ const pathC = storePathSchema.parse(
 );
 const drvB = '/nix/store/9123456789abcdfghijklmnpqrsvwxyz-dependency.drv';
 const drvA = '/nix/store/8123456789abcdfghijklmnpqrsvwxyz-app.drv';
+const referenceSource = new URL(
+	'https://cache.example/t/acme/cache/gh-1-pr-42'
+);
+const readCache = new URL('https://cache.example/t/acme/cache/shared');
 const invocationId = invocationIdSchema.parse('invocation-under-test');
 const narHash = NixSha256Hash.fromDigest(Buffer.alloc(32, 0xaa));
 
@@ -502,6 +506,14 @@ interface FlowConfig {
 	by its URL.
 	*/
 	readonly substituterOffers?: ReadonlyMap<string, readonly StorePathString[]>;
+	/**
+	Whether the destination refuses a request without credentials.
+	*/
+	readonly isDestinationPrivate?: boolean;
+	/**
+	The read caches that the run declares.
+	*/
+	readonly readCaches?: readonly URL[];
 	/**
 	Derivations that set `allowSubstitutes = false`.
 	*/
@@ -963,11 +975,18 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 			substituters: offers.keys().toArray(),
 			tenantUrl: flowTenantUrl,
 			destination: flowTenantUrl,
+			readCaches: config.readCaches ?? [],
 			// The private cache answers only with the runner's netrc credentials.
 			anonymousAccess: (cache) =>
 				Promise.resolve(
-					cache.hostname === 'acme-private.cachix.org' ? 'refused' : 'readable'
+					cache.hostname === 'acme-private.cachix.org' ||
+						(config.isDestinationPrivate === true &&
+							cache.href === flowTenantUrl.href)
+						? 'refused'
+						: 'readable'
 				),
+			sessionAccess: () => Promise.resolve('readable'),
+			reporter: { warn: vi.fn() },
 			openStore: (overrides) => {
 				const listed = (overrides.substituters ?? '').split(' ');
 
@@ -3651,10 +3670,31 @@ describe('runBuildPush', () => {
 			expected: { paths: [pathA, pathC], built: [pathA] }
 		},
 		{
+			name: 'substituted from the reference source when the destination is private',
+			fixture: {
+				valid: [pathA, pathC],
+				substituterOffers: new Map([[referenceSource.href, [pathC]]]),
+				isDestinationPrivate: true,
+				ultimatePaths: [pathA]
+			},
+			expected: { paths: [pathA, pathC], built: [pathA] }
+		},
+		{
 			name: 'served by an upstream cache',
 			fixture: {
 				valid: [pathA, pathC],
 				substituterOffers: new Map([['https://cache.nixos.org', [pathC]]]),
+				ultimatePaths: [pathA]
+			},
+			expected: { paths: [pathA], built: [pathA] }
+		},
+		{
+			name: 'served by a declared read cache when the destination is private',
+			fixture: {
+				valid: [pathA, pathC],
+				substituterOffers: new Map([[readCache.href, [pathC]]]),
+				isDestinationPrivate: true,
+				readCaches: [readCache],
 				ultimatePaths: [pathA]
 			},
 			expected: { paths: [pathA], built: [pathA] }

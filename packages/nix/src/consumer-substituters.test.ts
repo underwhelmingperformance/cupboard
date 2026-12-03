@@ -4,6 +4,7 @@ import {
 	type CacheAccess,
 	cacheAccess,
 	CacheProbeFailedError,
+	consumerReadCaches,
 	consumerSubstituters,
 	isConsumerUpstream
 } from './consumer-substituters.ts';
@@ -12,6 +13,10 @@ const tenantUrl = new URL('https://cupboard.example.workers.dev/t/acme');
 const destination = new URL(`${tenantUrl.href}/cache/main`);
 const publicCache = `${tenantUrl.href}/cache/shared`;
 const privateCache = `${tenantUrl.href}/cache/falcon`;
+const downCache = `${tenantUrl.href}/cache/down`;
+const goneCache = `${tenantUrl.href}/cache/gone`;
+const referenceSource = `${tenantUrl.href}/cache/gh-1-pr-42`;
+const reuseView = `${tenantUrl.href}/reuse/main`;
 const publicUpstream = 'https://cache.nixos.org/?priority=40';
 const netrcUpstream = 'https://acme-private.cachix.org';
 const failingUpstream = 'https://flaky.example.org';
@@ -58,10 +63,11 @@ describe('isConsumerUpstream', () => {
 // The answer of each cache to a probe: an access, or no answer.
 type Answers = ReadonlyMap<string, CacheAccess | 'fails'>;
 
-function probe(answers: Answers) {
+function probe(answers: Answers, asked: string[] = []) {
 	return (cache: URL): Promise<CacheAccess> => {
 		const key = cache.href.replace(/\/$/u, '').replace(/\/\?.*$/u, '');
 		const found = answers.get(key) ?? 'refused';
+		asked.push(key);
 
 		return found === 'fails'
 			? Promise.reject(new CacheProbeFailedError(cache, 503))
@@ -85,10 +91,115 @@ const anonymousUpstreams: Answers = new Map([
 	[parkedUpstream, 'unusable']
 ]);
 
+describe('consumerReadCaches', () => {
+	const readCaches = [
+		new URL(`${publicCache}?priority=20`),
+		new URL(privateCache),
+		new URL(downCache),
+		new URL(goneCache),
+		destination
+	];
+
+	it.each([
+		{
+			name: 'the read caches that answer without credentials when the destination is public',
+			anonymous: new Map([
+				[destination.href, 'readable'],
+				[publicCache, 'readable'],
+				[privateCache, 'refused'],
+				[downCache, 'fails'],
+				[goneCache, 'unusable']
+			]),
+			session: new Map(),
+			expected: {
+				counted: [new URL(publicCache)],
+				refused: [],
+				unusable: [new URL(goneCache)],
+				unanswered: [{ cache: downCache, status: 503 }]
+			}
+		},
+		{
+			name: 'the read caches that the job can read when the destination is private',
+			anonymous: new Map([[destination.href, 'refused']]),
+			session: new Map([
+				[publicCache, 'readable'],
+				[privateCache, 'refused'],
+				[downCache, 'fails'],
+				[goneCache, 'unusable']
+			]),
+			expected: {
+				counted: [new URL(publicCache)],
+				refused: [new URL(privateCache)],
+				unusable: [new URL(goneCache)],
+				unanswered: [{ cache: downCache, status: 503 }]
+			}
+		}
+	] satisfies readonly {
+		readonly name: string;
+		readonly anonymous: Answers;
+		readonly session: Answers;
+		readonly expected: unknown;
+	}[])('counts $name', async ({ anonymous, session, expected }) => {
+		const selected = await consumerReadCaches({
+			destination,
+			readCaches,
+			anonymousAccess: probe(anonymous),
+			sessionAccess: probe(session)
+		});
+
+		expect({
+			...selected,
+			unanswered: selected.unanswered.map((error) => ({
+				cache: error.cache.href,
+				status: error.status
+			}))
+		}).toStrictEqual(expected);
+	});
+
+	it('does not probe the destination when the only declared read cache is the destination', async () => {
+		const asked: string[] = [];
+		const access = probe(new Map(), asked);
+		const selected = await consumerReadCaches({
+			destination,
+			readCaches: [destination],
+			anonymousAccess: access,
+			sessionAccess: access
+		});
+
+		expect({ selected, asked }).toStrictEqual({
+			selected: { counted: [], refused: [], unusable: [], unanswered: [] },
+			asked: []
+		});
+	});
+
+	it('fails when the destination gives no answer', async () => {
+		const anonymousAccess = probe(new Map([[destination.href, 'fails']]));
+		const sessionAccess = probe(new Map([[publicCache, 'readable']]));
+		const outcome = await outcomeOf(
+			consumerReadCaches({
+				destination,
+				readCaches,
+				anonymousAccess,
+				sessionAccess
+			})
+		);
+
+		expect(outcome).toStrictEqual({ cache: destination.href, status: 503 });
+	});
+});
+
 describe('consumerSubstituters', () => {
-	it('keeps the upstreams that answer without credentials and the destination', async () => {
+	it('keeps the upstreams that answer without credentials, the destination and the counted read caches', async () => {
 		const anonymousAccess = probe(
-			new Map([...anonymousUpstreams, [publicCache, 'readable']])
+			new Map([...anonymousUpstreams, [destination.href, 'refused']])
+		);
+		const sessionAccess = probe(
+			new Map([
+				[publicCache, 'readable'],
+				[privateCache, 'refused'],
+				[referenceSource, 'readable'],
+				[reuseView, 'readable']
+			])
 		);
 
 		expect(
@@ -100,14 +211,28 @@ describe('consumerSubstituters', () => {
 					lanCache,
 					`${destination.href}?priority=30`,
 					publicCache,
-					privateCache
+					privateCache,
+					referenceSource,
+					reuseView
 				],
 				tenantUrl,
 				destination,
-				anonymousAccess
+				readCaches: [new URL(publicCache), new URL(privateCache)],
+				anonymousAccess,
+				sessionAccess
 			})
 		).toStrictEqual({
-			configured: [publicUpstream, `${destination.href}?priority=30`]
+			configured: [
+				publicUpstream,
+				`${destination.href}?priority=30`,
+				publicCache
+			],
+			readCaches: {
+				counted: [new URL(publicCache)],
+				refused: [new URL(privateCache)],
+				unusable: [],
+				unanswered: []
+			}
 		});
 	});
 
@@ -115,12 +240,15 @@ describe('consumerSubstituters', () => {
 		const anonymousAccess = probe(
 			new Map([...anonymousUpstreams, [failingUpstream, 'fails']])
 		);
+		const sessionAccess = probe(new Map());
 		const outcome = await outcomeOf(
 			consumerSubstituters({
 				substituters: [publicUpstream, failingUpstream],
 				tenantUrl,
 				destination,
-				anonymousAccess
+				readCaches: [],
+				anonymousAccess,
+				sessionAccess
 			})
 		);
 

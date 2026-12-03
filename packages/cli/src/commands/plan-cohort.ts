@@ -97,6 +97,7 @@ import {
 import { parseStoreUri } from '../store-uri.ts';
 import { tenantUrlArgument } from '../url-argument.ts';
 
+import { consumerReadCacheOption } from './consumer-read-cache.ts';
 import { registerPlanDependenciesCommand } from './plan-dependencies.ts';
 import { registerPlanMeasureCommand } from './plan-measure.ts';
 import { registerPlanReprobeCommand } from './plan-reprobe.ts';
@@ -188,6 +189,7 @@ export async function resolvePlannedSubstitutionPolicy(
 
 export interface PlanCohortOptions extends PlanProbeOptions {
 	readonly targetsFile: string;
+	readonly consumerReadCache: readonly URL[];
 	readonly ttl?: TtlSeconds;
 	readonly permanent?: boolean;
 	readonly githubOidc?: boolean;
@@ -432,6 +434,7 @@ export function registerPlanCommands(
 			'--component-publication-applicable',
 			'record in the plan that component publication applies to this cohort'
 		)
+		.addOption(consumerReadCacheOption())
 		.action(
 			async (
 				url: URL,
@@ -599,6 +602,8 @@ export function registerPlanCommands(
 								upstreamServed: runnerConsumerSubstitutable({
 									tenantUrl: target.tenantUrl,
 									destination: cacheUrl(target.tenantUrl, target.cache),
+									readCaches: options.consumerReadCache,
+									reporter,
 									...(programOptions.signal !== undefined && {
 										signal: programOptions.signal
 									})

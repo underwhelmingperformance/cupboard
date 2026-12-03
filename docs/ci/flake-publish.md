@@ -473,23 +473,32 @@ needs such a build.
 
 A cache that consumers can use is the destination, or an upstream substituter of
 the runner's Nix configuration that answers without credentials, has no
-credential in its URL, and is not on a loopback or private network. The run asks
-the runner's Nix daemon about those caches only, so it publishes a path that
-only a private, netrc-authenticated or local substituter serves. When the daemon
-doesn't apply the client's settings, the run counts no path as served by a cache
-and publishes every path that consumers need. A path that neither a cache nor
-the runner's store has causes a warning. Other substituted intermediates are
-excluded.
+credential in its URL, and is not on a loopback or private network. Whether a
+tenant cache in `read-caches` counts depends on the destination. When the
+destination is public, the read cache counts if it answers without credentials.
+When the destination is private, the read cache counts if the job's own
+credentials can read it. The run assumes that consumers of a private destination
+configure the caches in `read-caches` and have keys that can read them. Other
+caches of the tenant in the runner's Nix configuration, such as the reference
+source and the reuse view, don't count. The run asks the runner's Nix daemon
+only about the caches that count, so it publishes a path that only a private,
+netrc-authenticated or local substituter serves. When the daemon doesn't apply
+the client's settings, the run counts no path as served by a cache and publishes
+every path that consumers need. A path that neither a cache nor the runner's
+store has causes a warning. Other substituted intermediates are excluded.
 
-The run asks each upstream substituter for its `nix-cache-info` and retries a
-network error, a 408, a 429 and a 502, 503 or 504 status. An upstream that
-answers with any other client error, such as 404, is not a binary cache and
-doesn't count. When an upstream gives no answer after the retries or answers
-with a server error, build-push and the plan's repair pass fail, because they
-would otherwise publish or repair every path that the upstream serves. The
-dependency pass uses the answer only to count the dependency outputs on upstream
-caches, so when an upstream cache gives no answer to the pass's query, the pass
-warns and reports the outputs that the destination lacks without that count.
+The run asks each cache for its `nix-cache-info` and retries a network error, a
+408, a 429 and a 502, 503 or 504 status. A cache that answers with any other
+client error, such as 404, is not a binary cache and doesn't count. When an
+upstream substituter gives no answer after the retries or answers with a server
+error, build-push and the plan's repair pass fail, because they would otherwise
+publish or repair every path that the upstream serves. When the run has read
+caches, build-push and the repair pass also fail if the destination gives no
+answer. The dependency pass uses the answer only to count the dependency outputs
+on upstream caches, so when an upstream cache gives no answer to the pass's
+query, the pass warns and reports the outputs that the destination lacks without
+that count. A read cache that refuses the job's credentials, isn't a binary
+cache or gives no answer causes a warning and doesn't count.
 
 A target that the plan retains without a build was published by an earlier run,
 which may not have published its build inputs. When such a target's derivation
@@ -588,31 +597,42 @@ derivations aren't reproducible, build them again with `nix build --rebuild`.
 
 With the preset and `publish: built` or `publish: closure`, the workflow checks
 the closure of every target root after all cohort jobs have finished. Each path
-in a root's closure must be in the destination cache or on one of the run's
-upstream substituters, such as `https://cache.nixos.org`. The check also covers
-the roots that the plan retained without a build. The upstream substituters are
-the HTTP substituters in the run's Nix configuration, without their store
-parameters such as `?priority=41`. The check leaves out the tenant's own caches,
-any URL that contains a credential, and any host on a loopback or private
-network, because a consumer elsewhere can't reach it. A path that only such a
-substituter serves is a gap.
+in a root's closure must be in the destination cache, in a tenant cache in
+`read-caches` that counts for the destination, or on one of the run's upstream
+substituters, such as `https://cache.nixos.org`. The check also covers the roots
+that the plan retained without a build. A read cache counts by the same rule as
+for publication: when the destination is public, the read cache counts if it
+answers without credentials, and when the destination is private, it counts if
+the job's own credentials can read it. The check takes the read caches from
+`read-caches` and reads the destination and the read caches with the job's
+credentials. The check first asks each read cache for its `nix-cache-info`,
+without credentials when the destination is public and with the job's
+credentials when it is private. It warns about and skips a read cache that isn't
+a binary cache or gives no answer, and, when the destination is private, one
+that refuses. The upstream substituters are the HTTP substituters in the Nix
+configuration of the job that records the closure, without their store
+parameters such as `?priority=41`. Among them, the check leaves out the tenant's
+own caches, any URL that contains a credential, and any host on a loopback or
+private network, because a consumer elsewhere can't reach it. A path that only a
+substituter with a credential or on such a host serves is a gap.
 
 A path that no cache serves is a gap: a consumer of the root would have to build
 it. A `publish: built` run publishes the paths that consumers of its targets
 need when no cache that consumers can use serves them, including the missing
 build inputs of the targets that it retains without a build. Build-push, the
-plan and this check count the same caches when the cohort jobs and the job that
-records the closure have the same Nix configuration. With the same
-configuration, a gap after such a run means that the runner's store didn't have
-the path, that a cohort could not build a missing input, or that a runtime
-reference of a root from an earlier run is missing. On a branch run, which
-writes permanent roots, a gap fails the `Check the published closures` job. On a
-pull-request run, the job reports each gap as a warning, and the run succeeds
-even when the check itself fails. The job log has a warning for each gap. The
-job summary lists the gaps with the first five roots that need each one, up to
-256 KiB of table, and links the closure check report. The report is an artifact
-that lists every gap with every root that needs it. GitHub keeps it for five
-days.
+plan and this check take the read caches from `read-caches` and count them by
+the same rule. They count the same upstream substituters when the cohort jobs
+and the job that records the closure have the same substituters in their Nix
+configuration. In that case, a gap after such a run means that the runner's
+store didn't have the path, that a cohort could not build a missing input, or
+that a runtime reference of a root from an earlier run is missing. On a branch
+run, which writes permanent roots, a gap fails the
+`Check the published closures` job. On a pull-request run, the job reports each
+gap as a warning, and the run succeeds even when the check itself fails. The job
+log has a warning for each gap. The job summary lists the gaps with the first
+five roots that need each one, up to 256 KiB of table, and links the closure
+check report. The report is an artifact that lists every gap with every root
+that needs it. GitHub keeps it for five days.
 
 Consumers that evaluate the flake produce two kinds of path themselves, so the
 check doesn't count them as gaps when no cache serves them:

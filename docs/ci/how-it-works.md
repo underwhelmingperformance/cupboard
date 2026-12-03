@@ -27,7 +27,7 @@ running side by side.
    evaluates the manifest again and records the paths that consumers produce
    themselves. The closure-check job runs after every cohort job has finished.
    It reports the paths in each root's closure that neither the destination
-   cache nor an upstream substituter serves. See
+   cache, a read cache that counts, nor an upstream substituter serves. See
    [Checking the published closures](./flake-publish.md#checking-the-published-closures).
 
 Under the preset, a run for a closed pull request runs only the configure job,

@@ -1764,30 +1764,33 @@ the run publishes itself do not count. Its summary reports the count as
 the build-time closure of the targets that need them. The command asks the Nix
 daemon whether the substituters that `consumerSubstituters` in `@cupboard/nix`
 selects serve each of those paths, and reports their number with the number of
-dependency outputs that the cache keeps. It warns with the number of the other
-paths, which no cache serves. When a cache gives no answer to the query, because
-its probe got none or the substituter client or the Nix daemon gave up on a
-narinfo request, the command warns with the error and its causes, reports the
-absent paths without the number on upstream caches, and continues with the
-copies. A plain 404 means that the server has no `dependency-status`, and the
-command reports `unsupported` without writing anything, so the workflow falls
-back to probing and republishing. Otherwise the command copies each absent path
-that has a `source`, by reference: through the declared source in the answer's
-`via`, which is the cache itself or the declared view that includes it. The
-command compares the cache or view of each configured source with `via`, so a
-reuse view URL with a percent-encoded name also matches. It reads the reference
-source with its credential and a read cache with the run's read session. Without
-`via`, as earlier servers answer, it reads from the configured source for that
-cache, from the cache itself when it is public, and otherwise through the
-reference source, which is the view that grants the access. It asks each source
-cache for its access at most once. A source whose access probe or metadata
-lookup fails is treated as unavailable: the command warns and leaves the
-source's paths uncopied, so the paths above them are blocked. A copy that the
-commit refuses leaves the path uncopied: the push reports the failed path by its
-basename, the command removes it from the copied paths and warns, and it
-continues. It also warns about a path that it does not copy because no source
-returns its narinfo. A copy sends the build inputs of every copied path, so a
-new row can list an input that the command later blocks.
+dependency outputs that the cache keeps. The read caches in that selection come
+from `--consumer-read-cache` or `CUPBOARD_CONSUMER_READ_CACHES`. The
+build-cohort action sets the variable from the workflow's `read-caches` input.
+The command warns with the number of the other paths, which no cache serves.
+When a cache gives no answer to the query, because its probe got none or the
+substituter client or the Nix daemon gave up on a narinfo request, the command
+warns with the error and its causes, reports the absent paths without the number
+on upstream caches, and continues with the copies. A plain 404 means that the
+server has no `dependency-status`, and the command reports `unsupported` without
+writing anything, so the workflow falls back to probing and republishing.
+Otherwise the command copies each absent path that has a `source`, by reference:
+through the declared source in the answer's `via`, which is the cache itself or
+the declared view that includes it. The command compares the cache or view of
+each configured source with `via`, so a reuse view URL with a percent-encoded
+name also matches. It reads the reference source with its credential and a read
+cache with the run's read session. Without `via`, as earlier servers answer, it
+reads from the configured source for that cache, from the cache itself when it
+is public, and otherwise through the reference source, which is the view that
+grants the access. It asks each source cache for its access at most once. A
+source whose access probe or metadata lookup fails is treated as unavailable:
+the command warns and leaves the source's paths uncopied, so the paths above
+them are blocked. A copy that the commit refuses leaves the path uncopied: the
+push reports the failed path by its basename, the command removes it from the
+copied paths and warns, and it continues. It also warns about a path that it
+does not copy because no source returns its narinfo. A copy sends the build
+inputs of every copied path, so a new row can list an input that the command
+later blocks.
 
 With `--record-build-inputs`, the command records build inputs on present and
 copied paths in graph order, including paths recorded at another build-inputs

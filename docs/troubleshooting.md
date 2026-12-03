@@ -281,10 +281,11 @@ Each of these must be true. Check them in order:
 ### The closure check reports paths in no cache
 
 The `Check the published closures` job reports each path that neither the
-destination cache nor an upstream substituter serves. Its summary links the
-closure check report, an artifact that lists every such path with the roots
-whose closures need it. [Checking the published closures][closure-check]
-describes which paths the check skips.
+destination cache, a tenant cache in `read-caches` that counts for the
+destination, nor an upstream substituter serves. Its summary links the closure
+check report, an artifact that lists every such path with the roots whose
+closures need it. [Checking the published closures][closure-check] describes
+which paths the check skips.
 
 1. Read the cohort job logs. A cohort warns with the number of dependency
    outputs that are in no cache: the destination doesn't have them, the cohort
