@@ -65,8 +65,8 @@ GitHub or re-run setup. To replace one hook's secret, re-run setup with
 `--rotate-webhook-secret`. When the repository already has the key's hook, setup
 needs "Webhooks: write" before it moves the key. `cupboard github check` reports
 the webhook as unverified for a caller without the wildcard grant, because the
-tenant lists webhook keys and the delivery log only to a caller with the
-wildcard grant.
+tenant lists the webhook keys that setup creates, and the delivery log, only to
+a caller with the wildcard grant.
 
 To rotate the deployment key, for example after the deployment key has leaked,
 the operator runs `cupboard deploy --rotate-github-webhook-key`, tenant

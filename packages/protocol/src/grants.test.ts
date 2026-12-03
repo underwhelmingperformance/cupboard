@@ -18,11 +18,14 @@ import {
 	isAccessKeyCovered,
 	isAuthorizationDetailCovered,
 	isCoveredByToken,
+	isEveryTemplateCovered,
 	isOperationCoveredForDetail,
+	isOperationCoveredForTemplates,
 	isOperationPermittedAtIssuance,
 	isOperationSatisfiedByPresentedActions,
 	type Operation,
 	operationSchema,
+	type PermittedGrant,
 	permittedGrantSchema,
 	permittedGrantsInSelectorSpelling,
 	type ResourceRequest,
@@ -1696,5 +1699,265 @@ describe('isAccessKeyCovered', () => {
 		}
 	])('decides a listing by $name', ({ grants, key, covered }) => {
 		expect(isAccessKeyCovered(grants, 'access-key:list', key)).toBe(covered);
+	});
+});
+
+function closeTemplate(cache: Record<string, unknown>): PermittedGrant {
+	return permittedGrantSchema.parse({
+		type: 'cupboard_cache',
+		actions: ['cache:close'],
+		resources: { cache }
+	});
+}
+
+describe('grant template coverage', () => {
+	const pullRequestFamily = closeTemplate({
+		kind: 'named',
+		equalsTemplate: 'gh-1-pr-{number}',
+		substitutions: { number: { claim: 'pull_request_number' } },
+		validate: 'cacheName'
+	});
+
+	// Each grant has both `cache:close` and `access-key:list`, so the same
+	// grants decide template coverage and listing.
+	function closeAndListIn(cache: CacheScope): AuthorizationDetail {
+		return authorizationDetailSchema.parse({
+			type: 'cupboard_cache',
+			cache,
+			actions: ['cache:close', 'access-key:list']
+		});
+	}
+
+	const exactPullRequest = closeTemplate({
+		kind: 'named',
+		exact: 'gh-1-pr-7',
+		validate: 'cacheName'
+	});
+	const unsubstitutedPullRequest = closeTemplate({
+		kind: 'named',
+		equalsTemplate: 'gh-1-pr-7',
+		validate: 'cacheName'
+	});
+	const defaultCache = closeTemplate({ kind: 'default' });
+	const patternFamily = closeTemplate({
+		kind: 'named',
+		pattern: '^gh-1-pr-[0-9]+$',
+		validate: 'cacheName'
+	});
+	const pullRequest7 = closeAndListIn(namedCacheScope('gh-1-pr-7'));
+	const pullRequest8 = closeAndListIn(namedCacheScope('gh-1-pr-8'));
+	const defaultGrant = closeAndListIn({ kind: 'default' });
+
+	function rootTemplate(root: Record<string, unknown>): PermittedGrant {
+		return permittedGrantSchema.parse({
+			type: 'cupboard_cache',
+			actions: ['root:set'],
+			resources: {
+				cache: { kind: 'named', exact: 'main', validate: 'cacheName' },
+				root: { ...root, validate: 'rootName' }
+			}
+		});
+	}
+
+	function setRootIn(root: string): AuthorizationDetail {
+		return authorizationDetailSchema.parse({
+			type: 'cupboard_cache',
+			cache: namedCacheScope('main'),
+			actions: ['root:set'],
+			root
+		});
+	}
+
+	const listInMain = authorizationDetailSchema.parse({
+		type: 'cupboard_cache',
+		cache: namedCacheScope('main'),
+		actions: ['access-key:list']
+	});
+	const releasePrefix = rootTemplate({ exact: 'release/' });
+	const releaseFamily = rootTemplate({
+		equalsTemplate: 'release/{tag}',
+		substitutions: { tag: { claim: 'ref_name' } }
+	});
+	const ungrammaticalCache = closeTemplate({
+		kind: 'named',
+		exact: 'Not a cache!',
+		validate: 'cacheName'
+	});
+	const suspendAcme = permittedGrantSchema.parse({
+		type: 'cupboard_tenant',
+		actions: ['tenant:suspend'],
+		resources: { tenant: { exact: 'acme', validate: 'tenant' } }
+	});
+	const readShared = permittedGrantSchema.parse({
+		type: 'cupboard_view',
+		actions: ['view:content-read'],
+		resources: { view: { exact: 'shared', validate: 'reuseViewName' } }
+	});
+
+	it.each([
+		{
+			name: "a grant on the template's cache covers an exact template",
+			templates: [exactPullRequest],
+			grants: [pullRequest7],
+			covered: { templates: true, listing: true }
+		},
+		{
+			name: "a grant on the template's cache covers a template without substitutions",
+			templates: [unsubstitutedPullRequest],
+			grants: [pullRequest7],
+			covered: { templates: true, listing: true }
+		},
+		{
+			name: 'a grant on another cache covers a template without substitutions',
+			templates: [unsubstitutedPullRequest],
+			grants: [pullRequest8],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: "a grant without the template's operation covers a template without substitutions",
+			templates: [unsubstitutedPullRequest],
+			grants: [
+				authorizationDetailSchema.parse({
+					type: 'cupboard_cache',
+					cache: namedCacheScope('gh-1-pr-7'),
+					actions: ['access-key:list']
+				})
+			],
+			covered: { templates: false, listing: true }
+		},
+		{
+			name: 'the wildcard covers a substituted template',
+			templates: [pullRequestFamily],
+			grants: [wildcard],
+			covered: { templates: true, listing: true }
+		},
+		{
+			name: "a grant on one member of the template's family covers a substituted template",
+			templates: [pullRequestFamily],
+			grants: [pullRequest7],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: 'a grant on a member of another family covers a substituted template',
+			templates: [pullRequestFamily],
+			grants: [closeAndListIn(namedCacheScope('gh-2-pr-7'))],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: 'a domain grant covers a substituted template',
+			templates: [pullRequestFamily],
+			grants: [
+				authorizationDetailSchema.parse({
+					type: 'cupboard_domain',
+					actions: ['access-key:list']
+				})
+			],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: 'a grant on a cache that the pattern matches covers a pattern template',
+			templates: [patternFamily],
+			grants: [pullRequest7],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: 'the wildcard covers a pattern template',
+			templates: [patternFamily],
+			grants: [wildcard],
+			covered: { templates: true, listing: true }
+		},
+		{
+			name: "a grant on the template's root prefix covers a template with a prefix root",
+			templates: [releasePrefix],
+			grants: [setRootIn('release/'), listInMain],
+			covered: { templates: true, listing: true }
+		},
+		{
+			name: 'a grant on one root below the prefix covers a template with a prefix root',
+			templates: [releasePrefix],
+			grants: [setRootIn('release/a'), listInMain],
+			covered: { templates: false, listing: true }
+		},
+		{
+			name: 'a root prefix grant covers a template with a substituted root',
+			templates: [releaseFamily],
+			grants: [setRootIn('release/'), listInMain],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: 'the wildcard covers a template with a substituted root',
+			templates: [releaseFamily],
+			grants: [wildcard],
+			covered: { templates: true, listing: true }
+		},
+		{
+			name: 'a concrete grant covers a template with a value outside the cache name grammar',
+			templates: [ungrammaticalCache],
+			grants: [pullRequest7],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: "a grant on the template's tenant covers a tenant template",
+			templates: [suspendAcme],
+			grants: [tenantGrant],
+			covered: { templates: true, listing: false }
+		},
+		{
+			name: 'a grant on another tenant covers a tenant template',
+			templates: [suspendAcme],
+			grants: [
+				authorizationDetailSchema.parse({
+					type: 'cupboard_tenant',
+					actions: ['tenant:suspend'],
+					tenant: 'other'
+				})
+			],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: "a grant on the template's view covers a view template",
+			templates: [readShared],
+			grants: [
+				authorizationDetailSchema.parse({
+					type: 'cupboard_view',
+					view: 'shared',
+					actions: ['view:content-read', 'access-key:list']
+				})
+			],
+			covered: { templates: true, listing: true }
+		},
+		{
+			name: 'grants on both caches cover two templates',
+			templates: [exactPullRequest, defaultCache],
+			grants: [pullRequest7, defaultGrant],
+			covered: { templates: true, listing: true }
+		},
+		{
+			name: 'a grant on one of the caches covers two templates',
+			templates: [exactPullRequest, defaultCache],
+			grants: [defaultGrant],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: 'concrete grants cover a concrete and a substituted template',
+			templates: [exactPullRequest, pullRequestFamily],
+			grants: [pullRequest7, pullRequest8],
+			covered: { templates: false, listing: false }
+		},
+		{
+			name: 'the wildcard covers a concrete and a substituted template',
+			templates: [exactPullRequest, pullRequestFamily],
+			grants: [wildcard],
+			covered: { templates: true, listing: true }
+		}
+	])('decides whether $name', ({ templates, grants, covered }) => {
+		expect({
+			templates: isEveryTemplateCovered(grants, templates),
+			listing: isOperationCoveredForTemplates(
+				grants,
+				'access-key:list',
+				templates
+			)
+		}).toStrictEqual(covered);
 	});
 });

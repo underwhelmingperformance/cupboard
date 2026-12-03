@@ -7,7 +7,8 @@ import {
 	accessKeyIdSchema,
 	type GithubWebhookKeySlot,
 	type WebhookAccessKeySummary,
-	webhookAccessKeySummarySchema
+	webhookAccessKeySummarySchema,
+	webhookGrantTemplateSchema
 } from '@cupboard/protocol/access-keys';
 import {
 	type GithubWebhookConfigureInput,
@@ -98,6 +99,24 @@ export function webhookKey(
 		...overrides
 	});
 }
+
+/**
+An older webhook key that acts for repository 1234 with a template on the
+single cache `gh-1234-pr-7`. Setup does not adopt it.
+*/
+export const plantedWebhookKey = webhookKey({
+	id: otherKeyId,
+	grantTemplates: [
+		webhookGrantTemplateSchema.parse({
+			type: 'cupboard_cache',
+			actions: ['cache:close'],
+			resources: {
+				cache: { kind: 'named', exact: 'gh-1234-pr-7', validate: 'cacheName' }
+			}
+		})
+	],
+	createdAt: isoTimestampSchema.parse('2025-12-01T00:00:00.000Z')
+});
 
 /**
 A tenant with webhook keys and a delivery log. It records the keys that it

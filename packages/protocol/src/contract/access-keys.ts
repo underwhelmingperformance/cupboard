@@ -24,7 +24,11 @@ resources involved.
 export const accessKeysContract = {
 	create: baseProcedure
 		.meta({
-			derives: { grantsIn: 'grants', expiresAtIn: 'expiresAt' },
+			derives: {
+				grantsIn: 'grants',
+				expiresAtIn: 'expiresAt',
+				templatesIn: 'grantTemplates'
+			},
 			maintenance: true,
 			workBound: 'time'
 		})

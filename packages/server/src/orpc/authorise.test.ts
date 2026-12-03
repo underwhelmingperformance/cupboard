@@ -4,11 +4,13 @@ import {
 	rootNameSchema
 } from '@cupboard/nix-store/scalars';
 import { accessKeyIdSchema } from '@cupboard/protocol/access-keys';
-import { type AuthzMeta } from '@cupboard/protocol/contract';
+import { type AuthzMeta, tenantContract } from '@cupboard/protocol/contract';
 import {
 	type AuthorizationDetail,
 	authorizationDetailSchema,
-	type Operation
+	type Operation,
+	type PermittedGrant,
+	permittedGrantSchema
 } from '@cupboard/protocol/grants';
 import { oidcSubjectSchema } from '@cupboard/protocol/oidc';
 import { type VerifiedOidcClaims } from '@cupboard/protocol/oidc-trust-match';
@@ -33,7 +35,8 @@ import {
 } from '../errors.ts';
 
 import {
-	type AccessKeyGrantsResolver,
+	type AccessKeyAuthority,
+	type AccessKeyAuthorityResolver,
 	authoriseCredential,
 	authoriseRequest,
 	MissingPathCacheError
@@ -205,9 +208,7 @@ describe('authoriseRequest for access keys', () => {
 		'cache:content-read',
 		'access-key:create'
 	]);
-	const derivation: AuthzMeta = {
-		derives: { grantsIn: 'grants', expiresAtIn: 'expiresAt' }
-	};
+	const derivation: AuthzMeta = tenantContract.accessKeys.create['~orpc'].meta;
 
 	function claimsWith(
 		grants: AuthorizationDetail[]
@@ -349,9 +350,105 @@ describe('authoriseRequest for access keys', () => {
 		expect(await decision(authorised)).toBe(outcome);
 	});
 
+	function closeTemplate(cache: Record<string, unknown>): PermittedGrant {
+		return permittedGrantSchema.parse({
+			type: 'cupboard_cache',
+			actions: ['cache:close'],
+			resources: { cache: { kind: 'named', ...cache, validate: 'cacheName' } }
+		});
+	}
+
+	const pullRequestFamily = closeTemplate({
+		equalsTemplate: 'gh-1-pr-{pr}',
+		substitutions: { pr: { claim: 'pull_request_number' } }
+	});
+	const pullRequest7 = closeTemplate({ exact: 'gh-1-pr-7' });
+	const closePullRequest7 = cacheGrant('gh-1-pr-7', ['cache:close']);
+	const closeAndCreateInPullRequest7 = cacheGrant('gh-1-pr-7', [
+		'cache:close',
+		'access-key:create'
+	]);
+
+	function webhookKeyRequest(
+		grantTemplates: unknown[]
+	): Record<string, unknown> {
+		return {
+			kind: 'webhook',
+			actor: { kind: 'github-repository-webhook', repositoryId: '1' },
+			grantTemplates
+		};
+	}
+
+	it.each<{
+		readonly name: string;
+		readonly principal: Principal<AccessTokenClaims>;
+		readonly input: unknown;
+		readonly outcome: string;
+	}>([
+		{
+			name: "a concrete template, for an expiring caller with access-key:create on the template's cache",
+			principal: claimsWith([closeAndCreateInPullRequest7]),
+			input: webhookKeyRequest([pullRequest7]),
+			outcome: 'authorised'
+		},
+		{
+			name: 'a concrete template, for an expiring caller without access-key:create',
+			principal: claimsWith([closePullRequest7]),
+			input: webhookKeyRequest([pullRequest7]),
+			outcome: 'expiry-required'
+		},
+		{
+			name: 'a concrete template, for a caller key without an expiry or access-key:create',
+			principal: keyWith([closePullRequest7]),
+			input: webhookKeyRequest([pullRequest7]),
+			outcome: 'authorised'
+		},
+		{
+			name: "a substituted template, for a caller with grants on one cache of the template's family",
+			principal: claimsWith([closeAndCreateInPullRequest7]),
+			input: webhookKeyRequest([pullRequestFamily]),
+			outcome: 'grants-not-covered'
+		},
+		{
+			name: 'a substituted template, for a wildcard caller',
+			principal: claimsWith([
+				authorizationDetailSchema.parse({ type: 'cupboard_wildcard' })
+			]),
+			input: webhookKeyRequest([pullRequestFamily]),
+			outcome: 'authorised'
+		},
+		{
+			name: 'malformed templates, for a scoped caller',
+			principal: claimsWith([closeAndCreateInPullRequest7]),
+			input: webhookKeyRequest([{ type: 'unknown' }]),
+			outcome: 'insufficient-scope'
+		},
+		{
+			name: 'both templates and grants, for a scoped caller',
+			principal: claimsWith([closeAndCreateInPullRequest7]),
+			input: {
+				...webhookKeyRequest([pullRequest7]),
+				grants: [closeAndCreateInPullRequest7]
+			},
+			outcome: 'insufficient-scope'
+		}
+	])(
+		'decides a webhook key request with $name',
+		async ({ principal, input, outcome }) => {
+			const authorised = authoriseRequest(principal, derivation, input);
+
+			expect(await decision(authorised)).toBe(outcome);
+		}
+	);
+
 	const keyGrants = [readBuilds, readRelease];
-	const resolver: AccessKeyGrantsResolver = (id) =>
-		Promise.resolve(id === 'known' ? keyGrants : undefined);
+	const authorities: Record<string, AccessKeyAuthority> = {
+		known: { kind: 'grants', grants: keyGrants },
+		webhook: { kind: 'templates', templates: [pullRequestFamily] },
+		'concrete-webhook': { kind: 'templates', templates: [pullRequest7] }
+	};
+	const resolver: AccessKeyAuthorityResolver = (id) =>
+		Promise.resolve(authorities[id]);
 
 	it.each<{
 		readonly name: string;
@@ -385,6 +482,24 @@ describe('authoriseRequest for access keys', () => {
 			grants: [readBuilds],
 			id: 'unknown',
 			outcome: 'insufficient-scope'
+		},
+		{
+			name: "a webhook key with a substituted template and a caller with access-key:delete on one cache of the template's family",
+			grants: [cacheGrant('gh-1-pr-7', ['access-key:delete'])],
+			id: 'webhook',
+			outcome: 'insufficient-scope'
+		},
+		{
+			name: "a webhook key with a concrete template and a caller with access-key:delete on the template's cache",
+			grants: [cacheGrant('gh-1-pr-7', ['access-key:delete'])],
+			id: 'concrete-webhook',
+			outcome: 'authorised'
+		},
+		{
+			name: 'a webhook key and a wildcard caller',
+			grants: [authorizationDetailSchema.parse({ type: 'cupboard_wildcard' })],
+			id: 'webhook',
+			outcome: 'authorised'
 		}
 	])('decides a deletion for $name', async ({ grants, id, outcome }) => {
 		const authorised = authoriseRequest(
@@ -394,7 +509,7 @@ describe('authoriseRequest for access keys', () => {
 				resource: { accessKey: { field: 'id' } }
 			},
 			{ id },
-			{ accessKeyGrants: resolver }
+			{ accessKeyAuthority: resolver }
 		);
 
 		expect(await decision(authorised)).toBe(outcome);
@@ -417,7 +532,7 @@ describe('authoriseRequest for access keys', () => {
 					resource: { accessKey: { field: 'id', self: true } }
 				},
 				{ id },
-				{ accessKeyGrants: resolver }
+				{ accessKeyAuthority: resolver }
 			);
 
 			expect(await decision(authorised)).toBe(outcome);
@@ -575,10 +690,10 @@ describe('authoriseRequest with public grants', () => {
 
 						return Promise.resolve(builds);
 					},
-					accessKeyGrants: (id) => {
+					accessKeyAuthority: (id) => {
 						lookups.push(`access key ${id}`);
 
-						return Promise.resolve(publicBuilds);
+						return Promise.resolve({ kind: 'grants', grants: publicBuilds });
 					}
 				}
 			);

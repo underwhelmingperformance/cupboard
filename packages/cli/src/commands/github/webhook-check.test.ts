@@ -34,6 +34,7 @@ import {
 	hookUrl,
 	keyId,
 	otherKeyId,
+	plantedWebhookKey,
 	type StubDelivery,
 	StubGithub,
 	type StubHook,
@@ -135,7 +136,7 @@ function refusal(): Promise<never> {
 const webhookKeyUnverified = {
 	label: 'webhook key',
 	value:
-		'unverified: the tenant shows webhook keys and the delivery log only to a caller with the wildcard grant; run the check as a tenant administrator with the wildcard grant'
+		'unverified: the tenant shows the webhook keys that setup creates, and the delivery log, only to a caller with the wildcard grant; run the check as a tenant administrator with the wildcard grant'
 };
 
 const keyOk = {
@@ -169,6 +170,41 @@ describe('inspectGithubWebhook', () => {
 		{
 			name: 'a configured webhook',
 			rows: [keyOk, hookOk, deliveriesOk, logOk]
+		},
+		{
+			name: 'an older key with another template beside the key that setup created',
+			keys: [plantedWebhookKey, keyWithHook],
+			rows: [
+				keyOk,
+				{
+					label: 'ignored webhook key',
+					value: `warning: ${otherKeyId} acts for the repository, but its grant templates differ from the template that setup creates, so setup and this check ignore it; delete it with cupboard access-key delete if nothing uses it`
+				},
+				hookOk,
+				deliveriesOk,
+				logOk
+			]
+		},
+		{
+			name: 'only a key with another template',
+			keys: [plantedWebhookKey],
+			hooks: [],
+			log: [],
+			rows: [
+				{
+					label: 'webhook key',
+					value:
+						'failed: the repository has no webhook key; run cupboard github setup'
+				},
+				{
+					label: 'ignored webhook key',
+					value: `warning: ${otherKeyId} acts for the repository, but its grant templates differ from the template that setup creates, so setup and this check ignore it; delete it with cupboard access-key delete if nothing uses it`
+				},
+				{
+					label: 'webhook delivery log',
+					value: 'ok: the tenant has received no deliveries for the repository'
+				}
+			]
 		},
 		{
 			name: 'a missing hook',

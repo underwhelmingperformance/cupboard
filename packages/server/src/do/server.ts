@@ -2752,12 +2752,12 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			},
 			accessKeys: this.context.accessKeys,
 			githubWebhooks: this.githubWebhooks,
-			accessKeyGrants: (id) => {
+			accessKeyAuthority: (id) => {
 				const parsed = accessKeyIdSchema.safeParse(id);
 
 				return Promise.resolve(
 					parsed.success
-						? this.context.accessKeys.grantsOf(parsed.data)
+						? this.context.accessKeys.authorityOf(parsed.data)
 						: undefined
 				);
 			},

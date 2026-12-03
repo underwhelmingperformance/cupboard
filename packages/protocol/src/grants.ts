@@ -182,7 +182,6 @@ export const operationSchema = z.enum([
 	'access-key:list',
 	'access-key:delete',
 	// No grant type lists these operations, so only the wildcard covers them.
-	// Creating, listing and deleting webhook keys also need the wildcard, and
 	// `configure` returns a hook's secret.
 	'webhook-delivery:list',
 	'github-webhook:configure',
@@ -530,6 +529,160 @@ export function isAccessKeyCovered(
 ): boolean {
 	return keyGrants.every((detail) =>
 		isOperationCoveredForDetail(grants, operation, detail)
+	);
+}
+
+// The value that a binding selects without reading a claim. It is undefined
+// when a substitution in the binding's template decides the value, and for
+// a cache pattern binding, which has neither `exact` nor `equalsTemplate`.
+function unsubstitutedValue(binding: {
+	readonly exact?: string;
+	readonly equalsTemplate?: string;
+}): string | undefined {
+	if (binding.exact !== undefined) {
+		return binding.exact;
+	}
+
+	if (
+		binding.equalsTemplate === undefined ||
+		templateVariables(binding.equalsTemplate).length > 0
+	) {
+		return undefined;
+	}
+
+	return binding.equalsTemplate;
+}
+
+function unsubstitutedCacheScope(
+	binding: CachePermittedGrant['resources']['cache']
+): CacheScope | undefined {
+	if (binding.kind === 'default') {
+		return { kind: 'default' };
+	}
+
+	const name = cacheNameSchema.safeParse(unsubstitutedValue(binding)).data;
+
+	return name === undefined ? undefined : { kind: 'named', name };
+}
+
+// The concrete detail that selects the same resources as `template`, or
+// undefined when a binding has a substitution or a pattern, or a value
+// outside the resource grammar.
+function concreteDetail(
+	template: PermittedGrant
+): AuthorizationDetail | undefined {
+	switch (template.type) {
+		case 'cupboard_wildcard':
+		case 'cupboard_domain':
+		case 'cupboard_control': {
+			return template;
+		}
+		case 'cupboard_tenant': {
+			const tenant = tenantIdSchema.safeParse(
+				unsubstitutedValue(template.resources.tenant)
+			).data;
+
+			return tenant === undefined
+				? undefined
+				: { type: template.type, actions: template.actions, tenant };
+		}
+		case 'cupboard_view': {
+			const view = reuseViewNameSchema.safeParse(
+				unsubstitutedValue(template.resources.view)
+			).data;
+
+			return view === undefined
+				? undefined
+				: { type: template.type, actions: template.actions, view };
+		}
+		case 'cupboard_cache': {
+			const cache = unsubstitutedCacheScope(template.resources.cache);
+			const { root: rootBinding } = template.resources;
+
+			if (cache === undefined) {
+				return undefined;
+			}
+
+			if (rootBinding === undefined) {
+				return { type: template.type, actions: template.actions, cache };
+			}
+
+			const root = rootNameSchema.safeParse(
+				unsubstitutedValue(rootBinding)
+			).data;
+
+			return root === undefined
+				? undefined
+				: { type: template.type, actions: template.actions, cache, root };
+		}
+	}
+}
+
+/**
+Returns the concrete detail whose coverage decides the coverage of
+`template`.
+
+A template without substitutions selects one set of resources, so the
+equivalent concrete detail decides its coverage. A template with a
+substitution or a pattern selects a family of resources, and the claims of
+each request decide the member. A grant covers the family only if it covers
+every member. {@link isCoveredByToken} checks one concrete resource at a time
+and cannot enumerate a family, so the template is checked as the wildcard
+detail, which selects every resource. Only the wildcard grant covers the
+wildcard detail. A cache, view or tenant grant selects one cache, view or
+tenant, and a domain or control grant selects none, so none of them covers a
+family of caches, views or tenants with more than one member. A template
+with a value outside the resource grammar selects no resource, and it is
+checked as the wildcard detail too.
+
+The wildcard detail is stricter than the family in some cases, and only the
+wildcard grant covers those templates:
+
+- A pattern, or a substitution whose capture admits one value, can select a
+  family with one member.
+- A root binding with a substitution selects a family of roots. A root
+  prefix grant can cover that family.
+- An operation that does not use the root ignores a root binding, so a
+  template with a substituted root and only such operations selects one
+  cache.
+*/
+function enclosingDetail(template: PermittedGrant): AuthorizationDetail {
+	return concreteDetail(template) ?? { type: 'cupboard_wildcard' };
+}
+
+/**
+Checks whether `grants` authorises every operation of each template on every
+resource that the template selects. It is the subset rule of
+{@link isAuthorizationDetailCovered} for grant templates, and
+{@link enclosingDetail} describes when a grant covers a template. It checks
+only the templates' operations. Creating a key from templates also needs
+`access-key:create` or a caller without an expiry, which the server's
+derivation authoriser checks.
+*/
+export function isEveryTemplateCovered(
+	grants: readonly AuthorizationDetail[],
+	templates: readonly PermittedGrant[]
+): boolean {
+	return templates.every((template) =>
+		isAuthorizationDetailCovered(grants, enclosingDetail(template))
+	);
+}
+
+/**
+Checks whether `grants` authorises `operation` on every resource that the
+templates select. It is {@link isAccessKeyCovered} for a key with grant
+templates, and {@link enclosingDetail} describes when a grant covers a
+template.
+*/
+export function isOperationCoveredForTemplates(
+	grants: readonly AuthorizationDetail[],
+	operation: Operation,
+	templates: readonly PermittedGrant[]
+): boolean {
+	return isAccessKeyCovered(
+		grants,
+		operation,
+		templates.map((template) => enclosingDetail(template))
 	);
 }
 

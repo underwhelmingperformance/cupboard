@@ -58,13 +58,19 @@ const webhookRequest = {
 	grantTemplates: [template]
 };
 
-const errorBodySchema = z.looseObject({ code: z.string() });
+const errorBodySchema = z.looseObject({
+	code: z.string(),
+	data: z.unknown().optional()
+});
 
-function postWebhookKey(secret: string): Promise<Response> {
+function postWebhookKey(
+	secret: string,
+	request: unknown = webhookRequest
+): Promise<Response> {
 	return authorisedFetch('/access-keys', secret, {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify(webhookRequest)
+		body: JSON.stringify(request)
 	});
 }
 
@@ -160,7 +166,6 @@ describe('webhook access keys', () => {
 					identity: testTokenIdentity('alice'),
 					ruleId: testAccessKeyRule
 				},
-				[{ type: 'cupboard_wildcard' }],
 				webhookAccessKeyCreateRequestSchema.parse(webhookRequest),
 				testWebhookKeyState
 			);
@@ -206,7 +211,7 @@ describe('webhook access keys', () => {
 		expect(measured).toStrictEqual({ oneKey: 3, threeKeys: 9 });
 	});
 
-	it('refuses a webhook key to a creator without the wildcard grant', async () => {
+	it('refuses a substituted template to a creator with a grant on one cache of its family', async () => {
 		await bootstrap();
 		const creator = await createTestAccessKey(
 			currentServer(),
@@ -221,14 +226,97 @@ describe('webhook access keys', () => {
 		);
 
 		const response = await postWebhookKey(creator.secret);
+		const { code, data } = errorBodySchema.parse(await response.json());
 
-		expect({
-			status: response.status,
-			code: errorBodySchema.parse(await response.json()).code
-		}).toStrictEqual({ status: StatusCodes.FORBIDDEN, code: 'FORBIDDEN' });
+		expect({ status: response.status, code, data }).toStrictEqual({
+			status: StatusCodes.FORBIDDEN,
+			code: 'ACCESS_KEY_REFUSED',
+			data: { problem: 'grants-not-covered' }
+		});
 	});
 
-	it('hides a webhook key from a lister without the wildcard grant', async () => {
+	// The authoriser lets a wildcard holder's invalid request through, so the
+	// input validation that follows must refuse it.
+	it.each([
+		{
+			name: 'both grants and templates',
+			request: { ...webhookRequest, grants: [{ type: 'cupboard_wildcard' }] }
+		},
+		{
+			name: 'a template that does not parse',
+			request: { ...webhookRequest, grantTemplates: [{ type: 'unknown' }] }
+		}
+	])(
+		'refuses a wildcard holder a webhook key request with $name and stores no key',
+		async ({ request }) => {
+			const { token } = await bootstrap();
+
+			const response = await postWebhookKey(token, request);
+			const { code } = errorBodySchema.parse(await response.json());
+			const listed = await listKeys(token);
+
+			expect({ status: response.status, code, listed }).toStrictEqual({
+				status: StatusCodes.BAD_REQUEST,
+				code: 'BAD_REQUEST',
+				listed: { accessKeys: [], unreadableAccessKeys: [] }
+			});
+		}
+	);
+
+	it('creates, lists and deletes a webhook key with a concrete template for a caller with grants on its cache', async () => {
+		await bootstrap();
+		const caller = await createTestAccessKey(
+			currentServer(),
+			authorizationDetailsSchema.parse([
+				{
+					type: 'cupboard_cache',
+					cache: { kind: 'named', name: 'gh-1234-pr-7' },
+					actions: [
+						'cache:close',
+						'access-key:create',
+						'access-key:list',
+						'access-key:delete'
+					]
+				}
+			])
+		);
+		const concreteTemplate = {
+			type: 'cupboard_cache',
+			actions: ['cache:close'],
+			resources: {
+				cache: { kind: 'named', exact: 'gh-1234-pr-7', validate: 'cacheName' }
+			}
+		};
+
+		const creation = await postWebhookKey(caller.secret, {
+			...webhookRequest,
+			grantTemplates: [concreteTemplate]
+		});
+		const created = webhookAccessKeySummarySchema.parse(await creation.json());
+		const listed = await listKeys(caller.secret);
+		const deletion = await authorisedFetch(
+			`/access-keys/${created.id}`,
+			caller.secret,
+			{ method: 'DELETE' }
+		);
+
+		expect({
+			creation: creation.status,
+			templates: created.grantTemplates,
+			listedWebhookKeys: listed.accessKeys.filter((key) => 'kind' in key),
+			deletion: { status: deletion.status, body: await deletion.json() }
+		}).toStrictEqual({
+			creation: StatusCodes.OK,
+			templates: [concreteTemplate],
+			listedWebhookKeys: [created],
+			deletion: {
+				status: StatusCodes.OK,
+				body: { id: created.id, deleted: true }
+			}
+		});
+	});
+
+	it('hides a webhook key with a substituted template from a lister without the wildcard grant', async () => {
 		const { token } = await bootstrap();
 		await createWebhookKey(token);
 		const lister = await createTestAccessKey(
@@ -338,6 +426,42 @@ describe('webhook access keys', () => {
 			status: StatusCodes.OK,
 			body: { id: created.id, deleted: true },
 			remaining: undefined
+		});
+	});
+
+	it('refuses to delete a webhook key with a substituted template for a caller without the wildcard grant', async () => {
+		const { token } = await bootstrap();
+		const created = await createWebhookKey(token);
+		const deleter = await createTestAccessKey(
+			currentServer(),
+			authorizationDetailsSchema.parse([
+				{
+					type: 'cupboard_cache',
+					cache: { kind: 'named', name: 'gh-1234-pr-7' },
+					actions: ['cache:close', 'access-key:delete']
+				},
+				{ type: 'cupboard_domain', actions: ['access-key:delete'] }
+			])
+		);
+
+		const response = await authorisedFetch(
+			`/access-keys/${created.id}`,
+			deleter.secret,
+			{ method: 'DELETE' }
+		);
+		const remaining = await runInDurableObject(
+			currentServer(),
+			(instance) => instance.context.accessKeys.webhookKey(created.id)?.id
+		);
+
+		expect({
+			status: response.status,
+			code: errorBodySchema.parse(await response.json()).code,
+			remaining
+		}).toStrictEqual({
+			status: StatusCodes.FORBIDDEN,
+			code: 'FORBIDDEN',
+			remaining: created.id
 		});
 	});
 });

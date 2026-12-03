@@ -824,7 +824,7 @@ describe('access-key expiry', () => {
 				];
 				const afterCollection = {
 					keys: storedKeyIds(instance.context),
-					authority: store.grantsOf(unreadable.id),
+					authority: store.authorityOf(unreadable.id),
 					listedToWildcard: store.list(wildcard, testWebhookKeyState),
 					listedToCache: store.list(cacheScoped, testWebhookKeyState)
 				};
@@ -841,7 +841,7 @@ describe('access-key expiry', () => {
 		expect(result).toStrictEqual({
 			afterCollection: {
 				keys: [id],
-				authority: wildcard,
+				authority: { kind: 'grants', grants: wildcard },
 				listedToWildcard: {
 					accessKeys: [],
 					unreadableAccessKeys: [

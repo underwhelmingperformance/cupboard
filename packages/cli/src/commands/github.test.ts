@@ -81,6 +81,7 @@ import {
 	hookUrl,
 	keyId,
 	otherKeyId,
+	plantedWebhookKey,
 	StubGithub,
 	stubHookBody,
 	webhookKey
@@ -2205,6 +2206,52 @@ describe('runGithubSetup with the webhook', () => {
 			});
 		}
 	);
+
+	it('creates a webhook key beside an older key for the repository with another template', async () => {
+		const results: ResultRow[][] = [];
+		const tenant = new FakeWebhookTenant([plantedWebhookKey]);
+		const { client } = setupClient({}, tenant);
+
+		await runGithubSetup(
+			url,
+			webhookOptions,
+			reporter(results),
+			client,
+			webhookDependencies()
+		);
+
+		expect({
+			results,
+			created: tenant.created,
+			configured: tenant.configured
+		}).toStrictEqual({
+			results: [
+				[
+					...trustRulesCreated,
+					{
+						label: 'webhook key',
+						value: `created: ${keyId}; secret version 1`
+					},
+					{
+						label: 'GitHub webhook',
+						value: `created: hook 100; ${hookUrl(keyId, 1)}`
+					},
+					{
+						label: 'GitHub webhook delivery',
+						value: 'verified: the ping received HTTP 204'
+					}
+				]
+			],
+			created: [
+				{
+					kind: 'webhook',
+					actor: { kind: 'github-repository-webhook', repositoryId: '1234' },
+					grantTemplates: [pullRequestCloseTemplate(1234)]
+				}
+			],
+			configured: [{ id: keyId }, { id: keyId, hookId: '100' }]
+		});
+	});
 
 	it('replaces the hook of a deleted webhook key', async () => {
 		const results: ResultRow[][] = [];

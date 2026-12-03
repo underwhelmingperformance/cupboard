@@ -28,14 +28,14 @@ export type RootLocation =
 The stored access key that a procedure acts on.
 
 - `{ field }`: the input field contains the id of the key. The resources are
-  those that the key's grants select, and the token must authorise
-  `requires` for every one of them. When no key has the id, the token must
-  authorise `requires` for some resource, and the procedure reports the key
-  as absent. With `self: true`, a request that an access key authenticates
-  may act on that key without `requires`.
+  those that the key's grants or grant templates select, and the token must
+  authorise `requires` for every one of them. When no key has the id, the
+  token must authorise `requires` for some resource, and the procedure
+  reports the key as absent. With `self: true`, a request that an access key
+  authenticates may act on that key without `requires`.
 - `{ listed: true }`: the procedure lists keys. The token must authorise
   `requires` for some resource, and the procedure returns only the keys that
-  the server's `isAccessKeyCovered` admits for that operation.
+  the server's `isAccessKeyAuthorityCovered` admits for that operation.
 */
 export type AccessKeyLocation =
 	{ readonly field: string; readonly self?: true } | { readonly listed: true };
@@ -51,14 +51,19 @@ export interface ResourceSpec {
 /**
 Declares a procedure that creates an access key from the caller's authority.
 `grantsIn` and `expiresAtIn` give the input fields that contain the
-requested grants and the requested expiry. The caller's grants must cover
-every requested grant. Unless `access-key:create` covers the resource of
-every requested grant, the expiry must be present and no later than the
-expiry of the caller's token.
+requested grants and the requested expiry. `templatesIn` gives the input
+field that contains requested grant templates, for a key that never expires.
+A request contains either grants or templates.
+
+The caller's grants must cover every requested grant or template. Unless
+`access-key:create` covers every resource that the request selects, a caller
+with an expiry must request an expiry no later than its own, so it cannot
+request templates.
 */
 export interface DerivationSpec {
 	readonly grantsIn: string;
 	readonly expiresAtIn: string;
+	readonly templatesIn?: string;
 }
 
 /**

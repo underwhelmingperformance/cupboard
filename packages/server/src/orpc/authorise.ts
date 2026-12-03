@@ -18,7 +18,11 @@ import {
 	isAccessKeyCovered,
 	isAuthorizationDetailCovered,
 	isCoveredByToken,
+	isEveryTemplateCovered,
+	isOperationCoveredForTemplates,
 	type Operation,
+	type PermittedGrant,
+	permittedGrantSchema,
 	publicOperations,
 	type ResourceRequest
 } from '@cupboard/protocol/grants';
@@ -113,7 +117,7 @@ export interface AuthorisationTarget {
 	readonly pathView?: ReuseViewName;
 	readonly publicGrants?: PublicGrantsResolver;
 	readonly pendingCache?: PendingCacheResolver;
-	readonly accessKeyGrants?: AccessKeyGrantsResolver;
+	readonly accessKeyAuthority?: AccessKeyAuthorityResolver;
 }
 
 /**
@@ -123,7 +127,7 @@ its resources from the request path only.
 */
 export type PathAuthorisationTarget = Omit<
 	AuthorisationTarget,
-	'pendingCache' | 'accessKeyGrants'
+	'pendingCache' | 'accessKeyAuthority'
 >;
 
 function inputField(input: unknown, name: string): string | undefined {
@@ -298,12 +302,53 @@ function hasWildcard(grants: AuthorizationDetails): boolean {
 }
 
 /**
-Returns the grants of a stored access key, or `undefined` when no key has
+The authority of a stored access key, which a caller must cover to list or
+delete the key: the grants of a bearer key, or the grant templates of a
+webhook key.
+*/
+export type AccessKeyAuthority =
+	| { readonly kind: 'grants'; readonly grants: AuthorizationDetails }
+	| {
+			readonly kind: 'templates';
+			readonly templates: readonly PermittedGrant[];
+	  };
+
+/**
+Checks whether `grants` authorises `operation` on every resource that a
+key's authority selects. {@link isAccessKeyCovered} decides for grants, and
+{@link isOperationCoveredForTemplates} decides for templates.
+*/
+export function isAccessKeyAuthorityCovered(
+	grants: AuthorizationDetails,
+	operation: Operation,
+	authority: AccessKeyAuthority
+): boolean {
+	switch (authority.kind) {
+		case 'grants': {
+			return isAccessKeyCovered(grants, operation, authority.grants);
+		}
+		case 'templates': {
+			return isOperationCoveredForTemplates(
+				grants,
+				operation,
+				authority.templates
+			);
+		}
+		default: {
+			const unknown: never = authority;
+
+			return unknown;
+		}
+	}
+}
+
+/**
+Returns the authority of a stored access key, or `undefined` when no key has
 the id.
 */
-export type AccessKeyGrantsResolver = (
+export type AccessKeyAuthorityResolver = (
 	id: string
-) => Promise<AuthorizationDetails | undefined>;
+) => Promise<AccessKeyAuthority | undefined>;
 
 /**
 Thrown when a procedure declares an access-key resource on a router that
@@ -323,10 +368,85 @@ function inputValue(input: unknown, name: string): unknown {
 }
 
 /**
-Requires the caller to hold every requested grant. A caller with an expiry
-must also request an expiry no later than its own, unless `access-key:create`
-covers every requested grant. A field that fails validation can be covered only by a
-wildcard grant; route validation still refuses the input.
+The credential that a derivation requests: concrete grants with an optional
+expiry, or grant templates, which never expire.
+*/
+type DerivedRequest =
+	| {
+			readonly kind: 'grants';
+			readonly grants: AuthorizationDetails;
+			readonly expiresAt?: string;
+	  }
+	| { readonly kind: 'templates'; readonly templates: PermittedGrant[] };
+
+/**
+Reads the requested grants or templates from the input, or returns
+`undefined` when the input contains neither form, both forms, or a field
+that fails validation.
+*/
+function derivedRequest(
+	spec: DerivationSpec,
+	input: unknown
+): DerivedRequest | undefined {
+	const rawGrants = inputValue(input, spec.grantsIn);
+	const rawTemplates =
+		spec.templatesIn === undefined
+			? undefined
+			: inputValue(input, spec.templatesIn);
+
+	if (rawTemplates !== undefined) {
+		const templates = z.array(permittedGrantSchema).safeParse(rawTemplates);
+
+		return rawGrants === undefined && templates.success
+			? { kind: 'templates', templates: templates.data }
+			: undefined;
+	}
+
+	const grants = authorizationDetailsSchema.safeParse(rawGrants);
+	const rawExpiry = inputValue(input, spec.expiresAtIn);
+	const expiry =
+		rawExpiry === undefined ? undefined : z.iso.datetime().safeParse(rawExpiry);
+
+	if (!grants.success || expiry?.success === false) {
+		return undefined;
+	}
+
+	return {
+		kind: 'grants',
+		grants: grants.data,
+		...(expiry?.data !== undefined && { expiresAt: expiry.data })
+	};
+}
+
+/**
+Requires a caller with an expiry to request an expiry no later than its own.
+*/
+function requireExpiryWithinCreator(
+	principal: AnyAuthenticatedPrincipal,
+	expiry: string | undefined
+): void {
+	const expiresAt = principalExpiresAt(principal);
+
+	if (expiresAt === undefined) {
+		return;
+	}
+
+	if (expiry === undefined) {
+		throw new AccessKeyRefusedError('expiry-required');
+	}
+
+	if (Date.parse(expiry) > expiresAt.getTime()) {
+		throw new AccessKeyRefusedError('expiry-beyond-creator');
+	}
+}
+
+/**
+Requires the caller's grants to cover every requested grant or template. A
+caller with an expiry must also request an expiry no later than its own,
+unless `access-key:create` covers every resource that the request selects. A
+key with templates never expires, so a caller with an expiry can request
+templates only with `access-key:create`. Input that fails validation can be
+covered only by a wildcard grant; route validation still refuses the input.
 */
 function authoriseDerivation(
 	principal: AnyAuthenticatedPrincipal,
@@ -334,14 +454,9 @@ function authoriseDerivation(
 	input: unknown
 ): void {
 	const grants = principalGrants(principal);
-	const requested = authorizationDetailsSchema.safeParse(
-		inputValue(input, spec.grantsIn)
-	);
-	const rawExpiry = inputValue(input, spec.expiresAtIn);
-	const expiry =
-		rawExpiry === undefined ? undefined : z.iso.datetime().safeParse(rawExpiry);
+	const request = derivedRequest(spec, input);
 
-	if (!requested.success || expiry?.success === false) {
+	if (request === undefined) {
 		if (!hasWildcard(grants)) {
 			throw new InsufficientScopeError();
 		}
@@ -349,30 +464,44 @@ function authoriseDerivation(
 		return;
 	}
 
-	if (
-		requested.data.some(
-			(detail) => !isAuthorizationDetailCovered(grants, detail)
-		)
-	) {
-		throw new AccessKeyRefusedError('grants-not-covered');
-	}
+	switch (request.kind) {
+		case 'grants': {
+			if (
+				request.grants.some(
+					(detail) => !isAuthorizationDetailCovered(grants, detail)
+				)
+			) {
+				throw new AccessKeyRefusedError('grants-not-covered');
+			}
 
-	if (isAccessKeyCovered(grants, 'access-key:create', requested.data)) {
-		return;
-	}
+			if (!isAccessKeyCovered(grants, 'access-key:create', request.grants)) {
+				requireExpiryWithinCreator(principal, request.expiresAt);
+			}
 
-	const expiresAt = principalExpiresAt(principal);
+			return;
+		}
+		case 'templates': {
+			if (!isEveryTemplateCovered(grants, request.templates)) {
+				throw new AccessKeyRefusedError('grants-not-covered');
+			}
 
-	if (expiresAt === undefined) {
-		return;
-	}
+			if (
+				!isOperationCoveredForTemplates(
+					grants,
+					'access-key:create',
+					request.templates
+				)
+			) {
+				requireExpiryWithinCreator(principal, undefined);
+			}
 
-	if (expiry?.data === undefined) {
-		throw new AccessKeyRefusedError('expiry-required');
-	}
+			return;
+		}
+		default: {
+			const unknown: never = request;
 
-	if (Date.parse(expiry.data) > expiresAt.getTime()) {
-		throw new AccessKeyRefusedError('expiry-beyond-creator');
+			return unknown;
+		}
 	}
 }
 
@@ -381,7 +510,7 @@ async function authoriseAccessKey(
 	operation: Operation,
 	location: AccessKeyLocation,
 	input: unknown,
-	accessKeyGrants: AccessKeyGrantsResolver | undefined
+	accessKeyAuthority: AccessKeyAuthorityResolver | undefined
 ): Promise<void> {
 	const grants = principalGrants(principal);
 
@@ -393,7 +522,7 @@ async function authoriseAccessKey(
 		return;
 	}
 
-	if (accessKeyGrants === undefined) {
+	if (accessKeyAuthority === undefined) {
 		throw new MissingAccessKeyResolverError();
 	}
 
@@ -407,9 +536,9 @@ async function authoriseAccessKey(
 		return;
 	}
 
-	const keyGrants = id === undefined ? undefined : await accessKeyGrants(id);
+	const authority = id === undefined ? undefined : await accessKeyAuthority(id);
 
-	if (keyGrants === undefined) {
+	if (authority === undefined) {
 		if (!hasOperation(grants, operation)) {
 			throw new InsufficientScopeError();
 		}
@@ -417,7 +546,7 @@ async function authoriseAccessKey(
 		return;
 	}
 
-	if (!isAccessKeyCovered(grants, operation, keyGrants)) {
+	if (!isAccessKeyAuthorityCovered(grants, operation, authority)) {
 		throw new InsufficientScopeError();
 	}
 }
@@ -569,7 +698,7 @@ async function authoriseOperation(
 			meta.requires,
 			meta.resource.accessKey,
 			input,
-			target.accessKeyGrants
+			target.accessKeyAuthority
 		);
 
 		return undefined;
