@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 
-import { tenantDependencyReferences } from '@cupboard/nix';
+import {
+	CacheProbeFailedError,
+	NixDaemonRemoteError,
+	SubstituterAnswerUnreadableError,
+	SubstituterUnreachableError,
+	tenantDependencyReferences
+} from '@cupboard/nix';
 import { type CachedClosureSource } from '@cupboard/nix/cache-metadata';
 import { cacheUrl } from '@cupboard/nix-store/cache-url';
 import {
@@ -36,6 +42,7 @@ import {
 } from '@cupboard/protocol/reports';
 import type { UploadAttachRoot } from '@cupboard/protocol/upload';
 import { formatCount, type Reporter } from '@cupboard/reporter';
+import { formatErrorWithCauses } from '@cupboard/shared/errors';
 import type { BasicCredential } from '@cupboard/shared/http';
 import type { Command } from 'commander';
 
@@ -76,6 +83,10 @@ import {
 	type PushCredential,
 	PushIncompleteError
 } from '../errors.ts';
+import {
+	type ConsumerSubstitutable,
+	runnerConsumerSubstitutable
+} from '../nix/substitutable.ts';
 import {
 	type BuildInputsRecordOutcome,
 	dependencyCopies,
@@ -163,6 +174,11 @@ export interface DependencyPassService {
 	did not return their narinfo or the push could not confirm them.
 	*/
 	attach(paths: readonly StorePathString[]): Promise<DependencyAttachResult>;
+	/**
+	The paths that the substituters selected by `consumerSubstituters` serve.
+	It reports the number of paths asked so far to `onProgress`.
+	*/
+	upstreamServed: ConsumerSubstitutable;
 }
 
 export interface PlanDependenciesRunOptions {
@@ -252,11 +268,28 @@ export async function runPlanDependencies(
 	const statuses = new Map(
 		entries.map((entry) => [entry.storePathHash, entry])
 	);
-	const absentWithoutSource = dependencyGaps(nodes, statuses).length;
+	const gaps = dependencyGaps(nodes, statuses);
+	const absentWithoutSource = gaps.length;
+	const upstream = await upstreamServedGaps(gaps, reporter, service);
+	const uncached =
+		upstream === undefined
+			? gaps.length
+			: gaps.filter((storePath) => !upstream.has(storePath)).length;
 
-	if (absentWithoutSource > 0) {
+	if (uncached > 0) {
+		const isSingle = uncached === 1;
+		const verb = isSingle ? 'is' : 'are';
+		const gap =
+			upstream === undefined
+				? `${outputCount(uncached)} ${verb} not in the cache and ${isSingle ? 'has' : 'have'} no source to copy from. The pass could not check whether upstream caches serve ${isSingle ? 'it' : 'them'}.`
+				: `${outputCount(uncached)} ${verb} not in any cache.`;
+		const message = service.hasDeclaredSources
+			? gap
+			: `${gap} This server chose the caches to copy from, because it cannot restrict the sources to the reference source and the read caches.`;
+
 		reporter.warn('cannot keep every dependency output', {
-			value: gapWarning(absentWithoutSource, service.hasDeclaredSources)
+			value: message,
+			humanMessage: message
 		});
 	}
 
@@ -297,8 +330,32 @@ export async function runPlanDependencies(
 
 	if (attach.missing.size > 0) {
 		reporter.warn('cannot attach every dependency output', {
-			value: `The run root does not keep ${String(attach.missing.size)} path(s), because the cache did not return their narinfo or could not confirm them. The pass attached the present paths below them instead.`
+			value: `The run root does not keep ${pathCount(attach.missing.size)}, because the cache did not return their narinfo or could not confirm them. The pass attached the present paths below them instead.`
 		});
+	}
+
+	const dependencies = nodes.filter(({ kind }) => kind === 'dependency');
+	const kept = dependencies.filter(({ storePath }) => {
+		const state = statuses.get(StorePath.hash(storePath))?.state;
+
+		return (
+			!attach.missing.has(storePath) &&
+			(copied.has(storePath) ||
+				state === 'present' ||
+				state === 'recorded' ||
+				state === 'in-flight')
+		);
+	}).length;
+
+	if (dependencies.length > 0) {
+		const lacking =
+			gaps.length === 0
+				? ''
+				: upstream === undefined
+					? ` The cache lacks ${outputCount(gaps.length)}.`
+					: ` Of the ${formatCount(gaps.length)} that the cache lacks, ${formatCount(upstream.size)} ${upstream.size === 1 ? 'is' : 'are'} on upstream caches.`;
+
+		reporter.info(`Kept ${outputCount(kept)}.${lacking}`);
 	}
 
 	return reportSummary(reporter, {
@@ -316,14 +373,85 @@ export async function runPlanDependencies(
 	});
 }
 
-function gapWarning(count: number, hasDeclaredSources: boolean): string {
-	const gaps = `The cache does not have ${String(count)} dependency output(s), and the job cannot copy them from the caches that it may copy from. The cache cannot serve the build-time closure of the targets that need them.`;
-
-	if (hasDeclaredSources) {
-		return gaps;
+/**
+Asks which of the gaps the substituters selected by `consumerSubstituters`
+serve. The answer only splits the pass's warning, so when a cache gives no
+answer, the function warns and returns `undefined`, and the pass continues
+with its copies. A cache gives no answer when its `nix-cache-info` probe gets
+none, or when the substituter client or the Nix daemon gives up on a narinfo
+request. Any other failure, including an abort, still fails the pass.
+*/
+async function upstreamServedGaps(
+	gaps: readonly StorePathString[],
+	reporter: Reporter,
+	service: Pick<DependencyPassService, 'upstreamServed'>
+): Promise<
+	ReadonlyMap<StorePathString, readonly StorePathString[]> | undefined
+> {
+	if (gaps.length === 0) {
+		return new Map();
 	}
 
-	return `${gaps} This server chose those caches itself, because it cannot restrict the sources to the reference source and the read caches.`;
+	const answer = await reporter.phase(
+		'Checking upstream caches',
+		async (phase) => {
+			try {
+				return {
+					served: await service.upstreamServed(gaps, (asked) => {
+						phase.fact(
+							'asked',
+							`${formatCount(asked)}/${formatCount(gaps.length)}`
+						);
+					})
+				};
+			} catch (error) {
+				if (!isUnansweredQuery(error)) {
+					throw error;
+				}
+
+				return { failure: error };
+			}
+		}
+	);
+
+	if ('served' in answer) {
+		return answer.served;
+	}
+
+	const reason = formatErrorWithCauses(answer.failure);
+
+	reporter.warn('cannot check upstream caches', {
+		value: reason,
+		humanMessage: reason
+	});
+
+	return undefined;
+}
+
+/**
+Whether an upstream query failed because a cache gave no answer.
+*/
+function isUnansweredQuery(
+	error: unknown
+): error is
+	| CacheProbeFailedError
+	| NixDaemonRemoteError
+	| SubstituterAnswerUnreadableError
+	| SubstituterUnreachableError {
+	return (
+		error instanceof CacheProbeFailedError ||
+		error instanceof NixDaemonRemoteError ||
+		error instanceof SubstituterUnreachableError ||
+		error instanceof SubstituterAnswerUnreadableError
+	);
+}
+
+function outputCount(count: number): string {
+	return `${formatCount(count)} ${count === 1 ? 'dependency output' : 'dependency outputs'}`;
+}
+
+function pathCount(count: number): string {
+	return `${formatCount(count)} ${count === 1 ? 'path' : 'paths'}`;
 }
 
 interface DependencyWalkState {
@@ -632,6 +760,10 @@ export interface DependencyPassServiceDependencies {
 	`x-cupboard-read-capabilities`.
 	*/
 	readonly fetchReadCapabilities: (url: URL) => Promise<ReadonlySet<string>>;
+	/**
+	The paths that the substituters selected by `consumerSubstituters` serve.
+	*/
+	readonly upstreamServed: ConsumerSubstitutable;
 }
 
 function buildInputsDocumentOf(
@@ -888,7 +1020,7 @@ export async function dependencyPassService(
 
 				// The caller treats the paths of a failed lookup as not found.
 				reporter.warn('cannot read dependency metadata', {
-					value: `${canonicalHref(lookup.source.url)}: ${error instanceof Error ? error.message : String(error)}. The pass leaves ${String(lookup.paths.length)} path(s) from this source as they are.`
+					value: `${canonicalHref(lookup.source.url)}: ${error instanceof Error ? error.message : String(error)}. The pass leaves ${pathCount(lookup.paths.length)} from this source as they are.`
 				});
 			}
 		}
@@ -920,6 +1052,7 @@ export async function dependencyPassService(
 			return hasDeclaredSources;
 		},
 		statuses,
+		upstreamServed: dependencies.upstreamServed,
 		copy: async (copies) => {
 			const lookups = new Map<string, ReferenceLookup>();
 
@@ -942,7 +1075,7 @@ export async function dependencyPassService(
 
 			if (unread > 0) {
 				reporter.warn('cannot read every dependency output to copy', {
-					value: `${String(unread)} path(s) that other caches should have could not be read from them, so the pass does not copy them. The pass does not record the paths above them, and attaches to the run root the present paths that no recorded build inputs keep.`
+					value: `${pathCount(unread)} that other caches should have could not be read from them, so the pass does not copy them. The pass does not record the paths above them, and attaches to the run root the present paths that no recorded build inputs keep.`
 				});
 			}
 
@@ -969,7 +1102,7 @@ export async function dependencyPassService(
 				}
 
 				reporter.warn('cannot copy every dependency output', {
-					value: `${String(error.failedPaths.length)} path(s) could not be copied from other caches. The pass does not record the paths above them, and attaches to the run root the present paths that no recorded build inputs keep.`
+					value: `${pathCount(error.failedPaths.length)} could not be copied from other caches. The pass does not record the paths above them, and attaches to the run root the present paths that no recorded build inputs keep.`
 				});
 			}
 
@@ -1185,7 +1318,12 @@ export function registerPlanDependenciesCommand(
 						readReferences: tenantDependencyReferences,
 						runPush,
 						fetchAccess: cacheAccessFetcher({ signal }),
-						fetchReadCapabilities: cacheReadCapabilitiesFetcher({ signal })
+						fetchReadCapabilities: cacheReadCapabilitiesFetcher({ signal }),
+						upstreamServed: runnerConsumerSubstitutable({
+							tenantUrl: target.tenantUrl,
+							destination: cacheUrl(target.tenantUrl, cache),
+							...(signal !== undefined && { signal })
+						})
 					}
 				);
 

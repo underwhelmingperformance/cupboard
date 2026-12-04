@@ -184,31 +184,35 @@ Each cohort job goes through these steps:
    the tenant, and doesn't copy a path whose copies in these caches describe
    different versions of it. An earlier server may choose any cache of the
    tenant that the job's token may reuse NARs from, and the job warns that it
-   cannot restrict the sources. The job warns about the dependency outputs that
-   the destination doesn't have and that the job cannot copy from those caches,
-   including outputs whose copies disagree, and the step log shows their number
-   as "Absent without a usable source". The cache can't serve those outputs.
-   Outside pull requests, the job also records the build inputs of the paths
-   that the destination already has, including targets and intermediates from
-   earlier runs, so that a garbage collection keeps the dependency outputs
-   through the targets. This needs the `build-inputs:record` grant in the trust
-   rule. The run root keeps every dependency output that the recorded build
-   inputs don't keep. With a cupboard release or a server from before build
-   inputs, the job republishes into the run root the required dependency outputs
-   that configured tenant caches or reuse views have. The job also publishes,
-   from the runner's store, the runtime closure of the paths that it built or
-   found in the destination, and the build inputs of its targets with
-   `allowSubstitutes = false`, when no cache that consumers can use serves them.
-   For a retained target whose derivation sets `allowSubstitutes = false`, it
-   builds and publishes each build input that is in none of the caches that
-   consumers use. The job doesn't check the build inputs of a local build that
-   has a build input whose path is known only after that input is built, such as
-   an output of a floating content-addressed derivation. Cupboard serves no
-   realisations, so consumers build such an input themselves, and the job leaves
-   those build inputs out of the repair even when the runner's store has them.
-   The plan warns about each target that needs such a build. With
-   `publish: closure`, it also publishes the runtime references of the selected
-   outputs. With `publish: none`, it publishes nothing.
+   cannot restrict the sources. The step log shows the number of dependency
+   outputs that the destination doesn't have and that the job cannot copy from
+   those caches, including outputs whose copies disagree, as "Absent without a
+   usable source". The cache can't serve those outputs. The job asks the Nix
+   daemon whether the substituters that consumers can use serve each of them,
+   reports how many are on upstream caches, and warns with the number of the
+   rest, which no cache serves. When a cache gives no answer to the job's query
+   of the upstream caches, the job warns and reports those outputs without the
+   number on upstream caches. Outside pull requests, the job also records the
+   build inputs of the paths that the destination already has, including targets
+   and intermediates from earlier runs, so that a garbage collection keeps the
+   dependency outputs through the targets. This needs the `build-inputs:record`
+   grant in the trust rule. The run root keeps every dependency output that the
+   recorded build inputs don't keep. With a cupboard release or a server from
+   before build inputs, the job republishes into the run root the required
+   dependency outputs that configured tenant caches or reuse views have. The job
+   also publishes, from the runner's store, the runtime closure of the paths
+   that it built or found in the destination, and the build inputs of its
+   targets with `allowSubstitutes = false`, when no cache that consumers can use
+   serves them. For a retained target whose derivation sets
+   `allowSubstitutes = false`, it builds and publishes each build input that is
+   in none of the caches that consumers use. The job doesn't check the build
+   inputs of a local build that has a build input whose path is known only after
+   that input is built, such as an output of a floating content-addressed
+   derivation. Cupboard serves no realisations, so consumers build such an input
+   themselves, and the job leaves those build inputs out of the repair even when
+   the runner's store has them. The plan warns about each target that needs such
+   a build. With `publish: closure`, it also publishes the runtime references of
+   the selected outputs. With `publish: none`, it publishes nothing.
 7. After publication succeeds, it sets each published target's retention root.
    The root groups' pushes of the same kind that read from the same source and
    record the same kind of receipt run as one `cupboard push`. That push sets

@@ -286,10 +286,11 @@ closure check report, an artifact that lists every such path with the roots
 whose closures need it. [Checking the published closures][closure-check]
 describes which paths the check skips.
 
-1. Read the cohort job logs. A cohort warns about each dependency output that
-   the destination doesn't have and that it can't copy from the run's declared
-   sources, and counts them as "Absent without a usable source". Add the cache
-   that has those outputs to `read-caches`, or use it as the reference source.
+1. Read the cohort job logs. A cohort warns with the number of dependency
+   outputs that are in no cache: the destination doesn't have them, the cohort
+   can't copy them from the run's declared sources, and no substituter that
+   consumers can use serves them. Add the cache that has those outputs to
+   `read-caches`, or use it as the reference source.
 2. If another cache of the tenant has a path, such as a pull request's cache,
    publish the path into the destination by reference. List the paths in a file,
    one per line, and keep them under a root of their own until a later branch

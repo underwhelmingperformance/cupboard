@@ -50,7 +50,7 @@ export type {
 } from './nix.ts';
 export { Nix } from './nix.ts';
 export type { NixDaemonSession } from './nix-daemon.ts';
-export { NixDaemonStoreClient } from './nix-daemon.ts';
+export { NixDaemonRemoteError, NixDaemonStoreClient } from './nix-daemon.ts';
 export type {
 	DaemonChildProcess,
 	DaemonCommandRunner

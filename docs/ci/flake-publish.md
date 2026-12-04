@@ -486,7 +486,10 @@ network error, a 408, a 429 and a 502, 503 or 504 status. An upstream that
 answers with any other client error, such as 404, is not a binary cache and
 doesn't count. When an upstream gives no answer after the retries or answers
 with a server error, build-push and the plan's repair pass fail, because they
-would otherwise publish or repair every path that the upstream serves.
+would otherwise publish or repair every path that the upstream serves. The
+dependency pass uses the answer only to count the dependency outputs on upstream
+caches, so when an upstream cache gives no answer to the pass's query, the pass
+warns and reports the outputs that the destination lacks without that count.
 
 A target that the plan retains without a build was published by an earlier run,
 which may not have published its build inputs. When such a target's derivation

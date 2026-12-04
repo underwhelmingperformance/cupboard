@@ -1759,10 +1759,17 @@ the header. When a request without `sources` is refused with
 `DEPENDENCY_SOURCES_REQUIRED`, the command asks again with them and declares
 them from then on. In both cases the command counts the absent paths of the
 graph that have no source, including paths whose sources disagree. Paths that
-the run publishes itself do not count. When the count is not zero, the command
-warns, and its summary reports it as `absentWithoutSource`. The cache cannot
-serve those paths, so it cannot serve the build-time closure of the targets that
-need them. A plain 404 means that the server has no `dependency-status`, and the
+the run publishes itself do not count. Its summary reports the count as
+`absentWithoutSource`. The cache cannot serve those paths, so it cannot serve
+the build-time closure of the targets that need them. The command asks the Nix
+daemon whether the substituters that `consumerSubstituters` in `@cupboard/nix`
+selects serve each of those paths, and reports their number with the number of
+dependency outputs that the cache keeps. It warns with the number of the other
+paths, which no cache serves. When a cache gives no answer to the query, because
+its probe got none or the substituter client or the Nix daemon gave up on a
+narinfo request, the command warns with the error and its causes, reports the
+absent paths without the number on upstream caches, and continues with the
+copies. A plain 404 means that the server has no `dependency-status`, and the
 command reports `unsupported` without writing anything, so the workflow falls
 back to probing and republishing. Otherwise the command copies each absent path
 that has a `source`, by reference: through the declared source in the answer's

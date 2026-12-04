@@ -1,4 +1,10 @@
 import { fakeCliUi } from '@cupboard/cli-ui/testing';
+import {
+	CacheProbeFailedError,
+	NixDaemonRemoteError,
+	SubstituterAnswerUnreadableError,
+	SubstituterUnreachableError
+} from '@cupboard/nix';
 import { NixSha256Hash } from '@cupboard/nix-store/hash';
 import { NarInfo } from '@cupboard/nix-store/narinfo';
 import {
@@ -31,6 +37,7 @@ import {
 	uploadConfirmPresentPathSchema,
 	uploadNegotiateResponseSchema
 } from '@cupboard/protocol/upload';
+import { formatErrorWithCauses } from '@cupboard/shared/errors';
 import { readUserInputSchema } from '@cupboard/shared/http';
 import { ORPCError } from '@orpc/client';
 import { StatusCodes } from 'http-status-codes';
@@ -139,6 +146,14 @@ interface FakeBehaviour {
 	*/
 	readonly unreported?: readonly StorePathString[];
 	readonly record?: 'refuse' | 'fail' | { readonly abortAfter: number };
+	/**
+	Paths that a substituter in the runner's Nix configuration serves.
+	*/
+	readonly upstream?: readonly StorePathString[];
+	/**
+	The failure of the upstream query, when a probe gives no answer.
+	*/
+	readonly upstreamFailure?: Error;
 }
 
 interface FakeService extends DependencyPassService {
@@ -203,6 +218,16 @@ function fakeService(
 		attached,
 		statusRequests,
 		hasDeclaredSources: behaviour.isUndeclared !== true,
+		upstreamServed: (paths) =>
+			behaviour.upstreamFailure === undefined
+				? Promise.resolve(
+						new Map(
+							paths
+								.filter((path) => behaviour.upstream?.includes(path))
+								.map((path) => [path, []])
+						)
+					)
+				: Promise.reject(behaviour.upstreamFailure),
 		statuses: (storePathHashes) => {
 			statusRequests.push(storePathHashes.length);
 
@@ -452,11 +477,20 @@ describe('runPlanDependencies', () => {
 	);
 
 	it.each([
-		{ server: 'that accepts declared sources', isUndeclared: false },
-		{ server: 'that chooses the sources itself', isUndeclared: true }
+		{
+			server: 'that accepts declared sources',
+			isUndeclared: false,
+			warning: '1 dependency output is not in any cache.'
+		},
+		{
+			server: 'that chooses the sources itself',
+			isUndeclared: true,
+			warning:
+				'1 dependency output is not in any cache. This server chose the caches to copy from, because it cannot restrict the sources to the reference source and the read caches.'
+		}
 	])(
 		'counts and warns about the dependency outputs that it cannot copy, against a server $server',
-		async ({ isUndeclared }) => {
+		async ({ isUndeclared, warning }) => {
 			const withPublishedManual: DependencyGraphDocument = {
 				...document,
 				paths: document.paths.map((node) =>
@@ -510,10 +544,185 @@ describe('runPlanDependencies', () => {
 						{ label: 'Attach rounds', value: '1' }
 					]
 				],
-				warnings: ['cannot keep every dependency output']
+				warnings: [warning]
 			});
 		}
 	);
+
+	it('counts the absent dependency outputs that upstream caches serve apart from those in no cache', async () => {
+		const service = fakeService(
+			stateMap({
+				[fetched]: { state: 'absent' },
+				[compiler]: { state: 'absent' },
+				[tool]: { state: 'absent' }
+			}),
+			{ upstream: [fetched, compiler] }
+		);
+		const { ui, captured } = fakeCliUi();
+
+		await runPlanDependencies(
+			{ document, shouldRecord: false },
+			ui.reporter(),
+			service
+		);
+
+		expect({
+			infos: captured.infos,
+			warnings: captured.warnings
+		}).toStrictEqual({
+			infos: [
+				'Kept 1 dependency output. Of the 3 that the cache lacks, 2 are on upstream caches.'
+			],
+			warnings: ['1 dependency output is not in any cache.']
+		});
+	});
+
+	it.each([
+		{
+			name: 'two absent outputs after a failed probe',
+			upstreamFailure: new CacheProbeFailedError(
+				new URL('https://cache.nixos.org'),
+				503
+			),
+			states: stateMap({
+				[fetched]: { state: 'absent', hasSource: true },
+				[compiler]: { state: 'absent' },
+				[tool]: { state: 'absent' }
+			}),
+			info: 'Kept 2 dependency outputs. The cache lacks 2 dependency outputs.',
+			gap: '2 dependency outputs are not in the cache and have no source to copy from. The pass could not check whether upstream caches serve them.'
+		},
+		{
+			name: 'one absent output after a failed narinfo request',
+			upstreamFailure: new SubstituterUnreachableError(
+				'https://cache.nixos.org',
+				503
+			),
+			states: stateMap({
+				[fetched]: { state: 'absent', hasSource: true },
+				[compiler]: { state: 'absent' }
+			}),
+			info: 'Kept 3 dependency outputs. The cache lacks 1 dependency output.',
+			gap: '1 dependency output is not in the cache and has no source to copy from. The pass could not check whether upstream caches serve it.'
+		},
+		{
+			name: 'one absent output after an unreadable narinfo answer',
+			upstreamFailure: new SubstituterAnswerUnreadableError(
+				'https://cache.nixos.org'
+			),
+			states: stateMap({
+				[fetched]: { state: 'absent', hasSource: true },
+				[compiler]: { state: 'absent' }
+			}),
+			info: 'Kept 3 dependency outputs. The cache lacks 1 dependency output.',
+			gap: '1 dependency output is not in the cache and has no source to copy from. The pass could not check whether upstream caches serve it.'
+		},
+		{
+			name: 'one absent output after the Nix daemon gave up on a narinfo request',
+			upstreamFailure: new NixDaemonRemoteError(
+				'unable to download https://cache.nixos.org/0000.narinfo: HTTP error 503'
+			),
+			states: stateMap({
+				[fetched]: { state: 'absent', hasSource: true },
+				[compiler]: { state: 'absent' }
+			}),
+			info: 'Kept 3 dependency outputs. The cache lacks 1 dependency output.',
+			gap: '1 dependency output is not in the cache and has no source to copy from. The pass could not check whether upstream caches serve it.'
+		}
+	] satisfies readonly {
+		readonly name: string;
+		readonly upstreamFailure: Error;
+		readonly states: ReturnType<typeof stateMap>;
+		readonly info: string;
+		readonly gap: string;
+	}[])(
+		'copies dependency outputs and reports $name without the upstream count',
+		async ({ upstreamFailure, states, info, gap }) => {
+			const service = fakeService(states, {
+				upstream: [compiler],
+				upstreamFailure
+			});
+			const { ui, captured } = fakeCliUi();
+
+			await runPlanDependencies(
+				{ document, shouldRecord: false },
+				ui.reporter(),
+				service
+			);
+
+			expect({
+				copies: service.copies,
+				infos: captured.infos,
+				warnings: captured.warnings
+			}).toStrictEqual({
+				copies: [[fetched]],
+				infos: [info],
+				warnings: [formatErrorWithCauses(upstreamFailure), gap]
+			});
+		}
+	);
+
+	it.each([
+		{
+			name: 'is aborted',
+			failure: new DOMException('The operation was aborted', 'AbortError')
+		},
+		{ name: 'fails for another reason', failure: new TypeError('defect') }
+	])('stops when the upstream query $name', async ({ failure }) => {
+		const service = fakeService(stateMap({ [compiler]: { state: 'absent' } }), {
+			upstreamFailure: failure
+		});
+		const { ui, captured } = fakeCliUi();
+		let outcome: unknown;
+
+		try {
+			await runPlanDependencies(
+				{ document, shouldRecord: false },
+				ui.reporter(),
+				service
+			);
+		} catch (error) {
+			outcome = error;
+		}
+
+		expect({
+			outcome,
+			copies: service.copies,
+			warnings: captured.warnings
+		}).toStrictEqual({ outcome: failure, copies: [], warnings: [] });
+	});
+
+	it('does not count a dependency output that the run root does not keep', async () => {
+		const service = fakeService(stateMap({}), { unreadable: [fetched] });
+		const { ui, captured } = fakeCliUi();
+
+		await runPlanDependencies(
+			{ document, shouldRecord: false },
+			ui.reporter(),
+			service
+		);
+
+		expect(captured.infos).toStrictEqual(['Kept 3 dependency outputs.']);
+	});
+
+	it('reports no kept dependency outputs for a graph without dependencies', async () => {
+		const service = fakeService(stateMap({}));
+		const { ui, captured } = fakeCliUi();
+
+		await runPlanDependencies(
+			{
+				document: {
+					...document,
+					paths: document.paths.filter(({ kind }) => kind !== 'dependency')
+				},
+				shouldRecord: false
+			},
+			ui.reporter(),
+			service
+		);
+
+		expect(captured.infos).toStrictEqual([]);
+	});
 
 	it('warns about the paths to attach that the destination does not return, and counts them apart', async () => {
 		const service = fakeService(stateMap({}), { unreadable: [fetched] });
@@ -1243,7 +1452,8 @@ describe('dependencyPassService', () => {
 				return Promise.resolve(
 					new Set(behaviour.readCapabilities ?? [dependencySourcesCapability])
 				);
-			}
+			},
+			upstreamServed: () => Promise.resolve(new Map())
 		};
 
 		return {
