@@ -338,6 +338,7 @@ const partitionSchema = z.object({
 	closureTargets: z.array(storePathSchema).default([]),
 	dependencyBuilds: z.array(dependencyBuildSchema).default([]),
 	dependencyCopies: z.array(dependencyCopySchema).default([]),
+	repairBuilds: z.array(dependencyBuildSchema).default([]),
 	counts: z.object({
 		willBuild: z.number(),
 		willSubstitute: z.number(),
@@ -1187,7 +1188,13 @@ export async function buildCohortAction(
 				...unqueryable.map((member) => member.installable)
 			])
 		];
-		if (buildInstallables.length > 0) {
+		// A cohort publishes repaired build inputs from the runner's store. Only
+		// a streamed local build can do that.
+		const repairBuilds =
+			execution.kind === 'local' && inputs.publish === 'built'
+				? (partition?.repairBuilds ?? [])
+				: [];
+		if (buildInstallables.length > 0 || repairBuilds.length > 0) {
 			warnAboutSkippedCleanup(inputs, reporter);
 		}
 		const remoteTargets = [
@@ -1201,7 +1208,9 @@ export async function buildCohortAction(
 		// A remote-store cohort instead keeps one daemon connection open from its
 		// keyed build results through receipt and root publication.
 		const isStreamed =
-			inputs.push && inputs.store === '' && buildInstallables.length > 0;
+			inputs.push &&
+			inputs.store === '' &&
+			(buildInstallables.length > 0 || repairBuilds.length > 0);
 		const localDependencyBuilds =
 			execution.kind === 'local'
 				? retainedDependencyBuilds(partition, buildInstallables)
@@ -1234,7 +1243,12 @@ export async function buildCohortAction(
 					environment,
 					runCupboard,
 					cupboardRunDependencies,
-					inputs.publish === 'built' ? localDependencyBuilds : [],
+					inputs.publish === 'built'
+						? uniqueDependencyBuilds([
+								...localDependencyBuilds,
+								...repairBuilds
+							])
+						: [],
 					dependencySupport.isBuildPushReading ? buildInputsFile : undefined
 				);
 				buildUploads = uploadTally(results);
@@ -2681,6 +2695,31 @@ export function cohortBuildPushArguments(
 	];
 }
 
+/**
+Returns the dependency builds in their order without a second build of any
+path. Of several builds of one path, the first remains.
+*/
+function uniqueDependencyBuilds(
+	builds: readonly RemoteDependencyBuild[]
+): readonly RemoteDependencyBuild[] {
+	const seen = new Set<StorePathString>();
+
+	return builds.filter((build) => {
+		if (seen.has(build.path)) {
+			return false;
+		}
+
+		seen.add(build.path);
+
+		return true;
+	});
+}
+
+/**
+The cohorts file of a supervised build-push run. A cohort with dependency
+builds but no targets to build, such as one that only repairs build inputs of
+retained targets, runs as one cohort without installables.
+*/
 function supervisedCohortsFile(
 	dependencyBuilds: readonly RemoteDependencyBuild[],
 	buildInstallables: readonly string[],
@@ -2688,10 +2727,20 @@ function supervisedCohortsFile(
 	shouldSeparateTargets: boolean,
 	provenanceRebuilds: ReadonlySet<string>
 ): { readonly cohorts: readonly Record<string, unknown>[] } {
-	const { cohorts } = buildPushCohortsFile(buildInstallables, maxJobs, {
+	const built = buildPushCohortsFile(buildInstallables, maxJobs, {
 		shouldSeparateTargets,
 		rebuildInstallables: provenanceRebuilds
-	});
+	}).cohorts;
+	const cohorts =
+		built.length === 0 && dependencyBuilds.length > 0
+			? [
+					{
+						installables: [],
+						keepGoing: !shouldSeparateTargets,
+						...(maxJobs !== '' && { maxJobs: Number(maxJobs) })
+					}
+				]
+			: built;
 	return {
 		cohorts: cohorts.map((cohort, index) => ({
 			...cohort,

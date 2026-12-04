@@ -485,8 +485,33 @@ The run asks each upstream substituter for its `nix-cache-info` and retries a
 network error, a 408, a 429 and a 502, 503 or 504 status. An upstream that
 answers with any other client error, such as 404, is not a binary cache and
 doesn't count. When an upstream gives no answer after the retries or answers
-with a server error, the run fails, because it would otherwise publish every
-path that the upstream serves.
+with a server error, build-push and the plan's repair pass fail, because they
+would otherwise publish or repair every path that the upstream serves.
+
+A target that the plan retains without a build was published by an earlier run,
+which may not have published its build inputs. When such a target's derivation
+sets `allowSubstitutes = false`, the plan collects the build inputs that its
+consumers need, in the same way. It asks the destination and the caches that
+consumers can use about each one. Consumers don't read the reuse view or the
+reference source, so an input that only those serve is missing too. The cohort
+builds each missing build input, or substitutes it or takes it from the runner's
+store when it can, and publishes it. The target stays retained. A repair build
+realises the input from the output of the derivation that produces it. The plan
+read that derivation from the runner's store. The plan's measurement of the
+cohort's disk use includes the repair builds. The plan queries the repair
+builds' unknown paths again without the narinfo cache. It then applies the
+unknown-path ceiling once, to the unknown paths of the targets and of the repair
+builds together. It counts each path once and drops a path that a repair build
+can build or substitute.
+
+The plan can't check every build input. It leaves out a local build with a build
+input whose path is known only after that input is built, such as an output of a
+floating content-addressed derivation, as the closure check does. Cupboard
+serves no realisations, so consumers build such an input themselves. The plan
+checks none of the build inputs of such a build, including the ones whose paths
+are known, so it repairs none of them, even when the runner's store has realised
+them. When the target, or a build input that refuses substitution, is such a
+build, the plan keeps the target retained and warns about it.
 
 The run root protects the published intermediates; only requested outputs enter
 target roots. A remote store or an untrusted local daemon cannot report and
@@ -570,13 +595,21 @@ network, because a consumer elsewhere can't reach it. A path that only such a
 substituter serves is a gap.
 
 A path that no cache serves is a gap: a consumer of the root would have to build
-it. On a branch run, which writes permanent roots, a gap fails the
-`Check the published closures` job. On a pull-request run, the job reports each
-gap as a warning, and the run succeeds even when the check itself fails. The job
-log has a warning for each gap. The job summary lists the gaps with the first
-five roots that need each one, up to 256 KiB of table, and links the closure
-check report. The report is an artifact that lists every gap with every root
-that needs it. GitHub keeps it for five days.
+it. A `publish: built` run publishes the paths that consumers of its targets
+need when no cache that consumers can use serves them, including the missing
+build inputs of the targets that it retains without a build. Build-push, the
+plan and this check count the same caches when the cohort jobs and the job that
+records the closure have the same Nix configuration. With the same
+configuration, a gap after such a run means that the runner's store didn't have
+the path, that a cohort could not build a missing input, or that a runtime
+reference of a root from an earlier run is missing. On a branch run, which
+writes permanent roots, a gap fails the `Check the published closures` job. On a
+pull-request run, the job reports each gap as a warning, and the run succeeds
+even when the check itself fails. The job log has a warning for each gap. The
+job summary lists the gaps with the first five roots that need each one, up to
+256 KiB of table, and links the closure check report. The report is an artifact
+that lists every gap with every root that needs it. GitHub keeps it for five
+days.
 
 Consumers that evaluate the flake produce two kinds of path themselves, so the
 check doesn't count them as gaps when no cache serves them:
@@ -695,13 +728,16 @@ configuration:
   `build: missing`, a cohort job skips this step when the plan found the output
   of every target in the destination cache or, under `publish: built`, the
   reference source. A target that selects several outputs always counts as
-  needing a build. A cohort job never skips this step with `publish: closure` or
-  `publish: none`, or when the workflow builds cupboard from source or installs
-  a release whose `plan cohort` does not accept `--complete-targets`. A cohort
-  job that skips the step still evaluates its targets, so a flake that imports
-  from a derivation can still build or download paths during that evaluation. On
-  macOS, the removal runs in the background. See [how the removal overlaps with
-  setup][background-removal] for what runs while it frees space.
+  needing a build. The plan job doesn't look for missing build inputs of the
+  targets, so a cohort job that skips the step can still find one to build. The
+  job then warns that it didn't free disk space, and its store capacity check
+  counts the build. A cohort job never skips this step with `publish: closure`
+  or `publish: none`, or when the workflow builds cupboard from source or
+  installs a release whose `plan cohort` does not accept `--complete-targets`. A
+  cohort job that skips the step still evaluates its targets, so a flake that
+  imports from a derivation can still build or download paths during that
+  evaluation. On macOS, the removal runs in the background. See [how the removal
+  overlaps with setup][background-removal] for what runs while it frees space.
 - `enable-packing: true` packs small single-target cohorts into as few jobs as
   fit within `pack-capacity` bytes of disk. It uses measured closure sizes. If
   the measurement fails, the manifest's cohorts are used as they are.

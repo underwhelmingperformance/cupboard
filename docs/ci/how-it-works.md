@@ -195,10 +195,20 @@ Each cohort job goes through these steps:
    rule. The run root keeps every dependency output that the recorded build
    inputs don't keep. With a cupboard release or a server from before build
    inputs, the job republishes into the run root the required dependency outputs
-   that configured tenant caches or reuse views have. Dependencies absent from
-   those sources cause no additional build or download. With `publish: closure`,
-   it also publishes their runtime references. With `publish: none`, it
-   publishes nothing.
+   that configured tenant caches or reuse views have. The job also publishes,
+   from the runner's store, the runtime closure of the paths that it built or
+   found in the destination, and the build inputs of its targets with
+   `allowSubstitutes = false`, when no cache that consumers can use serves them.
+   For a retained target whose derivation sets `allowSubstitutes = false`, it
+   builds and publishes each build input that is in none of the caches that
+   consumers use. The job doesn't check the build inputs of a local build that
+   has a build input whose path is known only after that input is built, such as
+   an output of a floating content-addressed derivation. Cupboard serves no
+   realisations, so consumers build such an input themselves, and the job leaves
+   those build inputs out of the repair even when the runner's store has them.
+   The plan warns about each target that needs such a build. With
+   `publish: closure`, it also publishes the runtime references of the selected
+   outputs. With `publish: none`, it publishes nothing.
 7. After publication succeeds, it sets each published target's retention root.
    The root groups' pushes of the same kind that read from the same source and
    record the same kind of receipt run as one `cupboard push`. That push sets

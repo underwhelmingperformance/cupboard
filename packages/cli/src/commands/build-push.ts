@@ -137,16 +137,23 @@ const dependencyBuildSchema = z.strictObject({
 	path: storePathSchema,
 	installables: z.array(z.string().min(1)).min(1)
 });
-const constructedCohortSchema = z.strictObject({
-	dependencyBuilds: z.array(dependencyBuildSchema).optional(),
-	installables: z.array(z.string().min(1)).min(1),
-	attempts: z.number().int().positive().optional(),
-	rebuild: z.boolean().optional(),
-	requireProvenance: z.boolean().optional(),
-	keepGoing: z.boolean().optional(),
-	// Zero is Nix's remote-builders-only setting: no local build slots.
-	maxJobs: z.number().int().nonnegative().optional()
-});
+const constructedCohortSchema = z
+	.strictObject({
+		dependencyBuilds: z.array(dependencyBuildSchema).optional(),
+		installables: z.array(z.string().min(1)),
+		attempts: z.number().int().positive().optional(),
+		rebuild: z.boolean().optional(),
+		requireProvenance: z.boolean().optional(),
+		keepGoing: z.boolean().optional(),
+		// Zero is Nix's remote-builders-only setting: no local build slots.
+		maxJobs: z.number().int().nonnegative().optional()
+	})
+	.refine(
+		(cohort) =>
+			cohort.installables.length > 0 ||
+			(cohort.dependencyBuilds?.length ?? 0) > 0,
+		'a cohort must have an installable or a dependency build'
+	);
 const cohortsFileSchema = z.strictObject({
 	cohorts: z
 		.array(z.union([commandCohortSchema, constructedCohortSchema]))

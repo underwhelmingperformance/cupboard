@@ -2639,6 +2639,8 @@ function publicationPlanResults(
 						: [],
 					dependencyBuilds: [],
 					dependencyCopies: [],
+					repairBuilds: [],
+					uncheckedBuildInputs: [],
 					counts: {
 						willBuild: 0,
 						willSubstitute: 0,
@@ -2679,6 +2681,8 @@ function publicationLocallyCopyablePlanResults(
 					rebuildSet: [],
 					dependencyBuilds: [],
 					dependencyCopies: [],
+					repairBuilds: [],
+					uncheckedBuildInputs: [],
 					counts: {
 						willBuild: members.length,
 						willSubstitute: 0,

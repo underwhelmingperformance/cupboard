@@ -1,11 +1,18 @@
-import type {
-	Nix,
-	NixDaemonTrust,
-	NixDerivedPathString,
-	NixMissingPartition,
-	NixSubstitutablePathInfo,
-	UnreachableSubstituter
+import {
+	consumerBuildInputs,
+	hasUnresolvedLocalBuild,
+	localBuildGraph,
+	type Nix,
+	type NixDaemonTrust,
+	type NixDerivedPathString,
+	type NixMissingPartition,
+	type NixSubstitutablePathInfo,
+	type UnreachableSubstituter
 } from '@cupboard/nix';
+import {
+	type Derivation,
+	derivationPathOf
+} from '@cupboard/nix-store/derivation';
 import {
 	type CacheScope,
 	type RootName,
@@ -22,7 +29,9 @@ import {
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
 import { transientExitCode } from '@cupboard/shared/errors';
 
+import { isAbortError } from '../abort.ts';
 import { CliError, CliUsageError } from '../errors.ts';
+import type { ConsumerSubstitutable } from '../nix/substitutable.ts';
 
 /**
 A target with no `expectedPath` is content-addressed or otherwise floating.
@@ -215,6 +224,27 @@ export interface AvailabilityPartitionOptions {
 		candidate: UpstreamAvailabilityCandidate
 	) => Promise<UpstreamAvailabilityVerdict>;
 	readonly ceiling: AvailabilityCeilingConfig;
+	/**
+	With `publish: built`, the plan looks for build inputs of retained targets
+	that no cache serves, using these operations. Without them, it does not.
+	*/
+	readonly buildInputRepair?: BuildInputRepairOperations;
+}
+
+/**
+The operations with which the plan finds the missing build inputs of retained
+targets.
+*/
+export interface BuildInputRepairOperations {
+	/**
+	Reads a derivation from the runner's store.
+	*/
+	readonly readDerivation: (path: StorePathString) => Promise<Derivation>;
+	/**
+	Reports which paths the substituters selected by `consumerSubstituters`
+	serve.
+	*/
+	readonly upstreamServed: ConsumerSubstitutable;
 }
 
 export interface AvailabilityPartition {
@@ -248,6 +278,22 @@ export interface AvailabilityPartition {
 	`requiredBy` lets the action omit paths used only by withdrawn targets.
 	*/
 	readonly dependencyCopies: readonly AvailabilityDependencyCopy[];
+	/**
+	Build inputs of retained targets that no cache serves. The plan retains
+	each such target without a build, and its derivation refuses
+	substitution, so its consumers build it from its build inputs. The cohort
+	realises and publishes each input, and the target stays retained.
+	`requiredBy` lists the retained targets whose consumers need the input.
+	*/
+	readonly repairBuilds: readonly AvailabilityDependencyBuild[];
+	/**
+	The retained targets whose build inputs the plan did not check. Each needs
+	a local build with a build input whose path is known only after that input
+	is built. The plan leaves such a build out, as the closure check does, and
+	keeps the target retained. Cupboard serves no realisations, so consumers
+	build such an input themselves.
+	*/
+	readonly uncheckedBuildInputs: readonly NixDerivedPathString[];
 	readonly counts: {
 		readonly willBuild: number;
 		readonly willSubstitute: number;
@@ -470,17 +516,6 @@ export async function partitionAvailability(
 	const ceiling = classifiedUnknowns.ceiling;
 	const unreachableSubstituters = await options.store.unreachableSubstituters();
 
-	if (partition.unknown.length > ceiling.value) {
-		throw new UnknownPathsCeilingError(
-			unknownPathDetails(partition.unknown, options.targets, ceiling),
-			ceiling,
-			partition.downloadSize,
-			partition.narSize,
-			options.storeIdentity,
-			unreachableSubstituters.map(({ uri }) => uri)
-		);
-	}
-
 	const attachOnly: StorePathString[] = [];
 	const publishByReference: StorePathString[] = [];
 	const leftUpstream: StorePathString[] = [];
@@ -497,6 +532,42 @@ export async function partitionAvailability(
 			substituter
 		)
 	}));
+	const { repairs, measure: repairMeasure } = await repairsWithinCeiling(
+		classified
+			.filter(
+				({ classification }) =>
+					classification.bucket === 'attachOnly' ||
+					classification.bucket === 'publishByReference'
+			)
+			.map(({ target }) => target),
+		partition,
+		ceiling,
+		unreachableSubstituters,
+		options
+	);
+	const repairMissing = repairMeasure.missing;
+	const unknown = eachOnce(
+		partition.unknown.filter(
+			(storePath) => !repairMeasure.classified.has(storePath)
+		),
+		repairMissing.unknown
+	);
+	const unknownCeiling =
+		repairMeasure.ceiling.source === 'untrusted-fallback'
+			? repairMeasure.ceiling
+			: ceiling;
+
+	if (unknown.length > unknownCeiling.value) {
+		throw new UnknownPathsCeilingError(
+			unknownPathDetails(unknown, options.targets, unknownCeiling),
+			unknownCeiling,
+			partition.downloadSize + repairMissing.downloadSize,
+			partition.narSize + repairMissing.narSize,
+			options.storeIdentity,
+			unreachableSubstituters.map(({ uri }) => uri)
+		);
+	}
+
 	const rejections = await confirmCandidates(classified, options);
 	const rejectedPaths = new Set(
 		rejections.map((rejection) => rejection.storePath)
@@ -504,6 +575,7 @@ export async function partitionAvailability(
 	for (const { target, classification } of classified) {
 		addToBucket(buckets, target, confirmed(classification, rejectedPaths));
 	}
+
 	const closureTargets =
 		publish === 'closure'
 			? [...new Set([...attachOnly, ...publishByReference])]
@@ -519,20 +591,126 @@ export async function partitionAvailability(
 		closureTargets,
 		dependencyBuilds: finallyAccounted.dependencyBuilds,
 		dependencyCopies: finallyAccounted.dependencyCopies,
+		repairBuilds: repairs.repairBuilds,
+		uncheckedBuildInputs: repairs.unchecked.map((target) => target.installable),
 		counts: {
-			willBuild: partition.willBuild.length,
-			willSubstitute: partition.willSubstitute.length,
-			unknown: partition.unknown.length
+			willBuild: partition.willBuild.length + repairMissing.willBuild.length,
+			willSubstitute:
+				partition.willSubstitute.length + repairMissing.willSubstitute.length,
+			unknown: unknown.length
 		},
-		downloadSize: partition.downloadSize,
-		narSize: partition.narSize,
+		downloadSize: partition.downloadSize + repairMissing.downloadSize,
+		narSize: partition.narSize + repairMissing.narSize,
 		alreadyValid: validPaths
 			.map((storePath) => storePathSchema.parse(storePath))
 			.toSorted(byCodeUnit),
-		unknownCount: partition.unknown.length,
-		ceiling,
+		unknownCount: unknown.length,
+		ceiling: unknownCeiling,
 		unreachableSubstituters
 	};
+}
+
+/**
+Finds and measures the repairs of the retained targets' build inputs. When the
+repair pass fails and the first measurement alone has more unknown paths than
+`ceiling` allows, the plan refuses with that measurement. The failure often has
+the same cause as the unknown paths, such as an unreachable upstream, and the
+refusal lists the unknown paths and the unreachable substituters.
+*/
+async function repairsWithinCeiling(
+	retained: readonly AvailabilityTarget[],
+	partition: NixMissingPartition,
+	ceiling: AvailabilityCeiling,
+	unreachableSubstituters: readonly UnreachableSubstituter[],
+	options: AvailabilityPartitionOptions
+): Promise<{
+	readonly repairs: RetainedBuildInputRepairs;
+	readonly measure: Awaited<ReturnType<typeof measureRepairs>>;
+}> {
+	try {
+		const repairs = await retainedBuildInputRepairs(retained, options);
+
+		return {
+			repairs,
+			measure: await measureRepairs(repairs, partition, options)
+		};
+	} catch (error) {
+		if (isAbortError(error) || partition.unknown.length <= ceiling.value) {
+			throw error;
+		}
+
+		throw new UnknownPathsCeilingError(
+			unknownPathDetails(partition.unknown, options.targets, ceiling),
+			ceiling,
+			partition.downloadSize,
+			partition.narSize,
+			options.storeIdentity,
+			unreachableSubstituters.map(({ uri }) => uri)
+		);
+	}
+}
+
+/**
+Measures what the repair builds realise beyond `measured`, the measurement of
+the targets that the plan did not retain. Unknown paths go through the same
+fresh query and fallback as the first measurement's. A path that `measured`
+already counts is left out, the sizes come from the substitutable offers of
+the remaining paths, and `classified` lists every path that the repair
+measurement can build or substitute, so the caller can drop it from the
+unknown paths.
+*/
+async function measureRepairs(
+	repairs: RetainedBuildInputRepairs,
+	measured: NixMissingPartition,
+	options: AvailabilityPartitionOptions
+): Promise<{
+	readonly missing: NixMissingPartition;
+	readonly classified: ReadonlySet<StorePathString>;
+	readonly ceiling: AvailabilityCeiling;
+}> {
+	const installables = repairs.repairBuilds.map(
+		(build) => build.installables[0]
+	);
+
+	if (installables.length === 0) {
+		return {
+			missing: emptyMissingPartition(),
+			classified: new Set(),
+			ceiling: { value: options.ceiling.value, source: 'configured' }
+		};
+	}
+
+	const refreshed = await classifyUnknowns(
+		await options.store.queryMissing(installables),
+		new Map(),
+		options
+	);
+	const answer = refreshed.partition;
+	const substituted = uncounted(answer.willSubstitute, measured.willSubstitute);
+	const offers =
+		substituted.length === 0
+			? []
+			: await options.store.querySubstitutablePathInfos(substituted);
+
+	return {
+		missing: {
+			willBuild: uncounted(answer.willBuild, measured.willBuild),
+			willSubstitute: substituted,
+			unknown: uncounted(answer.unknown, measured.unknown),
+			...sumSubstitutableBytes(offers)
+		},
+		classified: new Set([...answer.willBuild, ...answer.willSubstitute]),
+		ceiling: refreshed.ceiling
+	};
+}
+
+function uncounted(
+	paths: readonly StorePathString[],
+	counted: readonly StorePathString[]
+): StorePathString[] {
+	const known = new Set(counted);
+
+	return paths.filter((storePath) => !known.has(storePath));
 }
 
 // A derived-path query stops when the selected store lacks the derivation. Ask
@@ -1197,6 +1375,138 @@ export function classify(
 	}
 
 	return { bucket: 'buildSet' };
+}
+
+/**
+The repairs that {@link retainedBuildInputRepairs} schedules, and the retained
+targets whose build inputs it could not all check.
+*/
+interface RetainedBuildInputRepairs {
+	/**
+	The builds that realise the missing build inputs.
+	*/
+	readonly repairBuilds: readonly AvailabilityDependencyBuild[];
+	/**
+	The targets that stay retained although the walk left out a local build
+	that their consumers build.
+	*/
+	readonly unchecked: readonly AvailabilityTarget[];
+}
+
+/**
+Finds the build inputs of the retained targets when consumers need them and
+no cache that consumers use serves them. A target whose derivation refuses
+substitution is built by its consumers, so they need the target's build
+inputs, and the build inputs of each build input that also refuses
+substitution. The plan asks the destination and then the substituters
+selected by `consumerSubstituters`. Consumers do not read the reuse view or
+the reference source, so a path that only those serve is missing too. A
+missing path becomes a repair build, which realises the path from the
+derivation output that produces it, through the runner's substituters where
+they serve it.
+
+A repair build uses the derivation outputs that the plan recorded for the
+path. For a path that no planned derivation produces, it uses the output of
+the derivation that produces the path. The walk read that derivation from the
+runner's store. The walk leaves out a local build when one of the build's
+inputs has a path that is known only after that input is built, as the closure
+check does, so it checks none of that build's inputs. A target that needs such
+a build stays retained and is listed as unchecked.
+*/
+async function retainedBuildInputRepairs(
+	retained: readonly AvailabilityTarget[],
+	options: AvailabilityPartitionOptions
+): Promise<RetainedBuildInputRepairs> {
+	const repair = options.buildInputRepair;
+
+	if (
+		repair === undefined ||
+		options.publish !== 'built' ||
+		options.build === 'rebuild'
+	) {
+		return { repairBuilds: [], unchecked: [] };
+	}
+
+	const candidates = retained.flatMap((target) => {
+		const derivation =
+			target.plannedLocalDerivation ?? derivationPathOf(target.installable);
+
+		return derivation === undefined || target.expectedPath === undefined
+			? []
+			: { target, derivation, output: target.expectedPath };
+	});
+
+	if (candidates.length === 0) {
+		return { repairBuilds: [], unchecked: [] };
+	}
+
+	const producers = new Map<StorePathString, NixDerivedPathString>();
+	const graph = await localBuildGraph(
+		[...new Set(candidates.map(({ derivation }) => derivation))],
+		{
+			readDerivation: async (derivationPath) => {
+				const term = await repair.readDerivation(derivationPath);
+
+				for (const [name, output] of term.outputs) {
+					if (output !== undefined) {
+						producers.set(output, `${derivationPath}^${name}`);
+					}
+				}
+
+				return term;
+			}
+		}
+	);
+	const owners = new Map<StorePathString, Set<AvailabilityTarget>>();
+
+	for (const { target, output } of candidates) {
+		const inputs = consumerBuildInputs(output, graph);
+
+		for (const input of inputs) {
+			const inputOwners = owners.get(input) ?? new Set<AvailabilityTarget>();
+
+			inputOwners.add(target);
+			owners.set(input, inputOwners);
+		}
+	}
+
+	const inputs = owners.keys().toArray();
+	const destination = await options.destinationProbes.destinationServed(inputs);
+	const outsideDestination = inputs.filter((input) => !destination.has(input));
+	const upstream = await repair.upstreamServed(outsideDestination);
+	const missing = outsideDestination
+		.filter((input) => !upstream.has(input))
+		.toSorted(byCodeUnit);
+	const unchecked = [
+		...new Set(
+			candidates.flatMap(({ target, derivation }) =>
+				hasUnresolvedLocalBuild(derivation, graph) ? [target] : []
+			)
+		)
+	];
+	const repairBuilds = missing.flatMap((input) => {
+		const producer = producers.get(input);
+		const [installable, ...otherInstallables] =
+			options.plannedLocalOutputs?.get(input) ??
+			(producer === undefined ? [] : [producer]);
+		const [owner, ...otherOwners] = [...(owners.get(input) ?? [])].map(
+			(target) => target.installable
+		);
+
+		if (installable === undefined || owner === undefined) {
+			return [];
+		}
+
+		const build: AvailabilityDependencyBuild = {
+			path: input,
+			installables: [installable, ...otherInstallables],
+			requiredBy: [owner, ...otherOwners]
+		};
+
+		return [build];
+	});
+
+	return { repairBuilds, unchecked };
 }
 
 interface Buckets {

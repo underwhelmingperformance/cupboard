@@ -178,11 +178,13 @@ on:
           destination lacks from the reference source, reuse view or tenant read
           caches. Outside pull requests it records their build inputs when the
           trust rule grants build-inputs:record, and it keeps in the run root
-          the ones whose build inputs it does not record. A dependency output
-          that neither the destination nor those sources have is not kept.
-          `closure` also publishes their runtime references. With publication
-          enabled, a successful run with no selected outputs replaces its
-          retention roots with empty path lists.
+          the ones whose build inputs it does not record. It also publishes
+          paths from the runner's store when consumers need them and no cache
+          serves them, and builds and publishes a missing build input of a
+          target that it retains without a build. `closure` also publishes the
+          runtime references of the selected outputs. With publication enabled,
+          a successful run with no selected outputs replaces its retention roots
+          with empty path lists.
         required: false
         default: built
         type: string

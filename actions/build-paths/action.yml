@@ -75,8 +75,9 @@ inputs:
   publish:
     description: >-
       Publication scope: none, outputs, built, or closure. Built includes
-      completed intermediate outputs observed through the build hook and
-      required dependency outputs available from configured tenant caches. The
+      completed intermediate outputs observed through the build hook, required
+      dependency outputs available from configured tenant caches, and paths from
+      the runner's store when consumers need them and no cache serves them. The
       selected store must be local or a trusted local daemon, with no configured
       post-build hook.
     required: false

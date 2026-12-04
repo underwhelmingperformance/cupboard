@@ -3811,6 +3811,63 @@ describe('runBuildPush', () => {
 		});
 	});
 
+	it('publishes the path of a dependency build when the cohort has no targets', async () => {
+		const run = await runFlow({
+			constructed: {
+				succeedOn: 1,
+				suppressEvent: true,
+				installables: [],
+				dependencyBuilds: [{ path: pathB, installables: [`${drvB}^out`] }]
+			},
+			valid: [pathB],
+			alreadyValid: [pathB],
+			action: 'upload',
+			options: { publicationScope: 'built', referenceDependencies: false }
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			commands: run.commands,
+			paths: receipt.paths,
+			uploaded: receipt.uploaded,
+			settledTargets: run.settledTargets
+		}).toStrictEqual({
+			error: undefined,
+			commands: [{ rebuild: false, installables: [`${drvB}^out`] }],
+			paths: [pathB],
+			uploaded: [pathB],
+			settledTargets: []
+		});
+	});
+
+	it('publishes a runtime reference of a dependency build that the destination already has when the cohort has no targets', async () => {
+		const run = await runFlow({
+			constructed: {
+				succeedOn: 1,
+				suppressEvent: true,
+				installables: [],
+				dependencyBuilds: [{ path: pathB, installables: [`${drvB}^out`] }]
+			},
+			valid: [pathB, pathC],
+			alreadyValid: [pathB],
+			references: new Map([[pathB, [pathC]]]),
+			action: 'skip',
+			options: { publicationScope: 'built', referenceDependencies: false }
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			paths: receipt.paths,
+			negotiated: run.negotiatedPaths.at(-1)
+		}).toStrictEqual({
+			error: undefined,
+			paths: [pathB, pathC],
+			negotiated: [pathC]
+		});
+	});
+
 	it('preserves the reconciled target receipt when reference authentication fails', async () => {
 		const fixture = {
 			tenantDependency: true,

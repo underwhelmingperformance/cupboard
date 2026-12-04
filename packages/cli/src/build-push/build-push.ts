@@ -810,6 +810,13 @@ async function runInvocation(
 		}
 	}
 
+	if (invocation.build.installables.length === 0) {
+		return {
+			exit: { status: 0, signal: undefined },
+			attempts: dependencyAttempts
+		};
+	}
+
 	const target =
 		invocation.build.rebuild === true
 			? await runRebuild(
@@ -2045,7 +2052,9 @@ async function publishUnservedRequiredPaths(
 	if (
 		options.publicationScope !== 'built' ||
 		options.invocation.kind !== 'constructed' ||
-		(publication.uploaded.length === 0 && publication.targets.length === 0)
+		(publication.uploaded.length === 0 &&
+			publication.targets.length === 0 &&
+			receipt.paths.length === 0)
 	) {
 		return receipt;
 	}
@@ -2290,12 +2299,17 @@ async function settleRun(
 		);
 		const publishedTargets = selection.published;
 		const targetSet = new Set(targetPaths);
+		const dependencyPaths = await realisedDependencyBuilds(
+			options,
+			dependencies
+		);
 		const intermediates = new Set([
 			...declaredIntermediates,
 			...(options.publicationScope === undefined ||
 			options.publicationScope === 'built'
 				? facts.eventPaths.filter((eventPath) => !targetSet.has(eventPath))
-				: [])
+				: []),
+			...dependencyPaths.filter((storePath) => !targetSet.has(storePath))
 		]);
 		const targets: readonly ReconcileTarget[] = publishedTargets.map(
 			(targetPath) => ({
@@ -2517,6 +2531,36 @@ async function settleRun(
 			cause: classification.cause
 		});
 	}
+}
+
+/**
+The paths of the invocation's dependency builds that the store now holds. A
+`built` publication publishes them whether the run built them or found them
+already valid, because the plan schedules a dependency build only for a path
+that the run must publish.
+*/
+async function realisedDependencyBuilds(
+	options: BuildPushRunOptions,
+	dependencies: BuildPushDependencies
+): Promise<readonly StorePathString[]> {
+	if (
+		options.publicationScope !== 'built' ||
+		options.invocation.kind !== 'constructed'
+	) {
+		return [];
+	}
+
+	const paths = (options.invocation.build.dependencyBuilds ?? []).map(
+		(dependency) => dependency.path
+	);
+
+	if (paths.length === 0) {
+		return [];
+	}
+
+	const valid = await dependencies.store.queryValidPaths(paths);
+
+	return valid.map((storePath) => storePathSchema.parse(storePath));
 }
 
 async function closureExpansion(

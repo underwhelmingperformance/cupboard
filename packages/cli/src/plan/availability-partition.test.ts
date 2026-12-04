@@ -1,10 +1,12 @@
-import type {
-	Nix,
-	NixDerivedPathString,
-	NixMissingPartition,
-	NixSubstitutablePathInfo,
-	UnreachableSubstituter
+import {
+	CacheProbeFailedError,
+	type Nix,
+	type NixDerivedPathString,
+	type NixMissingPartition,
+	type NixSubstitutablePathInfo,
+	type UnreachableSubstituter
 } from '@cupboard/nix';
+import { Derivation } from '@cupboard/nix-store/derivation';
 import {
 	type RootName,
 	rootNameSchema,
@@ -15,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	type AvailabilityCeilingConfig,
+	type AvailabilityDependencyBuild,
 	type AvailabilityPartition,
 	type AvailabilityPartitionOptions,
 	type AvailabilityTarget,
@@ -173,6 +176,8 @@ function expectedPartition(
 		closureTargets: [],
 		dependencyBuilds: [],
 		dependencyCopies: [],
+		repairBuilds: [],
+		uncheckedBuildInputs: [],
 		counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
 		downloadSize: 0,
 		narSize: 0,
@@ -2087,6 +2092,8 @@ describe('partitionAvailability', () => {
 				leftUpstreamRejections: [],
 				buildSet: [appInstallable, otherInstallable],
 				rebuildSet: [],
+				repairBuilds: [],
+				uncheckedBuildInputs: [],
 				closureTargets: [],
 				dependencyBuilds: [
 					{
@@ -2179,6 +2186,8 @@ describe('partitionAvailability', () => {
 			leftUpstreamRejections: [],
 			buildSet: [appInstallable],
 			rebuildSet: [],
+			repairBuilds: [],
+			uncheckedBuildInputs: [],
 			closureTargets: [],
 			dependencyBuilds: [
 				{
@@ -2286,4 +2295,669 @@ describe('partitionAvailability', () => {
 			source: 'configured'
 		});
 	});
+});
+
+describe('partitionAvailability repairs for retained local builds', () => {
+	const checkDerivation = path('11111111111111111111111111111111-check.drv');
+	const toolDerivation = path('22222222222222222222222222222222-tool.drv');
+	const inputDerivation = path('33333333333333333333333333333333-input.drv');
+	const innerDerivation = path('44444444444444444444444444444444-inner.drv');
+	const checkOut = path('55555555555555555555555555555555-check');
+	const toolOut = path('66666666666666666666666666666666-tool');
+	const inputOut = path('77777777777777777777777777777777-input');
+	const innerOut = path('88888888888888888888888888888888-inner');
+	const checkInstallable: NixDerivedPathString = `${checkDerivation}^out`;
+	const toolInstallable: NixDerivedPathString = `${toolDerivation}^out`;
+	const inputInstallable: NixDerivedPathString = `${inputDerivation}^out`;
+	const innerInstallable: NixDerivedPathString = `${innerDerivation}^out`;
+
+	function derivation(
+		output: StorePathString,
+		inputs: readonly StorePathString[],
+		canSubstitute: boolean
+	): Derivation {
+		const inputTerms = inputs.map((input) => `("${input}",["out"])`);
+		const environment = canSubstitute ? '' : '("allowSubstitutes","")';
+
+		return Derivation.parse(
+			`Derive([("out","${output}","","")],[${inputTerms.join(',')}],[],"x86_64-linux","/bin/sh",[],[${environment}])`
+		);
+	}
+
+	// The check builds the tool and the input, and the tool builds the inner
+	// path. The check and the tool refuse substitution.
+	function derivations(
+		isCheckLocal = true
+	): ReadonlyMap<StorePathString, Derivation> {
+		return new Map([
+			[
+				checkDerivation,
+				derivation(checkOut, [toolDerivation, inputDerivation], !isCheckLocal)
+			],
+			[toolDerivation, derivation(toolOut, [innerDerivation], false)],
+			[inputDerivation, derivation(inputOut, [], true)],
+			[innerDerivation, derivation(innerOut, [], true)]
+		]);
+	}
+
+	const checkTarget = target({
+		attr: 'checks.x86_64-linux.check',
+		installable: checkInstallable,
+		expectedPath: checkOut,
+		plannedLocalDerivation: checkDerivation
+	});
+	const allOutputs: ReadonlyMap<
+		StorePathString,
+		readonly NixDerivedPathString[]
+	> = new Map([
+		[checkOut, [checkInstallable]],
+		[toolOut, [toolInstallable]],
+		[inputOut, [inputInstallable]],
+		[innerOut, [innerInstallable]]
+	]);
+
+	interface Caches {
+		readonly destination: readonly StorePathString[];
+		readonly view?: readonly StorePathString[];
+		readonly upstream?: readonly StorePathString[];
+	}
+
+	async function partition(
+		caches: Caches,
+		options: {
+			readonly overrides?: Partial<AvailabilityPartitionOptions>;
+			readonly graph?: ReadonlyMap<StorePathString, Derivation>;
+		} = {}
+	): Promise<{
+		readonly partition: AvailabilityPartition;
+		readonly reads: readonly StorePathString[];
+	}> {
+		const reads: StorePathString[] = [];
+		const destination = new Set(caches.destination);
+		const view = new Set(caches.view);
+		const upstream = new Set(caches.upstream);
+		const graph = options.graph ?? derivations();
+		const served =
+			(cache: ReadonlySet<StorePathString>) =>
+			(paths: readonly StorePathString[]) =>
+				Promise.resolve(
+					new Set(paths.filter((storePath) => cache.has(storePath)))
+				);
+		const result = await partitionAvailability(
+			baseOptions({
+				targets: [checkTarget],
+				publish: 'built',
+				plannedLocalOutputs: allOutputs,
+				destinationProbes: {
+					destinationServed: served(destination),
+					viewServed: served(view)
+				},
+				buildInputRepair: {
+					readDerivation: (derivationPath) => {
+						reads.push(derivationPath);
+						const term = graph.get(derivationPath);
+
+						return term === undefined
+							? Promise.reject(
+									new Error(`unexpected read of ${derivationPath}`)
+								)
+							: Promise.resolve(term);
+					},
+					upstreamServed: (paths) =>
+						Promise.resolve(
+							new Map(
+								paths
+									.filter((storePath) => upstream.has(storePath))
+									.map((storePath) => [storePath, []])
+							)
+						)
+				},
+				...options.overrides
+			})
+		);
+
+		return { partition: result, reads: [...new Set(reads)] };
+	}
+
+	const inputCases: readonly {
+		readonly name: string;
+		readonly caches: Caches;
+		readonly repairBuilds: readonly AvailabilityDependencyBuild[];
+	}[] = [
+		{
+			name: 'absent from every cache',
+			caches: { destination: [checkOut, innerOut] },
+			repairBuilds: [
+				{
+					path: inputOut,
+					installables: [inputInstallable],
+					requiredBy: [checkInstallable]
+				}
+			]
+		},
+		{
+			name: 'in the destination, as after a repair',
+			caches: { destination: [checkOut, innerOut, inputOut] },
+			repairBuilds: []
+		},
+		{
+			name: 'served by a configured substituter',
+			caches: { destination: [checkOut, innerOut], upstream: [inputOut] },
+			repairBuilds: []
+		},
+		{
+			name: 'only in the reuse view or reference source',
+			caches: { destination: [checkOut, innerOut], view: [inputOut] },
+			repairBuilds: [
+				{
+					path: inputOut,
+					installables: [inputInstallable],
+					requiredBy: [checkInstallable]
+				}
+			]
+		}
+	];
+
+	it.each(inputCases)(
+		'repairs a build input of a retained local build that is $name',
+		async ({ caches, repairBuilds }) => {
+			const result = await partition(caches);
+
+			expect(result.partition).toStrictEqual(
+				expectedPartition({ attachOnly: [checkOut], repairBuilds })
+			);
+		}
+	);
+
+	it('lists a retained target once for an input that two of its local builds need', async () => {
+		const graph = new Map([
+			...derivations(),
+			[
+				checkDerivation,
+				derivation(checkOut, [toolDerivation, innerDerivation], false)
+			]
+		]);
+		const result = await partition(
+			{ destination: [checkOut, inputOut] },
+			{ graph }
+		);
+
+		expect(result.partition).toStrictEqual(
+			expectedPartition({
+				attachOnly: [checkOut],
+				repairBuilds: [
+					{
+						path: innerOut,
+						installables: [innerInstallable],
+						requiredBy: [checkInstallable]
+					}
+				]
+			})
+		);
+	});
+
+	it('repairs only the missing input of a local build among the build inputs', async () => {
+		const result = await partition({ destination: [checkOut, inputOut] });
+
+		expect(result.partition).toStrictEqual(
+			expectedPartition({
+				attachOnly: [checkOut],
+				repairBuilds: [
+					{
+						path: innerOut,
+						installables: [innerInstallable],
+						requiredBy: [checkInstallable]
+					}
+				]
+			})
+		);
+	});
+
+	it('does not walk a retained target that allows substitution', async () => {
+		const result = await partition(
+			{ destination: [checkOut] },
+			{ graph: derivations(false) }
+		);
+
+		expect(result).toStrictEqual({
+			partition: expectedPartition({ attachOnly: [checkOut] }),
+			reads: [checkDerivation]
+		});
+	});
+
+	it('repairs a missing input that no planned derivation produces from the derivation output that the walk read', async () => {
+		const result = await partition(
+			{ destination: [checkOut, innerOut] },
+			{ overrides: { plannedLocalOutputs: new Map() } }
+		);
+
+		expect(result.partition).toStrictEqual(
+			expectedPartition({
+				attachOnly: [checkOut],
+				repairBuilds: [
+					{
+						path: inputOut,
+						installables: [inputInstallable],
+						requiredBy: [checkInstallable]
+					}
+				]
+			})
+		);
+	});
+
+	it('keeps a target retained and lists it as unchecked when a local build that consumers build has a build input of unknown path', async () => {
+		const floatingInner = Derivation.parse(
+			'Derive([("out","","r:sha256","")],[],[],"x86_64-linux","/bin/sh",[],[])'
+		);
+		const store = new RecordingStore();
+		const result = await partition(
+			{ destination: [checkOut, inputOut, toolOut] },
+			{
+				graph: new Map([...derivations(), [innerDerivation, floatingInner]]),
+				overrides: { store }
+			}
+		);
+
+		expect({
+			partition: result.partition,
+			queries: store.missingCalls
+		}).toStrictEqual({
+			partition: expectedPartition({
+				attachOnly: [checkOut],
+				uncheckedBuildInputs: [checkInstallable]
+			}),
+			queries: []
+		});
+	});
+
+	it('repairs a missing input of a target that it lists as unchecked', async () => {
+		const floatingInner = Derivation.parse(
+			'Derive([("out","","r:sha256","")],[],[],"x86_64-linux","/bin/sh",[],[])'
+		);
+		const result = await partition(
+			{ destination: [checkOut, toolOut] },
+			{
+				graph: new Map([...derivations(), [innerDerivation, floatingInner]]),
+				overrides: { plannedLocalOutputs: new Map() }
+			}
+		);
+
+		expect(result.partition).toStrictEqual(
+			expectedPartition({
+				attachOnly: [checkOut],
+				repairBuilds: [
+					{
+						path: inputOut,
+						installables: [inputInstallable],
+						requiredBy: [checkInstallable]
+					}
+				],
+				uncheckedBuildInputs: [checkInstallable]
+			})
+		);
+	});
+
+	it('walks a retained target without a planned derivation through its installable', async () => {
+		const { plannedLocalDerivation: _, ...unplanned } = checkTarget;
+		const result = await partition(
+			{ destination: [checkOut, innerOut] },
+			{ overrides: { targets: [unplanned] } }
+		);
+
+		expect(result.partition).toStrictEqual(
+			expectedPartition({
+				attachOnly: [checkOut],
+				repairBuilds: [
+					{
+						path: inputOut,
+						installables: [inputInstallable],
+						requiredBy: [checkInstallable]
+					}
+				]
+			})
+		);
+	});
+
+	it('refuses a plan whose repair builds exceed the unknown-path ceiling', async () => {
+		const store = new RecordingStore(
+			missingWith({
+				unknown: Array.from({ length: 6 }, (_, index) =>
+					path(`${String(index).repeat(32)}-unknown`)
+				)
+			})
+		);
+		const outcome = await rejectionOf(
+			partition(
+				{ destination: [checkOut, innerOut] },
+				{
+					overrides: {
+						store,
+						requeryUnknown: () => Promise.resolve({ kind: 'already-fresh' })
+					}
+				}
+			)
+		);
+
+		expect(outcome).toBeInstanceOf(UnknownPathsCeilingError);
+	});
+
+	it('refreshes the unknown paths of the repair builds before it applies the ceiling', async () => {
+		const unknown = Array.from({ length: 6 }, (_, index) =>
+			path(`${String(index).repeat(32)}-unknown`)
+		);
+		const store = new RecordingStore(missingWith({ unknown }));
+		const requeries: (readonly StorePathString[])[] = [];
+		const result = await partition(
+			{ destination: [checkOut, innerOut] },
+			{
+				overrides: {
+					store,
+					requeryUnknown: (paths) => {
+						requeries.push(paths);
+
+						return Promise.resolve({
+							kind: 'answered',
+							partition: missingWith({ willBuild: paths }),
+							sizes: new Map()
+						});
+					}
+				}
+			}
+		);
+
+		expect({
+			counts: result.partition.counts,
+			unknownCount: result.partition.unknownCount,
+			requeries
+		}).toStrictEqual({
+			counts: { willBuild: 6, willSubstitute: 0, unknown: 0 },
+			unknownCount: 0,
+			requeries: [unknown]
+		});
+	});
+
+	it('applies the untrusted fallback when the refresh of the repair unknowns is refused', async () => {
+		const unknown = Array.from({ length: 6 }, (_, index) =>
+			path(`${String(index).repeat(32)}-unknown`)
+		);
+		const store = new RecordingStore(missingWith({ unknown }));
+		const result = await partition(
+			{ destination: [checkOut, innerOut] },
+			{
+				overrides: {
+					store,
+					requeryUnknown: () =>
+						Promise.resolve({ kind: 'refused', reason: 'untrusted' })
+				}
+			}
+		);
+
+		expect({
+			counts: result.partition.counts,
+			unknownCount: result.partition.unknownCount,
+			ceiling: result.partition.ceiling
+		}).toStrictEqual({
+			counts: { willBuild: 0, willSubstitute: 0, unknown: 6 },
+			unknownCount: 6,
+			ceiling: {
+				value: defaultCeiling.untrustedFallback,
+				source: 'untrusted-fallback',
+				fallbackReason: 'untrusted'
+			}
+		});
+	});
+
+	it.each([
+		{ name: 'exceeds the ceiling', ceiling: 0, refusal: true },
+		{ name: 'stays within the ceiling', ceiling: 1, refusal: false }
+	])(
+		'reports the repair failure as a ceiling refusal only when the first measurement $name',
+		async ({ ceiling, refusal }) => {
+			const failure = new CacheProbeFailedError(
+				new URL('https://cache.nixos.org'),
+				503
+			);
+			const unknownPath = path('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-unknown');
+			const graph = derivations();
+			const readDerivation = (
+				derivationPath: StorePathString
+			): Promise<Derivation> => {
+				const term = graph.get(derivationPath);
+
+				return term === undefined
+					? Promise.reject(new Error(`unexpected read of ${derivationPath}`))
+					: Promise.resolve(term);
+			};
+			const store = new RecordingStore(missingWith({ unknown: [unknownPath] }));
+			const outcome = await rejectionOf(
+				partition(
+					{ destination: [checkOut, innerOut] },
+					{
+						overrides: {
+							store,
+							targets: [checkTarget, target()],
+							ceiling: { value: ceiling, untrustedFallback: ceiling },
+							requeryUnknown: () => Promise.resolve({ kind: 'already-fresh' }),
+							buildInputRepair: {
+								readDerivation,
+								upstreamServed: () => Promise.reject(failure)
+							}
+						}
+					}
+				)
+			);
+
+			expect(
+				outcome instanceof UnknownPathsCeilingError
+					? { refusal: outcome.unknownCount }
+					: { failure: outcome }
+			).toStrictEqual(refusal ? { refusal: 1 } : { failure });
+		}
+	);
+
+	it('accepts an unknown path of the first measurement that a repair build substitutes under a ceiling of zero', async () => {
+		const resolved = path('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-resolved');
+		const store = new RecordingStore(
+			[
+				missingWith({ unknown: [resolved] }),
+				missingWith({ willSubstitute: [resolved] })
+			],
+			[],
+			[],
+			[],
+			[
+				{
+					source: 'daemon',
+					storePath: resolved,
+					references: [],
+					narSize: 20,
+					downloadSize: 10
+				}
+			]
+		);
+		const result = await partition(
+			{ destination: [checkOut, innerOut] },
+			{
+				overrides: {
+					store,
+					targets: [checkTarget, target()],
+					ceiling: { value: 0, untrustedFallback: 0 },
+					requeryUnknown: () => Promise.resolve({ kind: 'already-fresh' })
+				}
+			}
+		);
+
+		expect({
+			counts: result.partition.counts,
+			unknownCount: result.partition.unknownCount
+		}).toStrictEqual({
+			counts: { willBuild: 0, willSubstitute: 1, unknown: 0 },
+			unknownCount: 0
+		});
+	});
+
+	it('counts an unknown path of the first measurement once, and not when the repair query can substitute it', async () => {
+		const sharedUnknown = path('99999999999999999999999999999999-shared');
+		const resolved = path('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-resolved');
+		const appTarget = target();
+		const store = new RecordingStore(
+			[
+				missingWith({ unknown: [sharedUnknown, resolved] }),
+				missingWith({ willSubstitute: [resolved], unknown: [sharedUnknown] })
+			],
+			[],
+			[],
+			[],
+			[
+				{
+					source: 'daemon',
+					storePath: resolved,
+					references: [],
+					narSize: 20,
+					downloadSize: 10
+				}
+			]
+		);
+		const result = await partition(
+			{ destination: [checkOut, innerOut] },
+			{
+				overrides: {
+					store,
+					targets: [checkTarget, appTarget],
+					requeryUnknown: () => Promise.resolve({ kind: 'already-fresh' })
+				}
+			}
+		);
+
+		expect({
+			counts: result.partition.counts,
+			unknownCount: result.partition.unknownCount
+		}).toStrictEqual({
+			counts: { willBuild: 0, willSubstitute: 1, unknown: 1 },
+			unknownCount: 1
+		});
+	});
+
+	it('counts a path once when the first measurement already counts it', async () => {
+		const sharedOut = path('99999999999999999999999999999999-shared');
+		const appTarget = target();
+		const store = new RecordingStore(
+			[
+				missingWith({
+					willSubstitute: [sharedOut],
+					downloadSize: 10,
+					narSize: 20
+				}),
+				missingWith({
+					willSubstitute: [sharedOut, inputOut],
+					downloadSize: 1,
+					narSize: 1
+				})
+			],
+			[],
+			[],
+			[],
+			[
+				{
+					source: 'daemon',
+					storePath: inputOut,
+					references: [],
+					narSize: 900,
+					downloadSize: 300
+				},
+				{
+					source: 'daemon',
+					storePath: sharedOut,
+					references: [],
+					narSize: 20,
+					downloadSize: 10
+				}
+			]
+		);
+		const result = await partition(
+			{ destination: [checkOut, innerOut] },
+			{ overrides: { store, targets: [checkTarget, appTarget] } }
+		);
+
+		expect({
+			counts: result.partition.counts,
+			downloadSize: result.partition.downloadSize,
+			narSize: result.partition.narSize,
+			substitutableInfoCalls: store.substitutableInfoCalls
+		}).toStrictEqual({
+			counts: { willBuild: 0, willSubstitute: 2, unknown: 0 },
+			downloadSize: 310,
+			narSize: 920,
+			substitutableInfoCalls: [[inputOut]]
+		});
+	});
+
+	it('measures what the repair builds realise', async () => {
+		const store = new RecordingStore(
+			missingWith({
+				willSubstitute: [inputOut],
+				downloadSize: 1,
+				narSize: 1
+			}),
+			[],
+			[],
+			[],
+			[
+				{
+					source: 'daemon',
+					storePath: inputOut,
+					references: [],
+					narSize: 900,
+					downloadSize: 300
+				}
+			]
+		);
+		const result = await partition(
+			{ destination: [checkOut, innerOut] },
+			{ overrides: { store } }
+		);
+
+		expect({
+			partition: result.partition,
+			queries: store.missingCalls
+		}).toStrictEqual({
+			partition: expectedPartition({
+				attachOnly: [checkOut],
+				repairBuilds: [
+					{
+						path: inputOut,
+						installables: [inputInstallable],
+						requiredBy: [checkInstallable]
+					}
+				],
+				counts: { willBuild: 0, willSubstitute: 1, unknown: 0 },
+				downloadSize: 300,
+				narSize: 900
+			}),
+			queries: [[inputInstallable]]
+		});
+	});
+
+	const otherPolicies: readonly {
+		readonly name: string;
+		readonly overrides: Partial<AvailabilityPartitionOptions>;
+	}[] = [
+		{ name: 'publication of outputs', overrides: { publish: 'outputs' } },
+		{ name: 'a forced rebuild', overrides: { build: 'rebuild' } }
+	];
+
+	it.each(otherPolicies)(
+		'does not look for missing build inputs under $name',
+		async ({ overrides }) => {
+			const result = await partition(
+				{ destination: [checkOut] },
+				{ overrides }
+			);
+
+			expect({
+				repairBuilds: result.partition.repairBuilds,
+				reads: result.reads
+			}).toStrictEqual({ repairBuilds: [], reads: [] });
+		}
+	);
 });

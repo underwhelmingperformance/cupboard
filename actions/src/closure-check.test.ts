@@ -949,6 +949,51 @@ describe('checkClosures', () => {
 		});
 	});
 
+	it.each([
+		{
+			name: 'before the cohort repairs it',
+			served: [],
+			expected: {
+				paths: { ...noPaths, destination: 1, missing: 1 },
+				gaps: [{ storePath: toolPath, roots: ['github:acme/app/main/home'] }]
+			}
+		},
+		{
+			name: 'after the cohort repairs it',
+			served: [toolPath],
+			expected: { paths: { ...noPaths, destination: 2 }, gaps: [] }
+		}
+	])(
+		'checks the missing build input of a retained local-build target $name',
+		async ({ served, expected }) => {
+			const availability: ClosureAvailability = {
+				destination: lookup(
+					new Map([
+						[profilePath, []],
+						...served.map((storePath): [StorePathString, StorePathString[]] => [
+							storePath,
+							[]
+						])
+					])
+				),
+				upstreams: [upstream(new Map())]
+			};
+
+			const retained = record({
+				roots: [{ name: homeRoot, targets: [profilePath], bestEffort: false }],
+				localBuilds: [localBuild(profilePath, [toolPath])]
+			});
+
+			expect(await checkClosures(retained, availability)).toStrictEqual({
+				checkedRoots: 1,
+				uncheckedRoots: [],
+				unpublishedRoots: [],
+				upstreamStatuses: [],
+				...expected
+			});
+		}
+	);
+
 	it('refuses a closure with more paths than the limit', async () => {
 		const availability: ClosureAvailability = {
 			destination: lookup(

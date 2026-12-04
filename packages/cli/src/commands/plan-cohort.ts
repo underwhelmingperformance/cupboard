@@ -9,6 +9,7 @@ import {
 	offerAcceptance,
 	type ReadKeyFile
 } from '@cupboard/nix';
+import { cacheUrl } from '@cupboard/nix-store/cache-url';
 import {
 	type CacheScope,
 	type RootName,
@@ -51,11 +52,14 @@ import { parseWorkerUrl } from '../client/transport.ts';
 import { parseTtl } from '../duration.ts';
 import { InvalidCohortTargetsFileError } from '../errors.ts';
 import { reportUnknownSettings } from '../nix/settings.ts';
+import { runnerConsumerSubstitutable } from '../nix/substitutable.ts';
+import { warnUncheckedBuildInputs } from '../nix/unchecked-build-inputs.ts';
 import {
 	type AvailabilityCeiling,
 	type AvailabilityCeilingConfig,
 	type AvailabilityPartition,
 	type AvailabilityTarget,
+	type BuildInputRepairOperations,
 	type BuildPolicy,
 	type DestinationProbes,
 	partitionAvailability,
@@ -259,6 +263,11 @@ export interface PlanCohortDependencies {
 		paths: readonly StorePathString[]
 	) => Promise<ReadonlySet<StorePathString>>;
 	readonly capacityProbe: StoreCapacityProbe;
+	/**
+	The operations with which a `built` plan finds build inputs of retained
+	targets that no cache serves.
+	*/
+	readonly buildInputRepair?: BuildInputRepairOperations;
 }
 
 export function planRootClient(
@@ -579,7 +588,23 @@ export function registerPlanCommands(
 						}),
 						destinationServed: probes.destinationServed,
 						viewServed: probes.viewServed,
-						capacityProbe: defaultCapacityProbe
+						capacityProbe: defaultCapacityProbe,
+						// With --store, `nix` queries the remote store, which does
+						// not have the planned derivations until the cohort copies
+						// them.
+						...(options.store === undefined && {
+							buildInputRepair: {
+								readDerivation: (derivation: StorePathString) =>
+									nix.readDerivation(derivation),
+								upstreamServed: runnerConsumerSubstitutable({
+									tenantUrl: target.tenantUrl,
+									destination: cacheUrl(target.tenantUrl, target.cache),
+									...(programOptions.signal !== undefined && {
+										signal: programOptions.signal
+									})
+								})
+							}
+						})
 					}
 				);
 			}
@@ -677,7 +702,10 @@ export async function runPlanCohort(
 					storeIdentity: options.storeIdentity,
 					requeryUnknown: dependencies.requeryUnknown,
 					confirmUpstreamAvailability: dependencies.confirmUpstreamAvailability,
-					ceiling: options.ceiling
+					ceiling: options.ceiling,
+					...(dependencies.buildInputRepair !== undefined && {
+						buildInputRepair: dependencies.buildInputRepair
+					})
 				});
 
 				phase.fact('to build', formatCount(computed.buildSet.length), {
@@ -756,6 +784,12 @@ export async function runPlanCohort(
 		`${JSON.stringify(result, undefined, 2)}\n`
 	);
 
+	warnUncheckedBuildInputs(reporter, {
+		actor: 'the plan',
+		noun: 'retained target',
+		targets: partition.uncheckedBuildInputs
+	});
+
 	reporter.result({
 		kind: 'plan-cohort',
 		title: 'Build plan',
@@ -782,6 +816,14 @@ export async function runPlanCohort(
 							value: String(partition.dependencyBuilds.length)
 						}
 					]),
+			...(partition.repairBuilds.length === 0
+				? []
+				: [
+						{
+							label: 'Build inputs to repair',
+							value: String(partition.repairBuilds.length)
+						}
+					]),
 			// Availability results exclude these substituters because their queries
 			// failed. Report them beside the counts so a miss is not read as a check
 			// of every configured cache.
@@ -805,6 +847,7 @@ function doesRealisePaths(partition: AvailabilityPartition): boolean {
 		partition.buildSet.length > 0 ||
 		partition.dependencyBuilds.length > 0 ||
 		partition.dependencyCopies.length > 0 ||
+		partition.repairBuilds.length > 0 ||
 		partition.closureTargets.length > 0 ||
 		partition.counts.willBuild > 0 ||
 		partition.counts.willSubstitute > 0 ||

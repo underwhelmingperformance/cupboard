@@ -6174,6 +6174,7 @@ describe('withdrawFromPartition', () => {
 		closureTargets: [],
 		dependencyBuilds: [],
 		dependencyCopies: [],
+		repairBuilds: [],
 		counts: { willBuild: 2, willSubstitute: 0, unknown: 0 },
 		downloadSize: 100,
 		narSize: 200,
@@ -9771,6 +9772,134 @@ if (args.includes('--help')) {
 			});
 		}
 	);
+
+	it('builds and publishes a missing build input of a retained local-build target', async () => {
+		// A merged pull request published the target by reference, and its
+		// build input stayed only in the pull request's cache. The destination
+		// serves the target, and no cache serves the input.
+		const inputPath = storePathSchema.parse(referencePath);
+		const inputInstallable = derivedPath(appQueryInstallable);
+		const targetInstallable = derivedPath(libraryQueryInstallable);
+		const warnings: string[] = [];
+		const buildPushCalls: (readonly string[])[] = [];
+		let cohortsFileContents: unknown;
+		const stub = cupboardStub({
+			plan: [
+				{
+					kind: 'plan-cohort',
+					data: {
+						partition: {
+							attachOnly: [libraryBuiltPath],
+							publishByReference: [],
+							leftUpstream: [],
+							alreadyValid: [],
+							buildSet: [],
+							dependencyBuilds: [],
+							dependencyCopies: [],
+							repairBuilds: [
+								{
+									path: inputPath,
+									installables: [inputInstallable],
+									requiredBy: [targetInstallable]
+								}
+							],
+							counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
+							downloadSize: 0,
+							narSize: 0,
+							unknownCount: 0,
+							ceiling: { value: 5, source: 'configured' }
+						},
+						capacity: measuredCapacity
+					}
+				}
+			]
+		});
+		const runCupboardMock = vi.fn<typeof runCupboard>(
+			async (binaryPath, arguments_, passedEnvironment, dependencies) => {
+				if (arguments_[1] === 'build-push') {
+					buildPushCalls.push(arguments_);
+					cohortsFileContents = JSON.parse(
+						await readFile(
+							arguments_[arguments_.indexOf('--cohorts-file') + 1] ?? '',
+							'utf8'
+						)
+					);
+					await writeFile(
+						arguments_[arguments_.indexOf('--receipt-file') + 1] ?? '',
+						JSON.stringify({ version: 3, paths: [inputPath], subjects: [] })
+					);
+				}
+				return stub(binaryPath, arguments_, passedEnvironment, dependencies);
+			}
+		);
+		const runNixBuild = vi.fn(() =>
+			Promise.resolve({ paths: [], status: 0, copiedFrom: new Map() })
+		);
+
+		await buildCohortAction(
+			{
+				...baseOptions(),
+				cohortJson: cohortJson({
+					attrs: ['.#checks.x86_64-linux.lib'],
+					installables: ['.#checks.x86_64-linux.lib^out'],
+					queryInstallables: [libraryQueryInstallable],
+					expectedPaths: [libraryBuiltPath],
+					roots: ['github:owner/repo/main/lib'],
+					mayBuild: false
+				}),
+				publish: 'built'
+			},
+			{
+				environment,
+				dependencies: {
+					runCupboard: runCupboardMock,
+					runNixBuild,
+					reporter: recordingReporter(warnings),
+					resolveLocalDerivationGraph: (derivations) =>
+						Promise.resolve({
+							closure: [...derivations],
+							floatingOutputs: [],
+							substitutableDerivations: [],
+							outputs: [{ path: inputPath, installable: inputInstallable }]
+						})
+				}
+			}
+		);
+
+		expect({
+			buildPushes: buildPushCalls.length,
+			cohortsFileContents,
+			targetPaths: await readFile(
+				path.join(directory, 'cupboard-cohort-target-paths.txt'),
+				'utf8'
+			),
+			intermediatePaths: await readFile(
+				path.join(directory, 'cupboard-cohort-intermediate-paths.txt'),
+				'utf8'
+			),
+			builds: runNixBuild.mock.calls.length,
+			warnings
+		}).toStrictEqual({
+			buildPushes: 1,
+			cohortsFileContents: {
+				cohorts: [
+					{
+						installables: [],
+						keepGoing: true,
+						dependencyBuilds: [
+							{ path: inputPath, installables: [inputInstallable] }
+						]
+					}
+				]
+			},
+			targetPaths: `${libraryBuiltPath}\n`,
+			intermediatePaths: `${inputPath}\n`,
+			builds: 0,
+			warnings: [
+				'The plan expected this cohort to build nothing, so the job did not free disk space, but the cohort now needs a build. If it runs out of disk space, re-run the whole workflow so that the plan checks the caches again. Re-running only this job reuses the same plan.'
+			]
+		});
+	});
 
 	it('refuses remote publication when planning left a target without a derived path', async () => {
 		const runCupboardMock = vi.fn<typeof runCupboard>(cupboardStub());

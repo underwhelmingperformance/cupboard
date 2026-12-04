@@ -6,6 +6,7 @@ import { Writable } from 'node:stream';
 
 import type {
 	Nix,
+	NixDerivedPathString,
 	NixMissingPartition,
 	NixSubstitutablePathInfo
 } from '@cupboard/nix';
@@ -13,6 +14,7 @@ import {
 	SubstituterAnswerUnreadableError,
 	SubstituterUnreachableError
 } from '@cupboard/nix';
+import { Derivation } from '@cupboard/nix-store/derivation';
 import {
 	type CacheScope,
 	rootNameSchema,
@@ -343,6 +345,8 @@ describe('runPlanCohort', () => {
 				buildSet: [],
 				dependencyBuilds: [],
 				dependencyCopies: [],
+				repairBuilds: [],
+				uncheckedBuildInputs: [],
 				rebuildSet: [],
 				closureTargets: [],
 				counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
@@ -483,6 +487,8 @@ describe('runPlanCohort', () => {
 						buildSet: [otherPath],
 						dependencyBuilds: [],
 						dependencyCopies: [],
+						repairBuilds: [],
+						uncheckedBuildInputs: [],
 						rebuildSet: [],
 						closureTargets: [],
 						counts: { willBuild: 1, willSubstitute: 0, unknown: 0 },
@@ -541,6 +547,8 @@ describe('runPlanCohort', () => {
 					}
 				],
 				dependencyCopies: [],
+				repairBuilds: [],
+				uncheckedBuildInputs: [],
 				rebuildSet: [],
 				closureTargets: [],
 				counts: { willBuild: 1, willSubstitute: 1, unknown: 0 },
@@ -990,6 +998,8 @@ describe('runPlanCohort', () => {
 				buildSet: [appPath],
 				dependencyBuilds: [],
 				dependencyCopies: [],
+				repairBuilds: [],
+				uncheckedBuildInputs: [],
 				rebuildSet: [],
 				closureTargets: [],
 				counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
@@ -1047,6 +1057,8 @@ describe('runPlanCohort', () => {
 					buildSet: [],
 					dependencyBuilds: [],
 					dependencyCopies: [],
+					repairBuilds: [],
+					uncheckedBuildInputs: [],
 					rebuildSet: [],
 					closureTargets: [],
 					counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
@@ -1133,6 +1145,8 @@ describe('runPlanCohort', () => {
 					buildSet: [],
 					dependencyBuilds: [],
 					dependencyCopies: [],
+					repairBuilds: [],
+					uncheckedBuildInputs: [],
 					rebuildSet: [],
 					closureTargets: [],
 					counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
@@ -1149,6 +1163,146 @@ describe('runPlanCohort', () => {
 					headroom: defaultHeadroomAbsoluteMinimum
 				}
 			});
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it('refuses a cohort below its headroom when it repairs a build input of a retained target', async () => {
+		const directory = mkdtempSync(path.join(tmpdir(), 'cupboard-plan-cohort-'));
+		const planFile = path.join(directory, 'plan.json');
+		const checkDerivation = storePathSchema.parse(
+			'/nix/store/4123456789abcdfghijklmnpqrsvwxyz-check.drv'
+		);
+		const inputDerivation = storePathSchema.parse(
+			'/nix/store/5123456789abcdfghijklmnpqrsvwxyz-input.drv'
+		);
+		const inputPath = storePathSchema.parse(
+			'/nix/store/6123456789abcdfghijklmnpqrsvwxyz-input'
+		);
+		const derivations = new Map([
+			[
+				checkDerivation,
+				Derivation.parse(
+					`Derive([("out","${appPath}","","")],[("${inputDerivation}",["out"])],[],"x86_64-linux","/bin/sh",[],[("allowSubstitutes","")])`
+				)
+			],
+			[
+				inputDerivation,
+				Derivation.parse(
+					`Derive([("out","${inputPath}","","")],[],[],"x86_64-linux","/bin/sh",[],[])`
+				)
+			]
+		]);
+		const smallStore = dependencies({
+			rootClient: recordingRootClient(buildRequired([])),
+			destinationServed: (paths) =>
+				Promise.resolve(new Set(paths.filter((p) => p === appPath))),
+			capacityProbe: () => Promise.resolve({ available: 100, capacity: 100 }),
+			buildInputRepair: {
+				readDerivation: (derivation) => {
+					const term = derivations.get(derivation);
+
+					return term === undefined
+						? Promise.reject(new Error(`unexpected read of ${derivation}`))
+						: Promise.resolve(term);
+				},
+				upstreamServed: () => Promise.resolve(new Map())
+			}
+		});
+
+		try {
+			const planned = runPlanCohort(
+				runOptions({
+					targets: [
+						target({
+							installable: `${checkDerivation}^out`,
+							plannedLocalDerivation: checkDerivation
+						})
+					],
+					plannedLocalOutputs: [
+						{ path: appPath, installable: `${checkDerivation}^out` },
+						{ path: inputPath, installable: `${inputDerivation}^out` }
+					],
+					publish: 'built',
+					planFile,
+					completeTargets: true
+				}),
+				reporter([]),
+				smallStore
+			);
+
+			await expect(planned).rejects.toBeInstanceOf(StoreCapacityError);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it('warns about a retained target whose build inputs it cannot check', async () => {
+		const directory = mkdtempSync(path.join(tmpdir(), 'cupboard-plan-cohort-'));
+		const planFile = path.join(directory, 'plan.json');
+		const checkDerivation = storePathSchema.parse(
+			'/nix/store/4123456789abcdfghijklmnpqrsvwxyz-check.drv'
+		);
+		const inputDerivation = storePathSchema.parse(
+			'/nix/store/5123456789abcdfghijklmnpqrsvwxyz-input.drv'
+		);
+		const derivations = new Map([
+			[
+				checkDerivation,
+				Derivation.parse(
+					`Derive([("out","${appPath}","","")],[("${inputDerivation}",["out"])],[],"x86_64-linux","/bin/sh",[],[("allowSubstitutes","")])`
+				)
+			],
+			[
+				inputDerivation,
+				Derivation.parse(
+					'Derive([("out","","r:sha256","")],[],[],"x86_64-linux","/bin/sh",[],[])'
+				)
+			]
+		]);
+		const warnings: unknown[] = [];
+		const store = dependencies({
+			rootClient: recordingRootClient(buildRequired([])),
+			destinationServed: (paths) =>
+				Promise.resolve(new Set(paths.filter((p) => p === appPath))),
+			buildInputRepair: {
+				readDerivation: (derivation) => {
+					const term = derivations.get(derivation);
+
+					return term === undefined
+						? Promise.reject(new Error(`unexpected read of ${derivation}`))
+						: Promise.resolve(term);
+				},
+				upstreamServed: () => Promise.resolve(new Map())
+			}
+		});
+		const installable: NixDerivedPathString = `${checkDerivation}^out`;
+
+		try {
+			await runPlanCohort(
+				runOptions({
+					targets: [
+						target({ installable, plannedLocalDerivation: checkDerivation })
+					],
+					publish: 'built',
+					planFile
+				}),
+				{
+					...reporter([]),
+					warn: (label, options) => {
+						warnings.push({ label, ...options });
+					}
+				},
+				store
+			);
+
+			expect(warnings).toStrictEqual([
+				{
+					label: 'cannot check every build input',
+					value: `1 retained target that refuses substitution needs a local build that has a build input or output whose path is known only after a build. Cupboard serves no realisations, so consumers build such a path themselves, and the plan checks none of the build inputs of such a local build, including the ones whose paths are known: ${installable}`
+				}
+			]);
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}
@@ -1201,6 +1355,8 @@ describe('runPlanCohort', () => {
 						closureTargets: [],
 						dependencyBuilds: [],
 						dependencyCopies: [],
+						repairBuilds: [],
+						uncheckedBuildInputs: [],
 						counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
 						downloadSize: 0,
 						narSize: 0,
@@ -1249,6 +1405,8 @@ describe('runPlanCohort', () => {
 						closureTargets: [],
 						dependencyBuilds: [],
 						dependencyCopies: [],
+						repairBuilds: [],
+						uncheckedBuildInputs: [],
 						counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
 						downloadSize: 0,
 						narSize: 0,
@@ -1306,6 +1464,8 @@ describe('runPlanCohort', () => {
 					closureTargets: [appPath],
 					dependencyBuilds: [],
 					dependencyCopies: [],
+					repairBuilds: [],
+					uncheckedBuildInputs: [],
 					counts: { willBuild: 0, willSubstitute: 0, unknown: 0 },
 					downloadSize: 0,
 					narSize: 0,

@@ -805,7 +805,32 @@ describe('parseCohortsFile', () => {
 		]);
 	});
 
+	it('accepts a cohort that only realises dependency builds', () => {
+		const contents = JSON.stringify({
+			cohorts: [
+				{
+					installables: [],
+					dependencyBuilds: [{ path: pathA, installables: ['.#producer'] }]
+				}
+			]
+		});
+
+		expect(parseCohortsFile(contents)).toStrictEqual([
+			{
+				kind: 'constructed',
+				build: {
+					installables: [],
+					dependencyBuilds: [{ path: pathA, installables: ['.#producer'] }]
+				}
+			}
+		]);
+	});
+
 	it.each([
+		{
+			name: 'a cohort with no installables and no dependency builds',
+			contents: '{"cohorts": [{"installables": []}]}'
+		},
 		{
 			name: 'an invalid dependency path',
 			contents: JSON.stringify({
