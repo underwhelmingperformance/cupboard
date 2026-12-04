@@ -37,6 +37,8 @@ minimumReleaseAgeExclude:
   - vite@8.3.3
   # Renovate security update: zod@4.6.6
   - zod@4.6.6
+  # Renovate security update: ws@8.23.0
+  - ws@8.23.0
 
 catalog:
   '@aws-sdk/client-s3': ^3.1075.0
