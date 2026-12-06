@@ -27,7 +27,7 @@ outputs:
   manifest:
     description: Complete target manifest in its original order.
 runs:
-  using: node26
+  using: node24
   main: dist/main.cjs
   post: dist/post.cjs
   post-if: always()

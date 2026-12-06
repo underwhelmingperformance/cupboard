@@ -26,6 +26,40 @@ const manifestSchema = z.object({
 	packageManager: z.templateLiteral(['pnpm@', z.string()])
 });
 
+// GitHub's action runner only accepts a fixed set of Node runtimes for
+// `runs.using` (currently node12, node16, node20 and node24). The actions
+// must run on the newest supported runtime at or below the workspace
+// Node major: the workspace can move to a Node version GitHub does not
+// support yet, and the bundles are built targeting node24, so they run
+// on that runtime. Bump this list when the runner gains a newer runtime.
+const supportedActionNodeMajors = [12, 16, 20, 24] as const;
+
+function actionNodeRuntime(workspaceMajor: number): string {
+	const supported = supportedActionNodeMajors.filter(
+		(major) => major <= workspaceMajor
+	);
+	const highest = supported.at(-1);
+	if (highest === undefined) {
+		throw new Error(
+			`No supported action runtime for Node ${String(workspaceMajor)}`
+		);
+	}
+	return `node${String(highest)}`;
+}
+
+function workspaceNodeMajor(): number {
+	const [major] = readFileSync(
+		path.join(repositoryRoot, '.node-version'),
+		'utf8'
+	)
+		.trim()
+		.split('.', 1);
+	if (major === undefined) {
+		throw new Error('The workspace must specify its Node major version');
+	}
+	return Number(major);
+}
+
 function actionFiles(): string[] {
 	return readdirSync(actionsDirectory, { withFileTypes: true })
 		.filter((entry) => entry.isDirectory())
@@ -202,8 +236,8 @@ describe('composite action toolchain derivation', () => {
 });
 
 describe('native build action runtime', () => {
-	it.each(['build-paths', 'prepare-builders'])(
-		'%s uses the workspace Node major with generated main and post bundles',
+	it.each(['build-paths', 'diagnostics', 'prepare-builders'])(
+		'%s uses the newest supported Node runtime with generated main and post bundles',
 		(name) => {
 			const document: unknown = parse(
 				readFileSync(path.join(actionsDirectory, name, 'action.yml'), 'utf8')
@@ -218,17 +252,8 @@ describe('native build action runtime', () => {
 					})
 				})
 				.parse(document);
-			const [major] = readFileSync(
-				path.join(repositoryRoot, '.node-version'),
-				'utf8'
-			)
-				.trim()
-				.split('.', 1);
-			if (major === undefined) {
-				throw new Error('The workspace must specify its Node major version');
-			}
 			expect(action.runs).toStrictEqual({
-				using: `node${major}`,
+				using: actionNodeRuntime(workspaceNodeMajor()),
 				main: 'dist/main.cjs',
 				post: 'dist/post.cjs',
 				'post-if': 'always()'
@@ -238,7 +263,7 @@ describe('native build action runtime', () => {
 });
 
 describe('native evaluation action runtime', () => {
-	it('uses the pinned Node major and its standalone bundles for execution and diagnostic upload', () => {
+	it('uses the newest supported Node runtime and its standalone bundles for execution and diagnostic upload', () => {
 		const document: unknown = parse(
 			readFileSync(
 				path.join(actionsDirectory, 'evaluate-targets', 'action.yml'),
@@ -248,17 +273,8 @@ describe('native evaluation action runtime', () => {
 		const runs = z
 			.object({ runs: z.record(z.string(), z.string()) })
 			.parse(document).runs;
-		const [major] = readFileSync(
-			path.join(repositoryRoot, '.node-version'),
-			'utf8'
-		)
-			.trim()
-			.split('.', 1);
-		if (major === undefined) {
-			throw new Error('The workspace must specify its Node major version.');
-		}
 		expect(runs).toStrictEqual({
-			using: `node${major}`,
+			using: actionNodeRuntime(workspaceNodeMajor()),
 			main: 'dist/main.cjs',
 			post: 'dist/post.cjs',
 			'post-if': 'always()'

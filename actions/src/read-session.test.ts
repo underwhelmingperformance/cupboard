@@ -172,7 +172,7 @@ const wrapperActionSchema = z.looseObject({
 	runs: z.looseObject({ steps: z.array(wrapperStepSchema) })
 });
 const nativeActionSchema = z.looseObject({
-	runs: z.looseObject({ using: z.literal('node26'), main: z.string() })
+	runs: z.looseObject({ using: z.literal('node24'), main: z.string() })
 });
 
 async function readSessionEntrypoint(options: {
