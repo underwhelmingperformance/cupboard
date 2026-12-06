@@ -123,7 +123,7 @@ async function expectNixArchive(
 		stderr: ''
 	});
 
-	const expected = Uint8Array.fromBase64(native.stdout);
+	const expected = Buffer.from(Uint8Array.fromBase64(native.stdout));
 	const expectedDigest = {
 		narHash: toNixSha256(createHash('sha256').update(expected).digest()),
 		narSize: expected.byteLength
