@@ -12,13 +12,21 @@ import { z } from 'zod';
 import { renderActionBundle } from '../../scripts/action-bundles.ts';
 
 class CommandExitError extends Error {
+	public readonly code: number | null;
+	public readonly signal: NodeJS.Signals | null;
+	public readonly stdout: string;
+	public readonly stderr: string;
 	constructor(
-		readonly code: number | null,
-		readonly signal: NodeJS.Signals | null,
-		readonly stdout: string,
-		readonly stderr: string
+		code: number | null,
+		signal: NodeJS.Signals | null,
+		stdout: string,
+		stderr: string
 	) {
 		super('The fixture command did not exit successfully.');
+		this.code = code;
+		this.signal = signal;
+		this.stdout = stdout;
+		this.stderr = stderr;
 	}
 }
 
@@ -164,7 +172,7 @@ const wrapperActionSchema = z.looseObject({
 	runs: z.looseObject({ steps: z.array(wrapperStepSchema) })
 });
 const nativeActionSchema = z.looseObject({
-	runs: z.looseObject({ using: z.literal('node24'), main: z.string() })
+	runs: z.looseObject({ using: z.literal('node26'), main: z.string() })
 });
 
 async function readSessionEntrypoint(options: {
@@ -321,7 +329,7 @@ it.each(
 			});
 			await writeFile(
 				binary,
-				`#!/bin/bash\n"$REAL_NODE" -e 'require("node:fs").writeFileSync(process.env.FORWARDED_FILE, JSON.stringify(process.argv.slice(1)))' "$@"\nexec "$REAL_NODE" --experimental-transform-types --disable-warning=ExperimentalWarning "$CLI_MAIN" --output-mode json "$@"\n`,
+				`#!/bin/bash\n"$REAL_NODE" -e 'require("node:fs").writeFileSync(process.env.FORWARDED_FILE, JSON.stringify(process.argv.slice(1)))' "$@"\nexec "$REAL_NODE" "$CLI_MAIN" --output-mode json "$@"\n`,
 				{ mode: 0o700 }
 			);
 			await writeFile(

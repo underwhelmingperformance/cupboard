@@ -20,9 +20,8 @@ run_with_read_session() {
   local -a wrapper=("$cupboard_path")
   if [[ "${RUNNER_DEBUG:-}" == 1 || -n "${CUPBOARD_LOG_DIRECTORY:-}" ]]; then
     local debug_lines debug_argument
-    debug_lines=$(node --experimental-transform-types \
-      --disable-warning=ExperimentalWarning \
-      "${BASH_SOURCE[0]%/*}/src/cupboard-debug-arguments.ts" \
+    debug_lines=$(node \
+            "${BASH_SOURCE[0]%/*}/src/cupboard-debug-arguments.ts" \
       "$cupboard_path") || return
     while IFS= read -r debug_argument; do
       if [[ -n "$debug_argument" ]]; then

@@ -130,7 +130,7 @@ outputs:
     description:
       Receipt restricted to paths with observed runner-local build evidence.
 runs:
-  using: node24
+  using: node26
   main: dist/main.cjs
   post: dist/post.cjs
   post-if: always()

@@ -91,6 +91,5 @@ runs:
           --permanent "$PERMANENT"
           --reuse-view "$REUSE_VIEW"
           --trusted-public-key "$TRUSTED_PUBLIC_KEY")
-        node --experimental-transform-types \
-          --disable-warning=ExperimentalWarning \
-          "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"
+        node \
+                    "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"

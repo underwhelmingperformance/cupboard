@@ -207,7 +207,7 @@ jobs:
           mkdir -p "$TRIAL_RESULTS"
           { git rev-parse HEAD; nix --version; nix store info --json; } | tee "$TRIAL_RESULTS/runtime.txt"
           printf 'TRIAL_RESULTS=%s\n' "$TRIAL_RESULTS" >> "$GITHUB_ENV"
-          node --experimental-transform-types tests/installer/production.ts
+          node tests/installer/production.ts
       - name: Test separate builder transfers and observation
         if: runner.os == 'Linux'
         run:

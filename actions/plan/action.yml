@@ -268,9 +268,8 @@ runs:
         source "$GITHUB_ACTION_PATH/../read-session.sh"
         run_with_read_session \
           "$CUPBOARD_PATH" "$READ_SESSION_TARGET" "$READ_SESSION_VIEW" -- \
-          node --experimental-transform-types \
-            --disable-warning=ExperimentalWarning \
-            "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"
+          node \
+                        "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"
 
     # actions/prepare sets these variables when its flake-input-cache input is
     # true and the checkout has a flake.lock. The plan has evaluated every
@@ -284,9 +283,8 @@ runs:
       env:
         DIRECTORY: ${{ env.CUPBOARD_FLAKE_INPUT_CACHE_DIRECTORY }}
       run: |
-        node --experimental-transform-types \
-          --disable-warning=ExperimentalWarning \
-          "$GITHUB_ACTION_PATH/../src/main.ts" flake-input-cache \
+        node \
+                    "$GITHUB_ACTION_PATH/../src/main.ts" flake-input-cache \
           --directory "$DIRECTORY"
 
     # The path must be the same string that actions/prepare restores.

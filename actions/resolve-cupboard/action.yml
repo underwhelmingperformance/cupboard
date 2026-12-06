@@ -78,6 +78,5 @@ runs:
           --workflow-sha "$WORKFLOW_SHA"
           --github-api-url "$GITHUB_API_URL_INPUT"
           --github-graphql-url "$GITHUB_GRAPHQL_URL_INPUT")
-        node --experimental-transform-types \
-          --disable-warning=ExperimentalWarning \
-          "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"
+        node \
+                    "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"

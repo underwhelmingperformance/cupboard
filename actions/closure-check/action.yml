@@ -124,8 +124,7 @@ runs:
         READ_SESSION_VIEW: ${{ inputs.read-session-view }}
         ACCESS_KEY: ${{ inputs.access-key }}
       run: |
-        action=(node --experimental-transform-types
-          --disable-warning=ExperimentalWarning
+        action=(node
           "$GITHUB_ACTION_PATH/../src/main.ts")
         case "$MODE" in
           record)
