@@ -38,7 +38,7 @@
         pkgs:
         let
           inherit (pkgs) lib stdenv;
-          nodejs = pkgs.nodejs_24;
+          nodejs = pkgs.nodejs_26;
 
           # This is not the pnpm pinned in `packageManager`: nixpkgs does not
           # package pnpm 12 right now. It is fine that they differ. This pnpm
@@ -242,7 +242,7 @@
           conformanceOracleProbe =
             pkgs.runCommand "cupboard-conformance-oracle-${system}"
               {
-                nativeBuildInputs = [ pkgs.nodejs_24 ];
+                nativeBuildInputs = [ pkgs.nodejs_26 ];
               }
               ''
                 mkdir -p "$out"
