@@ -82,7 +82,7 @@ async function writeBundleManifest(
 				digest: { sha256: (storePath === appPath ? '1' : '2').repeat(64) }
 			}))
 		};
-		const payload = Buffer.from(JSON.stringify(statement)).toString('base64');
+		const payload = Buffer.from(JSON.stringify(statement)).toBase64();
 		await writeFile(bundleFile, JSON.stringify({ dsseEnvelope: { payload } }));
 		bundleFiles.push(bundleFile);
 	}

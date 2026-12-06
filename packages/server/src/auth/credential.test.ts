@@ -7,7 +7,7 @@ import { presentedCredential } from './credential.ts';
 const keySecret = `cupboard_ak_00000000-0000-4000-8000-000000000001_${'a'.repeat(64)}`;
 
 function basic(user: string, password: string): string {
-	return `Basic ${btoa(`${user}:${password}`)}`;
+	return `Basic ${new TextEncoder().encode(`${user}:${password}`).toBase64()}`;
 }
 
 function requestWith(authorization?: string): Request {

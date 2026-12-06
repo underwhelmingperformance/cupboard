@@ -719,7 +719,7 @@ describe('OIDC read acquisition and real Nix substitution', () => {
 						`${reuseViewUrl(context.server.tenantUrl, view).href}/nix-cache-info`,
 						{
 							headers: {
-								authorization: `Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${token ?? ''}`).toString('base64')}`
+								authorization: `Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${token ?? ''}`).toBase64()}`
 							}
 						}
 					);
@@ -734,7 +734,7 @@ describe('OIDC read acquisition and real Nix substitution', () => {
 					`${cacheUrl(context.server.tenantUrl, named).href}/nix-cache-info`,
 					{
 						headers: {
-							authorization: `Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${token ?? ''}`).toString('base64')}`
+							authorization: `Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${token ?? ''}`).toBase64()}`
 						}
 					}
 				);
@@ -975,11 +975,13 @@ describe('OIDC read acquisition and real Nix substitution', () => {
 					throw new Error('The acquired token must be a signed JWT');
 				}
 
+				const decodedPayload = new TextDecoder().decode(
+					Uint8Array.fromBase64(payload, { alphabet: 'base64url' })
+				);
+
 				const jwt = z
 					.object({ authorization_details: authorizationDetailsSchema })
-					.parse(
-						JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
-					);
+					.parse(JSON.parse(decodedPayload));
 
 				expect({
 					grants: acquired.authorization_details,
@@ -1004,7 +1006,7 @@ describe('OIDC read acquisition and real Nix substitution', () => {
 						}
 					]);
 					const headers = {
-						authorization: `Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${acquired.access_token}`).toString('base64')}`
+						authorization: `Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${acquired.access_token}`).toBase64()}`
 					};
 					const url = new URL(
 						`${cacheUrl(context.server.tenantUrl, testCase.scope).href}/nix-cache-info`
@@ -1078,7 +1080,7 @@ describe('OIDC read acquisition and real Nix substitution', () => {
 					`${cacheUrl(context.server.tenantUrl, testCase.scope).href}/nix-cache-info`,
 					{
 						headers: {
-							authorization: `Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${acquired.access_token}`).toString('base64')}`
+							authorization: `Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${acquired.access_token}`).toBase64()}`
 						}
 					}
 				);

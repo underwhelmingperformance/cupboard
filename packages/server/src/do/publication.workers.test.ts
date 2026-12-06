@@ -166,7 +166,9 @@ it.each(
 		});
 		const credential = pushCredentialSchema.parse(await response.json());
 		const claims = decodeJwt(
-			atob(credential.sessionToken).slice('jwt/'.length)
+			new TextDecoder()
+				.decode(Uint8Array.fromBase64(credential.sessionToken))
+				.slice('jwt/'.length)
 		);
 		expect({
 			status: response.status,

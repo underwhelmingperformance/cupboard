@@ -206,7 +206,7 @@ it('renews OIDC read access between coverage pages and removes its credential fi
 		}).toStrictEqual({
 			requests: ['token-1', 'token-1', 'token-2'].map(
 				(token) =>
-					`Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${token}`).toString('base64')}`
+					`Basic ${Buffer.from(`cupboard-oidc:cupboard-access+jwt:${token}`).toBase64()}`
 			),
 			audiences: ['https://audience.example', 'https://audience.example'],
 			waits: [10_000, 270_000, 10_000],

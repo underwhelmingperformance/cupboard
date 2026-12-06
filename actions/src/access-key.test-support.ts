@@ -18,5 +18,5 @@ export const viewAccessKey = accessKeySecretSchema.parse(
 The Basic authorization header that presents `key` to a read route.
 */
 export function accessKeyAuthorization(key: string): string {
-	return `Basic ${Buffer.from(`cupboard:${key}`).toString('base64')}`;
+	return `Basic ${Buffer.from(`cupboard:${key}`).toBase64()}`;
 }

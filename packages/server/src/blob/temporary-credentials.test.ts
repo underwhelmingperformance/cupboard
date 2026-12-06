@@ -24,9 +24,7 @@ function base64UrlToBytes(value: string): Uint8Array {
 		.replaceAll('-', '+')
 		.replaceAll('_', '/')
 		.padEnd(Math.ceil(value.length / 4) * 4, '=');
-	const binary = atob(padded);
-
-	return Uint8Array.from(binary, (character) => character.codePointAt(0) ?? 0);
+	return Uint8Array.fromBase64(padded);
 }
 
 function base64UrlToJson(value: string): unknown {
@@ -51,7 +49,7 @@ function jwtFrom(sessionToken: string): {
 	readonly signingInput: string;
 	readonly signature: Uint8Array;
 } {
-	const decoded = atob(sessionToken);
+	const decoded = new TextDecoder().decode(Uint8Array.fromBase64(sessionToken));
 
 	expect(decoded.startsWith('jwt/')).toBe(true);
 

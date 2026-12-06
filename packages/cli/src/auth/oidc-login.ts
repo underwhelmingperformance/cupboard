@@ -170,14 +170,17 @@ export interface Pkce {
 }
 
 export function createPkce(): Pkce {
-	const verifier = randomBytes(32).toString('base64url');
+	const verifier = randomBytes(32).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 	const challenge = createHash('sha256').update(verifier).digest('base64url');
 
 	return { verifier, challenge };
 }
 
 function randomState(): string {
-	return randomBytes(16).toString('base64url');
+	return randomBytes(16).toBase64({ alphabet: 'base64url', omitPadding: true });
 }
 
 export interface OidcLoginEndpoints {

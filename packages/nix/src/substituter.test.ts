@@ -1400,7 +1400,7 @@ describe('openSubstituters', () => {
 		});
 
 		expect(credentials).toStrictEqual([
-			`Basic ${Buffer.from('reader:secret').toString('base64')}`
+			`Basic ${new TextEncoder().encode('reader:secret').toBase64()}`
 		]);
 	});
 
@@ -1428,9 +1428,9 @@ describe('openSubstituters', () => {
 		await client.querySubstitutablePaths([libraryPath]);
 
 		expect(credentials).toStrictEqual([
-			`Basic ${Buffer.from('first:one').toString('base64')}`,
-			`Basic ${Buffer.from('first:one').toString('base64')}`,
-			`Basic ${Buffer.from('second:two').toString('base64')}`
+			`Basic ${new TextEncoder().encode('first:one').toBase64()}`,
+			`Basic ${new TextEncoder().encode('first:one').toBase64()}`,
+			`Basic ${new TextEncoder().encode('second:two').toBase64()}`
 		]);
 	});
 
@@ -1492,7 +1492,9 @@ describe('openSubstituters', () => {
 		});
 
 		expect({ credentials, requests }).toStrictEqual({
-			credentials: [`Basic ${Buffer.from('named:pass').toString('base64')}`],
+			credentials: [
+				`Basic ${new TextEncoder().encode('named:pass').toBase64()}`
+			],
 			requests: ['https://cache.example/nix-cache-info']
 		});
 	});
@@ -1919,7 +1921,7 @@ describe('SubstituterClient.querySubstitutablePathInfos', () => {
 	});
 
 	it('parses a hash in SRI form', async () => {
-		const digest = Buffer.alloc(32, 7).toString('base64');
+		const digest = new Uint8Array(32).fill(7).toBase64();
 		const { fetch: fetcher } = caches({
 			'https://cache.example': {
 				narInfos: {

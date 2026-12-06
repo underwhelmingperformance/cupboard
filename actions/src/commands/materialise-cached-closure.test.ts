@@ -651,14 +651,14 @@ describe('materialiseCachedClosure', () => {
 				{
 					body: { storePaths: [reference] },
 					authorization:
-						'Basic ' + Buffer.from('view-reader:view-secret').toString('base64')
+						'Basic ' + Buffer.from('view-reader:view-secret').toBase64()
 				}
 			],
 			viewDiscovery: [
 				{
 					url: narInfoUrl(view, reference),
 					authorization:
-						'Basic ' + Buffer.from('view-reader:view-secret').toString('base64')
+						'Basic ' + Buffer.from('view-reader:view-secret').toBase64()
 				}
 			],
 			referenced: [
@@ -832,12 +832,10 @@ describe('materialiseCachedClosure', () => {
 				discovery: fixture.gets.map((request) => request.authorization),
 				probes: fixture.requests.map((request) => request.authorization)
 			}).toStrictEqual({
-				discovery: [
-					'Basic ' + Buffer.from('cupboard-oidc:token-0').toString('base64')
-				],
+				discovery: ['Basic ' + Buffer.from('cupboard-oidc:token-0').toBase64()],
 				probes: [
-					'Basic ' + Buffer.from('cupboard-oidc:token-1').toString('base64'),
-					'Basic ' + Buffer.from('cupboard-oidc:token-2').toString('base64')
+					'Basic ' + Buffer.from('cupboard-oidc:token-1').toBase64(),
+					'Basic ' + Buffer.from('cupboard-oidc:token-2').toBase64()
 				]
 			});
 		} finally {
@@ -1261,7 +1259,7 @@ describe('materialiseCachedClosure', () => {
 			const nix = idleStore();
 			const runCopy = vi.fn();
 			const authorization = privateCache
-				? 'Basic ' + Buffer.from('reader:secret').toString('base64')
+				? 'Basic ' + Buffer.from('reader:secret').toBase64()
 				: undefined;
 			const metadata = new Map(
 				paths.map((storePath) => [
@@ -1436,7 +1434,7 @@ describe('materialiseCachedClosure', () => {
 				}
 			});
 			const authorization = privateCache
-				? 'Basic ' + Buffer.from('reader:secret').toString('base64')
+				? 'Basic ' + Buffer.from('reader:secret').toBase64()
 				: undefined;
 			expect({
 				result,
@@ -1530,7 +1528,7 @@ describe('materialiseCachedClosure', () => {
 				{
 					url: narInfoUrl(view, reference),
 					authorization:
-						'Basic ' + Buffer.from('view-reader:view-secret').toString('base64')
+						'Basic ' + Buffer.from('view-reader:view-secret').toBase64()
 				}
 			]
 		});
@@ -1898,8 +1896,8 @@ process.stdin.on('end', () => {
 				onReferenced: vi.fn()
 			});
 			expect(authorizations).toStrictEqual([
-				'Basic ' + Buffer.from('cupboard-oidc:first').toString('base64'),
-				'Basic ' + Buffer.from('cupboard-oidc:second').toString('base64')
+				'Basic ' + Buffer.from('cupboard-oidc:first').toBase64(),
+				'Basic ' + Buffer.from('cupboard-oidc:second').toBase64()
 			]);
 			expect(await readFile(netrcFile, 'utf8')).toBe(
 				'machine cache.example.test login cupboard-oidc password second\n'

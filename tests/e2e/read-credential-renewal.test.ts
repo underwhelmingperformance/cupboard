@@ -57,7 +57,7 @@ describe.skipIf(!isNixAvailable)(
 						void (async () => {
 							const raw = request.headers.authorization ?? '';
 							const credential = raw.startsWith('Basic ')
-								? Buffer.from(raw.slice(6), 'base64').toString('utf8')
+								? new TextDecoder().decode(Uint8Array.fromBase64(raw.slice(6)))
 								: '';
 							const requestPath = request.url ?? '';
 							const hasExpired =

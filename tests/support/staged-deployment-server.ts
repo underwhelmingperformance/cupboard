@@ -1087,7 +1087,7 @@ export class StagedDeploymentServer {
 		secret: string
 	): Promise<Response> {
 		await this.announceTenant(tenant);
-		const credential = Buffer.from(`cupboard:${secret}`).toString('base64');
+		const credential = Buffer.from(`cupboard:${secret}`).toBase64();
 		return this.workerFetch(`/t/${tenant}/cache/${cache}/${pathHash}.narinfo`, {
 			headers: { authorization: `Basic ${credential}` }
 		});

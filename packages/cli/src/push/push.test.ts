@@ -8214,9 +8214,9 @@ function sigstoreBundleBytes(
 			tlogEntries: []
 		},
 		dsseEnvelope: {
-			payload: Buffer.from(JSON.stringify(statement)).toString('base64'),
+			payload: Buffer.from(JSON.stringify(statement)).toBase64(),
 			payloadType: 'application/vnd.in-toto+json',
-			signatures: [{ sig: Buffer.from('signature').toString('base64') }]
+			signatures: [{ sig: Buffer.from('signature').toBase64() }]
 		}
 	};
 

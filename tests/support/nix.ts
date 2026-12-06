@@ -375,7 +375,7 @@ function sriToHash(value: string): NixSha256Hash {
 	}
 
 	return NixSha256Hash.fromDigest(
-		Buffer.from(value.slice(prefix.length), 'base64')
+		Uint8Array.fromBase64(value.slice(prefix.length))
 	);
 }
 

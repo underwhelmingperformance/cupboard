@@ -37,11 +37,11 @@ const sessionTarget = new URL('https://cupboard.test/t/acme');
 function sessionToken(name: string): string {
 	const header = Buffer.from(
 		JSON.stringify({ alg: 'EdDSA', typ: 'cupboard-access+jwt' })
-	).toString('base64url');
+	).toBase64({ alphabet: 'base64url', omitPadding: true });
 	const issuer = sessionTarget.href.replace(/\/$/u, '');
 	const payload = Buffer.from(
 		JSON.stringify({ iss: issuer, aud: issuer, name })
-	).toString('base64url');
+	).toBase64({ alphabet: 'base64url', omitPadding: true });
 
 	return `${header}.${payload}.signature`;
 }
@@ -70,7 +70,10 @@ describe('loginScopeForClient', () => {
 const nowSeconds = 1_700_000_000;
 
 function idToken(claims: Record<string, unknown>): string {
-	const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+	const payload = Buffer.from(JSON.stringify(claims)).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 
 	return `e30.${payload}.signature`;
 }

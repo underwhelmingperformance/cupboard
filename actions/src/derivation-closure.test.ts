@@ -94,14 +94,14 @@ function signingKey(name: string): SigningKey {
 		throw new Error('the test key has no key material');
 	}
 
-	const seed = Buffer.from(d, 'base64url');
-	const publicHalf = Buffer.from(x, 'base64url');
+	const seed = Uint8Array.fromBase64(d, { alphabet: 'base64url' });
+	const publicHalf = Uint8Array.fromBase64(x, { alphabet: 'base64url' });
 
 	return {
 		name,
 		privateKey: pair.privateKey,
-		publicKey: `${name}:${publicHalf.toString('base64')}`,
-		secretKey: `${name}:${Buffer.concat([seed, publicHalf]).toString('base64')}`
+		publicKey: `${name}:${publicHalf.toBase64()}`,
+		secretKey: `${name}:${Buffer.concat([seed, publicHalf]).toBase64()}`
 	};
 }
 
@@ -110,7 +110,7 @@ const secretFileKey = signingKey('cupboard-secret-file-1');
 const untrustedKey = signingKey('cupboard-untrusted-1');
 
 function signature(fingerprint: NixFingerprint, key: SigningKey): string {
-	return `${key.name}:${sign(undefined, Buffer.from(fingerprint), key.privateKey).toString('base64')}`;
+	return `${key.name}:${sign(undefined, Buffer.from(fingerprint), key.privateKey).toBase64()}`;
 }
 
 interface PathFixture {

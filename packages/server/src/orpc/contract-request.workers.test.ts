@@ -464,7 +464,9 @@ describe('admin API request bodies', () => {
 
 			for (const user of ['cupboard', 'machine-7']) {
 				const response = await send({
-					headers: { authorization: `Basic ${btoa(`${user}:${credential}`)}` }
+					headers: {
+						authorization: `Basic ${encoder.encode(`${user}:${credential}`).toBase64()}`
+					}
 				});
 				await response.body?.cancel();
 				statuses.push(response.status);

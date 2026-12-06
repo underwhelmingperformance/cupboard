@@ -29,7 +29,10 @@ export async function validateTransferredControlDatabase(
 	options: ValidationOptions
 ): Promise<void> {
 	throwIfAborted(options.signal);
-	const secret = randomBytes(32).toString('base64url');
+	const secret = randomBytes(32).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 	await options.api.putSecret(options.scriptName, {
 		name: controlDatabaseValidationSecretName,
 		text: secret

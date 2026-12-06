@@ -222,7 +222,7 @@ describe('requirePublishedSubjects', () => {
 			);
 
 			expect(authorizations).toStrictEqual([
-				`Basic ${Buffer.from('cupboard-oidc:token').toString('base64')}`
+				`Basic ${Buffer.from('cupboard-oidc:token').toBase64()}`
 			]);
 		} finally {
 			vi.unstubAllEnvs();

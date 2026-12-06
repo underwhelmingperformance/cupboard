@@ -46,12 +46,14 @@ async function rejectedBy<T extends Error>(
 }
 
 function idToken(subject: string): string {
-	const header = Buffer.from(JSON.stringify({ alg: 'RS256' })).toString(
-		'base64url'
-	);
-	const payload = Buffer.from(JSON.stringify({ sub: subject })).toString(
-		'base64url'
-	);
+	const header = Buffer.from(JSON.stringify({ alg: 'RS256' })).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
+	const payload = Buffer.from(JSON.stringify({ sub: subject })).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 
 	return `${header}.${payload}.signature`;
 }

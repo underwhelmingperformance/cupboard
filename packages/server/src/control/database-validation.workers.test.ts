@@ -107,7 +107,7 @@ describe('copied control signing keys', () => {
 	it('rejects copied key material under a different wrapping secret', async () => {
 		await seedKey();
 
-		const incorrectSecret = btoa('x'.repeat(32));
+		const incorrectSecret = new TextEncoder().encode('x'.repeat(32)).toBase64();
 		await expect(
 			validateControlDatabase({
 				...validationEnv(),

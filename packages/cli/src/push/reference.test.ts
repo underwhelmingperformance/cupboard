@@ -16,7 +16,7 @@ const storePathHash = storePathHashSchema.parse(
 const storePath = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-example';
 const fileHash = 'sha256:1123456789abcdfghijklmnpqrsvwxyz0123456789abcdfghijk';
 const narHash = 'sha256:1023456789abcdfghijklmnpqrsvwxyz0123456789abcdfghijk';
-const signature = `cupboard-1:${Buffer.alloc(64, 1).toString('base64')}`;
+const signature = `cupboard-1:${Buffer.alloc(64, 1).toBase64()}`;
 
 function narInfoText(
 	overrides: { readonly optionalLines?: readonly string[] } = {}

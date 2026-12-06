@@ -2758,9 +2758,8 @@ function verifiedAs(digest: string, commit: string): VerifiedBundle {
 	return {
 		signer: {
 			key: createPublicKey({
-				key: Buffer.from(
-					'MCowBQYDK2VwAyEA74apN5wWAk7Q7yJ1hzf0EMHdcmIRanVgF1Xqz+VpOl8=',
-					'base64'
+				key: Uint8Array.fromBase64(
+					'MCowBQYDK2VwAyEA74apN5wWAk7Q7yJ1hzf0EMHdcmIRanVgF1Xqz+VpOl8='
 				),
 				format: 'der',
 				type: 'spki'

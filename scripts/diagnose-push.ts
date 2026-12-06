@@ -2571,7 +2571,10 @@ async function login(clientId: string, ui: CliUi, now: number): Promise<Grant> {
 		authorizationEndpoint,
 		clientId,
 		scope: observabilityScope,
-		nonce: randomBytes(32).toString('base64url'),
+		nonce: randomBytes(32).toBase64({
+			alphabet: 'base64url',
+			omitPadding: true
+		}),
 		openBrowser: (url) => {
 			ui.openBrowser(url);
 		},

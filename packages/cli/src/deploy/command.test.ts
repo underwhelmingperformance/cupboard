@@ -129,7 +129,10 @@ function signInWith(
 				nonce,
 				iat: Math.floor(Date.now() / 1000)
 			});
-			const payload = Buffer.from(json).toString('base64url');
+			const payload = Buffer.from(json).toBase64({
+				alphabet: 'base64url',
+				omitPadding: true
+			});
 
 			return Promise.resolve(`e30.${payload}.signature`);
 		}
@@ -2228,7 +2231,7 @@ describe('establishAuthority', () => {
 				JSON.stringify({
 					authorization_details: [{ type: 'cupboard_wildcard' }]
 				})
-			).toString('base64url')}.signature`;
+			).toBase64({ alphabet: 'base64url', omitPadding: true })}.signature`;
 
 			const authority = await establishAuthority(
 				{

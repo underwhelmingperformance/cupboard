@@ -167,8 +167,7 @@ describe('attestation discovery client', () => {
 				entries: [{ storePathHash: hash, status: 'missing' }],
 				authorizations: Array.from(
 					{ length: 2 },
-					() =>
-						`Basic ${Buffer.from('cupboard-oidc:current-token').toString('base64')}`
+					() => `Basic ${Buffer.from('cupboard-oidc:current-token').toBase64()}`
 				)
 			});
 		} finally {

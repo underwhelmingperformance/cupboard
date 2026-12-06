@@ -53,11 +53,11 @@ describe('withReadAuthentication', () => {
 			expect(requests).toStrictEqual([
 				{
 					url: narinfo,
-					authorization: `Basic ${Buffer.from('cupboard-oidc:first').toString('base64')}`
+					authorization: `Basic ${new TextEncoder().encode('cupboard-oidc:first').toBase64()}`
 				},
 				{
 					url: narinfo,
-					authorization: `Basic ${Buffer.from('cupboard-oidc:second').toString('base64')}`
+					authorization: `Basic ${new TextEncoder().encode('cupboard-oidc:second').toBase64()}`
 				},
 				{ url: narinfo, authorization: 'Basic explicit' },
 				{

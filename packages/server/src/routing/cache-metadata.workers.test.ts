@@ -1316,7 +1316,7 @@ describe('cache metadata probe', () => {
 		]);
 		const headers = {
 			'content-type': 'application/json',
-			authorization: `Basic ${btoa(`${readTokenBasicUser}:${readTokenPasswordPrefix}${token}`)}`
+			authorization: `Basic ${new TextEncoder().encode(`${readTokenBasicUser}:${readTokenPasswordPrefix}${token}`).toBase64()}`
 		};
 		const path = storePathSchema.parse(`/nix/store/${'9'.repeat(32)}-absent`);
 		const scopeVersion = 'cache:1:1:private:true';

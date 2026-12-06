@@ -215,7 +215,7 @@ describe('access-key authentication in the tenant object', () => {
 		'authenticates an admin call, an upload and a commit upgrade with a key in the Basic password of user %s',
 		async (user) => {
 			const key = await aliceKey([...cacheWriteGrants(), ...listGrants]);
-			const authorization = `Basic ${btoa(`${user}:${key.secret}`)}`;
+			const authorization = `Basic ${new TextEncoder().encode(`${user}:${key.secret}`).toBase64()}`;
 			const metadata = uploadMetadata({ fileSize: narBytes.byteLength });
 
 			const listed = await fetchPath('/access-keys', {
@@ -264,7 +264,7 @@ describe('access-key authentication in the tenant object', () => {
 
 			const response = await fetchPath('/commit', {
 				headers: {
-					authorization: `Basic ${btoa(`cupboard:${key.secret}`)}`,
+					authorization: `Basic ${new TextEncoder().encode(`cupboard:${key.secret}`).toBase64()}`,
 					upgrade: 'websocket',
 					...headers
 				}

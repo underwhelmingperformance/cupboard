@@ -28,7 +28,7 @@ import {
 
 const secretBytes = new Uint8Array(32);
 secretBytes.fill(7);
-const secret = btoa(String.fromCodePoint(...secretBytes));
+const secret = secretBytes.toBase64();
 const issuer = oidcIssuerSchema.parse('https://cupboard.test');
 const audience = oidcAudienceSchema.parse('cupboard-control');
 const subject = oidcSubjectSchema.parse('admin');

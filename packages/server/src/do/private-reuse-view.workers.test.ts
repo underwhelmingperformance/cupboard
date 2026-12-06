@@ -74,7 +74,7 @@ function basic(credential: {
 }): RequestInit {
 	return {
 		headers: {
-			authorization: `Basic ${btoa(`${credential.user}:${credential.password}`)}`
+			authorization: `Basic ${new TextEncoder().encode(`${credential.user}:${credential.password}`).toBase64()}`
 		}
 	};
 }

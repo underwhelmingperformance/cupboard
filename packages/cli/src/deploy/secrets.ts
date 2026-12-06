@@ -10,7 +10,7 @@ first deploy when the operator has not supplied one. It must stay stable
 afterwards, as a different value cannot unwrap the existing control key.
 */
 export function generateWrapSecret(): string {
-	return randomBytes(32).toString('base64');
+	return randomBytes(32).toBase64();
 }
 
 /**
@@ -20,7 +20,7 @@ afterwards, as a different value invalidates in-flight push ids and recovery
 of recently consumed refresh tokens.
 */
 export function generatePushIdSigningKey(): string {
-	return randomBytes(32).toString('base64');
+	return randomBytes(32).toBase64();
 }
 
 /**
@@ -42,7 +42,9 @@ after the claim attempt or when the run stops before the claim. The CLI never
 prints the value or writes it to disk.
 */
 export function generateClaimSecret(): ClaimSecret {
-	return claimSecretSchema.parse(randomBytes(32).toString('base64url'));
+	return claimSecretSchema.parse(
+		randomBytes(32).toBase64({ alphabet: 'base64url', omitPadding: true })
+	);
 }
 
 /**

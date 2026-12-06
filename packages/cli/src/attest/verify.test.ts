@@ -216,9 +216,8 @@ function termText(term: string | RegExp): string {
 function verifiedSigner(policy: VerifiedIdentityPolicy): Signer {
 	return {
 		key: createPublicKey({
-			key: Buffer.from(
-				'MCowBQYDK2VwAyEA74apN5wWAk7Q7yJ1hzf0EMHdcmIRanVgF1Xqz+VpOl8=',
-				'base64'
+			key: Uint8Array.fromBase64(
+				'MCowBQYDK2VwAyEA74apN5wWAk7Q7yJ1hzf0EMHdcmIRanVgF1Xqz+VpOl8='
 			),
 			format: 'der',
 			type: 'spki'
@@ -286,7 +285,7 @@ async function namedPublicKey(
 ): Promise<string> {
 	const publicKey = await crypto.subtle.exportKey('raw', keyPair.publicKey);
 
-	return `${name}:${Buffer.from(publicKey).toString('base64')}`;
+	return `${name}:${Buffer.from(publicKey).toBase64()}`;
 }
 
 async function signedNarInfo(hash: string = storePathHash): Promise<{
@@ -315,7 +314,7 @@ async function signedNarInfo(hash: string = storePathHash): Promise<{
 	return {
 		publicKey: await namedPublicKey(keyPair),
 		source: unsigned
-			.withSignature(`cache:${Buffer.from(signature).toString('base64')}`)
+			.withSignature(`cache:${Buffer.from(signature).toBase64()}`)
 			.render()
 	};
 }

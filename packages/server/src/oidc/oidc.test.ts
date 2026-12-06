@@ -686,12 +686,11 @@ describe('verifyInboundOidcToken', () => {
 			throw new Error('The test issuer returned a malformed token');
 		}
 
-		const header = btoa(
-			JSON.stringify({ alg: 'RS256', kid, crit: ['unknown'], unknown: true })
-		)
-			.replaceAll('+', '-')
-			.replaceAll('/', '_')
-			.replaceAll('=', '');
+		const header = new TextEncoder()
+			.encode(
+				JSON.stringify({ alg: 'RS256', kid, crit: ['unknown'], unknown: true })
+			)
+			.toBase64({ alphabet: 'base64url', omitPadding: true });
 		const unsupported = `${header}.${payload}.${signature}`;
 
 		await expect(

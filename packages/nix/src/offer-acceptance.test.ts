@@ -84,10 +84,7 @@ async function signingKey(name: string): Promise<SigningKey> {
 function base64UrlToBytes(value: string): Uint8Array {
 	const padded = value.replaceAll('-', '+').replaceAll('_', '/');
 
-	return Uint8Array.from(
-		atob(padded),
-		(character) => character.codePointAt(0) ?? 0
-	);
+	return Uint8Array.fromBase64(padded);
 }
 
 function fingerprintOf(info: NixSubstituterOffer): string {

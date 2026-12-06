@@ -259,10 +259,9 @@ function signupShape(value: unknown) {
 }
 
 function jwtSegment(value: unknown): string {
-	return btoa(JSON.stringify(value))
-		.replaceAll('+', '-')
-		.replaceAll('/', '_')
-		.replaceAll('=', '');
+	return new TextEncoder()
+		.encode(JSON.stringify(value))
+		.toBase64({ alphabet: 'base64url', omitPadding: true });
 }
 
 async function seededAdmin(): Promise<{

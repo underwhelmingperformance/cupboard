@@ -57,7 +57,7 @@ function authorised(): RequestInit {
 function tokenBasic(token: string): RequestInit {
 	return {
 		headers: {
-			authorization: `Basic ${btoa(`${readTokenBasicUser}:${readTokenPasswordPrefix}${token}`)}`
+			authorization: `Basic ${new TextEncoder().encode(`${readTokenBasicUser}:${readTokenPasswordPrefix}${token}`).toBase64()}`
 		}
 	};
 }
@@ -72,7 +72,9 @@ const readDefault = authorizationDetailsSchema.parse([
 
 function keyBasic(secret: string, user = 'anyone'): RequestInit {
 	return {
-		headers: { authorization: `Basic ${btoa(`${user}:${secret}`)}` }
+		headers: {
+			authorization: `Basic ${new TextEncoder().encode(`${user}:${secret}`).toBase64()}`
+		}
 	};
 }
 
@@ -217,7 +219,9 @@ describe('per-cache private reads', () => {
 
 		const response = await readFetch('/nix-cache-info', {
 			init: {
-				headers: { authorization: `Basic ${btoa('alice:legacy-password')}` }
+				headers: {
+					authorization: `Basic ${new TextEncoder().encode('alice:legacy-password').toBase64()}`
+				}
 			}
 		});
 

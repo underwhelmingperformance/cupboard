@@ -12,7 +12,11 @@ export function decodeJwtPayload(token: string): unknown {
 	}
 
 	try {
-		return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
+		return JSON.parse(
+			new TextDecoder().decode(
+				Uint8Array.fromBase64(segment, { alphabet: 'base64url' })
+			)
+		);
 	} catch {
 		return undefined;
 	}

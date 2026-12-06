@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { decodeJwtPayload } from './jwt.ts';
 
 function jwt(payload: unknown): string {
-	const segment = Buffer.from(JSON.stringify(payload)).toString('base64url');
+	const segment = Buffer.from(JSON.stringify(payload)).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 
 	return `header.${segment}.signature`;
 }

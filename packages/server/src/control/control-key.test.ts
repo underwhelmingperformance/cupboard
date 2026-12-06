@@ -14,7 +14,7 @@ import {
 
 function wrappingKey(): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(32));
-	return btoa(String.fromCodePoint(...bytes));
+	return bytes.toBase64();
 }
 
 async function unwrapToOutcome(
@@ -144,7 +144,7 @@ describe('control key wrapping', () => {
 
 	it('rejects a wrapping key that is not 32 bytes', async () => {
 		const { privateJwk } = await generateAuthKeyPair();
-		const shortKey = btoa(String.fromCodePoint(...new Uint8Array(16)));
+		const shortKey = new Uint8Array(16).toBase64();
 
 		const outcome = await wrapToOutcome(
 			wrapControlPrivateJwk(shortKey, privateJwk)

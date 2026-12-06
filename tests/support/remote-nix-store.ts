@@ -266,7 +266,7 @@ function sshStoreUri(
 	return (
 		sshStoreAuthority(host, port) +
 		`?ssh-key=${encodeURIComponent(identityFile)}` +
-		`&base64-ssh-public-host-key=${encodeURIComponent(Buffer.from(hostPublicKey).toString('base64'))}` +
+		`&base64-ssh-public-host-key=${encodeURIComponent(Buffer.from(hostPublicKey).toBase64())}` +
 		(remoteProgram === undefined
 			? ''
 			: `&remote-program=${encodeURIComponent(remoteProgram)}`)

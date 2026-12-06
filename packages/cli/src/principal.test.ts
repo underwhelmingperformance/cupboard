@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { ownDisplayName, principalLabel } from './principal.ts';
 
 function segment(value: unknown): string {
-	return Buffer.from(JSON.stringify(value)).toString('base64url');
+	return Buffer.from(JSON.stringify(value)).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 }
 
 function unsignedToken(claims: Record<string, unknown>): string {
