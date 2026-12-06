@@ -22,6 +22,14 @@
 # release that matches the called revision. Ignore only the corresponding
 # unknown-property messages in those workflow files.
 # Remove the entry once the pinned actionlint release models the properties.
+# `ubuntu-26.04` is a GitHub-hosted runner label: the workflows already run
+# on it. actionlint 1.7.12 is the latest release and its built-in label list
+# predates it, so it reports the label unknown. List it here until a pinned
+# actionlint release knows the label, then remove this section.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+
 paths:
   .github/workflows/nix-installer-trial.yml:
     ignore:
