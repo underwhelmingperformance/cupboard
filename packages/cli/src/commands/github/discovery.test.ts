@@ -1169,7 +1169,7 @@ describe('githubWorkflowSource', () => {
 						Response.json({
 							type: 'file',
 							encoding: 'base64',
-							content: Buffer.from('on: push\n').toString('base64')
+							content: Buffer.from('on: push\n').toBase64()
 						})
 					);
 				}
@@ -1254,7 +1254,7 @@ describe('githubWorkflowSource', () => {
 							Response.json({
 								type: 'file',
 								encoding: 'base64',
-								content: Buffer.from('on: push\n').toString('base64')
+								content: Buffer.from('on: push\n').toBase64()
 							})
 				},
 				requests

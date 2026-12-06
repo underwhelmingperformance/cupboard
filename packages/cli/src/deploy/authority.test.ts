@@ -79,7 +79,10 @@ const deploymentUrl = new URL('https://cupboard.example.workers.dev');
 const newDomainUrl = new URL('https://cache.example.com');
 
 function segment(value: unknown): string {
-	return Buffer.from(JSON.stringify(value)).toString('base64url');
+	return Buffer.from(JSON.stringify(value)).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 }
 
 function jwt(claims: Record<string, unknown>): string {

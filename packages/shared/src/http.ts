@@ -124,38 +124,19 @@ function hasControlCharacter(value: string): boolean {
 }
 
 // The header's payload is base64 over the credential's UTF-8 bytes, so both
-// halves encode and decode those bytes explicitly; `btoa` and `atob` see a
-// string as latin1, one byte per code point.
+// halves encode and decode those bytes explicitly.
 function toBase64(value: string): string {
-	return btoa(String.fromCodePoint(...textEncoder.encode(value)));
+	return textEncoder.encode(value).toBase64();
 }
 
 function fromBase64(value: string): string | undefined {
-	let binary: string;
+	let bytes: Uint8Array;
 
 	try {
-		binary = atob(value);
+		bytes = Uint8Array.fromBase64(value);
 	} catch {
 		return undefined;
 	}
 
-	const bytes = latin1Bytes(binary);
-
-	return bytes === undefined ? undefined : textDecoder.decode(bytes);
-}
-
-function latin1Bytes(value: string): Uint8Array | undefined {
-	const bytes = new Uint8Array(value.length);
-
-	for (let index = 0; index < value.length; index += 1) {
-		const byte = value.codePointAt(index);
-
-		if (byte === undefined || byte > 0xff) {
-			return undefined;
-		}
-
-		bytes[index] = byte;
-	}
-
-	return bytes;
+	return textDecoder.decode(bytes);
 }

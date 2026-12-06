@@ -64,7 +64,7 @@ export class StubOidcIssuer {
 		const signature = createSign('RSA-SHA256')
 			.update(signingInput)
 			.sign(this.#privateKey)
-			.toString('base64url');
+			.toBase64({ alphabet: 'base64url', omitPadding: true });
 
 		return `${signingInput}.${signature}`;
 	}
@@ -110,7 +110,10 @@ function sendJson(response: ServerResponse, body: unknown): void {
 }
 
 function base64url(value: string): string {
-	return Buffer.from(value).toString('base64url');
+	return Buffer.from(value).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 }
 
 function listen(server: Server): Promise<string> {

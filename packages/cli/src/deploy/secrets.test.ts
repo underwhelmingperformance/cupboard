@@ -99,8 +99,8 @@ describe.each([
 		const second = generate();
 
 		expect({
-			firstBytes: Buffer.from(first, 'base64').byteLength,
-			secondBytes: Buffer.from(second, 'base64').byteLength,
+			firstBytes: Uint8Array.fromBase64(first).byteLength,
+			secondBytes: Uint8Array.fromBase64(second).byteLength,
 			distinct: first !== second
 		}).toStrictEqual({
 			firstBytes: 32,
@@ -116,7 +116,9 @@ describe('generateClaimSecret', () => {
 		const second = generateClaimSecret();
 
 		expect({
-			firstBytes: Buffer.from(first, 'base64url').byteLength,
+			firstBytes: Uint8Array.fromBase64(first, {
+				alphabet: 'base64url'
+			}).byteLength,
 			urlSafe: /^[\w-]+$/.test(first),
 			distinct: first !== second
 		}).toStrictEqual({ firstBytes: 32, urlSafe: true, distinct: true });

@@ -67,10 +67,7 @@ function namedBytesShape(value: string): {
 
 	return {
 		name,
-		rawBytes: Uint8Array.from(
-			atob(encoded),
-			(character) => character.codePointAt(0) ?? 0
-		).byteLength
+		rawBytes: Uint8Array.fromBase64(encoded).byteLength
 	};
 }
 

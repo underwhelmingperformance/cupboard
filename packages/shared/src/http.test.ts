@@ -12,16 +12,20 @@ function credential(user: string, password: string): BasicCredential {
 	return { user: readUserInputSchema.parse(user), password };
 }
 
+function base64(value: string): string {
+	return new TextEncoder().encode(value).toBase64();
+}
+
 describe('basicAuthHeader', () => {
 	it('encodes the credentials as a Basic authorization header', () => {
 		expect(basicAuthHeader(credential('alice', 'secret'))).toStrictEqual({
-			authorization: `Basic ${Buffer.from('alice:secret').toString('base64')}`
+			authorization: `Basic ${base64('alice:secret')}`
 		});
 	});
 
 	it('encodes a password with a colon and non-ASCII characters', () => {
 		expect(basicAuthHeader(credential('user', 'p:ss wörd'))).toStrictEqual({
-			authorization: `Basic ${Buffer.from('user:p:ss wörd').toString('base64')}`
+			authorization: `Basic ${base64('user:p:ss wörd')}`
 		});
 	});
 });
@@ -53,9 +57,9 @@ describe('parseBasicAuthHeader', () => {
 	});
 
 	it.each([
-		{ name: 'lower-case', header: `basic ${btoa('alice:secret')}` },
-		{ name: 'mixed-case', header: `bAsIc ${btoa('alice:secret')}` },
-		{ name: 'multiple spaces', header: `Basic   ${btoa('alice:secret')}` }
+		{ name: 'lower-case', header: `basic ${base64('alice:secret')}` },
+		{ name: 'mixed-case', header: `bAsIc ${base64('alice:secret')}` },
+		{ name: 'multiple spaces', header: `Basic   ${base64('alice:secret')}` }
 	])('accepts a $name scheme spelling', ({ header }) => {
 		expect(parseBasicAuthHeader(header)).toStrictEqual({
 			ok: true,
@@ -67,17 +71,17 @@ describe('parseBasicAuthHeader', () => {
 		{ name: 'no header at all', header: undefined, reason: 'not-basic' },
 		{
 			name: 'a non-Basic scheme',
-			header: `Bearer ${btoa('alice:secret')}`,
+			header: `Bearer ${base64('alice:secret')}`,
 			reason: 'not-basic'
 		},
 		{
 			name: 'base64 split by a tab',
-			header: `Basic ${btoa('alice:secret').slice(0, 4)}\t${btoa('alice:secret').slice(4)}`,
+			header: `Basic ${base64('alice:secret').slice(0, 4)}\t${base64('alice:secret').slice(4)}`,
 			reason: 'not-basic'
 		},
 		{
 			name: 'base64 followed by a comma',
-			header: `Basic ${btoa('alice:secret')},other`,
+			header: `Basic ${base64('alice:secret')},other`,
 			reason: 'not-basic'
 		},
 		{
@@ -87,22 +91,22 @@ describe('parseBasicAuthHeader', () => {
 		},
 		{
 			name: 'no separator',
-			header: `Basic ${btoa('alice')}`,
+			header: `Basic ${base64('alice')}`,
 			reason: 'malformed'
 		},
 		{
 			name: 'an empty user-id',
-			header: `Basic ${btoa(':secret')}`,
+			header: `Basic ${base64(':secret')}`,
 			reason: 'malformed'
 		},
 		{
 			name: 'a control character in the user-id',
-			header: `Basic ${btoa('ali\u{0}ce:secret')}`,
+			header: `Basic ${base64('ali\u{0}ce:secret')}`,
 			reason: 'malformed'
 		},
 		{
 			name: 'a control character in the password',
-			header: `Basic ${btoa('alice:sec\u{7F}ret')}`,
+			header: `Basic ${base64('alice:sec\u{7F}ret')}`,
 			reason: 'malformed'
 		}
 	])('refuses $name', ({ header, reason }) => {

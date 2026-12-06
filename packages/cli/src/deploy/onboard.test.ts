@@ -531,7 +531,10 @@ const owner = {
 } satisfies OwnerBinding;
 
 function idTokenWith(claims: Record<string, unknown>): string {
-	const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+	const payload = Buffer.from(JSON.stringify(claims)).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 
 	return `e30.${payload}.signature`;
 }
@@ -1291,7 +1294,7 @@ describe('onboardDeployment', () => {
 			readonly hasIdToken: boolean;
 		}[] = [];
 		const cachedSessions: { session: TokenResponse; target: URL }[] = [];
-		const publicKey = `cupboard-builds-1:${Buffer.alloc(32, 1).toString('base64')}`;
+		const publicKey = `cupboard-builds-1:${Buffer.alloc(32, 1).toBase64()}`;
 		const responses: Readonly<Record<string, () => Response>> = {
 			'GET /_version': () => new Response('v-new'),
 			'POST /signup': () => Response.json(claimedSignup),
@@ -2562,7 +2565,7 @@ describe('onboardDeployment', () => {
 	it('leaves the access of an existing cache unread without a stored tenant session', async () => {
 		const { ui } = scriptedUi();
 		const requests: string[] = [];
-		const publicKey = `cupboard-laney-1:${Buffer.alloc(32, 1).toString('base64')}`;
+		const publicKey = `cupboard-laney-1:${Buffer.alloc(32, 1).toBase64()}`;
 		const responses: Readonly<Record<string, () => Response>> = {
 			'GET /_version': () => new Response('v-new'),
 			'GET /control/instance': () =>

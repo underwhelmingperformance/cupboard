@@ -86,7 +86,11 @@ const cachePrefix = `/cache/${localName}`;
 const tenant = tenantIdSchema.parse(fixtureTenant);
 
 function basic(secret: string): RequestInit {
-	return { headers: { authorization: `Basic ${btoa(`cupboard:${secret}`)}` } };
+	return {
+		headers: {
+			authorization: `Basic ${new TextEncoder().encode(`cupboard:${secret}`).toBase64()}`
+		}
+	};
 }
 
 function negotiation(): RequestInit {

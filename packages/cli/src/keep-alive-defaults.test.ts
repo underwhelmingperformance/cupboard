@@ -13,7 +13,10 @@ interface ServedRequest {
 }
 
 function segment(value: object): string {
-	return Buffer.from(JSON.stringify(value)).toString('base64url');
+	return Buffer.from(JSON.stringify(value)).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 }
 
 function sessionFor(origin: string, name: string): CachedSession {

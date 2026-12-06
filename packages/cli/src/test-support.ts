@@ -51,7 +51,7 @@ The Authorization header for HTTP Basic authentication with a user name and
 password.
 */
 export function basicAuthorization(user: string, password: string): string {
-	return `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
+	return `Basic ${Buffer.from(`${user}:${password}`).toBase64()}`;
 }
 
 /**

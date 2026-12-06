@@ -1001,8 +1001,8 @@ describe('resolveSubstituters', () => {
 				);
 
 				expect(authorizations).toStrictEqual([
-					`Basic ${Buffer.from('cupboard-oidc:token').toString('base64')}`,
-					`Basic ${Buffer.from('cupboard-oidc:token').toString('base64')}`
+					`Basic ${Buffer.from('cupboard-oidc:token').toBase64()}`,
+					`Basic ${Buffer.from('cupboard-oidc:token').toBase64()}`
 				]);
 			} finally {
 				vi.unstubAllEnvs();
@@ -1648,7 +1648,7 @@ describe('setupAction Nix configuration', () => {
 		const environmentFile = path.join(directory, 'github-env');
 		const outputFile = path.join(directory, 'github-output');
 		const inheritedConfig = `netrc-file = ${netrcFile}\nmax-jobs = 2`;
-		const authorization = `Basic ${Buffer.from('alice:secret').toString('base64')}`;
+		const authorization = `Basic ${Buffer.from('alice:secret').toBase64()}`;
 		const fetcher = stubFetch(() => cacheInfoBody(40), {
 			status: (_url, supplied) =>
 				supplied === authorization ? StatusCodes.OK : StatusCodes.UNAUTHORIZED
@@ -3987,7 +3987,7 @@ it('omits a reference that an ambient credential shows is absent', async () => {
 	onTestFinished(() => {
 		vi.unstubAllEnvs();
 	});
-	const ambient = `Basic ${Buffer.from('alice:secret').toString('base64')}`;
+	const ambient = `Basic ${Buffer.from('alice:secret').toBase64()}`;
 	const environment = {
 		RUNNER_TEMP: directory,
 		GITHUB_ENV: path.join(directory, 'env'),
@@ -4130,7 +4130,7 @@ it('warns about an absent reference when no read session is needed', async () =>
 		vi.unstubAllEnvs();
 		vi.restoreAllMocks();
 	});
-	const ambient = `Basic ${Buffer.from('alice:secret').toString('base64')}`;
+	const ambient = `Basic ${Buffer.from('alice:secret').toBase64()}`;
 	const environment = {
 		RUNNER_TEMP: directory,
 		GITHUB_ENV: path.join(directory, 'env'),

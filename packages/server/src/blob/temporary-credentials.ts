@@ -44,16 +44,7 @@ export const pushUploadActions = [
 const textEncoder = new TextEncoder();
 
 function base64Url(bytes: Uint8Array): string {
-	let binary = '';
-
-	for (const byte of bytes) {
-		binary += String.fromCodePoint(byte);
-	}
-
-	return btoa(binary)
-		.replaceAll('+', '-')
-		.replaceAll('/', '_')
-		.replaceAll('=', '');
+	return bytes.toBase64({ alphabet: 'base64url', omitPadding: true });
 }
 
 function base64UrlJson(value: unknown): string {
@@ -130,7 +121,7 @@ export async function createR2TemporaryCredentials(
 	return {
 		accessKeyId: configuration.accessKeyId,
 		secretAccessKey: await sha256Hex(jwt),
-		sessionToken: btoa(`jwt/${jwt}`),
+		sessionToken: textEncoder.encode(`jwt/${jwt}`).toBase64(),
 		endpoint,
 		bucket: configuration.bucketName,
 		expiresAt: isoTimestamp(new Date(expiresAt * 1000))

@@ -1829,7 +1829,7 @@ describe('server-resolved read acquisition', () => {
 		});
 
 		const headers = {
-			authorization: `Basic ${btoa(`cupboard-oidc:cupboard-access+jwt:${result.access_token}`)}`
+			authorization: `Basic ${new TextEncoder().encode(`cupboard-oidc:cupboard-access+jwt:${result.access_token}`).toBase64()}`
 		};
 		const absent = await fetchPath('/cache/ci/nix-cache-info', { headers });
 

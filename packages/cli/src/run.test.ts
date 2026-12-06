@@ -159,7 +159,7 @@ describe('runCli', () => {
 				const target = `http://127.0.0.1:${String(address.port)}/t/acme`;
 				const payload = Buffer.from(
 					JSON.stringify({ iss: target, aud: target, exp: 4_000_000_000 })
-				).toString('base64url');
+				).toBase64({ alphabet: 'base64url', omitPadding: true });
 				const tokenDirectory = path.join(directory, 'cupboard', 'tokens');
 				await mkdir(tokenDirectory, { recursive: true });
 				await writeFile(

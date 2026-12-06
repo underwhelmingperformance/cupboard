@@ -44,7 +44,11 @@ function decodeJwtClaims(token: string): z.infer<typeof jwtClaimsSchema> {
 }
 
 function decodeJsonPart(part: string): unknown {
-	const parsed: unknown = JSON.parse(Buffer.from(part, 'base64url').toString());
+	const parsed: unknown = JSON.parse(
+		new TextDecoder().decode(
+			Uint8Array.fromBase64(part, { alphabet: 'base64url' })
+		)
+	);
 
 	return parsed;
 }
@@ -77,7 +81,7 @@ function isJwtVerifiedAgainst(
 		undefined,
 		Buffer.from(`${headerPart}.${payloadPart}`),
 		createPublicKey({ key: jwk, format: 'jwk' }),
-		Buffer.from(signaturePart, 'base64url')
+		Uint8Array.fromBase64(signaturePart, { alphabet: 'base64url' })
 	);
 }
 

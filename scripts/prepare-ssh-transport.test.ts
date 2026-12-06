@@ -19,9 +19,7 @@ const transportScript = new URL(
 	'../actions/prepare/ssh-transport.sh',
 	import.meta.url
 );
-const embeddedHostKey = Buffer.from('ssh-ed25519 AAAAC3NzaFixture').toString(
-	'base64'
-);
+const embeddedHostKey = Buffer.from('ssh-ed25519 AAAAC3NzaFixture').toBase64();
 const home = process.env.HOME;
 
 if (home === undefined) {

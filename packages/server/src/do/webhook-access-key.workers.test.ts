@@ -340,7 +340,8 @@ describe('webhook access keys', () => {
 		},
 		{
 			name: 'a Basic password',
-			authorization: (secret: string) => `Basic ${btoa(`nix:${secret}`)}`
+			authorization: (secret: string) =>
+				`Basic ${new TextEncoder().encode(`nix:${secret}`).toBase64()}`
 		}
 	])('accepts no webhook key as $name', async ({ authorization }) => {
 		const { token } = await bootstrap();

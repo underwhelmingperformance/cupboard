@@ -1444,7 +1444,7 @@ export const fixtureReaderSecret = `cupboard_ak_${fixtureReaderId}_${'f'.repeat(
 The value of a Basic `Authorization` header that presents
 {@link fixtureReaderSecret}.
 */
-export const fixtureReaderAuthorization = `Basic ${btoa(`cupboard:${fixtureReaderSecret}`)}`;
+export const fixtureReaderAuthorization = `Basic ${new TextEncoder().encode(`cupboard:${fixtureReaderSecret}`).toBase64()}`;
 
 /**
 Stores an access key in the fixture tenant that can read every cache and
@@ -4636,9 +4636,9 @@ export function sigstoreBundleBytes(
 			tlogEntries: []
 		},
 		dsseEnvelope: {
-			payload: btoa(JSON.stringify(statement)),
+			payload: new TextEncoder().encode(JSON.stringify(statement)).toBase64(),
 			payloadType: 'application/vnd.in-toto+json',
-			signatures: [{ sig: btoa('signature') }]
+			signatures: [{ sig: new TextEncoder().encode('signature').toBase64() }]
 		}
 	};
 

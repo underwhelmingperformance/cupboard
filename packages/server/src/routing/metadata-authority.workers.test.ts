@@ -298,7 +298,7 @@ describe('buffered metadata authority', () => {
 					source,
 					prefix,
 					path.storePath,
-					`Basic ${btoa(`${readTokenBasicUser}:${readTokenPasswordPrefix}${token}`)}`,
+					`Basic ${new TextEncoder().encode(`${readTokenBasicUser}:${readTokenPasswordPrefix}${token}`).toBase64()}`,
 					async (instance) => {
 						if (change === 'expire') {
 							vi.useFakeTimers({ toFake: ['Date'] });

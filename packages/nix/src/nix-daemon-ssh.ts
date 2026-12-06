@@ -340,9 +340,21 @@ function hostOf(destination: string): string {
 }
 
 function decodeHostKey(encoded: string): string {
-	const decoded = Buffer.from(encoded, 'base64');
+	let decoded: Uint8Array;
+
+	try {
+		// Over-long padding is accepted by stripping it first: the canonical
+		// comparison below still rejects anything that is not the canonical
+		// encoding of the decoded bytes.
+		decoded = Uint8Array.fromBase64(withoutBase64Padding(encoded));
+	} catch {
+		throw new Error(
+			"Nix configuration setting 'base64-ssh-public-host-key' is not valid base64"
+		);
+	}
+
 	const canonicalInput = withoutBase64Padding(encoded);
-	const canonicalDecoded = withoutBase64Padding(decoded.toString('base64'));
+	const canonicalDecoded = withoutBase64Padding(decoded.toBase64());
 
 	if (canonicalInput !== canonicalDecoded || decoded.length === 0) {
 		throw new Error(
@@ -350,7 +362,7 @@ function decodeHostKey(encoded: string): string {
 		);
 	}
 
-	return decoded.toString('utf8');
+	return new TextDecoder().decode(decoded);
 }
 
 function withoutBase64Padding(value: string): string {

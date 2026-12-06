@@ -1,5 +1,3 @@
-import { Buffer } from 'node:buffer';
-
 import { parseTenantCacheUrl } from '@cupboard/nix-store/cache-url';
 import { canonicalHref, withoutTrailingSlashes } from '@cupboard/nix-store/url';
 import { StatusCodes } from 'http-status-codes';
@@ -1686,7 +1684,9 @@ export function githubWorkflowSource(
 					);
 				}
 
-				return Buffer.from(response.data.content, 'base64').toString('utf8');
+				return new TextDecoder().decode(
+					Uint8Array.fromBase64(response.data.content)
+				);
 			});
 		}
 	};

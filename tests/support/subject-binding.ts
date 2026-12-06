@@ -24,7 +24,10 @@ export async function signBound(
 	claims: Readonly<Record<string, unknown>>,
 	target: URL
 ): Promise<BoundSubjectToken> {
-	const seed = randomBytes(32).toString('base64url');
+	const seed = randomBytes(32).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 	const targets = [canonicalHref(target)];
 	const nonce = await subjectBindingNonce(targets, seed);
 

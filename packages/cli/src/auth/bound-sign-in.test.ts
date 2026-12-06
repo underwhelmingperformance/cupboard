@@ -29,7 +29,10 @@ const otherTenant = canonicalTarget(
 );
 
 function idToken(claims: Record<string, unknown>): string {
-	const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+	const payload = Buffer.from(JSON.stringify(claims)).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 
 	return `e30.${payload}.signature`;
 }

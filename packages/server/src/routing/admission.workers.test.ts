@@ -677,7 +677,7 @@ describe('layered admission gate', () => {
 		const response = await worker.fetch(
 			new Request(`https://cache.example/t/${slug}/nix-cache-info`, {
 				headers: {
-					authorization: `Basic ${btoa('cupboard-oidc:cupboard-access+jwt:invalid')}`
+					authorization: `Basic ${new TextEncoder().encode('cupboard-oidc:cupboard-access+jwt:invalid').toBase64()}`
 				}
 			}),
 			env,

@@ -114,7 +114,10 @@ export function defaultCredentialChain(
 		...(options.wrangler && { readWranglerToken }),
 		login: (signal = options.signal) =>
 			cloudflareLogin({
-				nonce: randomBytes(32).toString('base64url'),
+				nonce: randomBytes(32).toBase64({
+					alphabet: 'base64url',
+					omitPadding: true
+				}),
 				openBrowser: options.openBrowser,
 				signal
 			}),

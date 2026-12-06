@@ -33,7 +33,7 @@ function attachmentBundle(padding?: string): string {
 		predicateType: 'https://slsa.dev/provenance/v1',
 		predicate: {}
 	};
-	const payload = Buffer.from(JSON.stringify(statement)).toString('base64');
+	const payload = Buffer.from(JSON.stringify(statement)).toBase64();
 
 	return JSON.stringify({
 		padding,

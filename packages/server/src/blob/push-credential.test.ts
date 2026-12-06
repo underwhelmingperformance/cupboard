@@ -22,16 +22,15 @@ const configuration: R2PresignerConfiguration = {
 };
 
 function jwtPayload(sessionToken: string): unknown {
-	const jwt = atob(sessionToken).slice('jwt/'.length);
+	const jwt = new TextDecoder()
+		.decode(Uint8Array.fromBase64(sessionToken))
+		.slice('jwt/'.length);
 	const [, payload = ''] = jwt.split('.', 2);
 	const padded = payload
 		.replaceAll('-', '+')
 		.replaceAll('_', '/')
 		.padEnd(Math.ceil(payload.length / 4) * 4, '=');
-	const bytes = Uint8Array.from(
-		atob(padded),
-		(character) => character.codePointAt(0) ?? 0
-	);
+	const bytes = Uint8Array.fromBase64(padded);
 
 	return JSON.parse(new TextDecoder().decode(bytes));
 }

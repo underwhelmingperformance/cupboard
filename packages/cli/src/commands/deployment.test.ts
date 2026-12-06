@@ -881,7 +881,10 @@ describe('deployment command authentication', () => {
 				aud: origin,
 				exp: Math.floor(Date.now() / 1000) + 3600
 			});
-			const claims = Buffer.from(payload).toString('base64url');
+			const claims = Buffer.from(payload).toBase64({
+				alphabet: 'base64url',
+				omitPadding: true
+			});
 			const cachedToken = `e30.${claims}.signature`;
 			await writeCachedSession({ accessToken: cachedToken }, new URL(origin));
 			const calls: unknown[] = [];
@@ -1013,7 +1016,7 @@ describe('deployment session commands', () => {
 				aud: 'cupboard-control',
 				exp: Math.floor(Date.now() / 1000) + 3600
 			});
-			const cachedToken = `e30.${Buffer.from(payload).toString('base64url')}.signature`;
+			const cachedToken = `e30.${Buffer.from(payload).toBase64({ alphabet: 'base64url', omitPadding: true })}.signature`;
 			await writeCachedSession({ accessToken: cachedToken }, new URL(origin));
 			const calls: unknown[] = [];
 			const server = setupServer(

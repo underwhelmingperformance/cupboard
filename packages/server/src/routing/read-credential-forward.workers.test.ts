@@ -120,7 +120,7 @@ describe('read forwards to the cache-owning tenant Worker', () => {
 			{
 				headers: {
 					accept: 'text/x-nix-narinfo',
-					authorization: `Basic ${btoa('alice:secret')}`,
+					authorization: `Basic ${new TextEncoder().encode('alice:secret').toBase64()}`,
 					cookie: 'session=abc'
 				}
 			}

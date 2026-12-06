@@ -211,7 +211,10 @@ export class BoundSignIn {
 
 		this.#held = undefined;
 
-		const seed = randomBytes(32).toString('base64url');
+		const seed = randomBytes(32).toBase64({
+			alphabet: 'base64url',
+			omitPadding: true
+		});
 		const binding = { seed, targets: [...targets] };
 		const nonce = await subjectBindingNonce(binding.targets, seed);
 		const idToken = await this.#method.signIn(nonce);

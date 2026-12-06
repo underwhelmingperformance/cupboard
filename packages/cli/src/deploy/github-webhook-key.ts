@@ -56,7 +56,7 @@ export function suppliedGithubWebhookKeySecrets(
 Generates a GitHub webhook key: a high-entropy base64 secret.
 */
 export function generateGithubWebhookKey(): string {
-	return randomBytes(32).toString('base64');
+	return randomBytes(32).toBase64();
 }
 
 /**

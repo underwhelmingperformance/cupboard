@@ -415,8 +415,7 @@ function preAuthenticationEncoding(payload: Uint8Array): Uint8Array {
 	return concatenate([header, payload]);
 }
 
-const base64 = (bytes: Uint8Array): string =>
-	Buffer.from(bytes).toString('base64');
+const base64 = (bytes: Uint8Array): string => bytes.toBase64();
 
 export interface BundleFixture {
 	/**

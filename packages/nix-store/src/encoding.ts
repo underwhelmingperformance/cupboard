@@ -2,43 +2,22 @@
 Encodes bytes with the standard base64 alphabet and `=` padding.
 */
 export function bytesToBase64(bytes: Uint8Array): string {
-	let binary = '';
-
-	// Passing the whole array to String.fromCodePoint can exceed the engine's
-	// argument limit. Append one byte at a time so input length does not affect
-	// call arity.
-	for (const byte of bytes) {
-		binary += String.fromCodePoint(byte);
-	}
-
-	return btoa(binary);
+	return bytes.toBase64();
 }
 
 /**
-Decodes standard base64 into bytes. `atob` rejects malformed input with a
-`DOMException`.
+Decodes standard base64 into bytes. `Uint8Array.fromBase64` rejects
+malformed input.
 */
 export function base64ToBytes(value: string): Uint8Array {
-	return Uint8Array.from(
-		atob(value),
-		(character) => character.codePointAt(0) ?? 0
-	);
+	return Uint8Array.fromBase64(value);
 }
 
 /**
 Encodes bytes with the URL-safe base64 alphabet and no padding.
 */
 export function bytesToBase64Url(bytes: Uint8Array): string {
-	const encoded = bytesToBase64(bytes)
-		.replaceAll('+', '-')
-		.replaceAll('/', '_');
-	let end = encoded.length;
-
-	while (end > 0 && encoded.charAt(end - 1) === '=') {
-		end -= 1;
-	}
-
-	return encoded.slice(0, end);
+	return bytes.toBase64({ alphabet: 'base64url', omitPadding: true });
 }
 
 /**

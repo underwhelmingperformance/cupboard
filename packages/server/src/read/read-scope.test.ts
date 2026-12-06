@@ -53,7 +53,9 @@ function request(credential?: readonly [string, string]): Request {
 	const [user, password] = credential;
 
 	return new Request('https://cupboard.test/nix-cache-info', {
-		headers: { authorization: `Basic ${btoa(`${user}:${password}`)}` }
+		headers: {
+			authorization: `Basic ${new TextEncoder().encode(`${user}:${password}`).toBase64()}`
+		}
 	});
 }
 

@@ -31,7 +31,10 @@ function byToken(
 }
 
 function encodeJwtSegment(value: object): string {
-	return Buffer.from(JSON.stringify(value)).toString('base64url');
+	return Buffer.from(JSON.stringify(value)).toBase64({
+		alphabet: 'base64url',
+		omitPadding: true
+	});
 }
 
 function jwt(claims: Record<string, unknown>): string {

@@ -2159,9 +2159,9 @@ function bundleForSubjects(
 		mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
 		verificationMaterial: { publicKey: { hint: 'test-key' }, tlogEntries: [] },
 		dsseEnvelope: {
-			payload: btoa(JSON.stringify(statement)),
+			payload: new TextEncoder().encode(JSON.stringify(statement)).toBase64(),
 			payloadType: 'application/vnd.in-toto+json',
-			signatures: [{ sig: btoa('signature') }]
+			signatures: [{ sig: new TextEncoder().encode('signature').toBase64() }]
 		}
 	};
 	return new TextEncoder().encode(JSON.stringify(bundle));

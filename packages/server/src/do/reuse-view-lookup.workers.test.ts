@@ -546,7 +546,7 @@ describe('reuse-view narinfo lookup', () => {
 	});
 
 	it('merges the signature sets of identical candidates deterministically', async () => {
-		const extraSignature = `other-1:${btoa('another signature')}`;
+		const extraSignature = `other-1:${new TextEncoder().encode('another signature').toBase64()}`;
 		const path = await committedPath('reuse-merge', namedCache('pr-1'), {
 			storePathHash: '5'.repeat(32)
 		});

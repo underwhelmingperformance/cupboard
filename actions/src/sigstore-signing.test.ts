@@ -208,7 +208,7 @@ describe('checkEvidenceShape', () => {
 	);
 });
 
-const base64 = (text: string): string => Buffer.from(text).toString('base64');
+const base64 = (text: string): string => Buffer.from(text).toBase64();
 
 const logEntry = {
 	logIndex: '1',

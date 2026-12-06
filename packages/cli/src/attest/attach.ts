@@ -976,7 +976,9 @@ export function parseAttestationBundle(
 
 	try {
 		statementJson = JSON.parse(
-			Buffer.from(bundle.data.dsseEnvelope.payload, 'base64').toString('utf8')
+			new TextDecoder().decode(
+				Uint8Array.fromBase64(bundle.data.dsseEnvelope.payload)
+			)
 		);
 	} catch {
 		throw new AttestationBundleInvalidError(
