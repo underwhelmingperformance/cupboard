@@ -130,12 +130,16 @@ export class InheritanceCursor {
 	#read: InheritanceSourceCursor;
 	#position: InheritanceSourceCursor;
 	#stored: InheritanceSourceCursor;
+	readonly #database: SchemaWriter;
+	readonly #filter: SQL;
 
 	private constructor(
-		private readonly database: SchemaWriter,
-		private readonly filter: SQL,
+		database: SchemaWriter,
+		filter: SQL,
 		position: InheritanceSourceCursor
 	) {
+		this.#database = database;
+		this.#filter = filter;
 		this.#read = position;
 		this.#position = position;
 		this.#stored = position;
@@ -193,19 +197,22 @@ export class InheritanceCursor {
 			sourceDigest: position.sourceDigest ?? sql`null`
 		} satisfies Record<keyof InheritanceSourceCursor, unknown>;
 
-		this.database
+		this.#database
 			.update(schema.attestationInheritances)
 			.set(
 				this.#differsFromRead(position) ? { ...values, deferrals: 0 } : values
 			)
-			.where(this.filter)
+			.where(this.#filter)
 			.run();
 		this.#stored = position;
 	}
 }
 
 export class ProtectedInheritanceService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private queueFilter(
 		cache: ResolvedCache,
@@ -240,7 +247,7 @@ export class ProtectedInheritanceService {
 		const select = (
 			table: typeof schema.narInfos | typeof schema.narInfoDeletions
 		) =>
-			this.context.db
+			this.#context.db
 				.select({ cacheId: table.cacheId, generation: table.generation })
 				.from(table)
 				.where(
@@ -273,7 +280,7 @@ export class ProtectedInheritanceService {
 		if (row === undefined) {
 			return;
 		}
-		const cache = this.context.db
+		const cache = this.#context.db
 			.select()
 			.from(identity)
 			.where(eq(identity.id, row.cacheId))
@@ -446,7 +453,7 @@ export class ProtectedInheritanceService {
 			eq(table.explicit, true),
 			sql`${table.generation} >= ${referenceGeneration}`
 		);
-		const marker = this.context.db
+		const marker = this.#context.db
 			.select()
 			.from(table)
 			.where(filter)
@@ -459,7 +466,7 @@ export class ProtectedInheritanceService {
 			return false;
 		}
 
-		const queue = this.context.db
+		const queue = this.#context.db
 			.select()
 			.from(schema.attestationInheritances)
 			.where(this.queueFilter(cache, storePathHash, generation))
@@ -501,7 +508,7 @@ export class ProtectedInheritanceService {
 		const pending = schema.pendingUploads;
 		const identity = schema.cacheIdentities;
 
-		return this.context.db
+		return this.#context.db
 			.select({
 				kind: identity.kind,
 				name: identity.name,
@@ -579,7 +586,7 @@ export class ProtectedInheritanceService {
 		generation: NarInfoGeneration
 	): void {
 		const table = schema.attestationInheritances;
-		this.context.db
+		this.#context.db
 			.delete(table)
 			.where(
 				and(

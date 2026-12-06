@@ -56,24 +56,31 @@ export class RedirectingOrigin {
 			requests
 		);
 	}
+	readonly #server: Server;
+	readonly #recorded: readonly string[];
+	public readonly origin: string;
 
 	private constructor(
-		private readonly server: Server,
-		readonly origin: string,
-		private readonly recorded: readonly string[]
-	) {}
+		server: Server,
+		origin: string,
+		recorded: readonly string[]
+	) {
+		this.origin = origin;
+		this.#server = server;
+		this.#recorded = recorded;
+	}
 
 	url(path: string): string {
 		return `${this.origin}${path}`;
 	}
 
 	get requests(): readonly string[] {
-		return [...this.recorded];
+		return [...this.#recorded];
 	}
 
 	async close(): Promise<void> {
-		this.server.close();
-		this.server.closeAllConnections();
-		await once(this.server, 'close');
+		this.#server.close();
+		this.#server.closeAllConnections();
+		await once(this.#server, 'close');
 	}
 }

@@ -157,17 +157,21 @@ export type EnsureRunner = (
 const maximumCapturedOutputBytes = 16 * 1024 * 1024;
 
 class CapturedCommandError extends CommandFailedError {
+	public readonly stdout: string;
+	public readonly stderr: string;
 	constructor(
 		command: string,
 		result: ClosedChildProcess,
-		public readonly stdout: string,
-		public readonly stderr: string
+		stdout: string,
+		stderr: string
 	) {
 		super(command, result.status, {
 			detail: result.error?.message,
 			...(result.error !== undefined && { cause: result.error }),
 			...(result.signal !== undefined && { signal: result.signal })
 		});
+		this.stdout = stdout;
+		this.stderr = stderr;
 		this.name = 'CapturedCommandError';
 	}
 }

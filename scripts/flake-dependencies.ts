@@ -49,17 +49,18 @@ export class UnparsableHashesFileError extends CodedError {
 }
 
 export class InvalidHashesFileError extends CodedError {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super(`${hashesFileName} does not have the expected shape`);
+		this.issues = issues;
 		this.name = 'InvalidHashesFileError';
 	}
 }
 
 export class LockfileDriftError extends CodedError {
-	constructor(
-		public readonly recorded: string,
-		public readonly actual: string
-	) {
+	public readonly recorded: string;
+	public readonly actual: string;
+	constructor(recorded: string, actual: string) {
 		super(
 			`${hashesFileName} records this pnpm-lock.yaml digest:\n` +
 				`${recorded}\nThe current lockfile has this digest:\n` +
@@ -67,6 +68,8 @@ export class LockfileDriftError extends CodedError {
 				'The flake would fetch a pnpm store that no longer matches the ' +
 				'lockfile. Run `pnpm update:flake-deps` to refresh it.'
 		);
+		this.recorded = recorded;
+		this.actual = actual;
 		this.name = 'LockfileDriftError';
 	}
 }
@@ -82,21 +85,24 @@ export class FakeHashRecordedError extends CodedError {
 }
 
 export class StoreFetchFailedError extends CodedError {
-	constructor(public readonly output: string) {
+	public readonly output: string;
+	constructor(output: string) {
 		super(`fetching the pnpm store failed:\n${output}`);
+		this.output = output;
 		this.name = 'StoreFetchFailedError';
 	}
 }
 
 export class UnstableStoreHashError extends CodedError {
-	constructor(
-		public readonly first: string,
-		public readonly second: string
-	) {
+	public readonly first: string;
+	public readonly second: string;
+	constructor(first: string, second: string) {
 		super(
 			'the pnpm store hash changed between two consecutive fetches: ' +
 				`${first} and then ${second}`
 		);
+		this.first = first;
+		this.second = second;
 		this.name = 'UnstableStoreHashError';
 	}
 }

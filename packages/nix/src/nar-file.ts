@@ -10,20 +10,23 @@ derivation reads reject unexpectedly large files.
 export const maxNarFileByteLength = 32 * 1024 * 1024;
 
 export class UnexpectedNarShapeError extends NixStoreError {
-	constructor(public readonly reason: string) {
+	public readonly reason: string;
+	constructor(reason: string) {
 		super(`Expected a NAR with a regular-file root: ${reason}`);
+		this.reason = reason;
 		this.name = 'UnexpectedNarShapeError';
 	}
 }
 
 export class NarFileTooLargeError extends NixStoreError {
-	constructor(
-		public readonly byteLength: number,
-		public readonly maxByteLength: number
-	) {
+	public readonly byteLength: number;
+	public readonly maxByteLength: number;
+	constructor(byteLength: number, maxByteLength: number) {
 		super(
 			`The NAR declares a file length of ${String(byteLength)} bytes, above the ${String(maxByteLength)}-byte in-memory limit`
 		);
+		this.byteLength = byteLength;
+		this.maxByteLength = maxByteLength;
 		this.name = 'NarFileTooLargeError';
 	}
 }

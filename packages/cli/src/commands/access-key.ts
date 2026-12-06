@@ -135,31 +135,36 @@ export class AccessKeyGrantsRequiredError extends CliUsageError {
 }
 
 export class InvalidAccessKeyExpiryError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`--expires-at must be an ISO 8601 date and time, such as 2026-12-31T00:00:00Z, got '${value}'.`
 		);
+		this.value = value;
 		this.name = 'InvalidAccessKeyExpiryError';
 	}
 }
 
 export class InvalidAccessKeyIdError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`'${value}' is not an access key ID. Copy the ID from cupboard access-key list.`
 		);
+		this.value = value;
 		this.name = 'InvalidAccessKeyIdError';
 	}
 }
 
 export class InvalidAccessKeyResourceError extends CliUsageError {
-	constructor(
-		public readonly option: '--cache' | '--view',
-		public readonly value: string
-	) {
+	public readonly option: '--cache' | '--view';
+	public readonly value: string;
+	constructor(option: '--cache' | '--view', value: string) {
 		super(
 			`'${value}' is not a valid ${option === '--cache' ? 'cache' : 'reuse view'} name for ${option}.`
 		);
+		this.option = option;
+		this.value = value;
 		this.name = 'InvalidAccessKeyResourceError';
 	}
 }

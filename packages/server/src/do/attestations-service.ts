@@ -284,15 +284,26 @@ interface ServedTenantObject {
 }
 
 export class AttestationsService {
+	readonly #context: ServerContext;
+	readonly #registration: CacheRegistrationService;
+	readonly #attestationCas: AttestationCasService;
+	readonly #narInfoObjects: NarInfoObjectsService;
+	readonly #now: () => number;
 	constructor(
-		private readonly context: ServerContext,
-		private readonly registration: CacheRegistrationService,
-		private readonly attestationCas: AttestationCasService,
-		private readonly narInfoObjects: NarInfoObjectsService,
+		context: ServerContext,
+		registration: CacheRegistrationService,
+		attestationCas: AttestationCasService,
+		narInfoObjects: NarInfoObjectsService,
 		// Fake timers replace the global `Date`. A `Date.now` reference taken
 		// here keeps the clock that was in place when the object was built.
-		private readonly now: () => number = () => Date.now()
-	) {}
+		now: () => number = () => Date.now()
+	) {
+		this.#context = context;
+		this.#registration = registration;
+		this.#attestationCas = attestationCas;
+		this.#narInfoObjects = narInfoObjects;
+		this.#now = now;
+	}
 
 	private async finaliseAttach(
 		cache: ResolvedCache,
@@ -302,12 +313,12 @@ export class AttestationsService {
 		measured: MeasuredAttestationBundle,
 		parsed: AttestationBundle
 	): Promise<AttestationAttachResponseInput> {
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const narInfoFilter = and(
 			eq(schema.narInfos.cacheId, cache.id),
 			eq(schema.narInfos.storePathHash, pending.storePathHash)
 		);
-		const narInfoRow = this.context.db
+		const narInfoRow = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(narInfoFilter)
@@ -340,16 +351,16 @@ export class AttestationsService {
 			eq(d1Schema.tenantCasBlob.digest, measured.digest)
 		);
 		const [committedRows, statusRows, usageRows, ownedRows] =
-			await this.context.d1.batch([
-				this.context.d1
+			await this.#context.d1.batch([
+				this.#context.d1
 					.select({ narHash: d1Schema.blobReference.narHash })
 					.from(d1Schema.blobReference)
 					.where(committedReferenceFilter),
-				this.context.d1
+				this.#context.d1
 					.select({ status: d1Schema.tenant.status })
 					.from(d1Schema.tenant)
 					.where(tenantStatusFilter),
-				this.context.d1
+				this.#context.d1
 					.select({
 						bytes: d1Schema.tenantUsage.bytes,
 						casBytes: d1Schema.tenantUsage.casBytes,
@@ -357,7 +368,7 @@ export class AttestationsService {
 					})
 					.from(d1Schema.tenantUsage)
 					.where(usageFilter),
-				this.context.d1
+				this.#context.d1
 					.select({ digest: d1Schema.tenantCasBlob.digest })
 					.from(d1Schema.tenantCasBlob)
 					.where(presenceFilter)
@@ -395,7 +406,7 @@ export class AttestationsService {
 		}
 
 		if (
-			this.attestationCas.overQuotaForCharge(
+			this.#attestationCas.overQuotaForCharge(
 				usage,
 				ownedRows.length > 0,
 				measured.size
@@ -405,7 +416,7 @@ export class AttestationsService {
 			throw new QuotaExceededError(tenant);
 		}
 
-		const incarnation = await this.attestationCas.promoteMeasuredBundle(
+		const incarnation = await this.#attestationCas.promoteMeasuredBundle(
 			pending.r2Key,
 			measured
 		);
@@ -417,7 +428,7 @@ export class AttestationsService {
 			predicateType: parsed.predicateType,
 			digest: measured.digest
 		};
-		const outcome = await this.attestationCas.reserveReferenceAndCharge(
+		const outcome = await this.#attestationCas.reserveReferenceAndCharge(
 			reference,
 			measured.size,
 			incarnation
@@ -438,7 +449,7 @@ export class AttestationsService {
 			pending.storePathHash,
 			narInfoRow.generation
 		);
-		this.context.db
+		this.#context.db
 			.update(schema.pendingAttestations)
 			.set({ predicateType: parsed.predicateType })
 			.where(eq(schema.pendingAttestations.id, pending.id))
@@ -456,7 +467,7 @@ export class AttestationsService {
 		cacheScope: CacheScope,
 		uploadId: UploadId
 	): Promise<PendingAttestationUpload> {
-		const pending = this.context.db
+		const pending = this.#context.db
 			.select()
 			.from(schema.pendingAttestations)
 			.where(eq(schema.pendingAttestations.id, uploadId))
@@ -466,7 +477,7 @@ export class AttestationsService {
 			throw new AttestationUploadNotFoundError(uploadId);
 		}
 
-		const cache = this.context.cacheRepository.resolvedForId(pending.cacheId);
+		const cache = this.#context.cacheRepository.resolvedForId(pending.cacheId);
 
 		if (!isSameCacheScope(cache.scope, cacheScope)) {
 			throw new AttestationUploadCacheMismatchError(
@@ -481,7 +492,7 @@ export class AttestationsService {
 		// another cache's scope is refused above, as for a live upload. The
 		// upload was negotiated before the removal, so its push started before
 		// the removal.
-		if (this.context.cacheRepository.isRemoved(pending.cacheId)) {
+		if (this.#context.cacheRepository.isRemoved(pending.cacheId)) {
 			throw new CacheRemovedDuringPushError(cache.scope);
 		}
 
@@ -498,8 +509,8 @@ export class AttestationsService {
 	private async clearPendingUploadAndStaging(
 		pending: typeof schema.pendingAttestations.$inferSelect
 	): Promise<void> {
-		await this.context.env.BLOBS.delete(pending.r2Key);
-		this.context.db
+		await this.#context.env.BLOBS.delete(pending.r2Key);
+		this.#context.db
 			.delete(schema.pendingAttestations)
 			.where(eq(schema.pendingAttestations.id, pending.id))
 			.run();
@@ -522,7 +533,7 @@ export class AttestationsService {
 		cache: ResolvedCache,
 		digest: Sha256HexDigest
 	): Promise<boolean> {
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 
 		const reference = d1Schema.attestationReference;
 		const blob = d1Schema.blobReference;
@@ -552,7 +563,7 @@ export class AttestationsService {
 			),
 			eq(blob.cacheGeneration, lifecycle.generation)
 		);
-		const references = await this.context.d1
+		const references = await this.#context.d1
 			.select({
 				digest: sql<Sha256HexDigest>`attestation_ref_storage.digest`.as(
 					'digest'
@@ -594,8 +605,8 @@ export class AttestationsService {
 		storePathHash: StorePathHash
 	): Promise<NarInfoGeneration | undefined> {
 		const versions = await authorisedNarInfoVersions(
-			this.context.d1,
-			this.context.requireTenant(),
+			this.#context.d1,
+			this.#context.requireTenant(),
 			cache.scope,
 			[storePathHash]
 		);
@@ -605,7 +616,7 @@ export class AttestationsService {
 	private async availableBundleIncarnation(
 		digest: Sha256HexDigest
 	): Promise<number | undefined> {
-		const row = await this.context.d1
+		const row = await this.#context.d1
 			.select({ incarnation: d1Schema.casObject.incarnation })
 			.from(d1Schema.casObject)
 			.where(eq(d1Schema.casObject.digest, digest))
@@ -615,7 +626,7 @@ export class AttestationsService {
 			return undefined;
 		}
 
-		return (await this.context.env.BLOBS.head(
+		return (await this.#context.env.BLOBS.head(
 			casObjectKey(digest, row.incarnation)
 		)) === null
 			? undefined
@@ -627,8 +638,8 @@ export class AttestationsService {
 		storePathHash: StorePathHash,
 		generation: NarInfoGeneration
 	): Promise<AttestationDescriptorInput[]> {
-		const tenant = this.context.requireTenant();
-		const rows = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const rows = await this.#context.d1
 			.select({
 				digest: d1Schema.attestationReference.digest,
 				predicateType: d1Schema.attestationReference.predicateType,
@@ -676,7 +687,7 @@ export class AttestationsService {
 		served: ServedTenantObject,
 		isServable?: (object: R2Object) => boolean
 	): Promise<Response> {
-		const object = await this.context.env.BLOBS.get(key);
+		const object = await this.#context.env.BLOBS.get(key);
 
 		if (object === null) {
 			return uncachedNotFoundResponse();
@@ -716,7 +727,7 @@ export class AttestationsService {
 					objectKey: key,
 					reader: { kind: 'client', status: StatusCodes.OK }
 				},
-				keepAliveIn(this.context.ctx)
+				keepAliveIn(this.#context.ctx)
 			),
 			{ headers }
 		);
@@ -730,7 +741,7 @@ export class AttestationsService {
 			return new Set();
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const queries = jsonValueLists([...new Set(digests)]).map((list) => {
 			const filter = and(
 				eq(d1Schema.attestationReference.tenant, tenant),
@@ -742,7 +753,7 @@ export class AttestationsService {
 				inArray(d1Schema.attestationReference.digest, list)
 			);
 
-			return this.context.d1
+			return this.#context.d1
 				.select({
 					storePathHash: d1Schema.attestationReference.storePathHash,
 					generation: d1Schema.attestationReference.generation,
@@ -752,7 +763,7 @@ export class AttestationsService {
 				.where(filter);
 		});
 
-		const pages = await batchNonEmpty(this.context.d1, queries);
+		const pages = await batchNonEmpty(this.#context.d1, queries);
 
 		return new Set(
 			pages
@@ -775,7 +786,7 @@ export class AttestationsService {
 		}
 
 		const queries = jsonValueLists([...new Set(digests)]).map((list) =>
-			this.context.d1
+			this.#context.d1
 				.select({
 					digest: d1Schema.casObject.digest,
 					incarnation: d1Schema.casObject.incarnation
@@ -784,13 +795,13 @@ export class AttestationsService {
 				.where(inArray(d1Schema.casObject.digest, list))
 		);
 
-		const recordedPages = await batchNonEmpty(this.context.d1, queries);
+		const recordedPages = await batchNonEmpty(this.#context.d1, queries);
 		const recorded = recordedPages.flat();
 		const present = await mapWithConcurrency(
 			recorded,
 			maxOutgoingConnections,
 			async (object) =>
-				(await this.context.env.BLOBS.head(
+				(await this.#context.env.BLOBS.head(
 					casObjectKey(object.digest, object.incarnation)
 				)) === null
 					? undefined
@@ -820,12 +831,12 @@ export class AttestationsService {
 			request.source
 		);
 		const rawFilter = and(
-			eq(rawReference.tenant, this.context.requireTenant()),
+			eq(rawReference.tenant, this.#context.requireTenant()),
 			rawIdentity,
 			eq(rawReference.generation, request.referenceGeneration),
 			request.candidates
 		);
-		const rawPage = this.context.d1
+		const rawPage = this.#context.d1
 			.select()
 			.from(rawReference)
 			.where(rawFilter)
@@ -839,7 +850,7 @@ export class AttestationsService {
 			'destination_inheritance_reference'
 		);
 		const destinationFilter = and(
-			eq(destination.tenant, this.context.requireTenant()),
+			eq(destination.tenant, this.#context.requireTenant()),
 			cacheIdentityCondition(
 				destination.cacheKind,
 				destination.cacheName,
@@ -852,7 +863,7 @@ export class AttestationsService {
 			eq(destination.predicateType, reference.predicateType),
 			eq(destination.digest, reference.digest)
 		);
-		const destinationQuery = this.context.d1
+		const destinationQuery = this.#context.d1
 			.select({ digest: destination.digest })
 			.from(destination)
 			.where(destinationFilter)
@@ -863,7 +874,7 @@ export class AttestationsService {
 				: exists(destinationQuery).mapWith(Boolean);
 
 		const sameSourceReference = and(
-			eq(blob.tenant, this.context.requireTenant()),
+			eq(blob.tenant, this.#context.requireTenant()),
 			cacheIdentityCondition(blob.cacheKind, blob.cacheName, request.source),
 			eq(blob.storePathHash, reference.storePathHash),
 			eq(blob.generation, reference.generation)
@@ -891,7 +902,7 @@ export class AttestationsService {
 			.mapWith(Boolean)
 			.as('readable');
 		const lifecycle = and(
-			eq(d1Schema.cacheLifecycle.tenant, this.context.requireTenant()),
+			eq(d1Schema.cacheLifecycle.tenant, this.#context.requireTenant()),
 			cacheIdentityCondition(
 				d1Schema.cacheLifecycle.cacheKind,
 				d1Schema.cacheLifecycle.cacheName,
@@ -899,7 +910,7 @@ export class AttestationsService {
 			)
 		);
 
-		return this.context.d1
+		return this.#context.d1
 			.select({
 				storePathHash: reference.storePathHash,
 				narHash: sql<NixSha256HashString>`${request.narHash}`,
@@ -938,14 +949,14 @@ export class AttestationsService {
 			? sql`${blob.generation} > ${cursor}`
 			: sql`${blob.generation} >= ${cursor}`;
 		const filter = and(
-			eq(blob.tenant, this.context.requireTenant()),
+			eq(blob.tenant, this.#context.requireTenant()),
 			sourceIdentity,
 			eq(blob.storePathHash, storePathHash),
 			sql`${blob.generation} <= ${upper}`,
 			after
 		);
 
-		return this.context.d1
+		return this.#context.d1
 			.select({ generation: blob.generation })
 			.from(blob)
 			.where(filter)
@@ -981,7 +992,7 @@ export class AttestationsService {
 		const live = current.map((row) => ({
 			...row,
 			retryStartedActiveMs:
-				row.retryStartedActiveMs ?? clock.elapsedAt(this.now())
+				row.retryStartedActiveMs ?? clock.elapsedAt(this.#now())
 		}));
 
 		let hasProgressed = stale.length > 0;
@@ -993,7 +1004,7 @@ export class AttestationsService {
 			}
 			const eligibleAgeMs = clock.ageAt(
 				row.retryStartedActiveMs ?? 0,
-				this.now()
+				this.#now()
 			);
 			const reason = policy.exhaustion({
 				failures: row.attempts,
@@ -1040,7 +1051,7 @@ export class AttestationsService {
 
 				if (result === 'lease-contended') {
 					const deferrals = attempt.deferralsBefore(row) + 1;
-					const deferredAt = this.now();
+					const deferredAt = this.#now();
 					const delayMs = policy.delayAfterDeferrals(
 						deferrals,
 						clock.ageAt(row.retryStartedActiveMs ?? 0, deferredAt)
@@ -1071,7 +1082,7 @@ export class AttestationsService {
 				) {
 					this.restoreInheritanceRow(row, attempt.deferralsBefore(row));
 					if (error instanceof TenantWritesStoppedError) {
-						await new RetryClockService(this.context).read();
+						await new RetryClockService(this.#context).read();
 					}
 					return { hasProgressed, isBudgetExhausted: true };
 				}
@@ -1088,7 +1099,7 @@ export class AttestationsService {
 	private async writeInheritedList(request: InheritanceRequest): Promise<void> {
 		const { cache, storePathHash, generation } = request;
 
-		await this.context.criticalSection(async () => {
+		await this.#context.criticalSection(async () => {
 			if (this.isQueuedGenerationCurrent(cache, request)) {
 				await this.materialiseList(cache, storePathHash, generation);
 			}
@@ -1104,7 +1115,7 @@ export class AttestationsService {
 			readonly claimOwner?: string | null;
 		}
 	): boolean {
-		const [narInfo] = this.narInfoObjects.narInfoRowsFor(cache, [
+		const [narInfo] = this.#narInfoObjects.narInfoRowsFor(cache, [
 			queued.storePathHash
 		]);
 
@@ -1117,7 +1128,7 @@ export class AttestationsService {
 				eq(queue.claimOwner, queued.claimOwner)
 			);
 			if (
-				this.context.db.select().from(queue).where(owned).get() === undefined
+				this.#context.db.select().from(queue).where(owned).get() === undefined
 			) {
 				return false;
 			}
@@ -1148,13 +1159,13 @@ export class AttestationsService {
 		row: typeof schema.attestationInheritances.$inferSelect
 	): typeof schema.attestationInheritances.$inferSelect | undefined {
 		const table = schema.attestationInheritances;
-		const now = isoTimestamp(new Date(this.now()));
-		const notBefore = isoTimestamp(new Date(this.now() + verifyClaimLeaseMs));
+		const now = isoTimestamp(new Date(this.#now()));
+		const notBefore = isoTimestamp(new Date(this.#now() + verifyClaimLeaseMs));
 		const due = and(
 			this.inheritanceClaimFilter(row),
 			lte(table.notBefore, now)
 		);
-		return this.context.db
+		return this.#context.db
 			.update(table)
 			.set({
 				claimOwner: crypto.randomUUID(),
@@ -1171,7 +1182,7 @@ export class AttestationsService {
 		row: typeof schema.attestationInheritances.$inferSelect,
 		deferrals: number
 	): void {
-		const retryAt = new Date(this.now() + inheritanceContinuationDelayMs);
+		const retryAt = new Date(this.#now() + inheritanceContinuationDelayMs);
 		this.updateInheritanceRow(row, {
 			attempts: row.attempts,
 			deferrals,
@@ -1190,7 +1201,7 @@ export class AttestationsService {
 	): void {
 		const table = schema.attestationInheritances;
 
-		this.context.db
+		this.#context.db
 			.update(table)
 			.set({ ...values, claimOwner: sql`null` })
 			.where(this.inheritanceClaimFilter(row))
@@ -1203,7 +1214,10 @@ export class AttestationsService {
 	): void {
 		const table = schema.attestationInheritances;
 
-		this.context.db.delete(table).where(this.inheritanceClaimFilter(row)).run();
+		this.#context.db
+			.delete(table)
+			.where(this.inheritanceClaimFilter(row))
+			.run();
 		dequeued.push({
 			cacheId: row.cacheId,
 			storePathHash: row.storePathHash,
@@ -1218,9 +1232,9 @@ export class AttestationsService {
 		outcome: { readonly reason: RetryExhaustion; readonly failures: number },
 		dequeued: DequeuedInheritance[]
 	): void {
-		const exhaustedAt = isoTimestamp(new Date(this.now()));
+		const exhaustedAt = isoTimestamp(new Date(this.#now()));
 		const expiresAt = isoTimestamp(
-			new Date(this.now() + inheritanceDiagnosticTtlMs)
+			new Date(this.#now() + inheritanceDiagnosticTtlMs)
 		);
 		const current = and(
 			eq(schema.narInfos.cacheId, row.cacheId),
@@ -1228,7 +1242,7 @@ export class AttestationsService {
 			eq(schema.narInfos.generation, row.generation),
 			eq(schema.narInfos.narHash, row.narHash)
 		);
-		const ownsClaim = this.context.db
+		const ownsClaim = this.#context.db
 			.select()
 			.from(schema.attestationInheritances)
 			.where(this.inheritanceClaimFilter(row))
@@ -1236,14 +1250,14 @@ export class AttestationsService {
 		if (ownsClaim === undefined) {
 			return;
 		}
-		this.context.db.transaction(() => {
-			this.context.db
+		this.#context.db.transaction(() => {
+			this.#context.db
 				.update(schema.narInfos)
 				.set({ inheritanceExhausted: true })
 				.where(current)
 				.run();
 
-			this.context.db
+			this.#context.db
 				.insert(schema.attestationInheritanceFailures)
 				.values({
 					cacheId: row.cacheId,
@@ -1275,7 +1289,7 @@ export class AttestationsService {
 		clock: EligibleRetryClock,
 		dequeued: DequeuedInheritance[]
 	): Promise<void> {
-		const now = this.now();
+		const now = this.#now();
 		const startedAt = row.retryStartedActiveMs ?? clock.elapsedAt(now);
 		const decision = new RetryPolicy('inheritance').afterFailure({
 			failures: row.attempts,
@@ -1304,24 +1318,27 @@ export class AttestationsService {
 			failures: decision.failures,
 			category: 'inheritance-failed'
 		});
-		await armAlarmNoLaterThan(this.context.ctx.storage, now + decision.delayMs);
+		await armAlarmNoLaterThan(
+			this.#context.ctx.storage,
+			now + decision.delayMs
+		);
 	}
 
 	private async checkBundleCharge(
 		digest: Sha256HexDigest,
 		size: number
 	): Promise<void> {
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const presenceFilter = and(
 			eq(d1Schema.tenantCasBlob.tenant, tenant),
 			eq(d1Schema.tenantCasBlob.digest, digest)
 		);
-		const [statuses, usages, owned] = await this.context.d1.batch([
-			this.context.d1
+		const [statuses, usages, owned] = await this.#context.d1.batch([
+			this.#context.d1
 				.select({ status: d1Schema.tenant.status })
 				.from(d1Schema.tenant)
 				.where(eq(d1Schema.tenant.id, tenant)),
-			this.context.d1
+			this.#context.d1
 				.select({
 					bytes: d1Schema.tenantUsage.bytes,
 					casBytes: d1Schema.tenantUsage.casBytes,
@@ -1329,7 +1346,7 @@ export class AttestationsService {
 				})
 				.from(d1Schema.tenantUsage)
 				.where(eq(d1Schema.tenantUsage.tenant, tenant)),
-			this.context.d1
+			this.#context.d1
 				.select({ digest: d1Schema.tenantCasBlob.digest })
 				.from(d1Schema.tenantCasBlob)
 				.where(presenceFilter)
@@ -1341,7 +1358,9 @@ export class AttestationsService {
 		if (usage === undefined) {
 			throw new TenantUsageMissingError(tenant);
 		}
-		if (this.attestationCas.overQuotaForCharge(usage, owned.length > 0, size)) {
+		if (
+			this.#attestationCas.overQuotaForCharge(usage, owned.length > 0, size)
+		) {
 			throw new QuotaExceededError(tenant);
 		}
 	}
@@ -1352,7 +1371,7 @@ export class AttestationsService {
 		expected?: PendingAttestationUpload
 	): Promise<PendingAttestationUpload> {
 		const upload = await this.pendingUpload(cacheScope, uploadId);
-		const cache = this.context.cacheRepository.require(cacheScope);
+		const cache = this.#context.cacheRepository.require(cacheScope);
 		if (
 			cache.id !== upload.cache.id ||
 			upload.row.storePathHash !== null ||
@@ -1372,12 +1391,12 @@ export class AttestationsService {
 		cache: ResolvedCache,
 		storePathHashes: readonly StorePathHash[]
 	): Promise<readonly (typeof schema.narInfos.$inferSelect)[]> {
-		const rows = this.narInfoObjects.narInfoRowsFor(cache, [
+		const rows = this.#narInfoObjects.narInfoRowsFor(cache, [
 			...new Set(storePathHashes)
 		]);
 		const versions = await authorisedNarInfoVersions(
-			this.context.d1,
-			this.context.requireTenant(),
+			this.#context.d1,
+			this.#context.requireTenant(),
 			cache.scope,
 			storePathHashes
 		);
@@ -1416,7 +1435,7 @@ export class AttestationsService {
 		const incarnation = await this.availableBundleIncarnation(pending.digest);
 		if (
 			incarnation !== undefined &&
-			(await this.attestationCas.reuseBundleIncarnation(
+			(await this.#attestationCas.reuseBundleIncarnation(
 				pending.digest,
 				incarnation
 			))
@@ -1453,13 +1472,13 @@ export class AttestationsService {
 			return { cache, validated, isPromoted: false };
 		}
 		await this.checkBundleCharge(pending.digest, measured.size);
-		const incarnation = await this.attestationCas.promoteMeasuredBundle(
+		const incarnation = await this.#attestationCas.promoteMeasuredBundle(
 			pending.r2Key,
 			measured,
 			{ restoreMissingObject: true }
 		);
 		const subjectRows = jsonRowList(parsed.subjects);
-		this.context.db.transaction((transaction) => {
+		this.#context.db.transaction((transaction) => {
 			transaction
 				.delete(schema.pendingAttestationSubjects)
 				.where(eq(schema.pendingAttestationSubjects.uploadId, uploadId))
@@ -1489,7 +1508,7 @@ export class AttestationsService {
 		uploadId: UploadId,
 		storePathHashes: readonly StorePathHash[]
 	): Promise<PreparedAttestationBundle> {
-		const preparation = await this.context.criticalSection(async () => {
+		const preparation = await this.#context.criticalSection(async () => {
 			const upload = await this.groupedUploadLocked(cacheScope, uploadId);
 			const bundle = await this.reusableBundleLocked(upload, storePathHashes);
 			return { upload, bundle };
@@ -1499,14 +1518,14 @@ export class AttestationsService {
 		}
 		let measured: MeasuredAttestationBundle;
 		try {
-			measured = await this.attestationCas.measureStagedBundle(
+			measured = await this.#attestationCas.measureStagedBundle(
 				preparation.upload.row.r2Key
 			);
 		} catch (error) {
 			if (!(error instanceof UploadedObjectNotFoundError)) {
 				throw error;
 			}
-			return this.context.criticalSection(async () => {
+			return this.#context.criticalSection(async () => {
 				const upload = await this.groupedUploadLocked(
 					cacheScope,
 					uploadId,
@@ -1517,7 +1536,7 @@ export class AttestationsService {
 			});
 		}
 		if (measured.digest !== preparation.upload.row.digest) {
-			return this.context.criticalSection(async () => {
+			return this.#context.criticalSection(async () => {
 				const upload = await this.groupedUploadLocked(
 					cacheScope,
 					uploadId,
@@ -1531,7 +1550,7 @@ export class AttestationsService {
 			});
 		}
 		const parsed = parseAttestationBundle(measured.bytes);
-		return this.context.criticalSection(async () => {
+		return this.#context.criticalSection(async () => {
 			const upload = await this.groupedUploadLocked(
 				cacheScope,
 				uploadId,
@@ -1556,7 +1575,7 @@ export class AttestationsService {
 			eq(schema.pendingAttestationSubjects.uploadId, uploadId),
 			eq(schema.pendingAttestationSubjects.narDigest, narDigest)
 		);
-		const subject = this.context.db
+		const subject = this.#context.db
 			.select({ digest: schema.pendingAttestationSubjects.narDigest })
 			.from(schema.pendingAttestationSubjects)
 			.where(filter)
@@ -1572,12 +1591,12 @@ export class AttestationsService {
 		storePathHash: StorePathHash
 	): Promise<AttestationAttachPathsResponseInput['paths'][number]> {
 		const pending = await this.pendingUpload(bundle.cache.scope, uploadId);
-		const cache = this.context.cacheRepository.require(bundle.cache.scope);
+		const cache = this.#context.cacheRepository.require(bundle.cache.scope);
 		if (cache.id !== bundle.cache.id || pending.cache.id !== cache.id) {
 			throw new AttestationUploadNotFoundError(uploadId);
 		}
 		const expiresAt = isoTimestamp(new Date(Date.now() + 15 * 60 * 1000));
-		this.context.db
+		this.#context.db
 			.update(schema.pendingAttestations)
 			.set({ expiresAt })
 			.where(eq(schema.pendingAttestations.id, uploadId))
@@ -1587,10 +1606,10 @@ export class AttestationsService {
 			digest: pending.row.digest,
 			predicateType: bundle.validated.predicateType
 		};
-		const row = this.narInfoObjects.narInfoRowsFor(cache, [storePathHash])[0];
+		const row = this.#narInfoObjects.narInfoRowsFor(cache, [storePathHash])[0];
 		const versions = await authorisedNarInfoVersions(
-			this.context.d1,
-			this.context.requireTenant(),
+			this.#context.d1,
+			this.#context.requireTenant(),
 			cache.scope,
 			[storePathHash]
 		);
@@ -1606,7 +1625,7 @@ export class AttestationsService {
 			return { ...result, status: 'unservable' };
 		}
 		this.requirePendingSubject(uploadId, row);
-		const outcome = await this.attestationCas.reserveReferenceAndCharge(
+		const outcome = await this.#attestationCas.reserveReferenceAndCharge(
 			{
 				cache: cache.scope,
 				storePathHash,
@@ -1618,7 +1637,7 @@ export class AttestationsService {
 			bundle.incarnation
 		);
 		if (outcome === 'over-quota') {
-			throw new QuotaExceededError(this.context.requireTenant());
+			throw new QuotaExceededError(this.#context.requireTenant());
 		}
 		if (outcome === 'object-changed') {
 			throw new ObjectIncarnationReservationContendedError();
@@ -1637,7 +1656,7 @@ export class AttestationsService {
 		cursor: InheritanceCursor
 	) {
 		const { cache, storePathHash, narHash, generation } = request;
-		const service = new ProtectedInheritanceService(this.context);
+		const service = new ProtectedInheritanceService(this.#context);
 		const referenceTable = d1Schema.attestationReference;
 		const destinationIdentity = cacheIdentityCondition(
 			referenceTable.cacheKind,
@@ -1645,12 +1664,12 @@ export class AttestationsService {
 			cache.scope
 		);
 		const existingFilter = and(
-			eq(referenceTable.tenant, this.context.requireTenant()),
+			eq(referenceTable.tenant, this.#context.requireTenant()),
 			destinationIdentity,
 			eq(referenceTable.storePathHash, storePathHash),
 			eq(referenceTable.generation, generation)
 		);
-		const existingQuery = this.context.d1
+		const existingQuery = this.#context.d1
 			.select({ path: referenceTable.storePathHash })
 			.from(referenceTable)
 			.where(existingFilter)
@@ -1709,7 +1728,7 @@ export class AttestationsService {
 			// The page query embeds the reference query as a subquery, so one batch
 			// reads the generation and the bundles of that generation.
 			cursor.save();
-			const [references, rows, existing] = await this.context.d1.batch([
+			const [references, rows, existing] = await this.#context.d1.batch([
 				referenceQuery,
 				this.inheritanceSourceQuery({
 					cache,
@@ -1785,7 +1804,7 @@ export class AttestationsService {
 			cache.scope
 		);
 		const otherSource = sql`not (${destinationIdentity} and ${eq(d1Schema.attestationReference.generation, generation)})`;
-		const sourceService = new ProtectedInheritanceService(this.context);
+		const sourceService = new ProtectedInheritanceService(this.#context);
 		const page = await this.nextInheritancePage(request, cursor);
 		if (page.kind === 'superseded') {
 			return 'superseded';
@@ -1848,13 +1867,13 @@ export class AttestationsService {
 				const object =
 					row.incarnation === null
 						? undefined
-						: await this.context.env.BLOBS.head(
+						: await this.#context.env.BLOBS.head(
 								casObjectKey(row.digest, row.incarnation)
 							);
 
 				// Source access and reference generations can change during the CAS
 				// head. Revalidate them inside the destination write gate.
-				const outcome = await this.context.criticalSection(async () => {
+				const outcome = await this.#context.criticalSection(async () => {
 					if (!this.isQueuedGenerationCurrent(cache, request)) {
 						return 'superseded';
 					}
@@ -1909,7 +1928,7 @@ export class AttestationsService {
 					>`${d1Schema.objectIncarnation.incarnation}`.as(
 						'registry_incarnation'
 					);
-					const sourceQuery = this.context.d1
+					const sourceQuery = this.#context.d1
 						.select({
 							size: availableSource.size,
 							incarnation: availableSource.incarnation,
@@ -1927,9 +1946,9 @@ export class AttestationsService {
 						predicateType: row.predicateType,
 						digest: row.digest
 					};
-					const [[source], ...reservationRows] = await this.context.d1.batch([
+					const [[source], ...reservationRows] = await this.#context.d1.batch([
 						sourceQuery,
-						...this.attestationCas.reservationReads(reference)
+						...this.#attestationCas.reservationReads(reference)
 					]);
 
 					if (
@@ -1962,7 +1981,7 @@ export class AttestationsService {
 						return 'unavailable' as const;
 					}
 
-					const reserved = await this.attestationCas.reserveReferenceAndCharge(
+					const reserved = await this.#attestationCas.reserveReferenceAndCharge(
 						reference,
 						source.size,
 						source.incarnation,
@@ -2056,7 +2075,7 @@ export class AttestationsService {
 
 	listKey(cache: ResolvedCache, storePathHash: StorePathHash): R2ObjectKey {
 		return attestationListObjectKey(
-			this.context.requireTenant(),
+			this.#context.requireTenant(),
 			storePathHash,
 			cache.scope,
 			cache.generation
@@ -2074,16 +2093,16 @@ export class AttestationsService {
 		narHash: NixSha256HashString,
 		uploadId?: UploadId
 	): Promise<void> {
-		const current = this.narInfoObjects
+		const current = this.#narInfoObjects
 			.narInfoRowsFor(cache, [storePathHash])
 			.at(0);
 		if (current?.generation === generation && current.inheritanceExhausted) {
 			return;
 		}
 
-		const now = this.now();
+		const now = this.#now();
 		const notBefore = isoTimestamp(new Date(now));
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.insert(schema.attestationInheritances)
 				.values({
 					cacheId: cache.id,
@@ -2091,7 +2110,7 @@ export class AttestationsService {
 					generation,
 					narHash,
 					notBefore,
-					...new ProtectedInheritanceService(this.context).workFacts(
+					...new ProtectedInheritanceService(this.#context).workFacts(
 						tx,
 						uploadId
 					)
@@ -2099,7 +2118,7 @@ export class AttestationsService {
 				.onConflictDoNothing()
 				.run();
 		});
-		await armAlarmNoLaterThan(this.context.ctx.storage, now);
+		await armAlarmNoLaterThan(this.#context.ctx.storage, now);
 	}
 
 	/**
@@ -2108,7 +2127,7 @@ export class AttestationsService {
 	time, so a scheduled retry is not lost when an earlier alarm runs first.
 	*/
 	nextInheritanceAt(): number | undefined {
-		const diagnostic = this.context.db
+		const diagnostic = this.#context.db
 			.select({ expiresAt: schema.attestationInheritanceFailures.expiresAt })
 			.from(schema.attestationInheritanceFailures)
 			.orderBy(schema.attestationInheritanceFailures.expiresAt)
@@ -2116,10 +2135,10 @@ export class AttestationsService {
 			.get();
 		const expiresAt =
 			diagnostic === undefined ? undefined : Date.parse(diagnostic.expiresAt);
-		if (new RetryClockService(this.context).isBlocked()) {
+		if (new RetryClockService(this.#context).isBlocked()) {
 			return expiresAt;
 		}
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ notBefore: schema.attestationInheritances.notBefore })
 			.from(schema.attestationInheritances)
 			.orderBy(schema.attestationInheritances.notBefore)
@@ -2141,8 +2160,8 @@ export class AttestationsService {
 		logger: Logger
 	): Promise<InheritanceDrainOutcome> {
 		const table = schema.attestationInheritances;
-		const now = isoTimestamp(new Date(this.now()));
-		const expired = this.context.db
+		const now = isoTimestamp(new Date(this.#now()));
+		const expired = this.#context.db
 			.select()
 			.from(schema.attestationInheritanceFailures)
 			.where(lte(schema.attestationInheritanceFailures.expiresAt, now))
@@ -2150,7 +2169,7 @@ export class AttestationsService {
 			.limit(inheritanceDrainPageSize)
 			.all();
 		for (const row of expired) {
-			this.context.db
+			this.#context.db
 				.delete(schema.attestationInheritanceFailures)
 				.where(
 					and(
@@ -2165,7 +2184,7 @@ export class AttestationsService {
 				.run();
 		}
 
-		const queued = this.context.db
+		const queued = this.#context.db
 			.select()
 			.from(table)
 			.where(lte(table.notBefore, now))
@@ -2183,7 +2202,7 @@ export class AttestationsService {
 				dequeued: []
 			};
 		}
-		const clock = await new RetryClockService(this.context).read();
+		const clock = await new RetryClockService(this.#context).read();
 		if (!clock?.isActive) {
 			return { progress: 'progressed', dequeued: [] };
 		}
@@ -2195,7 +2214,7 @@ export class AttestationsService {
 		for (const [cacheId, rows] of byCache) {
 			const outcome = await this.drainCacheInheritances(
 				logger,
-				this.context.cacheRepository.resolvedForId(cacheId),
+				this.#context.cacheRepository.resolvedForId(cacheId),
 				rows,
 				{ clock, dequeued }
 			);
@@ -2238,7 +2257,7 @@ export class AttestationsService {
 					? undefined
 					: eq(queue.claimOwner, request.claimOwner)
 			) ?? sql`false`;
-		const cursor = InheritanceCursor.read(this.context.db, queueFilter);
+		const cursor = InheritanceCursor.read(this.#context.db, queueFilter);
 
 		if (cursor === undefined) {
 			return 'superseded';
@@ -2273,14 +2292,14 @@ export class AttestationsService {
 		cacheScope: CacheScope,
 		body: AttestationBundleNegotiateRequest
 	): Promise<AttestationBundleNegotiateResponseInput> {
-		if (!(await this.context.pushCredentials().verify(body.pushId))) {
+		if (!(await this.#context.pushCredentials().verify(body.pushId))) {
 			throw new InvalidPushIdError();
 		}
 		if (body.bundles.length === 0) {
 			return { bundles: [] };
 		}
-		this.registration.refusePushOfRemovedCache(cacheScope, body.pushId);
-		const cache = await this.registration.forWrite(cacheScope);
+		this.#registration.refusePushOfRemovedCache(cacheScope, body.pushId);
+		const cache = await this.#registration.forWrite(cacheScope);
 		const bundles: AttestationBundleDecisionInput[] = [];
 		const digests = new Set(body.bundles.map((bundle) => bundle.digest));
 		for (const digest of digests) {
@@ -2298,9 +2317,11 @@ export class AttestationsService {
 			const existing =
 				incarnation === undefined
 					? undefined
-					: await this.context.env.BLOBS.get(casObjectKey(digest, incarnation));
-			new CacheClosureService(this.context).assertWritable(cache);
-			this.context.db
+					: await this.#context.env.BLOBS.get(
+							casObjectKey(digest, incarnation)
+						);
+			new CacheClosureService(this.#context).assertWritable(cache);
+			this.#context.db
 				.insert(schema.pendingAttestations)
 				.values({
 					id: uploadId,
@@ -2312,7 +2333,7 @@ export class AttestationsService {
 				})
 				.run();
 			if (existing != undefined) {
-				await this.context.env.BLOBS.put(r2Key, existing.body, {
+				await this.#context.env.BLOBS.put(r2Key, existing.body, {
 					sha256: digest
 				});
 				bundles.push({ action: 'reuse', digest, uploadId, expiresAt });
@@ -2339,7 +2360,7 @@ export class AttestationsService {
 			storePathHashes
 		);
 		const paths = await Array.fromAsync(storePathHashes, (storePathHash) =>
-			this.context.criticalSection(() =>
+			this.#context.criticalSection(() =>
 				this.attachBundlePathLocked(uploadId, bundle, storePathHash)
 			)
 		);
@@ -2351,7 +2372,7 @@ export class AttestationsService {
 		cacheScope: CacheScope,
 		body: AttestationNegotiateRequest
 	): Promise<AttestationNegotiateResponseInput> {
-		if (!(await this.context.pushCredentials().verify(body.pushId))) {
+		if (!(await this.#context.pushCredentials().verify(body.pushId))) {
 			throw new InvalidPushIdError();
 		}
 
@@ -2359,17 +2380,17 @@ export class AttestationsService {
 			return { bundles: [] };
 		}
 
-		this.registration.refusePushOfRemovedCache(cacheScope, body.pushId);
-		const cache = await this.registration.forWrite(cacheScope);
+		this.#registration.refusePushOfRemovedCache(cacheScope, body.pushId);
+		const cache = await this.#registration.forWrite(cacheScope);
 		const storePathHashes = [
 			...new Set(body.bundles.map((bundle) => bundle.storePathHash))
 		];
-		const narInfoRows = this.narInfoObjects.narInfoRowsFor(
+		const narInfoRows = this.#narInfoObjects.narInfoRowsFor(
 			cache,
 			storePathHashes
 		);
 
-		const committed = await this.narInfoObjects.committedReferences(
+		const committed = await this.#narInfoObjects.committedReferences(
 			cache,
 			narInfoRows
 		);
@@ -2424,8 +2445,8 @@ export class AttestationsService {
 			const expiresAt = new Date(now.getTime() + 15 * 60 * 1000);
 			const r2Key = attestationStagingObjectKey(body.pushId, uploadId);
 
-			new CacheClosureService(this.context).assertWritable(cache);
-			this.context.db
+			new CacheClosureService(this.#context).assertWritable(cache);
+			this.#context.db
 				.insert(schema.pendingAttestations)
 				.values({
 					id: uploadId,
@@ -2476,7 +2497,7 @@ export class AttestationsService {
 		let measured: MeasuredAttestationBundle;
 
 		try {
-			measured = await this.attestationCas.measureStagedBundle(pending.r2Key);
+			measured = await this.#attestationCas.measureStagedBundle(pending.r2Key);
 		} catch (error) {
 			if (error instanceof AttestationBundleTooLargeError) {
 				await this.clearPendingUploadAndStaging(pending);
@@ -2495,7 +2516,7 @@ export class AttestationsService {
 
 		// Do not reject inside blockConcurrencyWhile; Cloudflare would break the
 		// Durable Object's input gate. Rethrow after leaving the callback.
-		const finalised = await this.context.criticalSection(async () => {
+		const finalised = await this.#context.criticalSection(async () => {
 			try {
 				const value = await this.finaliseAttach(
 					cache,
@@ -2523,7 +2544,7 @@ export class AttestationsService {
 		hash: string
 	): Promise<Response> {
 		const storePathHash = parseRequestValue(storePathHashSchema, hash);
-		const cache = this.context.cacheRepository.require(cacheScope);
+		const cache = this.#context.cacheRepository.require(cacheScope);
 		const committed = await this.authorisedNarInfoGeneration(
 			cache,
 			storePathHash
@@ -2554,7 +2575,7 @@ export class AttestationsService {
 			sha256HexDigestSchema,
 			parseAttestationDigestName(digestParameter)
 		);
-		const cache = this.context.cacheRepository.require(cacheScope);
+		const cache = this.#context.cacheRepository.require(cacheScope);
 
 		if (!(await this.hasOwnBundleReferenceInCache(cache, digest))) {
 			return uncachedNotFoundResponse();
@@ -2588,7 +2609,7 @@ export class AttestationsService {
 		objects: ReadonlyMap<StorePathHash, R2Object>
 	): ReadonlySet<StorePathHash> {
 		const generations = new Map(
-			this.narInfoObjects
+			this.#narInfoObjects
 				.narInfoRowsFor(cache, objects.keys().toArray())
 				.map((row) => [row.storePathHash, row.generation])
 		);
@@ -2616,15 +2637,15 @@ export class AttestationsService {
 		const key = this.listKey(cache, storePathHash);
 		const committedRow =
 			generation === undefined
-				? await this.narInfoObjects.committedNarInfoRow(cache, storePathHash)
+				? await this.#narInfoObjects.committedNarInfoRow(cache, storePathHash)
 				: undefined;
 		const resolvedGeneration = generation ?? committedRow?.generation;
 
 		// The list object is path-keyed, so its mutations order behind any
 		// abandoned mutation of the same key, exactly as the narinfo objects do.
 		if (resolvedGeneration === undefined) {
-			await this.context.objectWrites.write([key], () =>
-				this.context.env.BLOBS.delete(key)
+			await this.#context.objectWrites.write([key], () =>
+				this.#context.env.BLOBS.delete(key)
 			);
 			return;
 		}
@@ -2636,15 +2657,15 @@ export class AttestationsService {
 		);
 
 		if (descriptors.length === 0) {
-			await this.context.objectWrites.write([key], () =>
-				this.context.env.BLOBS.delete(key)
+			await this.#context.objectWrites.write([key], () =>
+				this.#context.env.BLOBS.delete(key)
 			);
 			return;
 		}
 
 		const body: AttestationListInput = { attestations: descriptors };
-		await this.context.objectWrites.write([key], () =>
-			this.context.env.BLOBS.put(key, `${JSON.stringify(body)}\n`, {
+		await this.#context.objectWrites.write([key], () =>
+			this.#context.env.BLOBS.put(key, `${JSON.stringify(body)}\n`, {
 				httpMetadata: {
 					contentType: 'application/json; charset=utf-8',
 					cacheControl: 'no-store'
@@ -2676,8 +2697,8 @@ export class AttestationsService {
 			this.listKey(cache, storePathHash)
 		);
 
-		await this.context.objectWrites.write(keys, () =>
-			deleteObjects(this.context.env.BLOBS, keys)
+		await this.#context.objectWrites.write(keys, () =>
+			deleteObjects(this.#context.env.BLOBS, keys)
 		);
 	}
 
@@ -2701,8 +2722,8 @@ export class AttestationsService {
 	): Promise<void> {
 		const key = this.listKey(cache, storePathHash);
 
-		await this.context.objectWrites.write([key], async () => {
-			const object = await this.context.env.BLOBS.head(key);
+		await this.#context.objectWrites.write([key], async () => {
+			const object = await this.#context.env.BLOBS.head(key);
 
 			if (object === null) {
 				return;
@@ -2714,7 +2735,7 @@ export class AttestationsService {
 				return;
 			}
 
-			await this.context.env.BLOBS.delete(key);
+			await this.#context.env.BLOBS.delete(key);
 		});
 	}
 
@@ -2728,15 +2749,15 @@ export class AttestationsService {
 		// are valid and must not be stripped. Unlike the re-materialisable narinfo
 		// demote, stripping a reference and crediting quota cannot be undone.
 		if (
-			(await this.context.env.BLOBS.head(
+			(await this.#context.env.BLOBS.head(
 				casObjectKey(digest, fenceIncarnation)
 			)) !== null
 		) {
 			return;
 		}
 
-		const tenant = this.context.requireTenant();
-		const references = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const references = await this.#context.d1
 			.select({
 				cacheKind: d1Schema.attestationReference.cacheKind,
 				cacheName: d1Schema.attestationReference.cacheName,
@@ -2756,13 +2777,13 @@ export class AttestationsService {
 		const touchedPaths = new Map<ResolvedCache['id'], Set<StorePathHash>>();
 
 		for (const reference of references) {
-			const cache = this.context.cacheRepository.require(
+			const cache = this.#context.cacheRepository.require(
 				cacheScopeFromRow({
 					kind: reference.cacheKind,
 					name: reference.cacheName
 				})
 			);
-			await this.attestationCas.removeCapturedReference(
+			await this.#attestationCas.removeCapturedReference(
 				{ ...reference, cache: cache.scope },
 				fenceIncarnation
 			);
@@ -2772,7 +2793,7 @@ export class AttestationsService {
 		}
 
 		for (const [cacheId, storePathHashes] of touchedPaths) {
-			const cache = this.context.cacheRepository.resolvedForId(cacheId);
+			const cache = this.#context.cacheRepository.resolvedForId(cacheId);
 			for (const storePathHash of storePathHashes) {
 				await this.materialiseList(cache, storePathHash);
 			}

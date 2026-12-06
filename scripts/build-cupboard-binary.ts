@@ -121,35 +121,41 @@ export function releaseArchiveArguments(
 }
 
 class UnsupportedPlatformError extends CodedError {
-	constructor(
-		public readonly runtimePlatform: string,
-		public readonly runtimeArch: string
-	) {
+	public readonly runtimePlatform: string;
+	public readonly runtimeArch: string;
+	constructor(runtimePlatform: string, runtimeArch: string) {
 		super(`unsupported release platform: ${runtimePlatform}-${runtimeArch}`);
+		this.runtimePlatform = runtimePlatform;
+		this.runtimeArch = runtimeArch;
 		this.name = 'UnsupportedPlatformError';
 	}
 }
 
 class CommandFailedError extends CodedError {
-	constructor(
-		public readonly command: string,
-		public readonly status: number | null
-	) {
+	public readonly command: string;
+	public readonly status: number | null;
+	constructor(command: string, status: number | null) {
 		super(`${command} failed with status ${String(status)}`);
+		this.command = command;
+		this.status = status;
 		this.name = 'CommandFailedError';
 	}
 }
 
 class UnknownArgumentError extends UsageError {
-	constructor(public readonly argument: string) {
+	public readonly argument: string;
+	constructor(argument: string) {
 		super(`unknown or incomplete argument: ${argument}`);
+		this.argument = argument;
 		this.name = 'UnknownArgumentError';
 	}
 }
 
 class MissingOptionError extends UsageError {
-	constructor(public readonly option: string) {
+	public readonly option: string;
+	constructor(option: string) {
 		super(`${option} is required`);
+		this.option = option;
 		this.name = 'MissingOptionError';
 	}
 }

@@ -5,11 +5,14 @@ import * as schema from '../db/schema.ts';
 import { type SchemaWriter } from './context.ts';
 
 export class WorkSequenceService {
-	constructor(private readonly handle: SchemaWriter) {}
+	readonly #handle: SchemaWriter;
+	constructor(handle: SchemaWriter) {
+		this.#handle = handle;
+	}
 
 	allocate(): number {
 		const table = schema.workSequence;
-		const [row] = this.handle
+		const [row] = this.#handle
 			.update(table)
 			.set({ value: sql`${table.value} + 1` })
 			.where(eq(table.id, 1))
@@ -23,7 +26,7 @@ export class WorkSequenceService {
 
 	current(): number {
 		return (
-			this.handle
+			this.#handle
 				.select({ value: schema.workSequence.value })
 				.from(schema.workSequence)
 				.where(eq(schema.workSequence.id, 1))

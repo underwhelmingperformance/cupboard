@@ -20,8 +20,6 @@ export async function buildReleaseArchive(options: {
 	await runCommand(
 		process.execPath,
 		[
-			'--experimental-transform-types',
-			'--disable-warning=ExperimentalWarning',
 			'scripts/build-cupboard-binary.ts',
 			'--version',
 			'v0.0.0-ci',

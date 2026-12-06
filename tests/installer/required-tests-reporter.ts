@@ -8,7 +8,10 @@ function compareTestNames(left: string, right: string): number {
 }
 
 export default class RequiredInstallerTestsReporter implements Reporter {
-	constructor(private readonly expectedTests?: readonly string[]) {}
+	readonly #expectedTests?: readonly string[];
+	constructor(expectedTests?: readonly string[]) {
+		this.#expectedTests = expectedTests;
+	}
 
 	onTestRunEnd(modules: readonly TestModule[]): void {
 		const required = modules
@@ -20,8 +23,8 @@ export default class RequiredInstallerTestsReporter implements Reporter {
 						test.fullName.includes('against an ssh-ng remote store')
 					)
 			);
-		if (this.expectedTests !== undefined) {
-			const expected = this.expectedTests
+		if (this.#expectedTests !== undefined) {
+			const expected = this.#expectedTests
 				.filter(
 					(name) =>
 						!(

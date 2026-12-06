@@ -40,8 +40,10 @@ function json(value: unknown): Response {
 }
 
 class FixtureMigrationError extends Error {
-	constructor(readonly migration: string) {
+	public readonly migration: string;
+	constructor(migration: string) {
 		super(`The predecessor fixture cannot apply migration ${migration}`);
+		this.migration = migration;
 		this.name = 'FixtureMigrationError';
 	}
 }

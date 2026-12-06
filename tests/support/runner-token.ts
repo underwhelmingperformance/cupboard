@@ -48,21 +48,30 @@ export class StubRunnerTokenEndpoint {
 
 		return new StubRunnerTokenEndpoint(url, requestToken, audiences, server);
 	}
+	readonly #url: string;
+	readonly #requestToken: string;
+	readonly #requestedAudiences: readonly string[];
+	readonly #server: Server;
 
 	private constructor(
-		private readonly url: string,
-		private readonly requestToken: string,
-		private readonly requestedAudiences: readonly string[],
-		private readonly server: Server
-	) {}
+		url: string,
+		requestToken: string,
+		requestedAudiences: readonly string[],
+		server: Server
+	) {
+		this.#url = url;
+		this.#requestToken = requestToken;
+		this.#requestedAudiences = requestedAudiences;
+		this.#server = server;
+	}
 
 	/**
 	The two variables a runner sets for a job holding the OIDC permission.
 	*/
 	get environment(): RunnerTokenEnvironment {
 		return {
-			ACTIONS_ID_TOKEN_REQUEST_URL: this.url,
-			ACTIONS_ID_TOKEN_REQUEST_TOKEN: this.requestToken
+			ACTIONS_ID_TOKEN_REQUEST_URL: this.#url,
+			ACTIONS_ID_TOKEN_REQUEST_TOKEN: this.#requestToken
 		};
 	}
 
@@ -70,11 +79,11 @@ export class StubRunnerTokenEndpoint {
 	Every audience requested so far, in request order.
 	*/
 	get audiences(): readonly string[] {
-		return [...this.requestedAudiences];
+		return [...this.#requestedAudiences];
 	}
 
 	async stop(): Promise<void> {
-		await closeServer(this.server);
+		await closeServer(this.#server);
 	}
 }
 

@@ -120,7 +120,10 @@ function withStore<T>(
 		insertSession(instance.context);
 
 		return body(
-			new AccessKeyStore(instance.context.db, () => now, limits),
+			new AccessKeyStore(instance.context.db, {
+				now: () => now,
+				limits: limits
+			}),
 			instance.context
 		);
 	});
@@ -481,10 +484,9 @@ describe('access-key listing and deletion', () => {
 				grants: [readBuilds],
 				expiresAt: withinToken
 			});
-			const later = new AccessKeyStore(
-				context.db,
-				() => new Date(Date.parse(withinToken) + 1)
-			);
+			const later = new AccessKeyStore(context.db, {
+				now: () => new Date(Date.parse(withinToken) + 1)
+			});
 
 			return {
 				listed: later.list(

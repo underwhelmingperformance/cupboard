@@ -83,8 +83,10 @@ interface ListPage {
 const target = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app';
 
 class RootClientRefusal extends Error {
-	constructor(public readonly target: string) {
+	public readonly target: string;
+	constructor(target: string) {
 		super('root target refused');
+		this.target = target;
 	}
 }
 

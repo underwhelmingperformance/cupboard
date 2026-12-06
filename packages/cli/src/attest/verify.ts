@@ -65,12 +65,18 @@ export interface AttestationVerifyDependencies {
 }
 
 export class RemoteNarInfoStorePathMismatchError extends Error {
+	public readonly expectedStorePathHash: string;
+	public readonly actualStorePathHash: string;
+	public readonly storePath: string;
 	constructor(
-		public readonly expectedStorePathHash: string,
-		public readonly actualStorePathHash: string,
-		public readonly storePath: string
+		expectedStorePathHash: string,
+		actualStorePathHash: string,
+		storePath: string
 	) {
 		super('Remote narinfo store path does not match the requested hash');
+		this.expectedStorePathHash = expectedStorePathHash;
+		this.actualStorePathHash = actualStorePathHash;
+		this.storePath = storePath;
 		this.name = 'RemoteNarInfoStorePathMismatchError';
 	}
 }
@@ -99,22 +105,25 @@ function validateRemoteTrustOptions(
 }
 
 export class RemoteAttestationBundleSizeMismatchError extends Error {
-	constructor(
-		public readonly digest: string,
-		public readonly expectedBytes: number,
-		public readonly actualBytes: number
-	) {
+	public readonly digest: string;
+	public readonly expectedBytes: number;
+	public readonly actualBytes: number;
+	constructor(digest: string, expectedBytes: number, actualBytes: number) {
 		super('Remote attestation bundle size does not match its descriptor');
+		this.digest = digest;
+		this.expectedBytes = expectedBytes;
+		this.actualBytes = actualBytes;
 		this.name = 'RemoteAttestationBundleSizeMismatchError';
 	}
 }
 
 export class RemoteAttestationBundleDigestMismatchError extends Error {
-	constructor(
-		public readonly expectedDigest: string,
-		public readonly actualDigest: string
-	) {
+	public readonly expectedDigest: string;
+	public readonly actualDigest: string;
+	constructor(expectedDigest: string, actualDigest: string) {
 		super('Remote attestation bundle digest does not match its descriptor');
+		this.expectedDigest = expectedDigest;
+		this.actualDigest = actualDigest;
 		this.name = 'RemoteAttestationBundleDigestMismatchError';
 	}
 }

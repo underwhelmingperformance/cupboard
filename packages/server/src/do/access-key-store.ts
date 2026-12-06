@@ -296,27 +296,36 @@ function releaseKeylessFamilies(
 		.run();
 }
 
+export interface AccessKeyStoreOptions {
+	readonly now?: () => Date;
+	readonly limits?: AccessKeyLimits;
+}
+
 /**
 Stores the tenant's access keys. Only a hash of each secret is stored.
 */
 export class AccessKeyStore {
 	private isKnownWithoutExpiry = false;
+	readonly #database: SchemaWriter;
+	readonly #now: () => Date;
+	readonly #limits: AccessKeyLimits;
 
-	constructor(
-		private readonly database: SchemaWriter,
-		private readonly now: () => Date = () => new Date(),
-		private readonly limits: AccessKeyLimits = accessKeyLimits
-	) {}
+	constructor(database: SchemaWriter, options: AccessKeyStoreOptions = {}) {
+		const { now = () => new Date(), limits = accessKeyLimits } = options;
+		this.#database = database;
+		this.#now = now;
+		this.#limits = limits;
+	}
 
 	private insert(
 		creator: AccessKeyCreator,
 		now: Date,
 		row: Omit<typeof accessKeys.$inferInsert, 'sessionAbove'>
 	): void {
-		this.database.transaction((transaction) => {
-			const ancestry = parentAncestry(transaction, creator, now, this.limits);
+		this.#database.transaction((transaction) => {
+			const ancestry = parentAncestry(transaction, creator, now, this.#limits);
 
-			requireTenantCapacity(transaction, this.limits);
+			requireTenantCapacity(transaction, this.#limits);
 
 			transaction
 				.insert(accessKeys)
@@ -343,7 +352,7 @@ export class AccessKeyStore {
 		creator: AccessKeyCreator,
 		request: BearerAccessKeyCreateRequest
 	): Promise<BearerAccessKeyCreateResponse> {
-		const now = this.now();
+		const now = this.#now();
 
 		if (
 			request.expiresAt !== undefined &&
@@ -398,7 +407,7 @@ export class AccessKeyStore {
 		request: WebhookAccessKeyCreateRequest,
 		describe: DescribeWebhookKey
 	): WebhookAccessKeySummary {
-		const now = this.now();
+		const now = this.#now();
 		const id = accessKeyIdSchema.parse(crypto.randomUUID());
 		const summary = {
 			kind: 'webhook',
@@ -451,7 +460,7 @@ export class AccessKeyStore {
 	keys.
 	*/
 	webhookKey(id: AccessKeyId): StoredWebhookKey | undefined {
-		const row = this.database
+		const row = this.#database
 			.select()
 			.from(accessKeys)
 			.where(and(eq(accessKeys.id, id), eq(accessKeys.kind, 'webhook')))
@@ -467,7 +476,7 @@ export class AccessKeyStore {
 	*/
 	rotateWebhookSecret(id: AccessKeyId): number | undefined {
 		return (
-			this.database
+			this.#database
 				.update(accessKeys)
 				.set({ secretVersion: sql`${accessKeys.secretVersion} + 1` })
 				.where(and(eq(accessKeys.id, id), eq(accessKeys.kind, 'webhook')))
@@ -487,7 +496,7 @@ export class AccessKeyStore {
 			return;
 		}
 
-		this.database
+		this.#database
 			.update(accessKeys)
 			.set({ actorJson: JSON.stringify({ ...key.actor, hookId }) })
 			.where(eq(accessKeys.id, id))
@@ -505,9 +514,9 @@ export class AccessKeyStore {
 		describe: DescribeWebhookKey,
 		page: AccessKeyListRequest = {}
 	): AccessKeyListResponse {
-		const now = isoTimestamp(this.now());
+		const now = isoTimestamp(this.#now());
 		const limit = page.limit ?? accessKeyListPageSize;
-		const rows = this.database
+		const rows = this.#database
 			.select()
 			.from(accessKeys)
 			.where(
@@ -567,7 +576,7 @@ export class AccessKeyStore {
 			eq(accessKeys.kind, 'bearer'),
 			unexpired(isoTimestamp(now))
 		);
-		const row = this.database
+		const row = this.#database
 			.select()
 			.from(accessKeys)
 			.where(unexpiredKey)
@@ -587,7 +596,7 @@ export class AccessKeyStore {
 	release cannot read, it is {@link unreadableKeyAuthority}.
 	*/
 	authorityOf(id: AccessKeyId): AccessKeyAuthority | undefined {
-		const row = this.database
+		const row = this.#database
 			.select()
 			.from(accessKeys)
 			.where(eq(accessKeys.id, id))
@@ -608,7 +617,7 @@ export class AccessKeyStore {
 	deletes nothing.
 	*/
 	delete(id: AccessKeyId): AccessKeyDeleteResponse {
-		return this.database.transaction((transaction) => {
+		return this.#database.transaction((transaction) => {
 			const row = transaction
 				.select({ grantsJson: accessKeys.grantsJson })
 				.from(accessKeys)
@@ -631,7 +640,7 @@ export class AccessKeyStore {
 		}
 
 		const expiry =
-			this.database
+			this.#database
 				.select({ at: accessKeys.expiresAt })
 				.from(accessKeys)
 				.where(isNotNull(accessKeys.expiresAt))
@@ -656,7 +665,7 @@ export class AccessKeyStore {
 			return false;
 		}
 
-		return this.database.transaction((transaction) => {
+		return this.#database.transaction((transaction) => {
 			const due = transaction
 				.select({ id: accessKeys.id })
 				.from(accessKeys)

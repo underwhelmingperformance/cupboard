@@ -13,24 +13,30 @@ import {
 export abstract class BudgetError extends UsageError {}
 
 export class BaselineJsonError extends BudgetError {
-	constructor(override readonly cause: SyntaxError) {
+	public readonly cause: SyntaxError;
+	constructor(cause: SyntaxError) {
 		super(`The baseline is not JSON: ${cause.message}`);
+		this.cause = cause;
 		this.name = 'BaselineJsonError';
 	}
 }
 
 export class BaselineSchemaError extends BudgetError {
-	constructor(override readonly cause: z.ZodError) {
+	public readonly cause: z.ZodError;
+	constructor(cause: z.ZodError) {
 		super(
 			'The baseline does not contain the measurements required by the gate'
 		);
+		this.cause = cause;
 		this.name = 'BaselineSchemaError';
 	}
 }
 
 export class InvalidToleranceError extends BudgetError {
-	constructor(readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Tolerance must be a fraction of at least 0: ${value}`);
+		this.value = value;
 		this.name = 'InvalidToleranceError';
 	}
 }
@@ -233,7 +239,8 @@ function allowanceFor(expected: number, tolerance: number): number {
 export const budgetExitCode = 65;
 
 export class BudgetBreachError extends CodedError {
-	constructor(readonly breaches: readonly BudgetBreach[]) {
+	public readonly breaches: readonly BudgetBreach[];
+	constructor(breaches: readonly BudgetBreach[]) {
 		const noun = breaches.length === 1 ? 'measurement' : 'measurements';
 		super(
 			`${String(breaches.length)} ${noun} exceeded the budget: ` +
@@ -241,6 +248,7 @@ export class BudgetBreachError extends CodedError {
 					.map((breach) => `${breach.scope} ${breach.key} ${breach.metric}`)
 					.join(', ')
 		);
+		this.breaches = breaches;
 		this.name = 'BudgetBreachError';
 	}
 

@@ -193,18 +193,19 @@ const pathInfoSchema = z.record(
 );
 
 export class UnparsablePathInfoError extends Error {
-	constructor(
-		public readonly output: string,
-		options: { cause: unknown }
-	) {
+	public readonly output: string;
+	constructor(output: string, options: { cause: unknown }) {
 		super('nix path-info did not print JSON', options);
+		this.output = output;
 		this.name = 'UnparsablePathInfoError';
 	}
 }
 
 export class InvalidPathInfoError extends Error {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super('nix path-info did not print the expected entry structure');
+		this.issues = issues;
 		this.name = 'InvalidPathInfoError';
 	}
 }
@@ -469,8 +470,10 @@ export function looserThanOracle(outcome: NarinfoOutcome): readonly string[] {
 }
 
 export class NarinfoNotComparedError extends Error {
-	constructor(public readonly outcome: NarinfoOutcome) {
+	public readonly outcome: NarinfoOutcome;
+	constructor(outcome: NarinfoOutcome) {
 		super('only one client parsed fields from the document');
+		this.outcome = outcome;
 		this.name = 'NarinfoNotComparedError';
 	}
 }
@@ -503,8 +506,10 @@ export function parserAgainstOracle(outcome: NarinfoOutcome): {
 }
 
 export class NarinfoRefusedByParserError extends Error {
-	constructor(public readonly outcome: NarinfoOutcome) {
+	public readonly outcome: NarinfoOutcome;
+	constructor(outcome: NarinfoOutcome) {
 		super('parseNarInfo refused a document that it must read');
+		this.outcome = outcome;
 		this.name = 'NarinfoRefusedByParserError';
 	}
 }

@@ -8,11 +8,14 @@ import { type ServerContext } from './context.ts';
 import { hasSubrequestsFor } from './subrequest-slice.ts';
 
 export class RetryClockService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	isBlocked(): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select()
 				.from(schema.retryEligibility)
 				.where(eq(schema.retryEligibility.id, 'tenant'))
@@ -25,25 +28,25 @@ export class RetryClockService {
 			return undefined;
 		}
 
-		const clock = this.context.d1
+		const clock = this.#context.d1
 			.select({
 				status: d1Schema.tenant.status,
 				activeElapsedMs: d1Schema.tenant.retryActiveElapsedMs,
 				activeSinceMs: d1Schema.tenant.retryActiveSinceMs
 			})
 			.from(d1Schema.tenant)
-			.where(eq(d1Schema.tenant.id, this.context.requireTenant()));
+			.where(eq(d1Schema.tenant.id, this.#context.requireTenant()));
 		let tenant = await clock.get();
 		if (tenant?.status === 'active' && tenant.activeSinceMs === null) {
 			if (!hasSubrequestsFor(2)) {
 				return undefined;
 			}
 			const initialisationFilter = and(
-				eq(d1Schema.tenant.id, this.context.requireTenant()),
+				eq(d1Schema.tenant.id, this.#context.requireTenant()),
 				eq(d1Schema.tenant.status, 'active'),
 				isNull(d1Schema.tenant.retryActiveSinceMs)
 			);
-			const [initialised] = await this.context.d1
+			const [initialised] = await this.#context.d1
 				.update(d1Schema.tenant)
 				.set({ retryActiveSinceMs: Date.now() })
 				.where(initialisationFilter)
@@ -56,7 +59,7 @@ export class RetryClockService {
 		}
 
 		const isEligible = tenant?.status === 'active';
-		this.context.db
+		this.#context.db
 			.insert(schema.retryEligibility)
 			.values({ id: 'tenant', isEligible })
 			.onConflictDoUpdate({

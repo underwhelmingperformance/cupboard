@@ -126,13 +126,21 @@ function rootExpiry(
 export class RootsService {
 	private readonly releases: RootReleaseService;
 	private readonly idleClose: IdleCloseService;
+	readonly #context: ServerContext;
+	readonly #registration: CacheRegistrationService;
+	readonly #retention: RetentionService;
+	readonly #narInfoObjects: NarInfoObjectsService;
 
 	constructor(
-		private readonly context: ServerContext,
-		private readonly registration: CacheRegistrationService,
-		private readonly retention: RetentionService,
-		private readonly narInfoObjects: NarInfoObjectsService
+		context: ServerContext,
+		registration: CacheRegistrationService,
+		retention: RetentionService,
+		narInfoObjects: NarInfoObjectsService
 	) {
+		this.#context = context;
+		this.#registration = registration;
+		this.#retention = retention;
+		this.#narInfoObjects = narInfoObjects;
 		this.releases = new RootReleaseService(context, retention);
 		this.idleClose = new IdleCloseService(context);
 	}
@@ -141,7 +149,7 @@ export class RootsService {
 	// recorded.
 	private async armReleaseDrain(writes: readonly RootWrite[]): Promise<void> {
 		if (writes.some((write) => write.kind === 'written' && write.isReleased)) {
-			await armAlarmNoLaterThan(this.context.ctx.storage, Date.now());
+			await armAlarmNoLaterThan(this.#context.ctx.storage, Date.now());
 		}
 	}
 
@@ -153,13 +161,13 @@ export class RootsService {
 		pushId: PushId | undefined
 	): Promise<ResolvedCache> {
 		if (pushId !== undefined) {
-			if (!(await this.context.pushCredentials().isIssuedToTenant(pushId))) {
+			if (!(await this.#context.pushCredentials().isIssuedToTenant(pushId))) {
 				throw new InvalidPushIdError();
 			}
-			this.registration.refusePushOfRemovedCache(cacheScope, pushId);
+			this.#registration.refusePushOfRemovedCache(cacheScope, pushId);
 		}
 
-		return this.registration.forWrite(cacheScope);
+		return this.#registration.forWrite(cacheScope);
 	}
 
 	// Returns the cache-level facts that every root write inside one critical
@@ -170,12 +178,12 @@ export class RootsService {
 
 		return () => {
 			if (scope === undefined) {
-				const closure = new CacheClosureService(this.context);
+				const closure = new CacheClosureService(this.#context);
 				closure.assertWritable(cache);
 				let isIdleCloseRenewed = false;
 				scope = {
 					retentionEpoch: closure.epoch(cache),
-					inheritedRetention: this.retention.rootRetentionResolver(cache),
+					inheritedRetention: this.#retention.rootRetentionResolver(cache),
 					renewIdleClose: (database, now) => {
 						if (isIdleCloseRenewed) {
 							return;
@@ -207,7 +215,7 @@ export class RootsService {
 
 		// A set request replaces the complete target set. Preserve the original
 		// creation time while storing no expiry as SQL NULL.
-		const written = this.context.db.transaction((tx) => {
+		const written = this.#context.db.transaction((tx) => {
 			scope.renewIdleClose(tx, now);
 			const existing = tx
 				.select()
@@ -296,7 +304,7 @@ export class RootsService {
 
 			insertNewIncarnationTargets(
 				tx,
-				this.retention,
+				this.#retention,
 				cache,
 				root,
 				request.targets
@@ -396,7 +404,7 @@ export class RootsService {
 		cache: ResolvedCache,
 		targets: readonly { storePathHash: StorePathHash }[]
 	): Promise<ReadonlySet<StorePathHash>> {
-		return this.narInfoObjects.servableStorePathHashes(
+		return this.#narInfoObjects.servableStorePathHashes(
 			cache,
 			targets.map((target) => target.storePathHash)
 		);
@@ -411,7 +419,7 @@ export class RootsService {
 	): Promise<ReadonlyMap<StorePathHash, TargetIdentity>> {
 		const hashes = [...new Set(targets.map((target) => target.storePathHash))];
 		const snapshot = new Map(
-			this.narInfoObjects
+			this.#narInfoObjects
 				.narInfoRowsFor(cache, hashes)
 				.map((row) => [
 					row.storePathHash,
@@ -434,7 +442,7 @@ export class RootsService {
 		storePathHash: StorePathHash
 	): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ storePathHash: schema.narInfos.storePathHash })
 				.from(schema.narInfos)
 				.where(
@@ -456,7 +464,7 @@ export class RootsService {
 		expected: ExpectedTargets
 	): readonly StorePathString[] {
 		const current = new Map(
-			this.narInfoObjects
+			this.#narInfoObjects
 				.narInfoRowsFor(
 					cache,
 					targets.map((target) => target.storePathHash)
@@ -530,7 +538,7 @@ export class RootsService {
 		requested: RootSetCommand,
 		expected?: ExpectedTargets
 	): Promise<RootWrite> {
-		return this.context.criticalSection((): Promise<RootWrite> =>
+		return this.#context.criticalSection((): Promise<RootWrite> =>
 			Promise.resolve(
 				this.checkedRootWrite(
 					cache,
@@ -631,16 +639,16 @@ export class RootsService {
 		cache: ResolvedCache,
 		name: RootName,
 		retention: RootRetentionRequest,
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): void {
-		const closure = new CacheClosureService(this.context);
+		const closure = new CacheClosureService(this.#context);
 		closure.assertWritable(cache);
 		const retentionEpoch = closure.epoch(cache);
 		const now = new Date();
 		const nowIso = isoTimestamp(now);
 		const resolvedRetention =
 			retention.kind === 'inherit'
-				? this.retention.resolveRootRetention(cache, name)
+				? this.#retention.resolveRootRetention(cache, name)
 				: retention;
 		const expiresAt =
 			resolvedRetention.kind === 'permanent'
@@ -710,7 +718,7 @@ export class RootsService {
 			readonly storePathHash: StorePathHash;
 			readonly storePath: StorePathString;
 		}[],
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): void {
 		const root = existingRootIncarnationKey(database, cache.id, name);
 
@@ -720,7 +728,7 @@ export class RootsService {
 			return;
 		}
 
-		insertLiveRootTargets(database, this.retention, cache, root, targets);
+		insertLiveRootTargets(database, this.#retention, cache, root, targets);
 	}
 
 	// Replace the complete target set, including when it is empty. The root and
@@ -768,7 +776,7 @@ export class RootsService {
 			  };
 		const cache = await this.cacheForWrite(cacheScope, pushId);
 		const requested = this.buildRootSetCommand(rootName, body);
-		const checked = await this.context.narInfoDemotions.watching(
+		const checked = await this.#context.narInfoDemotions.watching(
 			cache.id,
 			requested.targets.map((target) => target.storePathHash),
 			async (demotions): Promise<EnsureCheck> => {
@@ -845,28 +853,32 @@ export class RootsService {
 			command: this.buildRootSetCommand(entry.name, entry)
 		}));
 		const targets = requests.flatMap(({ command }) => command.targets);
-		const { identities, writes } = await this.context.narInfoDemotions.watching(
-			cache.id,
-			targets.map((target) => target.storePathHash),
-			async (demotions) => {
-				const identities = await this.servableTargetIdentities(cache, targets);
-				const writes = await this.context.criticalSection(() => {
-					const scope = this.rootWriteScope(cache);
-
-					return Promise.resolve(
-						requests.map((request) => ({
-							request,
-							write: this.batchedRootWrite(cache, request, scope, {
-								identities,
-								demotions
-							})
-						}))
+		const { identities, writes } =
+			await this.#context.narInfoDemotions.watching(
+				cache.id,
+				targets.map((target) => target.storePathHash),
+				async (demotions) => {
+					const identities = await this.servableTargetIdentities(
+						cache,
+						targets
 					);
-				});
+					const writes = await this.#context.criticalSection(() => {
+						const scope = this.rootWriteScope(cache);
 
-				return { identities, writes };
-			}
-		);
+						return Promise.resolve(
+							requests.map((request) => ({
+								request,
+								write: this.batchedRootWrite(cache, request, scope, {
+									identities,
+									demotions
+								})
+							}))
+						);
+					});
+
+					return { identities, writes };
+				}
+			);
 		const servable = new Set(identities.keys());
 		await this.armReleaseDrain(writes.map(({ write }) => write));
 
@@ -884,7 +896,7 @@ export class RootsService {
 		cacheScope: CacheScope,
 		options: { readonly cursor?: string; readonly limit?: number } = {}
 	): RootListResponse {
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 
 		if (cache === undefined) {
 			return { roots: [] };
@@ -892,10 +904,10 @@ export class RootsService {
 
 		const limit = Math.min(options.limit ?? rootListPageSize, rootListPageSize);
 		const now = isoTimestamp(new Date());
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({
 				name: schema.retentionRoots.name,
-				expiresAt: new CacheClosureService(this.context).effectiveRootExpiry(),
+				expiresAt: new CacheClosureService(this.#context).effectiveRootExpiry(),
 				createdAt: schema.retentionRoots.createdAt,
 				updatedAt: schema.retentionRoots.updatedAt,
 				targetCount: rootTargetCount()
@@ -935,18 +947,18 @@ export class RootsService {
 		name: RootName,
 		options: { readonly cursor?: string; readonly limit?: number } = {}
 	): Promise<RootTargetsPage> {
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 		const root =
 			cache === undefined
 				? undefined
-				: existingRootIncarnationKey(this.context.db, cache.id, name);
+				: existingRootIncarnationKey(this.#context.db, cache.id, name);
 
 		if (cache === undefined || root === undefined) {
 			return { targets: [] };
 		}
 
 		const limit = Math.min(options.limit ?? rootListPageSize, rootListPageSize);
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({
 				storePathHash: schema.retentionRootTargets.storePathHash,
 				storePath: schema.retentionRootTargets.storePath
@@ -985,7 +997,7 @@ export class RootsService {
 		name: RootName,
 		shouldReportLeftoverTargets = false
 	): Promise<RootRemoveResponse> {
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 
 		if (cache === undefined) {
 			return {
@@ -996,7 +1008,7 @@ export class RootsService {
 		}
 
 		const nowIso = isoTimestamp(new Date());
-		const removal = this.context.db.transaction((tx) => {
+		const removal = this.#context.db.transaction((tx) => {
 			const existing = tx
 				.select()
 				.from(schema.retentionRoots)
@@ -1045,7 +1057,7 @@ export class RootsService {
 		});
 
 		if (removal.isReleased) {
-			await armAlarmNoLaterThan(this.context.ctx.storage, Date.now());
+			await armAlarmNoLaterThan(this.#context.ctx.storage, Date.now());
 		}
 
 		return {

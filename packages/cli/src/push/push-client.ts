@@ -287,12 +287,11 @@ export function pushClientFor(
 		...rpcOptions,
 		fetcher: capabilityFetcher(true)
 	});
-	const raw = new CupboardClient(
-		new URL(url),
-		baseFetcher,
-		cache,
-		options.signal
-	);
+	const raw = new CupboardClient(new URL(url), {
+		fetcher: baseFetcher,
+		cache: cache,
+		signal: options.signal
+	});
 
 	const session = credentialSession(
 		(pushId) => callInCache(rpc.uploads.credential, cache, { pushId }),

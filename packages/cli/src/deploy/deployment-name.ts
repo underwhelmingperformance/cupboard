@@ -41,14 +41,20 @@ A resource name derived from the deployment name breaks one of Cloudflare's
 naming rules, usually its length limit.
 */
 export class DeploymentNameInvalidError extends CliUsageError {
+	public readonly deploymentName: DeploymentName;
+	public readonly resourceName: string;
+	public readonly problem: string;
 	constructor(
-		public readonly deploymentName: DeploymentName,
-		public readonly resourceName: string,
-		public readonly problem: string
+		deploymentName: DeploymentName,
+		resourceName: string,
+		problem: string
 	) {
 		super(
 			`The deployment name ${deploymentName} gives the resource name ${resourceName}, which is invalid: ${problem}. Choose a shorter deployment name.`
 		);
+		this.deploymentName = deploymentName;
+		this.resourceName = resourceName;
+		this.problem = problem;
 		this.name = 'DeploymentNameInvalidError';
 	}
 }
@@ -61,13 +67,14 @@ a deployment called `staging-tenant` would be the tenant Worker of the
 deployment called `staging`.
 */
 export class DeploymentNameSuffixError extends CliUsageError {
-	constructor(
-		public readonly deploymentName: DeploymentName,
-		public readonly suffix: string
-	) {
+	public readonly deploymentName: DeploymentName;
+	public readonly suffix: string;
+	constructor(deploymentName: DeploymentName, suffix: string) {
 		super(
 			`The deployment name ${deploymentName} ends with ${suffix}, so one of its resources could have the same name as a resource of another deployment. Choose a deployment name that does not end with ${suffix}.`
 		);
+		this.deploymentName = deploymentName;
+		this.suffix = suffix;
 		this.name = 'DeploymentNameSuffixError';
 	}
 }
@@ -78,13 +85,14 @@ control Worker's name, so the deploy cannot derive a separate name for it.
 */
 export class UnderivableResourceNameError extends CliError {
 	override readonly humanMessage = this.message;
-	constructor(
-		public readonly resourceName: string,
-		public readonly controlWorkerName: string
-	) {
+	public readonly resourceName: string;
+	public readonly controlWorkerName: string;
+	constructor(resourceName: string, controlWorkerName: string) {
 		super(
 			`The release configuration has a resource called ${resourceName}, which does not start with the control Worker's name ${controlWorkerName}, so a named deployment would share it with the default deployment. This is a fault in the release; please report it.`
 		);
+		this.resourceName = resourceName;
+		this.controlWorkerName = controlWorkerName;
 		this.name = 'UnderivableResourceNameError';
 	}
 }

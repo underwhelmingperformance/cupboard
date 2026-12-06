@@ -214,15 +214,7 @@ function uploadsServiceFor(
 		deletionQueue,
 		new ReconcileQueueService(context),
 		retention,
-		new RootsService(context, registration, retention, narInfoObjects),
-		new CommitPipelineService(
-			context,
-			new SigningKeysService(context, narInfoObjects),
-			uploadState,
-			narInfoObjects,
-			retention,
-			attestations
-		)
+		new RootsService(context, registration, retention, narInfoObjects)
 	);
 }
 

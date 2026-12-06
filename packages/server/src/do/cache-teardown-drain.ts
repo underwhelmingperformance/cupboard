@@ -133,17 +133,22 @@ pass that stops after any page leaves a state from which the next pass
 continues.
 */
 export class CacheTeardownDrain {
+	readonly #context: ServerContext;
+	readonly #deletionQueue: Pick<
+		DeletionQueueService,
+		'enqueueNarInfoDeletions'
+	>;
 	constructor(
-		private readonly context: ServerContext,
-		private readonly deletionQueue: Pick<
-			DeletionQueueService,
-			'enqueueNarInfoDeletions'
-		>
-	) {}
+		context: ServerContext,
+		deletionQueue: Pick<DeletionQueueService, 'enqueueNarInfoDeletions'>
+	) {
+		this.#context = context;
+		this.#deletionQueue = deletionQueue;
+	}
 
 	private hasRow(table: SQLiteTable, cache: ResolvedCache): boolean {
 		return (
-			this.context.db.all<{ present: number }>(
+			this.#context.db.all<{ present: number }>(
 				sql`SELECT 1 AS present FROM ${table} WHERE cache_id = ${cache.id} LIMIT 1`
 			).length > 0
 		);
@@ -153,15 +158,15 @@ export class CacheTeardownDrain {
 		// The statement writes rows only when it deletes some. A `RETURNING`
 		// clause would report the count, but it adds billed row reads to every
 		// page.
-		this.context.dbCost.recordOutstanding();
-		const writtenBefore = this.context.dbCost.rowsWritten;
-		this.context.db.run(
+		this.#context.dbCost.recordOutstanding();
+		const writtenBefore = this.#context.dbCost.rowsWritten;
+		this.#context.db.run(
 			sql`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE cache_id = ${cache.id} LIMIT ${pageSize})`
 		);
-		this.context.dbCost.recordOutstanding();
+		this.#context.dbCost.recordOutstanding();
 
 		return {
-			hasDeleted: this.context.dbCost.rowsWritten > writtenBefore,
+			hasDeleted: this.#context.dbCost.rowsWritten > writtenBefore,
 			hasMore: this.hasRow(table, cache)
 		};
 	}
@@ -170,7 +175,7 @@ export class CacheTeardownDrain {
 		const now = isoTimestamp(new Date());
 		const page = sql`rowid IN (SELECT rowid FROM ${schema.narInfos} WHERE ${schema.narInfos.cacheId} = ${cache.id} LIMIT ${pageSize})`;
 
-		const deleted = this.context.db.transaction((tx) => {
+		const deleted = this.#context.db.transaction((tx) => {
 			const deleted = tx
 				.delete(schema.narInfos)
 				.where(page)
@@ -181,7 +186,7 @@ export class CacheTeardownDrain {
 				})
 				.all();
 
-			this.deletionQueue.enqueueNarInfoDeletions(tx, cache, deleted, now);
+			this.#deletionQueue.enqueueNarInfoDeletions(tx, cache, deleted, now);
 
 			return deleted;
 		});
@@ -193,7 +198,7 @@ export class CacheTeardownDrain {
 	}
 
 	private deleteAttestationPage(cache: ResolvedCache): TablePage {
-		const ids = this.context.db
+		const ids = this.#context.db
 			.select({ id: schema.pendingAttestations.id })
 			.from(schema.pendingAttestations)
 			.where(eq(schema.pendingAttestations.cacheId, cache.id))
@@ -210,7 +215,7 @@ export class CacheTeardownDrain {
 			inPage,
 			stagingKeyCondition(schema.pendingAttestations.r2Key)
 		);
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			const stagedKeys = tx
 				.select({
 					cacheId: schema.pendingAttestations.cacheId,
@@ -238,7 +243,7 @@ export class CacheTeardownDrain {
 	promotion the remaining subrequests cannot conclude.
 	*/
 	private async deleteUploadPage(cache: ResolvedCache): Promise<UploadStep> {
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(eq(schema.pendingUploads.cacheId, cache.id))
@@ -273,7 +278,7 @@ export class CacheTeardownDrain {
 			inPage,
 			stagingKeyCondition(schema.pendingUploads.r2Key)
 		);
-		const deleted = this.context.db.transaction((tx) => {
+		const deleted = this.#context.db.transaction((tx) => {
 			const stagedKeys = tx
 				.select({
 					cacheId: schema.pendingUploads.cacheId,
@@ -302,7 +307,7 @@ export class CacheTeardownDrain {
 		for (const upload of deleted) {
 			if (upload.sessionId !== null && !isSettled(upload)) {
 				sendCacheRemovedVerdict(
-					this.context,
+					this.#context,
 					upload.sessionId,
 					upload,
 					unservableVerdictFrame(upload.id, upload.graceDecisionJson, 'absent')
@@ -315,7 +320,7 @@ export class CacheTeardownDrain {
 				continue;
 			}
 
-			await concludePromotion(this.context.d1, upload, {
+			await concludePromotion(this.#context.d1, upload, {
 				logger: rootLogger(),
 				outcome: 'absent'
 			});

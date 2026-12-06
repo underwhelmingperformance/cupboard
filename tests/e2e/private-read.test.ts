@@ -51,8 +51,11 @@ describe('Nix substitution from a private-read cache', () => {
 				});
 
 				try {
-					const client = new CupboardClient(server.tenantUrl, fetch, {
-						kind: 'default'
+					const client = new CupboardClient(server.tenantUrl, {
+						fetcher: fetch,
+						cache: {
+							kind: 'default'
+						}
 					});
 					const token = await server.ownerAdminToken();
 					const publicKey = await client.publicKey();
@@ -143,8 +146,11 @@ describe('Nix substitution from a private-read cache', () => {
 							}
 						]
 					});
-					const client = new CupboardClient(server.tenantUrl, fetch, {
-						kind: 'default'
+					const client = new CupboardClient(server.tenantUrl, {
+						fetcher: fetch,
+						cache: {
+							kind: 'default'
+						}
 					});
 					const token = await server.ownerAdminToken();
 					const publicKey = await client.publicKey();

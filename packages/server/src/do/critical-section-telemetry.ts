@@ -18,12 +18,14 @@ and entry time, and the bounded subrequests that it has started.
 class ObservedSection {
 	private readonly enteredAt = Date.now();
 	private isRecorded = false;
+	readonly #budgetMs: number;
 	readonly subrequests = new SectionSubrequests();
+	public readonly label: string;
 
-	constructor(
-		readonly label: string,
-		private readonly budgetMs: number
-	) {}
+	constructor(label: string, budgetMs: number) {
+		this.label = label;
+		this.#budgetMs = budgetMs;
+	}
 
 	recordOverBudget(span: Span): void {
 		if (this.isRecorded) {
@@ -36,12 +38,12 @@ class ObservedSection {
 		const pendingSubrequests = this.subrequests.snapshot(now);
 
 		span.setAttribute('overBudget', true);
-		span.setAttribute('budgetMs', this.budgetMs);
+		span.setAttribute('budgetMs', this.#budgetMs);
 		span.setAttribute('elapsedMs', elapsedMs);
 		span.setAttribute('pendingSubrequests', JSON.stringify(pendingSubrequests));
 		rootLogger().warn('critical section over budget', {
 			label: this.label,
-			budgetMs: this.budgetMs,
+			budgetMs: this.#budgetMs,
 			elapsedMs,
 			pendingSubrequests
 		});

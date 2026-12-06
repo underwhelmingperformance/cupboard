@@ -128,7 +128,7 @@ describe('inspectDocumentVersions', () => {
 			'../../packages/cli/src/main.ts'
 		);
 		const binary = await executable(
-			`#!/bin/sh\nexec node --experimental-transform-types --disable-warning=ExperimentalWarning ${JSON.stringify(cli)} "$@"\n`
+			`#!/bin/sh\nexec node ${JSON.stringify(cli)} "$@"\n`
 		);
 
 		expect(await inspectDocumentVersions(binary)).toStrictEqual({

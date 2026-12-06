@@ -442,10 +442,9 @@ type RawWrangler = z.infer<typeof rawWranglerSchema>;
 export type WranglerConfigIssue = z.core.$ZodIssue;
 
 export class WranglerConfigError extends Error {
-	constructor(
-		public readonly label: string,
-		public readonly issues: readonly WranglerConfigIssue[]
-	) {
+	public readonly label: string;
+	public readonly issues: readonly WranglerConfigIssue[];
+	constructor(label: string, issues: readonly WranglerConfigIssue[]) {
 		const detail = issues
 			.map(
 				(issue) => `${issue.path.join('.')}: ${issue.code}: ${issue.message}`
@@ -453,6 +452,8 @@ export class WranglerConfigError extends Error {
 			.join('; ');
 
 		super(`Invalid ${label} wrangler config: ${detail}`);
+		this.label = label;
+		this.issues = issues;
 		this.name = 'WranglerConfigError';
 	}
 }

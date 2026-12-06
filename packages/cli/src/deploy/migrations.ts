@@ -49,12 +49,18 @@ earlier contents, so applying the file again would not produce the schema
 the new contents describe.
 */
 export class D1MigrationDigestError extends Error {
+	public readonly migrationName: string;
+	public readonly recordedSha256: string;
+	public readonly fileSha256: string;
 	constructor(
-		readonly migrationName: string,
-		readonly recordedSha256: string,
-		readonly fileSha256: string
+		migrationName: string,
+		recordedSha256: string,
+		fileSha256: string
 	) {
 		super(`D1 migration ${migrationName} does not match its recorded digest`);
+		this.migrationName = migrationName;
+		this.recordedSha256 = recordedSha256;
+		this.fileSha256 = fileSha256;
 		this.name = 'D1MigrationDigestError';
 	}
 }

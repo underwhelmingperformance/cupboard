@@ -165,10 +165,12 @@ A table cell that links to a page. The job summary renders it as a markdown
 link. Terminal and GitHub modes print {@link ResultLink.plainText}.
 */
 export class ResultLink {
-	constructor(
-		readonly text: string,
-		readonly url: URL
-	) {}
+	public readonly text: string;
+	public readonly url: URL;
+	constructor(text: string, url: URL) {
+		this.text = text;
+		this.url = url;
+	}
 
 	/**
 	The link text followed by the URL in parentheses.
@@ -203,11 +205,16 @@ export class ResultTable {
 			rows.map((row) => columns.map((column) => row[column.key]))
 		);
 	}
+	public readonly columns: readonly string[];
+	public readonly rows: readonly (readonly ResultCell[])[];
 
 	private constructor(
-		readonly columns: readonly string[],
-		readonly rows: readonly (readonly ResultCell[])[]
-	) {}
+		columns: readonly string[],
+		rows: readonly (readonly ResultCell[])[]
+	) {
+		this.columns = columns;
+		this.rows = rows;
+	}
 
 	/**
 	Returns the column labels and then each row as plain text, with the cells
@@ -406,8 +413,10 @@ export const reporterResultEventSchema = z.strictObject({
 export type ReporterResultEvent = z.infer<typeof reporterResultEventSchema>;
 
 export class MalformedResultLineError extends Error {
-	constructor(readonly line: string) {
+	public readonly line: string;
+	constructor(line: string) {
 		super('reporter result line is not a valid result event');
+		this.line = line;
 		this.name = 'MalformedResultLineError';
 	}
 }

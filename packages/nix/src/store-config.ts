@@ -1193,11 +1193,15 @@ class EffectiveBuildSettings {
 	private builders: string | undefined;
 
 	private system: string | undefined;
+	readonly #machineSystem: string | undefined;
+	readonly #dependencies: NixConfigEnvironment;
 
 	constructor(
-		private readonly machineSystem: string | undefined,
-		private readonly dependencies: NixConfigEnvironment
+		machineSystem: string | undefined,
+		dependencies: NixConfigEnvironment
 	) {
+		this.#machineSystem = machineSystem;
+		this.#dependencies = dependencies;
 		this.system = machineSystem;
 		this.builders = defaultBuilders(dependencies);
 	}
@@ -1236,9 +1240,10 @@ class EffectiveBuildSettings {
 	}
 
 	values(): NixBuildSettings {
-		const { machineSystem, system } = this;
-		const { probes } = this.dependencies;
-		const builders = resolvedBuilders(this.builders, this.dependencies);
+		const { system } = this;
+		const machineSystem = this.#machineSystem;
+		const { probes } = this.#dependencies;
+		const builders = resolvedBuilders(this.builders, this.#dependencies);
 
 		return {
 			systems:
@@ -1427,8 +1432,11 @@ class EffectiveSubstitutionSettings {
 	private fallback = false;
 
 	private readonly substituters = new EffectiveList();
+	readonly #dependencies: NixConfigEnvironment;
 
-	constructor(private readonly dependencies: NixConfigEnvironment) {}
+	constructor(dependencies: NixConfigEnvironment) {
+		this.#dependencies = dependencies;
+	}
 
 	apply(name: string, value: string): void {
 		const isAppend = name.startsWith('extra-');
@@ -1462,7 +1470,7 @@ class EffectiveSubstitutionSettings {
 	}
 
 	values(): NixSubstitutionSettings {
-		const workingDirectory = this.dependencies.workingDirectory();
+		const workingDirectory = this.#dependencies.workingDirectory();
 
 		return {
 			substitute: this.substitute,

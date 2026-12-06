@@ -33,8 +33,11 @@ local steps for data work.
 */
 export class LocalSchemaRun {
 	private progressWrittenAt: number | undefined;
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {}
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	async reportError(
 		error: unknown,
@@ -64,7 +67,7 @@ export class LocalSchemaRun {
 
 		const at = isoTimestamp(new Date(now));
 
-		await this.context.d1
+		await this.#context.d1
 			.update(d1Schema.tenant)
 			.set({
 				localStepAttemptedAt: at,
@@ -87,13 +90,13 @@ export class LocalSchemaRun {
 
 	async complete(tenant: TenantId): Promise<void> {
 		if (
-			(await this.context.ctx.storage.get(reportedSchemaKey)) ===
+			(await this.#context.ctx.storage.get(reportedSchemaKey)) ===
 			currentLocalSchemaVersion
 		) {
 			return;
 		}
 
-		await this.context.d1
+		await this.#context.d1
 			.update(d1Schema.tenant)
 			.set({
 				localSchemaVersion: currentLocalSchemaVersion,
@@ -105,7 +108,7 @@ export class LocalSchemaRun {
 			.where(and(eq(d1Schema.tenant.id, tenant), belowLocalSchema()))
 			.run();
 
-		await this.context.ctx.storage.put(
+		await this.#context.ctx.storage.put(
 			reportedSchemaKey,
 			currentLocalSchemaVersion
 		);

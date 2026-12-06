@@ -99,12 +99,16 @@ class ProcessNixDaemonTransport implements NixDaemonTransport {
 	private readonly finish: () => void;
 
 	private closePromise?: Promise<void>;
+	readonly #child: DaemonChildProcess;
+	readonly #scheduleKill: ScheduleDaemonProcessKill;
 
 	constructor(
-		private readonly child: DaemonChildProcess,
+		child: DaemonChildProcess,
 		afterExit: (() => void) | undefined,
-		private readonly scheduleKill: ScheduleDaemonProcessKill
+		scheduleKill: ScheduleDaemonProcessKill
 	) {
+		this.#child = child;
+		this.#scheduleKill = scheduleKill;
 		this.reader = new ByteStreamReader(child.stdout);
 		const exit = Promise.withResolvers<undefined>();
 		this.exited = exit.promise;
@@ -136,11 +140,11 @@ class ProcessNixDaemonTransport implements NixDaemonTransport {
 	}
 
 	private async closeOnce(): Promise<void> {
-		this.child.kill('SIGTERM');
-		const scheduledKill = this.scheduleKill(
+		this.#child.kill('SIGTERM');
+		const scheduledKill = this.#scheduleKill(
 			daemonProcessTerminationGraceMs,
 			() => {
-				this.child.kill('SIGKILL');
+				this.#child.kill('SIGKILL');
 			}
 		);
 
@@ -153,7 +157,7 @@ class ProcessNixDaemonTransport implements NixDaemonTransport {
 
 	write(bytes: Uint8Array): Promise<void> {
 		return new Promise((resolve, reject) => {
-			this.child.stdin.write(bytes, (error) => {
+			this.#child.stdin.write(bytes, (error) => {
 				if (error === undefined || error === null) {
 					resolve();
 					return;

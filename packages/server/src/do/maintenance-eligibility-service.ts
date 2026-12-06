@@ -46,17 +46,20 @@ export class MaintenanceEligibilityService {
 	private passMark: Promise<void> = Promise.resolve();
 	private passPublication: Promise<void> = Promise.resolve();
 	private readonly publications = new Set<Promise<unknown>>();
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {}
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private earliestInheritanceWake(): IsoTimestamp | undefined {
-		const queued = this.context.db
+		const queued = this.#context.db
 			.select({ at: schema.attestationInheritances.notBefore })
 			.from(schema.attestationInheritances)
 			.orderBy(schema.attestationInheritances.notBefore)
 			.limit(1)
 			.get()?.at;
-		const expires = this.context.db
+		const expires = this.#context.db
 			.select({ at: schema.attestationInheritanceFailures.expiresAt })
 			.from(schema.attestationInheritanceFailures)
 			.orderBy(schema.attestationInheritanceFailures.expiresAt)
@@ -70,7 +73,7 @@ export class MaintenanceEligibilityService {
 	// Indexed existence checks keep this calculation independent of the number
 	// of pending uploads and queued deletions.
 	private hasImmediateWork(now: IsoTimestamp): boolean {
-		const retryAt = new UploadRetrySchedule(this.context).projectedAt();
+		const retryAt = new UploadRetrySchedule(this.#context).projectedAt();
 		if (retryAt !== undefined && retryAt <= Date.parse(now)) {
 			return true;
 		}
@@ -80,7 +83,7 @@ export class MaintenanceEligibilityService {
 			return true;
 		}
 
-		const queuedDeletion = this.context.db
+		const queuedDeletion = this.#context.db
 			.select({ present: sql`1` })
 			.from(schema.narInfoDeletions)
 			.limit(1)
@@ -89,7 +92,7 @@ export class MaintenanceEligibilityService {
 		if (queuedDeletion !== undefined) {
 			return true;
 		}
-		const teardown = this.context.db
+		const teardown = this.#context.db
 			.select({ present: sql`1` })
 			.from(schema.cacheTeardowns)
 			.limit(1)
@@ -97,7 +100,7 @@ export class MaintenanceEligibilityService {
 		if (teardown !== undefined) {
 			return true;
 		}
-		const release = this.context.db
+		const release = this.#context.db
 			.select({ present: sql`1` })
 			.from(schema.retentionRootReleases)
 			.limit(1)
@@ -111,7 +114,7 @@ export class MaintenanceEligibilityService {
 			schema.legacyRefreshTokens
 		].some(
 			(table) =>
-				this.context.db
+				this.#context.db
 					.select({ present: sql`1` })
 					.from(table)
 					.limit(1)
@@ -120,14 +123,14 @@ export class MaintenanceEligibilityService {
 	}
 
 	private earliestUploadExpiry(): IsoTimestamp | undefined {
-		const pendingUploadExpiry = this.context.db.all<{
+		const pendingUploadExpiry = this.#context.db.all<{
 			expiresAt: IsoTimestamp;
 		}>(sql`SELECT expires_at AS expiresAt
 			FROM pending_upload INDEXED BY pending_upload_terminal_expires_at_idx
 			WHERE verdict IS NULL OR verdict = 'servable' OR verdict = 'mismatch' OR verdict = 'over-quota'
 			ORDER BY expires_at, id
 			LIMIT 1`)[0]?.expiresAt;
-		const pendingAttestationExpiry = this.context.db
+		const pendingAttestationExpiry = this.#context.db
 			.select({ expiresAt: schema.pendingAttestations.expiresAt })
 			.from(schema.pendingAttestations)
 			.orderBy(asc(schema.pendingAttestations.expiresAt))
@@ -141,7 +144,7 @@ export class MaintenanceEligibilityService {
 
 	private earliestAuthKeyRetirement(): IsoTimestamp | undefined {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ scheduledRetireAt: schema.authKeys.scheduledRetireAt })
 				.from(schema.authKeys)
 				.where(
@@ -157,7 +160,7 @@ export class MaintenanceEligibilityService {
 	}
 
 	private earliestManagedCacheRetirement(): IsoTimestamp | undefined {
-		return this.context.db
+		return this.#context.db
 			.select({ nextCheckAt: schema.managedCacheRetirements.nextCheckAt })
 			.from(schema.managedCacheRetirements)
 			.orderBy(asc(schema.managedCacheRetirements.nextCheckAt))
@@ -172,20 +175,20 @@ export class MaintenanceEligibilityService {
 			this.earliestSettleRetry(now),
 			this.earliestInheritanceWake(),
 			this.earliestUploadExpiry(),
-			new GarbageCollectionInputs(this.context).nextScanAt(),
+			new GarbageCollectionInputs(this.#context).nextScanAt(),
 			this.earliestAuthKeyRetirement(),
 			this.earliestManagedCacheRetirement(),
 			this.earliestRefreshMaintenance(),
 			this.earliestSubjectNonceExpiry(),
-			this.context.planArchives.earliestExpiry(),
-			this.context.accessKeys.earliestExpiry()
+			this.#context.planArchives.earliestExpiry(),
+			this.#context.accessKeys.earliestExpiry()
 		]
 			.filter((value) => value !== undefined)
 			.toSorted(byCodeUnit)[0];
 	}
 
 	private earliestRefreshMaintenance(): IsoTimestamp | undefined {
-		const family = this.context.db
+		const family = this.#context.db
 			.select({ expiresAt: schema.refreshTokenFamilies.expiresAt })
 			.from(schema.refreshTokenFamilies)
 			.where(collectableFamilyCondition())
@@ -196,7 +199,7 @@ export class MaintenanceEligibilityService {
 			.limit(1)
 			.get()?.expiresAt;
 		const envelope =
-			this.context.db
+			this.#context.db
 				.select({ expiresAt: schema.refreshTokenMembers.successorExpiresAt })
 				.from(schema.refreshTokenMembers)
 				.where(isNotNull(schema.refreshTokenMembers.successorExpiresAt))
@@ -212,7 +215,7 @@ export class MaintenanceEligibilityService {
 	}
 
 	private earliestSubjectNonceExpiry(): IsoTimestamp | undefined {
-		return this.context.db
+		return this.#context.db
 			.select({ expiresAt: schema.consumedSubjectNonces.expiresAt })
 			.from(schema.consumedSubjectNonces)
 			.orderBy(asc(schema.consumedSubjectNonces.expiresAt))
@@ -221,7 +224,7 @@ export class MaintenanceEligibilityService {
 	}
 
 	private earliestSettleRetry(now: IsoTimestamp): IsoTimestamp | undefined {
-		const retryAt = new UploadRetrySchedule(this.context).projectedAt();
+		const retryAt = new UploadRetrySchedule(this.#context).projectedAt();
 		return retryAt !== undefined && retryAt > Date.parse(now)
 			? isoTimestamp(new Date(retryAt))
 			: undefined;
@@ -241,9 +244,9 @@ export class MaintenanceEligibilityService {
 		const { tenant, nextWakeAt } = d1Schema.tenantMaintenanceEligibility;
 		const now = isoTimestamp(new Date());
 		const notDue = or(isNull(nextWakeAt), gt(nextWakeAt, now));
-		const ownRow = eq(tenant, this.context.requireTenant());
+		const ownRow = eq(tenant, this.#context.requireTenant());
 
-		await this.context.d1
+		await this.#context.d1
 			.update(d1Schema.tenantMaintenanceEligibility)
 			.set({ nextWakeAt: passInProgress })
 			.where(and(ownRow, notDue))
@@ -255,7 +258,7 @@ export class MaintenanceEligibilityService {
 	): { readonly incarnation: string; readonly revision: number } | undefined {
 		const now = isoTimestamp(new Date());
 
-		return this.context.db
+		return this.#context.db
 			.select({
 				incarnation: schema.managedCacheRetirements.incarnation,
 				revision: schema.managedCacheRetirements.revision
@@ -276,13 +279,13 @@ export class MaintenanceEligibilityService {
 				? scope
 				: scope === undefined
 					? undefined
-					: this.context.cacheRepository.resolve(scope)?.id;
+					: this.#context.cacheRepository.resolve(scope)?.id;
 
 		if (scope !== undefined && cacheId === undefined) {
 			return;
 		}
 
-		this.context.db
+		this.#context.db
 			.update(schema.managedCacheRetirements)
 			.set({
 				revision: sql`${schema.managedCacheRetirements.revision} + 1`,
@@ -304,7 +307,7 @@ export class MaintenanceEligibilityService {
 	): void {
 		const checkedAt = isoTimestamp(now);
 
-		this.context.db
+		this.#context.db
 			.update(schema.managedCacheRetirements)
 			.set({ nextCheckAt: isoTimestamp(retryAt) })
 			.where(
@@ -320,12 +323,12 @@ export class MaintenanceEligibilityService {
 	}
 
 	async invalidate(): Promise<void> {
-		await this.context.d1
+		await this.#context.d1
 			.delete(d1Schema.tenantMaintenanceEligibility)
 			.where(
 				eq(
 					d1Schema.tenantMaintenanceEligibility.tenant,
-					this.context.requireTenant()
+					this.#context.requireTenant()
 				)
 			)
 			.run();
@@ -392,11 +395,11 @@ export class MaintenanceEligibilityService {
 			}
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const reconciledAt = isoTimestamp(now);
 		const nextWakeAt = this.nextWakeAt(reconciledAt);
 
-		const publication = this.context.d1
+		const publication = this.#context.d1
 			.insert(d1Schema.tenantMaintenanceEligibility)
 			.values({ tenant, nextWakeAt, reconciledAt })
 			.onConflictDoUpdate({

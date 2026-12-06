@@ -299,14 +299,20 @@ export interface AvailabilityDependencyCopy {
 
 export class UnknownPathsCeilingError extends CliError {
 	public readonly unknownCount: number;
+	public readonly unknownPaths: readonly UnknownPathDetail[];
+	public readonly ceiling: AvailabilityCeiling;
+	public readonly downloadSize: number;
+	public readonly narSize: number;
+	public readonly store: PlanStore;
+	public readonly unreachableSubstituters: readonly string[];
 
 	constructor(
-		public readonly unknownPaths: readonly UnknownPathDetail[],
-		public readonly ceiling: AvailabilityCeiling,
-		public readonly downloadSize: number,
-		public readonly narSize: number,
-		public readonly store: PlanStore,
-		public readonly unreachableSubstituters: readonly string[]
+		unknownPaths: readonly UnknownPathDetail[],
+		ceiling: AvailabilityCeiling,
+		downloadSize: number,
+		narSize: number,
+		store: PlanStore,
+		unreachableSubstituters: readonly string[]
 	) {
 		super(
 			describeUnknownPathsRefusal({
@@ -316,6 +322,12 @@ export class UnknownPathsCeilingError extends CliError {
 				unreachableSubstituters
 			})
 		);
+		this.unknownPaths = unknownPaths;
+		this.ceiling = ceiling;
+		this.downloadSize = downloadSize;
+		this.narSize = narSize;
+		this.store = store;
+		this.unreachableSubstituters = unreachableSubstituters;
 		this.name = 'UnknownPathsCeilingError';
 		this.unknownCount = unknownPaths.length;
 	}
@@ -328,8 +340,13 @@ export class UnknownPathsCeilingError extends CliError {
 }
 
 export class RemoteFloatingOutputUnsupportedError extends CliUsageError {
+	public readonly targets: readonly {
+		readonly attr: string;
+		readonly installable: NixDerivedPathString;
+		readonly floatingOutputs: readonly NixDerivedPathString[];
+	}[];
 	constructor(
-		public readonly targets: readonly {
+		targets: readonly {
 			readonly attr: string;
 			readonly installable: NixDerivedPathString;
 			readonly floatingOutputs: readonly NixDerivedPathString[];
@@ -338,6 +355,7 @@ export class RemoteFloatingOutputUnsupportedError extends CliUsageError {
 		super(
 			`Remote builds cannot safely publish floating outputs. Nix reports each output path only after the build, and Cupboard must protect the path from garbage collection in a separate step. Garbage collection could remove the output between these steps. Build and publish these targets from the local store: ${targets.map(({ attr }) => attr).join(', ')}`
 		);
+		this.targets = targets;
 		this.name = 'RemoteFloatingOutputUnsupportedError';
 	}
 }

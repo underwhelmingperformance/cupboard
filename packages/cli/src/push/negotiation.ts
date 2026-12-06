@@ -199,15 +199,17 @@ export interface JustInTimeNegotiation<
 class NegotiationGroupSizer {
 	private observed = 0;
 	private publishable = 0;
+	readonly #concurrency: number;
+	readonly #maxGroupPaths: number;
 
-	constructor(
-		private readonly concurrency: number,
-		private readonly maxGroupPaths: number
-	) {}
+	constructor(concurrency: number, maxGroupPaths: number) {
+		this.#concurrency = concurrency;
+		this.#maxGroupPaths = maxGroupPaths;
+	}
 
 	size(freeSlots: number): number {
 		if (this.observed === 0) {
-			return Math.min(this.concurrency, this.maxGroupPaths);
+			return Math.min(this.#concurrency, this.#maxGroupPaths);
 		}
 
 		const share =
@@ -216,7 +218,7 @@ class NegotiationGroupSizer {
 				: this.publishable / this.observed;
 
 		return Math.min(
-			this.maxGroupPaths,
+			this.#maxGroupPaths,
 			Math.ceil(Math.max(1, freeSlots) / share)
 		);
 	}

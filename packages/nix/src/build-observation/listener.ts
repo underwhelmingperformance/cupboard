@@ -76,8 +76,10 @@ export class BuildEventListener {
 	private readonly server: Server;
 	private draining = false;
 	private notifySettled: (() => void) | undefined;
+	readonly #options: BuildEventListenerOptions;
 
-	private constructor(private readonly options: BuildEventListenerOptions) {
+	private constructor(options: BuildEventListenerOptions) {
+		this.#options = options;
 		this.server = createServer({ allowHalfOpen: true }, (socket) => {
 			this.handleConnection(socket);
 		});
@@ -86,7 +88,7 @@ export class BuildEventListener {
 	private async start(): Promise<void> {
 		await new Promise<void>((resolve, reject) => {
 			this.server.once('error', reject);
-			this.server.listen(this.options.socketPath, () => {
+			this.server.listen(this.#options.socketPath, () => {
 				this.server.removeListener('error', reject);
 				resolve();
 			});
@@ -95,8 +97,8 @@ export class BuildEventListener {
 		try {
 			// The invocation directory excludes other users while the fresh socket
 			// briefly has its umask-derived mode.
-			await (this.options.setSocketMode?.(this.options.socketPath) ??
-				chmod(this.options.socketPath, 0o600));
+			await (this.#options.setSocketMode?.(this.#options.socketPath) ??
+				chmod(this.#options.socketPath, 0o600));
 		} catch (error) {
 			await withCleanups(() => {
 				throw error;
@@ -155,7 +157,7 @@ export class BuildEventListener {
 			const observedBytes = bufferedBytes + lineChunk.byteLength;
 
 			if (observedBytes > maximumBuildEventBytes) {
-				this.options.onRejected(
+				this.#options.onRejected(
 					new BuildEventTooLargeError(maximumBuildEventBytes, observedBytes)
 				);
 				socket.destroy();
@@ -184,7 +186,7 @@ export class BuildEventListener {
 					}
 				})
 				.catch((error: unknown) => {
-					this.options.onRejected(new BuildEventHandlingError(error));
+					this.#options.onRejected(new BuildEventHandlingError(error));
 					socket.destroy();
 				})
 				.finally(() => {
@@ -199,7 +201,7 @@ export class BuildEventListener {
 
 			socket.destroy();
 			settle();
-			this.options.onRejected(new BuildEventMalformedError('missing-line'));
+			this.#options.onRejected(new BuildEventMalformedError('missing-line'));
 		});
 	}
 
@@ -209,14 +211,14 @@ export class BuildEventListener {
 		try {
 			payload = JSON.parse(line);
 		} catch {
-			this.options.onRejected(new BuildEventMalformedError('invalid-json'));
+			this.#options.onRejected(new BuildEventMalformedError('invalid-json'));
 			return false;
 		}
 
 		const event = buildEventSchema.safeParse(payload);
 
 		if (!event.success) {
-			this.options.onRejected(new BuildEventMalformedError('invalid-event'));
+			this.#options.onRejected(new BuildEventMalformedError('invalid-event'));
 			return false;
 		}
 
@@ -224,12 +226,13 @@ export class BuildEventListener {
 		// parsed directories instead of the raw strings.
 		const outside = event.data.outputPaths.find(
 			(outputPath) =>
-				new StorePath(outputPath).storeDirectory !== this.options.storeDirectory
+				new StorePath(outputPath).storeDirectory !==
+				this.#options.storeDirectory
 		);
 
 		if (outside !== undefined) {
-			this.options.onRejected(
-				new BuildEventOutsideStoreError(outside, this.options.storeDirectory)
+			this.#options.onRejected(
+				new BuildEventOutsideStoreError(outside, this.#options.storeDirectory)
 			);
 			return false;
 		}
@@ -237,10 +240,10 @@ export class BuildEventListener {
 		this.acceptedEvents.push(event.data);
 
 		try {
-			await this.options.onEvent(event.data, signal);
+			await this.#options.onEvent(event.data, signal);
 			return true;
 		} catch (error) {
-			this.options.onRejected(new BuildEventHandlingError(error));
+			this.#options.onRejected(new BuildEventHandlingError(error));
 			return false;
 		}
 	}
@@ -254,7 +257,7 @@ export class BuildEventListener {
 			for (const socket of this.unsettledSockets) {
 				socket.destroy();
 			}
-		}, this.options.drainTimeoutMs ?? defaultDrainTimeoutMs);
+		}, this.#options.drainTimeoutMs ?? defaultDrainTimeoutMs);
 
 		try {
 			while (this.unsettledSockets.size > 0) {

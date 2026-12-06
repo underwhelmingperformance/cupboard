@@ -188,12 +188,21 @@ function isUnreplayedFamily(
 }
 
 export class TokenExchangeService {
+	readonly #context: ServerContext;
+	readonly #authKeys: AuthKeysService;
+	readonly #oidcTrust: OidcTrustService;
+	readonly #maintenanceStateChanged?: () => Promise<void>;
 	constructor(
-		private readonly context: ServerContext,
-		private readonly authKeys: AuthKeysService,
-		private readonly oidcTrust: OidcTrustService,
-		private readonly maintenanceStateChanged?: () => Promise<void>
-	) {}
+		context: ServerContext,
+		authKeys: AuthKeysService,
+		oidcTrust: OidcTrustService,
+		maintenanceStateChanged?: () => Promise<void>
+	) {
+		this.#context = context;
+		this.#authKeys = authKeys;
+		this.#oidcTrust = oidcTrust;
+		this.#maintenanceStateChanged = maintenanceStateChanged;
+	}
 
 	private async exchange(
 		logger: Logger,
@@ -236,8 +245,8 @@ export class TokenExchangeService {
 		// Decode only to choose a configured issuer and audience for verification
 		// and to refuse a token when its claims match no rule. Policy selection
 		// below uses only verified claims.
-		const decoded = this.oidcTrust.decodeInbound(body.subject_token);
-		const enabled = this.oidcTrust.enabledOidcTrustRuleSnapshots(logger);
+		const decoded = this.#oidcTrust.decodeInbound(body.subject_token);
+		const enabled = this.#oidcTrust.enabledOidcTrustRuleSnapshots(logger);
 		const rules = enabled.rules;
 		const target = oidcTrustVerificationTarget(rules, decoded);
 
@@ -248,7 +257,7 @@ export class TokenExchangeService {
 		let verified: VerifiedOidcClaims;
 
 		try {
-			verified = await this.oidcTrust.verifyInbound(
+			verified = await this.#oidcTrust.verifyInbound(
 				target,
 				body.subject_token,
 				trustedAudiences(rules, target.issuer),
@@ -274,7 +283,7 @@ export class TokenExchangeService {
 
 		const binding = await subjectBinding(
 			verified,
-			this.authKeys.authIssuer(),
+			this.#authKeys.authIssuer(),
 			body
 		);
 
@@ -347,8 +356,8 @@ export class TokenExchangeService {
 		body: PlanArchiveGrantRequest
 	): Promise<Response> {
 		const archive = planArchiveBinding(
-			this.context.requireTenant(),
-			this.authKeys.authIssuer(),
+			this.#context.requireTenant(),
+			this.#authKeys.authIssuer(),
 			verified,
 			body.cache
 		);
@@ -369,7 +378,7 @@ export class TokenExchangeService {
 			cache
 		});
 		const requirePublisher = (): Logger => {
-			const rules = this.oidcTrust.enabledOidcTrustRulesFor(logger, verified);
+			const rules = this.#oidcTrust.enabledOidcTrustRulesFor(logger, verified);
 			const selection = selectOidcTrust(rules, verified, requested);
 			if (selection.outcome === 'authority-unmatched') {
 				throw new InvalidAuthorizationDetailsError('not-permitted');
@@ -385,26 +394,26 @@ export class TokenExchangeService {
 		};
 		if (body.ticket === undefined) {
 			const publisher = requirePublisher();
-			const recipient = this.context.db.transaction((transaction) => {
+			const recipient = this.#context.db.transaction((transaction) => {
 				if (binding.kind === 'nonce-bound') {
 					this.consumeNonce(transaction, binding.nonce);
 				}
-				return this.context.planArchives.issue(archive, transaction);
+				return this.#context.planArchives.issue(archive, transaction);
 			});
 			const digest = await sha256Hex(recipient.ticket);
 			publisher.info('plan archive ticket issued', {
 				ticketHash: digest.slice(0, 16)
 			});
-			await this.maintenanceStateChanged?.();
+			await this.#maintenanceStateChanged?.();
 			return oauthJsonResponse(recipient);
 		}
 		if (binding.kind === 'nonce-bound') {
 			requirePublisher();
-			this.consumeNonce(this.context.db, binding.nonce);
-			await this.maintenanceStateChanged?.();
+			this.consumeNonce(this.#context.db, binding.nonce);
+			await this.#maintenanceStateChanged?.();
 		}
 		const publisher = requirePublisher();
-		const identity = this.context.planArchives.redeem(archive, body.ticket);
+		const identity = this.#context.planArchives.redeem(archive, body.ticket);
 		publisher.info('plan archive identity released');
 		return oauthJsonResponse(identity);
 	}
@@ -416,7 +425,7 @@ export class TokenExchangeService {
 	): void {
 		warnUnpinnedGithubMatches(logger, rules, verified, {
 			plane: 'tenant',
-			tenant: this.context.tenant()
+			tenant: this.#context.tenant()
 		});
 	}
 
@@ -433,7 +442,7 @@ export class TokenExchangeService {
 
 	private resourceState(resource: ReadResource): ReadResourceState {
 		if (resource.type === 'cupboard_view') {
-			const view = this.context.db
+			const view = this.#context.db
 				.select({
 					access: schema.reuseViews.access,
 					priority: schema.reuseViews.priority
@@ -451,12 +460,12 @@ export class TokenExchangeService {
 			});
 		}
 
-		const cache = this.context.cacheRepository.resolve(resource.cache);
+		const cache = this.#context.cacheRepository.resolve(resource.cache);
 
 		if (cache === undefined) {
 			const defaults =
 				resource.cache.kind === 'named'
-					? this.context.cacheRepository.require({ kind: 'default' })
+					? this.#context.cacheRepository.require({ kind: 'default' })
 					: undefined;
 
 			return readResourceStateSchema.parse({
@@ -473,7 +482,7 @@ export class TokenExchangeService {
 			});
 		}
 
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ priority: schema.cacheIdentities.priority })
 			.from(schema.cacheIdentities)
 			.where(eq(schema.cacheIdentities.id, cache.id))
@@ -526,7 +535,7 @@ export class TokenExchangeService {
 			writeJwtTtlSeconds
 		);
 
-		const currentRules = this.oidcTrust.enabledOidcTrustRulesFor(
+		const currentRules = this.#oidcTrust.enabledOidcTrustRulesFor(
 			logger,
 			verified
 		);
@@ -557,8 +566,8 @@ export class TokenExchangeService {
 		}
 
 		if (binding.kind === 'nonce-bound') {
-			this.consumeNonce(this.context.db, binding.nonce);
-			await this.maintenanceStateChanged?.();
+			this.consumeNonce(this.#context.db, binding.nonce);
+			await this.#maintenanceStateChanged?.();
 		}
 
 		this.logUnpinnedGithubMatches(logger, currentRules, verified);
@@ -595,7 +604,7 @@ export class TokenExchangeService {
 
 		let verified: VerifiedOidcClaims;
 		try {
-			verified = await this.oidcTrust.verifyInbound(
+			verified = await this.#oidcTrust.verifyInbound(
 				candidate,
 				subjectToken,
 				trustedAudiences(rules, candidate.issuer)
@@ -660,15 +669,15 @@ export class TokenExchangeService {
 	private async verifySelfIssued(
 		token: string
 	): Promise<AccessClaims | undefined> {
-		const keys = await this.authKeys.authVerificationKeys();
+		const keys = await this.#authKeys.authVerificationKeys();
 
 		try {
 			return await verifyTenantAccessJwt(
 				keys,
 				token,
 				{
-					issuer: this.authKeys.authIssuer(),
-					audience: this.authKeys.authAudience()
+					issuer: this.#authKeys.authIssuer(),
+					audience: this.#authKeys.authAudience()
 				},
 				new Date()
 			);
@@ -683,13 +692,13 @@ export class TokenExchangeService {
 		presented: AccessClaims,
 		requested: AuthorizationDetails | undefined
 	): Promise<Response> {
-		const key = await this.authKeys.activeAuthKey();
+		const key = await this.#authKeys.activeAuthKey();
 		const response = await issueAttenuatedAccessToken(
 			{
 				privateJwk: key.privateJwk,
 				kid: key.kid,
-				issuer: this.authKeys.authIssuer(),
-				audience: this.authKeys.authAudience(),
+				issuer: this.#authKeys.authIssuer(),
+				audience: this.#authKeys.authAudience(),
 				presented: { plane: 'tenant', claims: presented },
 				requested
 			},
@@ -704,7 +713,7 @@ export class TokenExchangeService {
 		authority: AuthenticatedRefreshAuthority,
 		grants: AuthorizationDetails
 	) {
-		return this.oidcTrust.currentSelection(logger, authority.identity, grants);
+		return this.#oidcTrust.currentSelection(logger, authority.identity, grants);
 	}
 
 	private async refresh(
@@ -715,7 +724,7 @@ export class TokenExchangeService {
 		if (presented === undefined) {
 			throw new StaleRefreshTokenError();
 		}
-		const member = this.context.db
+		const member = this.#context.db
 			.select()
 			.from(schema.refreshTokenMembers)
 			.where(eq(schema.refreshTokenMembers.id, presented.id))
@@ -727,7 +736,7 @@ export class TokenExchangeService {
 			member.credentialHash,
 			this.refreshKeyContext()
 		);
-		const family = this.context.db
+		const family = this.#context.db
 			.select()
 			.from(schema.refreshTokenFamilies)
 			.where(eq(schema.refreshTokenFamilies.id, member.familyId))
@@ -797,7 +806,7 @@ export class TokenExchangeService {
 		if (rotation === 'policy-changed') {
 			throw new StaleRefreshTokenError();
 		}
-		await this.maintenanceStateChanged?.();
+		await this.#maintenanceStateChanged?.();
 		return oauthJsonResponse(prepared.body);
 	}
 
@@ -807,7 +816,7 @@ export class TokenExchangeService {
 		member: RefreshTokenMember,
 		body: RefreshTokenGrantRequest
 	): Promise<Response> {
-		const family = this.context.db
+		const family = this.#context.db
 			.select()
 			.from(schema.refreshTokenFamilies)
 			.where(eq(schema.refreshTokenFamilies.id, member.familyId))
@@ -815,12 +824,12 @@ export class TokenExchangeService {
 		if (!isUnreplayedFamily(family)) {
 			throw new StaleRefreshTokenError();
 		}
-		const successor = this.context.db
+		const successor = this.#context.db
 			.select()
 			.from(schema.refreshTokenMembers)
 			.where(eq(schema.refreshTokenMembers.id, family.activeMemberId))
 			.get();
-		const spent = this.context.db
+		const spent = this.#context.db
 			.select()
 			.from(schema.refreshTokenMembers)
 			.where(eq(schema.refreshTokenMembers.id, member.id))
@@ -886,7 +895,7 @@ export class TokenExchangeService {
 			authority.grants,
 			adminJwtTtlSeconds
 		);
-		const outcome = this.context.db.transaction((transaction) => {
+		const outcome = this.#context.db.transaction((transaction) => {
 			const current = transaction
 				.select()
 				.from(schema.refreshTokenFamilies)
@@ -946,8 +955,8 @@ export class TokenExchangeService {
 			extra
 		);
 
-		const hasIssuedRefresh = this.context.db.transaction((transaction) => {
-			const currentRules = this.oidcTrust.enabledOidcTrustRulesFor(
+		const hasIssuedRefresh = this.#context.db.transaction((transaction) => {
+			const currentRules = this.#oidcTrust.enabledOidcTrustRulesFor(
 				logger,
 				verified
 			);
@@ -978,7 +987,7 @@ export class TokenExchangeService {
 		});
 
 		if (hasIssuedRefresh || binding.kind === 'nonce-bound') {
-			await this.maintenanceStateChanged?.();
+			await this.#maintenanceStateChanged?.();
 		}
 		return oauthJsonResponse({
 			...prepared.body,
@@ -1011,7 +1020,7 @@ export class TokenExchangeService {
 			);
 		const isInteractive =
 			authority.kind === 'refresh' ||
-			(!isAudienceBound(authority.identity, this.authKeys.authIssuer()) &&
+			(!isAudienceBound(authority.identity, this.#authKeys.authIssuer()) &&
 				!isContentReadOnly);
 		const ttlSeconds = isInteractive ? adminJwtTtlSeconds : writeJwtTtlSeconds;
 		// A CI job's token has the tenant URL as its audience, and the job exchanges
@@ -1118,7 +1127,7 @@ export class TokenExchangeService {
 		successor: PreparedRefreshToken,
 		envelope: string
 	): RefreshTokenRotationOutcome {
-		return this.context.db.transaction((transaction) => {
+		return this.#context.db.transaction((transaction) => {
 			if (
 				family.expiresAt <= isoTimestamp(new Date()) ||
 				this.currentRefreshPolicy(logger, authority, grants).outcome !==
@@ -1213,7 +1222,7 @@ export class TokenExchangeService {
 			return;
 		}
 
-		this.context.db.transaction(remove);
+		this.#context.db.transaction(remove);
 	}
 
 	private logFamilyRevocation(logger: Logger, reason: 'member-limit'): void {
@@ -1234,7 +1243,7 @@ export class TokenExchangeService {
 		database?: RefreshTokenDatabase
 	): void {
 		const session = refreshSessionIdSchema.parse(familyId);
-		const accessKeysBelow = countAccessKeysBelow(database ?? this.context.db, {
+		const accessKeysBelow = countAccessKeysBelow(database ?? this.#context.db, {
 			kind: 'session',
 			id: session
 		});
@@ -1244,13 +1253,13 @@ export class TokenExchangeService {
 		};
 
 		if (database === undefined) {
-			this.context.db.transaction(replay);
+			this.#context.db.transaction(replay);
 		} else {
 			replay(database);
 		}
 
 		logger.warn('refresh-token replay ended a session', {
-			tenant: this.context.tenant(),
+			tenant: this.#context.tenant(),
 			session,
 			accessKeysBelow
 		});
@@ -1262,13 +1271,13 @@ export class TokenExchangeService {
 		grants: AuthorizationDetails,
 		ttlSeconds: TtlSeconds
 	): Promise<string> {
-		const key = await this.authKeys.activeAuthKey();
+		const key = await this.#authKeys.activeAuthKey();
 
 		return issueTenantAccessJwt(
 			key.privateJwk,
 			{
-				issuer: this.authKeys.authIssuer(),
-				audience: this.authKeys.authAudience(),
+				issuer: this.#authKeys.authIssuer(),
+				audience: this.#authKeys.authAudience(),
 				subject: holder.subject,
 				grants,
 				kid: key.kid,
@@ -1287,16 +1296,16 @@ export class TokenExchangeService {
 
 	private accessIdentityKeys(): AccessIdentityKeyContext {
 		return {
-			signingKey: pushIdSigningKey(this.context.env),
-			tenant: this.context.requireTenant()
+			signingKey: pushIdSigningKey(this.#context.env),
+			tenant: this.#context.requireTenant()
 		};
 	}
 
 	private refreshKeyContext(): RefreshKeyContext {
 		return {
 			kind: 'tenant',
-			signingKey: pushIdSigningKey(this.context.env),
-			tenant: this.context.requireTenant()
+			signingKey: pushIdSigningKey(this.#context.env),
+			tenant: this.#context.requireTenant()
 		};
 	}
 
@@ -1304,7 +1313,7 @@ export class TokenExchangeService {
 		logger: Logger,
 		presented: RefreshCredential
 	): Promise<void> {
-		const member = this.context.db
+		const member = this.#context.db
 			.select()
 			.from(schema.refreshTokenMembers)
 			.where(eq(schema.refreshTokenMembers.id, presented.id))
@@ -1334,7 +1343,7 @@ export class TokenExchangeService {
 			}
 			const digest = await sha256Hex(grant.ticket);
 			const audit = logger.with({
-				tenant: this.context.requireTenant(),
+				tenant: this.#context.requireTenant(),
 				ticketHash: digest.slice(0, 16)
 			});
 			try {

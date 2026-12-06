@@ -52,10 +52,12 @@ interface BlobFact {
 }
 
 export class IntegrityCheckService {
-	constructor(
-		private readonly context: ServerContext,
-		private readonly pageSize: number = checkBatchSize
-	) {}
+	readonly #context: ServerContext;
+	readonly #pageSize: number;
+	constructor(context: ServerContext, pageSize: number = checkBatchSize) {
+		this.#context = context;
+		this.#pageSize = pageSize;
+	}
 
 	private async checkNarBlob(
 		row: typeof schema.narInfos.$inferSelect,
@@ -68,7 +70,7 @@ export class IntegrityCheckService {
 			return 'missing-nar';
 		}
 
-		const object = await this.context.env.BLOBS.head(
+		const object = await this.#context.env.BLOBS.head(
 			narObjectKey(row.narHash, blobFact.incarnation)
 		);
 
@@ -103,7 +105,7 @@ export class IntegrityCheckService {
 
 		// A deep check also re-derives the uncompressed NAR hash, catching a stored
 		// blob whose bytes no longer match the hash its narinfo signed.
-		const blob = await this.context.env.BLOBS.get(
+		const blob = await this.#context.env.BLOBS.get(
 			narObjectKey(row.narHash, blobFact.incarnation)
 		);
 
@@ -134,7 +136,7 @@ export class IntegrityCheckService {
 			(list) => {
 				const inBatch = inArray(d1Schema.blobState.narHash, list);
 
-				return this.context.d1
+				return this.#context.d1
 					.select({
 						narHash: d1Schema.blobState.narHash,
 						fileHash: d1Schema.blobState.fileHash,
@@ -162,8 +164,8 @@ export class IntegrityCheckService {
 	async sharedAccess(
 		cursor: SharedAccessReport['cursor']
 	): Promise<SharedAccessReport> {
-		const tenant = this.context.requireTenant();
-		const owned = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const owned = await this.#context.d1
 			.select({ narHash: d1Schema.tenantBlob.narHash })
 			.from(d1Schema.tenantBlob)
 			.where(
@@ -173,16 +175,16 @@ export class IntegrityCheckService {
 				)
 			)
 			.orderBy(asc(d1Schema.tenantBlob.narHash))
-			.limit(this.pageSize + 1);
-		const page = owned.slice(0, this.pageSize);
+			.limit(this.#pageSize + 1);
+		const page = owned.slice(0, this.#pageSize);
 		const nextCursor =
-			owned.length > this.pageSize ? (page.at(-1)?.narHash ?? '') : '';
+			owned.length > this.#pageSize ? (page.at(-1)?.narHash ?? '') : '';
 		if (page.length === 0) {
 			return { narHashes: [], cursor: nextCursor };
 		}
 
 		const shared = await sharedAccessReferenceSelect(
-			this.context.d1,
+			this.#context.d1,
 			tenant,
 			page.map(({ narHash }) => narHash)
 		);
@@ -201,14 +203,14 @@ export class IntegrityCheckService {
 	async check(isDeep: boolean, cursor: CheckCursor): Promise<CheckReportInput> {
 		const isResuming = cursor.cache !== 0 || cursor.storePathHash !== '';
 		const page = liveNarInfoPage(
-			this.context,
+			this.#context,
 			isResuming
 				? { cacheId: cursor.cache, storePathHash: cursor.storePathHash }
 				: undefined,
-			this.pageSize + 1
+			this.#pageSize + 1
 		);
-		const rows = page.slice(0, this.pageSize);
-		const hasMore = page.length > this.pageSize;
+		const rows = page.slice(0, this.#pageSize);
+		const hasMore = page.length > this.#pageSize;
 
 		const discrepancies: CheckDiscrepancyInput[] = [];
 
@@ -221,7 +223,7 @@ export class IntegrityCheckService {
 		>();
 		let narBlobsChecked = 0;
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 
 		const distinctNarHashes = [...new Set(rows.map((row) => row.narHash))];
 		const blobFacts = await this.blobFactsFor(distinctNarHashes);
@@ -239,8 +241,8 @@ export class IntegrityCheckService {
 				break;
 			}
 
-			const cache = this.context.cacheRepository.resolvedForId(row.cacheId);
-			const narInfoObject = await this.context.env.BLOBS.head(
+			const cache = this.#context.cacheRepository.resolvedForId(row.cacheId);
+			const narInfoObject = await this.#context.env.BLOBS.head(
 				narInfoObjectKey(
 					tenant,
 					row.storePathHash,

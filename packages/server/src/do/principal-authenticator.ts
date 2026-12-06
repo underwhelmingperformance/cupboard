@@ -32,12 +32,21 @@ access key must have an unexpired record whose secret hash matches, and an
 enabled trust rule must still allow the key's root identity its grants.
 */
 export class PrincipalAuthenticator {
+	readonly #authKeys: AuthKeysService;
+	readonly #accessKeys: AccessKeyStore;
+	readonly #oidcTrust: OidcTrustService;
+	readonly #now: () => Date;
 	constructor(
-		private readonly authKeys: AuthKeysService,
-		private readonly accessKeys: AccessKeyStore,
-		private readonly oidcTrust: OidcTrustService,
-		private readonly now: () => Date = () => new Date()
-	) {}
+		authKeys: AuthKeysService,
+		accessKeys: AccessKeyStore,
+		oidcTrust: OidcTrustService,
+		now: () => Date = () => new Date()
+	) {
+		this.#authKeys = authKeys;
+		this.#accessKeys = accessKeys;
+		this.#oidcTrust = oidcTrust;
+		this.#now = now;
+	}
 
 	/**
 	Returns the principal of an admin, upload or commit request from its
@@ -56,7 +65,7 @@ export class PrincipalAuthenticator {
 	): Promise<AuthenticatedPrincipal> {
 		if (credential.kind === 'access-token') {
 			return tokenPrincipal(
-				await this.authKeys.authenticateToken(credential.token)
+				await this.#authKeys.authenticateToken(credential.token)
 			);
 		}
 
@@ -75,9 +84,9 @@ export class PrincipalAuthenticator {
 
 		// Revoking a session or a key deletes every key below it, so a key
 		// whose record still exists has no revoked ancestor.
-		const record = this.accessKeys.verifiable(
+		const record = this.#accessKeys.verifiable(
 			accessKeyIdOf(parsed.data),
-			this.now()
+			this.#now()
 		);
 		const presentedHash = await sha256Hex(parsed.data);
 
@@ -92,7 +101,7 @@ export class PrincipalAuthenticator {
 			throw new InvalidAccessTokenError();
 		}
 
-		const selection = this.oidcTrust.currentSelection(
+		const selection = this.#oidcTrust.currentSelection(
 			logger,
 			record.key.rootIdentity,
 			record.key.grants

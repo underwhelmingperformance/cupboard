@@ -40,11 +40,10 @@ concurrent reads and streamed writes share the same limit.
 export class ConnectionLimitedBucket implements R2ObjectStore {
 	private readonly connections: CountingSemaphore;
 	private readonly writes: CountingSemaphore;
+	readonly #bucket: R2ObjectStore;
 
-	constructor(
-		private readonly bucket: R2ObjectStore,
-		limit: number
-	) {
+	constructor(bucket: R2ObjectStore, limit: number) {
+		this.#bucket = bucket;
 		if (!Number.isSafeInteger(limit) || limit < 2) {
 			throw new RangeError(
 				'The connection limit must leave a connection for reads.'
@@ -81,8 +80,8 @@ export class ConnectionLimitedBucket implements R2ObjectStore {
 
 		return this.connect(admitted, () =>
 			options === undefined
-				? this.bucket.get(key)
-				: this.bucket.get(key, options)
+				? this.#bucket.get(key)
+				: this.#bucket.get(key, options)
 		);
 	}
 
@@ -94,7 +93,7 @@ export class ConnectionLimitedBucket implements R2ObjectStore {
 		const admitted = holdSubrequests(1);
 
 		return this.writes.run(() =>
-			this.connect(admitted, () => this.bucket.put(key, value, options))
+			this.connect(admitted, () => this.#bucket.put(key, value, options))
 		);
 	}
 }

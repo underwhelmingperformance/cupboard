@@ -25,8 +25,10 @@ import {
 } from './reporter.ts';
 
 class ReporterTestError extends Error {
-	constructor(public readonly code: string) {
+	public readonly code: string;
+	constructor(code: string) {
 		super('reporter test failure');
+		this.code = code;
 	}
 }
 

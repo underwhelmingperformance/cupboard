@@ -179,11 +179,10 @@ async function withReadFixture(
 				});
 				const source = await NixStore.host(path.join(directory, 'source-home'));
 				const storePath = await source.add(fixture);
-				const client = new CupboardClient(
-					server.tenantUrl,
-					fetch,
-					testCase.scope
-				);
+				const client = new CupboardClient(server.tenantUrl, {
+					fetcher: fetch,
+					cache: testCase.scope
+				});
 				const key = await client.publicKey();
 				const write: AuthorizationDetails = [
 					{
@@ -549,8 +548,6 @@ describe('OIDC read acquisition and real Nix substitution', () => {
 										parseTenantCacheUrl(target),
 										[
 											process.execPath,
-											'--experimental-transform-types',
-											'--disable-warning=ExperimentalWarning',
 											path.resolve(
 												import.meta.dirname,
 												'../../actions/src/main.ts'

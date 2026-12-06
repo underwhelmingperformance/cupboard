@@ -9,23 +9,24 @@ type Database = DrizzleD1Database<typeof d1Schema> & { $client: D1Database };
 const readyRowSchema = z.object({ state: z.enum(['copying', 'ready']) });
 
 class ControlDatabaseSelection {
+	readonly #env: Env;
+	readonly #isLegacy: boolean;
 	readonly database: Database;
 
-	constructor(
-		private readonly env: Env,
-		private readonly isLegacy: boolean
-	) {
+	constructor(env: Env, isLegacy: boolean) {
+		this.#env = env;
+		this.#isLegacy = isLegacy;
 		this.database = drizzleD1(isLegacy ? env.CUPBOARD_DB : env.CONTROL_DB, {
 			schema: d1Schema
 		});
 	}
 
 	async assertWritable(): Promise<void> {
-		if (!this.isLegacy) {
+		if (!this.#isLegacy) {
 			return;
 		}
 
-		const frozen = await this.env.CUPBOARD_DB.withSession('first-primary')
+		const frozen = await this.#env.CUPBOARD_DB.withSession('first-primary')
 			.prepare("SELECT id FROM control_database_split WHERE id = 'current'")
 			.first();
 

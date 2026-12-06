@@ -1,4 +1,4 @@
-#!/usr/bin/env -S node --experimental-transform-types --disable-warning=ExperimentalWarning
+#!/usr/bin/env -S node
 import { configureConnectionAttempts } from '@cupboard/shared/connection-attempts';
 import { initialiseTracing } from '@cupboard/shared/node-tracing';
 

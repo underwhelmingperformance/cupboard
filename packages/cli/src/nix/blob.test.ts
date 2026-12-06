@@ -764,8 +764,10 @@ class UploadFailedError extends Error {
 }
 
 class FrameFailedError extends Error {
-	constructor(public readonly frame: number) {
+	public readonly frame: number;
+	constructor(frame: number) {
 		super(`frame ${String(frame)} failed`);
+		this.frame = frame;
 		this.name = 'FrameFailedError';
 	}
 }
@@ -773,16 +775,19 @@ class FrameFailedError extends Error {
 // Yields `count` NAR pieces of 1 MiB and records how many were read and
 // whether the consumer stopped the iteration early.
 class RecordingSource implements AsyncIterable<Uint8Array> {
+	readonly #count: number;
 	reads = 0;
 
 	returned = false;
 
-	constructor(private readonly count: number) {}
+	constructor(count: number) {
+		this.#count = count;
+	}
 
 	[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
 		return {
 			next: () => {
-				if (this.reads >= this.count) {
+				if (this.reads >= this.#count) {
 					return Promise.resolve({ done: true, value: undefined });
 				}
 
@@ -811,6 +816,7 @@ class RecordingCompressors {
 	private largestWrite = 0;
 
 	private written = 0;
+	readonly #failure?: FrameFailedError;
 
 	readonly frameLengths: number[] = [];
 
@@ -818,7 +824,9 @@ class RecordingCompressors {
 
 	active = 0;
 
-	constructor(private readonly failure?: FrameFailedError) {}
+	constructor(failure?: FrameFailedError) {
+		this.#failure = failure;
+	}
 
 	private create(frameLength: number): Transform {
 		this.created += 1;
@@ -832,8 +840,8 @@ class RecordingCompressors {
 				this.largestWrite = Math.max(this.largestWrite, chunk.byteLength);
 				this.written += chunk.byteLength;
 
-				if (this.failure?.frame === frame) {
-					callback(this.failure);
+				if (this.#failure?.frame === frame) {
+					callback(this.#failure);
 					return;
 				}
 

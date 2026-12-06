@@ -69,12 +69,19 @@ export class CacheInfo {
 			cachePrioritySchema.parse(priority)
 		);
 	}
+	public readonly storeDirectory: StoreDirectory;
+	public readonly hasMassQuery: boolean;
+	public readonly priority: CachePriority;
 
 	constructor(
-		public readonly storeDirectory: StoreDirectory,
-		public readonly hasMassQuery: boolean,
-		public readonly priority: CachePriority
-	) {}
+		storeDirectory: StoreDirectory,
+		hasMassQuery: boolean,
+		priority: CachePriority
+	) {
+		this.storeDirectory = storeDirectory;
+		this.hasMassQuery = hasMassQuery;
+		this.priority = priority;
+	}
 
 	render(): string {
 		return [

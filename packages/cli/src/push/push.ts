@@ -2282,10 +2282,12 @@ export interface RefusedRoot {
 }
 
 export class RootTargetsUnavailableError extends CodedError {
-	constructor(readonly refused: readonly RefusedRoot[]) {
+	public readonly refused: readonly RefusedRoot[];
+	constructor(refused: readonly RefusedRoot[]) {
 		super(
 			`the cache has not published every target of ${String(refused.length)} root(s), so it left them unchanged: ${refused.map((entry) => entry.root).join(', ')}`
 		);
+		this.refused = refused;
 		this.name = 'RootTargetsUnavailableError';
 	}
 }

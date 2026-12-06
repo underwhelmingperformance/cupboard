@@ -1475,8 +1475,6 @@ async function configureWithReadAccess(
 				...(reuseView === '' ? [] : ['--reuse-view', reuseView]),
 				'--',
 				process.execPath,
-				'--experimental-transform-types',
-				'--disable-warning=ExperimentalWarning',
 				fileURLToPath(new URL('../main.ts', import.meta.url)),
 				'setup-configure',
 				'--input-file',

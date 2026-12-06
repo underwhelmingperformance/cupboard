@@ -126,7 +126,10 @@ function keysBelowSession(database: SchemaWriter, familyId: string) {
 }
 
 export class RefreshSessionsService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	/**
 	Lists the unexpired sessions, and the sessions that a replay ended while
@@ -136,7 +139,7 @@ export class RefreshSessionsService {
 		const now = isoTimestamp(new Date());
 		// SQLite reads an OR of the two conditions with a scan of the table, so
 		// each condition is a query of its own on its partial index.
-		const unexpired = this.context.db
+		const unexpired = this.#context.db
 			.select()
 			.from(schema.refreshTokenFamilies)
 			.where(
@@ -146,7 +149,7 @@ export class RefreshSessionsService {
 				)
 			)
 			.all();
-		const retained = this.context.db
+		const retained = this.#context.db
 			.select()
 			.from(schema.refreshTokenFamilies)
 			.where(sql`${schema.refreshTokenFamilies.retainedByKeys} = 1`)
@@ -161,7 +164,7 @@ export class RefreshSessionsService {
 			sessions: families.map((family) =>
 				sessionSummary(
 					family,
-					countAccessKeysBelow(this.context.db, {
+					countAccessKeysBelow(this.#context.db, {
 						kind: 'session',
 						id: refreshSessionIdSchema.parse(family.id)
 					})
@@ -171,7 +174,7 @@ export class RefreshSessionsService {
 	}
 
 	revoke(id: RefreshSessionId): TenantSessionRevokeResponse {
-		const { family, deletedAccessKeys } = this.context.db.transaction(
+		const { family, deletedAccessKeys } = this.#context.db.transaction(
 			(transaction) => deleteRefreshFamily(transaction, id, 'revocation')
 		);
 

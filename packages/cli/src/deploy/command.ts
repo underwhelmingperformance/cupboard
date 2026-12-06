@@ -204,24 +204,27 @@ skips the review without `--allow-domain-change`. `change.kind` says
 whether tenants keep the addresses that they were created at.
 */
 export class DomainChangeConfirmationRequiredError extends CliUsageError {
-	constructor(
-		public readonly deployment: ScriptName,
-		public readonly change: DomainChange
-	) {
+	public readonly deployment: ScriptName;
+	public readonly change: DomainChange;
+	constructor(deployment: ScriptName, change: DomainChange) {
 		super(
 			`${domainChangeText(change)} The deployment is ${deployment}. ` +
 				`Pass --allow-domain-change to confirm the change, ${domainChangeAlternative(change)}or pass --deployment-name to create another deployment. Nothing was changed.`
 		);
+		this.deployment = deployment;
+		this.change = change;
 		this.name = 'DomainChangeConfirmationRequiredError';
 	}
 }
 
 export class AccountOptionRequiredError extends CliUsageError {
-	constructor(public readonly accounts: readonly AccountSummary[]) {
+	public readonly accounts: readonly AccountSummary[];
+	constructor(accounts: readonly AccountSummary[]) {
 		super(
 			'Several Cloudflare accounts are available; pass --account <id>:\n' +
 				accounts.map((account) => `  ${account.id}  ${account.name}`).join('\n')
 		);
+		this.accounts = accounts;
 		this.name = 'AccountOptionRequiredError';
 	}
 }
@@ -248,12 +251,14 @@ export class R2UnreachableError extends CliError {
 
 export class R2CredentialsRejectedError extends CliError {
 	override readonly humanMessage = this.message;
-	constructor(public readonly status: number) {
+	public readonly status: number;
+	constructor(status: number) {
 		super(
 			`R2 rejected the credentials (HTTP ${String(status)}). ` +
 				'Check the access key id and secret, and that the token may write ' +
 				'to the cache bucket.'
 		);
+		this.status = status;
 		this.name = 'R2CredentialsRejectedError';
 	}
 }
@@ -2240,9 +2245,11 @@ although the Workers were deployed.
 */
 export class DeploymentUnclaimedError extends CliError {
 	override readonly humanMessage: string;
+	public readonly url: string | undefined;
+	public readonly reason: UnclaimedReason;
 	constructor(
-		public readonly url: string | undefined,
-		public readonly reason: UnclaimedReason,
+		url: string | undefined,
+		reason: UnclaimedReason,
 		options?: { readonly cause?: unknown }
 	) {
 		const deployment =
@@ -2262,6 +2269,8 @@ export class DeploymentUnclaimedError extends CliError {
 		}[reason];
 
 		super(`Deployed, but ${deployment} has no admin: ${explanation}`, options);
+		this.url = url;
+		this.reason = reason;
 		this.name = 'DeploymentUnclaimedError';
 		this.humanMessage =
 			'Uploaded; setup is incomplete because the deployment has no administrator. Fix the reported problem, then run cupboard deploy from a terminal with the same release and source to finish setup.';

@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { runScheduledMaintenance } from './scheduled.ts';
 
 class ScheduledMaintenanceTestError extends Error {
-	constructor(public readonly phase: 'gc' | 'verify') {
+	public readonly phase: 'gc' | 'verify';
+	constructor(phase: 'gc' | 'verify') {
 		super(`${phase} failed`);
+		this.phase = phase;
 	}
 }
 

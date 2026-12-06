@@ -98,8 +98,11 @@ class RecordedRoot {
 	readonly targets = new Set<StorePathString>();
 	isBestEffort = true;
 	isUnchecked = false;
+	public readonly name: RootName;
 
-	constructor(readonly name: RootName) {}
+	constructor(name: RootName) {
+		this.name = name;
+	}
 
 	add(
 		target: PublishTarget,

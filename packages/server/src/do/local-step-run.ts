@@ -61,8 +61,11 @@ export class LocalStepRun {
 	// When this instance last wrote a progress attempt. An evicted instance
 	// starts without it and writes its first progress attempt at once.
 	private progressWrittenAt: number | undefined;
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {}
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	// A recorded page is done once its step reaches the step that the wake asked
 	// for. When this build cannot read the request, any recorded page ends the
@@ -73,7 +76,7 @@ export class LocalStepRun {
 		}
 
 		const wanted = localStepSchema.safeParse(
-			await this.context.ctx.storage.get(localStepPendingKey)
+			await this.#context.ctx.storage.get(localStepPendingKey)
 		);
 
 		return !wanted.success || outcome.step >= wanted.data;
@@ -84,7 +87,7 @@ export class LocalStepRun {
 	again, so every wake gets `localStepStallWindowMs` of retries.
 	*/
 	async request(required: LocalStep): Promise<void> {
-		const { storage } = this.context.ctx;
+		const { storage } = this.#context.ctx;
 
 		await storage.put(localStepPendingKey, required);
 		await storage.delete(localStepStalledSinceKey);
@@ -96,7 +99,7 @@ export class LocalStepRun {
 	*/
 	async requested(): Promise<LocalStep | undefined> {
 		const wanted = localStepSchema.safeParse(
-			await this.context.ctx.storage.get(localStepPendingKey)
+			await this.#context.ctx.storage.get(localStepPendingKey)
 		);
 
 		return wanted.success ? wanted.data : undefined;
@@ -104,7 +107,7 @@ export class LocalStepRun {
 
 	async isPending(): Promise<boolean> {
 		return (
-			(await this.context.ctx.storage.get(localStepPendingKey)) !== undefined
+			(await this.#context.ctx.storage.get(localStepPendingKey)) !== undefined
 		);
 	}
 
@@ -116,7 +119,7 @@ export class LocalStepRun {
 		outcome: LocalStepOutcome,
 		now: number
 	): Promise<LocalStepContinuation> {
-		const { storage } = this.context.ctx;
+		const { storage } = this.#context.ctx;
 
 		if (outcome.kind === 'unconfigured' || (await this.isDone(outcome))) {
 			await storage.delete([localStepPendingKey, localStepStalledSinceKey]);
@@ -183,7 +186,7 @@ export class LocalStepRun {
 			return;
 		}
 
-		const tenant = this.context.tenant();
+		const tenant = this.#context.tenant();
 
 		if (tenant === undefined) {
 			return;
@@ -198,7 +201,7 @@ export class LocalStepRun {
 					: { kind: isProgress ? 'progressed' : 'unchanged', at };
 
 		this.progressWrittenAt = undefined;
-		await recordLocalStepAttempt(this.context.d1, tenant, attempt).run();
+		await recordLocalStepAttempt(this.#context.d1, tenant, attempt).run();
 
 		if (isProgress) {
 			this.progressWrittenAt = now;

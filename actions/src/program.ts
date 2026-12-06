@@ -53,8 +53,10 @@ export interface ActionProgramDependencies {
 Maps runner cancellation signals to their conventional shell exit statuses.
 */
 export class ActionSignalError extends CodedError {
-	constructor(public readonly signal: 'SIGINT' | 'SIGTERM') {
+	public readonly signal: 'SIGINT' | 'SIGTERM';
+	constructor(signal: 'SIGINT' | 'SIGTERM') {
 		super(`Action cancelled by ${signal}`);
+		this.signal = signal;
 		this.name = 'ActionSignalError';
 	}
 

@@ -36,11 +36,12 @@ interface Fixture {
 }
 
 class FixtureCommandFailedError extends Error {
-	constructor(
-		public readonly command: string,
-		public readonly stderr: string
-	) {
+	public readonly command: string;
+	public readonly stderr: string;
+	constructor(command: string, stderr: string) {
 		super(`preparing the flake input fixture failed: ${command}`);
+		this.command = command;
+		this.stderr = stderr;
 		this.name = 'FixtureCommandFailedError';
 	}
 }

@@ -191,12 +191,19 @@ export class FakeWebhookTenant implements GithubWebhookTenantClient {
 				})
 		}
 	};
+	public keys: WebhookAccessKeySummary[];
+	public deliveryLog: GithubWebhookDelivery[];
+	public slot: GithubWebhookKeySlot;
 
 	constructor(
-		public keys: WebhookAccessKeySummary[] = [],
-		public deliveryLog: GithubWebhookDelivery[] = [],
-		public slot: GithubWebhookKeySlot = 'A'
-	) {}
+		keys: WebhookAccessKeySummary[] = [],
+		deliveryLog: GithubWebhookDelivery[] = [],
+		slot: GithubWebhookKeySlot = 'A'
+	) {
+		this.keys = keys;
+		this.deliveryLog = deliveryLog;
+		this.slot = slot;
+	}
 }
 
 export interface StubDelivery {
@@ -258,6 +265,7 @@ export class StubGithub {
 	private nextId = 100;
 	private pendingPing: { hookId: number; listingsLeft: number } | undefined;
 	private readonly hookUpdates = new Map<number, string>();
+	readonly #server: Server;
 	readonly requests: RecordedGithubRequest[] = [];
 	readonly deliveries = new Map<number, StubDelivery[]>();
 	hooks: StubHook[] = [];
@@ -270,10 +278,12 @@ export class StubGithub {
 	readonly pullRequests = new Map<number, 'open' | 'closed'>();
 	pullRequestRefusal: number | undefined;
 
-	private constructor(private readonly server: Server) {}
+	private constructor(server: Server) {
+		this.#server = server;
+	}
 
 	private baseUrl(): string {
-		const address = this.server.address();
+		const address = this.#server.address();
 
 		if (address === null || typeof address === 'string') {
 			throw new Error('The stub GitHub server is not listening on a port.');
@@ -460,9 +470,9 @@ export class StubGithub {
 	}
 
 	async close(): Promise<void> {
-		this.server.close();
-		this.server.closeAllConnections();
-		await once(this.server, 'close');
+		this.#server.close();
+		this.#server.closeAllConnections();
+		await once(this.#server, 'close');
 	}
 
 	addDelivery(hookId: number, delivery: Omit<StubDelivery, 'id'>): void {

@@ -22,13 +22,15 @@ const narHash = nixSha256HashSchema.parse(`sha256:${'1'.repeat(52)}`);
 const path = '/commit';
 
 class ServerDrivenSocket extends FakeCommitSocket {
-	constructor(private readonly deliver: (text: string) => void) {
+	readonly #deliver: (text: string) => void;
+	constructor(deliver: (text: string) => void) {
 		super();
+		this.#deliver = deliver;
 	}
 
 	override send(data: string): void {
 		super.send(data);
-		this.deliver(data);
+		this.#deliver(data);
 	}
 }
 
@@ -47,6 +49,7 @@ possible source of delay.
 class CreditServerFake {
 	private available: number;
 	private readonly rotation: FakeServerSession[] = [];
+	readonly #batchMax: number;
 	upgrades = 0;
 	queuedFrames = 0;
 
@@ -69,7 +72,7 @@ class CreditServerFake {
 		queueMicrotask(() => {
 			session.socket.emit('upgrade', {
 				headers: {
-					'x-cupboard-commit-capabilities': `commit-batch;max=${String(this.batchMax)},commit-credit;grant=${String(grant)}`
+					'x-cupboard-commit-capabilities': `commit-batch;max=${String(this.#batchMax)},commit-credit;grant=${String(grant)}`
 				}
 			});
 			session.socket.emit('open');
@@ -78,10 +81,8 @@ class CreditServerFake {
 		return session.socket;
 	};
 
-	constructor(
-		private readonly budget: number,
-		private readonly batchMax: number
-	) {
+	constructor(budget: number, batchMax: number) {
+		this.#batchMax = batchMax;
 		this.available = budget;
 	}
 
@@ -148,7 +149,7 @@ class CreditServerFake {
 				continue;
 			}
 
-			const quantum = Math.min(session.demand, this.batchMax, this.available);
+			const quantum = Math.min(session.demand, this.#batchMax, this.available);
 			this.available -= quantum;
 			session.credit += quantum;
 			session.demand -= quantum;

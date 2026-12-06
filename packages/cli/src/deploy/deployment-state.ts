@@ -186,16 +186,22 @@ stored id and state.
 */
 export class UnknownDeploymentTransitionError extends CliError {
 	override readonly humanMessage: string;
+	public readonly transition: string;
+	public readonly state: string;
+	public readonly reason: Exclude<TransitionRefusal, 'contracted'>;
 	constructor(
-		public readonly transition: string,
-		public readonly state: string,
-		public readonly reason: Exclude<TransitionRefusal, 'contracted'>
+		transition: string,
+		state: string,
+		reason: Exclude<TransitionRefusal, 'contracted'>
 	) {
 		super(
 			reason === 'unknown-state'
 				? `The deployment records transition '${transition}' in state '${state}'. This cupboard build defines the transition but not the state. Deploy a build that defines the state.`
 				: `The deployment records transition '${transition}' in state '${state}'. This cupboard build defines neither the transition nor the state. Deploy a build that defines both.`
 		);
+		this.transition = transition;
+		this.state = state;
+		this.reason = reason;
 		this.name = 'UnknownDeploymentTransitionError';
 		this.humanMessage =
 			'This CLI cannot safely upgrade the recorded deployment state. Use a CLI release compatible with the deployed release. Use --debug for the recorded upgrade state.';
@@ -210,13 +216,14 @@ build reads, so this build's deploy stops before it changes anything.
 */
 export class UnrecognisedTransitionContractedError extends CliError {
 	override readonly humanMessage: string;
-	constructor(
-		public readonly transition: string,
-		public readonly databaseName: string
-	) {
+	public readonly transition: string;
+	public readonly databaseName: string;
+	constructor(transition: string, databaseName: string) {
 		super(
 			`The deployment records that the contract migrations of transition '${transition}' have started, and this cupboard build does not define that transition. Those migrations may have removed schema that this build needs. Stay on the deployed release, and use its cupboard deployment status and cupboard deployment resume. To roll back to this build anyway, first confirm that those contract migrations remove nothing that this build reads, then clear the row's contracted_at in the D1 database '${databaseName}' as described under "Deploying an older release over a newer one" in docs/operator/upgrading.md, and deploy again.`
 		);
+		this.transition = transition;
+		this.databaseName = databaseName;
 		this.name = 'UnrecognisedTransitionContractedError';
 		this.humanMessage =
 			'An upgrade has changed the deployment data format. This older release cannot safely be deployed. Complete the upgrade with the deployed release; deploying an older release will not undo the change.';
@@ -229,10 +236,12 @@ field contains the separator that the query puts between them.
 */
 export class InvalidTransitionRowError extends CliError {
 	override readonly humanMessage: string;
-	constructor(public readonly row: string) {
+	public readonly row: string;
+	constructor(row: string) {
 		super(
 			`D1 returned a deployment_transition row that cannot be read: ${row}. Check the row in the deployment_transition table.`
 		);
+		this.row = row;
 		this.name = 'InvalidTransitionRowError';
 		this.humanMessage =
 			'The recorded upgrade state could not be read. Stop deployment and investigate with --debug before changing the database.';

@@ -347,7 +347,10 @@ candidate generations. Shared D1 and R2 reads run outside the input gate,
 followed by a synchronous revalidation under the gate.
 */
 export class ReuseViewLookupService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	/**
 	The cache a candidate belongs to.
@@ -358,11 +361,11 @@ export class ReuseViewLookupService {
 	private candidateCache(
 		candidate: Pick<CandidateRow, 'cacheId'>
 	): ResolvedCache {
-		return this.context.cacheRepository.resolvedForId(candidate.cacheId);
+		return this.#context.cacheRepository.resolvedForId(candidate.cacheId);
 	}
 
 	private candidateVersionKey(candidate: CandidateRow): string {
-		const scope = this.context.cacheRepository.scopeForId(candidate.cacheId);
+		const scope = this.#context.cacheRepository.scopeForId(candidate.cacheId);
 
 		return versionKey({
 			cacheKind: scope.kind,
@@ -379,7 +382,7 @@ export class ReuseViewLookupService {
 		candidates: readonly CandidateRow[]
 	): CandidateVersion[] {
 		return candidates.map((candidate) => {
-			const scope = this.context.cacheRepository.scopeForId(candidate.cacheId);
+			const scope = this.#context.cacheRepository.scopeForId(candidate.cacheId);
 
 			return {
 				cacheKind: scope.kind,
@@ -402,7 +405,7 @@ export class ReuseViewLookupService {
 		access: CacheAccessMode,
 		hashFilter: SQL
 	): CandidateRow[] {
-		return this.context.db
+		return this.#context.db
 			.select(getTableColumns(schema.narInfos))
 			.from(schema.narInfos)
 			.innerJoin(
@@ -442,7 +445,7 @@ export class ReuseViewLookupService {
 		view: ReuseViewName,
 		access: CacheAccessMode
 	): ReuseViewMembership {
-		const caches = this.context.db
+		const caches = this.#context.db
 			.select({
 				kind: schema.cacheIdentities.kind,
 				name: schema.cacheIdentities.name
@@ -469,7 +472,7 @@ export class ReuseViewLookupService {
 		const budget = new CandidateBudget();
 
 		for (const hashes of jsonValueLists(storePathHashes)) {
-			const rows = this.context.db
+			const rows = this.#context.db
 				.select({ bytes: CandidateBudget.rowBytes })
 				.from(schema.narInfos)
 				.innerJoin(
@@ -501,7 +504,7 @@ export class ReuseViewLookupService {
 	private viewSelectors(view: ReuseViewName): ReuseViewSelector[] {
 		return reuseViewSelectorsFromRows(
 			view,
-			this.context.db
+			this.#context.db
 				.select({
 					kind: schema.nativeReuseViewSelectors.kind,
 					cacheName: schema.nativeReuseViewSelectors.cacheName,
@@ -519,7 +522,7 @@ export class ReuseViewLookupService {
 		access: CacheAccessMode,
 		storePathHash: StorePathHash
 	): GateSnapshot | undefined {
-		const viewRow = this.context.db
+		const viewRow = this.#context.db
 			.select({
 				access: schema.reuseViews.access,
 				revision: schema.reuseViews.revision
@@ -540,7 +543,7 @@ export class ReuseViewLookupService {
 		);
 
 		return {
-			tenant: this.context.requireTenant(),
+			tenant: this.#context.requireTenant(),
 			revision: viewRow.revision,
 			access: viewRow.access,
 			candidates
@@ -553,7 +556,7 @@ export class ReuseViewLookupService {
 		storePathHashes: readonly StorePathHash[],
 		options: { readonly metadata?: boolean } = {}
 	): GateBatchSnapshot | undefined {
-		const viewRow = this.context.db
+		const viewRow = this.#context.db
 			.select({
 				access: schema.reuseViews.access,
 				revision: schema.reuseViews.revision
@@ -586,7 +589,7 @@ export class ReuseViewLookupService {
 		);
 
 		return {
-			tenant: this.context.requireTenant(),
+			tenant: this.#context.requireTenant(),
 			revision: viewRow.revision,
 			access: viewRow.access,
 			candidates,
@@ -617,7 +620,7 @@ export class ReuseViewLookupService {
 		// invocation no more than a path held by one.
 		const edgeQueries = jsonRowLists(this.candidateVersions(candidates)).map(
 			(versions) =>
-				reuseEdgeSelect(this.context.d1, tenant, snapshot.access, versions)
+				reuseEdgeSelect(this.#context.d1, tenant, snapshot.access, versions)
 		);
 		const [edgeResults, states, owned] = await this.sharedFacts(
 			logger,
@@ -625,12 +628,12 @@ export class ReuseViewLookupService {
 			'reuse-view-reference-read',
 			() =>
 				Promise.all([
-					readWithOneRetry(() => batchNonEmpty(this.context.d1, edgeQueries)),
+					readWithOneRetry(() => batchNonEmpty(this.#context.d1, edgeQueries)),
 					readWithOneRetry(() =>
 						batchNonEmpty(
-							this.context.d1,
+							this.#context.d1,
 							jsonValueLists(uniqueHashes).map((narHashes) =>
-								this.context.d1
+								this.#context.d1
 									.select({
 										narHash: d1Schema.blobState.narHash,
 										fileHash: d1Schema.blobState.fileHash,
@@ -645,9 +648,9 @@ export class ReuseViewLookupService {
 					),
 					readWithOneRetry(() =>
 						batchNonEmpty(
-							this.context.d1,
+							this.#context.d1,
 							jsonValueLists(uniqueHashes).map((narHashes) =>
-								this.context.d1
+								this.#context.d1
 									.select({ narHash: d1Schema.tenantBlob.narHash })
 									.from(d1Schema.tenantBlob)
 									.where(
@@ -702,7 +705,7 @@ export class ReuseViewLookupService {
 			'reuse-view-object-probe',
 			() =>
 				presentNarObjects(
-					this.context.env.BLOBS,
+					this.#context.env.BLOBS,
 					recordedObjectVersions(backed, blobs)
 				)
 		);
@@ -731,10 +734,10 @@ export class ReuseViewLookupService {
 			...new Set(candidates.map((candidate) => candidate.narHash))
 		];
 		const edgeQueries = jsonRowLists(this.candidateVersions(candidates)).map(
-			(versions) => reuseEdgeSelect(this.context.d1, tenant, access, versions)
+			(versions) => reuseEdgeSelect(this.#context.d1, tenant, access, versions)
 		);
 		const stateQueries = jsonValueLists(uniqueHashes).map((narHashes) =>
-			this.context.d1
+			this.#context.d1
 				.select({
 					narHash: d1Schema.blobState.narHash,
 					fileHash: d1Schema.blobState.fileHash,
@@ -746,7 +749,7 @@ export class ReuseViewLookupService {
 				.where(inArray(d1Schema.blobState.narHash, narHashes))
 		);
 		const ownershipQueries = jsonValueLists(uniqueHashes).map((narHashes) =>
-			this.context.d1
+			this.#context.d1
 				.select({ narHash: d1Schema.tenantBlob.narHash })
 				.from(d1Schema.tenantBlob)
 				.where(
@@ -762,10 +765,10 @@ export class ReuseViewLookupService {
 			'reuse-view-reference-read',
 			() =>
 				Promise.all([
-					readWithOneRetry(() => batchNonEmpty(this.context.d1, edgeQueries)),
-					readWithOneRetry(() => batchNonEmpty(this.context.d1, stateQueries)),
+					readWithOneRetry(() => batchNonEmpty(this.#context.d1, edgeQueries)),
+					readWithOneRetry(() => batchNonEmpty(this.#context.d1, stateQueries)),
 					readWithOneRetry(() =>
-						batchNonEmpty(this.context.d1, ownershipQueries)
+						batchNonEmpty(this.#context.d1, ownershipQueries)
 					)
 				])
 		);
@@ -824,7 +827,7 @@ export class ReuseViewLookupService {
 			'reuse-view-object-probe',
 			() =>
 				presentNarObjects(
-					this.context.env.BLOBS,
+					this.#context.env.BLOBS,
 					recordedObjectVersions(backed, blobs)
 				)
 		);
@@ -848,7 +851,7 @@ export class ReuseViewLookupService {
 		view: ReuseViewName,
 		verified: VerifiedCandidates
 	): VerifiedCandidates | undefined {
-		const viewRow = this.context.db
+		const viewRow = this.#context.db
 			.select({
 				access: schema.reuseViews.access,
 				revision: schema.reuseViews.revision
@@ -865,7 +868,7 @@ export class ReuseViewLookupService {
 		}
 
 		for (const candidate of verified.candidates) {
-			const current = this.context.db
+			const current = this.#context.db
 				.select({
 					access: schema.cacheIdentities.access,
 					deletedAt: schema.cacheIdentities.deletedAt,
@@ -898,7 +901,7 @@ export class ReuseViewLookupService {
 		view: ReuseViewName,
 		verified: VerifiedCandidates
 	): VerifiedCandidates | undefined {
-		const viewRow = this.context.db
+		const viewRow = this.#context.db
 			.select({
 				access: schema.reuseViews.access,
 				revision: schema.reuseViews.revision
@@ -919,7 +922,7 @@ export class ReuseViewLookupService {
 			storePathHash: candidate.storePathHash
 		}));
 		const currentRows = jsonRowLists(candidatePaths).flatMap((candidateBatch) =>
-			this.context.db
+			this.#context.db
 				.select({
 					access: schema.cacheIdentities.access,
 					cacheId: schema.narInfos.cacheId,
@@ -977,7 +980,7 @@ export class ReuseViewLookupService {
 				storePathHash,
 				caches: candidates
 					.map((candidate) =>
-						this.context.cacheRepository.scopeForId(candidate.cacheId)
+						this.#context.cacheRepository.scopeForId(candidate.cacheId)
 					)
 					.map((cache) => JSON.stringify(cache))
 					.toSorted(byCodeUnit)
@@ -1132,7 +1135,7 @@ export class ReuseViewLookupService {
 		canSupply: (access: CacheAccessMode) => boolean,
 		budget: CandidateBudget
 	): ViewCandidates | undefined {
-		const viewRow = this.context.db
+		const viewRow = this.#context.db
 			.select({ access: schema.reuseViews.access })
 			.from(schema.reuseViews)
 			.where(eq(schema.reuseViews.name, view))
@@ -1144,7 +1147,7 @@ export class ReuseViewLookupService {
 
 		const selectors = this.viewSelectors(view);
 		const committed = notExists(
-			inFlightUploadSelect(this.context.db, schema.narInfos.cacheId)
+			inFlightUploadSelect(this.#context.db, schema.narInfos.cacheId)
 		);
 		const columns = schema.narInfos;
 		const caches = schema.cacheIdentities;
@@ -1160,7 +1163,7 @@ export class ReuseViewLookupService {
 				this.candidateFilter(selectors, viewRow.access, listed),
 				committed
 			);
-			const read = this.context.collectCandidateRows(
+			const read = this.#context.collectCandidateRows(
 				sql`
 				SELECT ${columns.storePathHash} AS storePathHash,
 				       ${columns.cacheId} AS cacheId,
@@ -1210,7 +1213,7 @@ export class ReuseViewLookupService {
 			return new ReuseAuthority({ destination, grants, views: [] });
 		}
 
-		const views = this.context.db
+		const views = this.#context.db
 			.select({
 				name: schema.reuseViews.name,
 				access: schema.reuseViews.access
@@ -1238,7 +1241,7 @@ export class ReuseViewLookupService {
 		access: CacheAccessMode,
 		storePathHash: StorePathHash
 	): Promise<NarInfo | undefined> {
-		const snapshot = await this.context.criticalSection(() =>
+		const snapshot = await this.#context.criticalSection(() =>
 			Promise.resolve(this.snapshotCandidates(view, access, storePathHash))
 		);
 
@@ -1247,7 +1250,7 @@ export class ReuseViewLookupService {
 		}
 
 		const verified = await this.verifyOffGate(logger, view, snapshot);
-		const settled = await this.context.criticalSection(() =>
+		const settled = await this.#context.criticalSection(() =>
 			Promise.resolve(this.revalidateSnapshot(snapshot, view, verified))
 		);
 
@@ -1272,7 +1275,7 @@ export class ReuseViewLookupService {
 		const uniqueHashes = [
 			...new Set(storePaths.map((storePath) => StorePath.hash(storePath)))
 		];
-		const snapshot = await this.context.criticalSection(() =>
+		const snapshot = await this.#context.criticalSection(() =>
 			Promise.resolve(
 				this.snapshotCandidateBatch(view, access, uniqueHashes, {
 					metadata: true
@@ -1292,7 +1295,7 @@ export class ReuseViewLookupService {
 			snapshot.candidates,
 			{ metadata: true, inputBytes: snapshot.inputBytes }
 		);
-		const settled = await this.context.criticalSection(() =>
+		const settled = await this.#context.criticalSection(() =>
 			Promise.resolve(this.revalidateCandidates(snapshot, view, verified))
 		);
 
@@ -1322,7 +1325,7 @@ export class ReuseViewLookupService {
 		storePathHashes: readonly StorePathHash[]
 	): Promise<StorePathHash[]> {
 		const uniqueHashes = [...new Set(storePathHashes)];
-		const snapshot = await this.context.criticalSection(() =>
+		const snapshot = await this.#context.criticalSection(() =>
 			Promise.resolve(this.snapshotCandidateBatch(view, access, uniqueHashes))
 		);
 
@@ -1337,7 +1340,7 @@ export class ReuseViewLookupService {
 			snapshot.access,
 			snapshot.candidates
 		);
-		const settled = await this.context.criticalSection(() =>
+		const settled = await this.#context.criticalSection(() =>
 			Promise.resolve(this.revalidateCandidates(snapshot, view, verified))
 		);
 

@@ -177,13 +177,15 @@ export class BuildOutputBatcher {
 	// The server refuses every later request of the push once its cache was
 	// removed, so the batcher sends no further batch.
 	private removal: CacheRemovedError | undefined;
+	readonly #options: BuildOutputBatcherOptions;
 
-	constructor(private readonly options: BuildOutputBatcherOptions) {
+	constructor(options: BuildOutputBatcherOptions) {
+		this.#options = options;
 		this.divergences = options.divergences ?? new BuildOutputDivergences();
 	}
 
 	private maxEntries(): number {
-		return this.options.maxEntries ?? commitBatchMaxEntries;
+		return this.#options.maxEntries ?? commitBatchMaxEntries;
 	}
 
 	private clearTimer(): void {
@@ -220,7 +222,7 @@ export class BuildOutputBatcher {
 	private recordOutcome(outcome: BatchPathOutcome): void {
 		this.inFlight.delete(outcome.storePath);
 		this.recorded.set(outcome.storePath, outcome);
-		this.options.onOutcome?.(outcome);
+		this.#options.onOutcome?.(outcome);
 	}
 
 	private recordFailure(storePath: StorePathString, reason: unknown): void {
@@ -229,7 +231,7 @@ export class BuildOutputBatcher {
 		}
 		this.inFlight.delete(storePath);
 		this.waiting.add(storePath);
-		this.options.onFailure?.({ storePath, reason });
+		this.#options.onFailure?.({ storePath, reason });
 	}
 
 	private settlePath(
@@ -259,7 +261,7 @@ export class BuildOutputBatcher {
 		const remaining = new Set(batch);
 
 		try {
-			await this.options.store.withProtectedPaths(async (session) => {
+			await this.#options.store.withProtectedPaths(async (session) => {
 				// Protect each path before checking validity. Checking first would
 				// leave time for garbage collection before the NAR read begins.
 				for (const storePath of batch) {
@@ -287,21 +289,21 @@ export class BuildOutputBatcher {
 					{
 						paths: infos,
 						concurrency:
-							this.options.uploadConcurrency ?? defaultUploadConcurrency,
+							this.#options.uploadConcurrency ?? defaultUploadConcurrency,
 						negotiationOf: (info) => prepareStorePathNegotiation(info),
 						negotiate: async (paths) => {
 							if (this.removal !== undefined) {
 								throw this.removal;
 							}
 
-							const negotiation = await this.options.client.negotiate({
+							const negotiation = await this.#options.client.negotiate({
 								paths: [...paths],
-								...(this.options.runRoot !== undefined && {
-									attachRoot: this.options.runRoot
+								...(this.#options.runRoot !== undefined && {
+									attachRoot: this.#options.runRoot
 								})
 							});
 							const confirmed = await confirmPlannedSkips(
-								this.options.client.confirmPresent,
+								this.#options.client.confirmPresent,
 								negotiation.uploads,
 								(skip) => {
 									const info = infoByHash.get(skip.storePathHash);
@@ -344,7 +346,7 @@ export class BuildOutputBatcher {
 		remaining: Set<StorePathString>
 	): Promise<void> {
 		const { storePath } = item.path;
-		this.options.uploadReport?.resolved?.(item.path);
+		this.#options.uploadReport?.resolved?.(item.path);
 
 		if (item.kind === 'refused') {
 			this.settlePath(storePath, item.error, remaining);
@@ -371,7 +373,7 @@ export class BuildOutputBatcher {
 				return;
 			}
 
-			const publication = this.options.client.publicationFor?.(decision);
+			const publication = this.#options.client.publicationFor?.(decision);
 			if (publication === undefined) {
 				remaining.delete(storePath);
 				this.recordOutcome({ outcome: 'destination-served', storePath });
@@ -434,17 +436,17 @@ export class BuildOutputBatcher {
 		let blob: CommitBlobDeclaration | undefined;
 
 		if (decision.action === 'upload') {
-			const compressNar = this.options.compressNar ?? compressNarToStream;
+			const compressNar = this.#options.compressNar ?? compressNarToStream;
 			const createNarArchive =
-				this.options.createNarArchive ??
+				this.#options.createNarArchive ??
 				((storePath: string) => new NarArchive(storePath));
 			const upload = await uploadNarFromSource(
 				{
-					client: this.options.client,
-					session: this.options.session,
-					clock: this.options.uploadClock ?? systemUploadClock,
+					client: this.#options.client,
+					session: this.#options.session,
+					clock: this.#options.uploadClock ?? systemUploadClock,
 					compressNar,
-					observer: this.options.uploadReport?.observe(info.storePath) ?? {}
+					observer: this.#options.uploadReport?.observe(info.storePath) ?? {}
 				},
 				decision,
 				createNarArchive(info.storePath),
@@ -452,11 +454,11 @@ export class BuildOutputBatcher {
 			);
 			assertNarMetadata(info, upload.digest);
 			blob = upload.blob;
-			this.options.uploadReport?.completed(info.storePath, upload);
+			this.#options.uploadReport?.completed(info.storePath, upload);
 		}
 
 		try {
-			const outcome = await commitOverSession(this.options, {
+			const outcome = await commitOverSession(this.#options, {
 				uploadId: decision.uploadId,
 				storePathHash: decision.storePathHash,
 				narHash: decision.narHash,
@@ -471,7 +473,7 @@ export class BuildOutputBatcher {
 			) {
 				throw error;
 			}
-			const upload = this.options.client.publicationFor?.(decision);
+			const upload = this.#options.client.publicationFor?.(decision);
 			if (upload === undefined) {
 				throw error;
 			}
@@ -547,7 +549,7 @@ export class BuildOutputBatcher {
 		this.timer ??= setTimeout(() => {
 			this.timer = undefined;
 			this.startFlush();
-		}, this.options.maxWaitMs ?? flushMaxWaitMs);
+		}, this.#options.maxWaitMs ?? flushMaxWaitMs);
 	}
 
 	/**

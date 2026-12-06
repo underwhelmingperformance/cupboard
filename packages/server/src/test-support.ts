@@ -760,11 +760,10 @@ Identifies a fixture wait whose operation finished first, so the awaited
 point can no longer be reached.
 */
 export class FixtureOperationSettledError extends Error {
-	constructor(
-		public readonly awaited: string,
-		options?: ErrorOptions
-	) {
+	public readonly awaited: string;
+	constructor(awaited: string, options?: ErrorOptions) {
 		super(`The operation finished before it reached ${awaited}.`, options);
+		this.awaited = awaited;
 		this.name = 'FixtureOperationSettledError';
 	}
 }
@@ -887,13 +886,14 @@ stall is not run again before `now + noProgressRetryMs`; with `Date` pinned
 that time never comes, so the pass is parked for the rest of the test.
 */
 export class StalledMaintenancePassError extends Error {
-	constructor(
-		public readonly pass: string,
-		public readonly waitMs: number
-	) {
+	public readonly pass: string;
+	public readonly waitMs: number;
+	constructor(pass: string, waitMs: number) {
 		super(
 			`The ${pass} maintenance pass reported a stall and is parked for ${String(waitMs)}ms. The test clock does not advance, so the pass will not run again in this test.`
 		);
+		this.pass = pass;
+		this.waitMs = waitMs;
 		this.name = 'StalledMaintenancePassError';
 	}
 }
@@ -1877,8 +1877,12 @@ export function drivenDirectly<Service extends object>(
 	service: Service
 ): Service {
 	return new Proxy(service, {
-		get(target, property, receiver) {
-			const value: unknown = Reflect.get(target, property, receiver);
+		get(target, property) {
+			// Bind to the target, not the proxy: `#` private fields reject
+			// a proxy receiver, because the proxy's class did not declare
+			// them. The subrequest slice is already open for the call, so
+			// methods reached through `this` do not need the proxy again.
+			const value: unknown = Reflect.get(target, property, target);
 
 			if (typeof value !== 'function') {
 				return value;
@@ -1886,9 +1890,7 @@ export function drivenDirectly<Service extends object>(
 
 			return (...parameters: unknown[]): unknown =>
 				withSubrequestSlice((): unknown =>
-					withRowBudget((): unknown =>
-						Reflect.apply(value, receiver, parameters)
-					)
+					withRowBudget((): unknown => Reflect.apply(value, target, parameters))
 				);
 		}
 	});
@@ -3584,11 +3586,10 @@ function tenantWorkerFetch(
 What the commit socket said when it refused the commit.
 */
 export class CommitSocketError extends Error {
-	constructor(
-		public readonly status: number,
-		message: string
-	) {
+	public readonly status: number;
+	constructor(status: number, message: string) {
 		super(message);
+		this.status = status;
 		this.name = 'CommitSocketError';
 	}
 }
@@ -3597,8 +3598,10 @@ export class CommitSocketError extends Error {
 The HTTP response that refused a commit WebSocket upgrade.
 */
 export class CommitUpgradeError extends Error {
-	constructor(public readonly status: number) {
+	public readonly status: number;
+	constructor(status: number) {
 		super(`Commit WebSocket upgrade failed with HTTP ${String(status)}`);
+		this.status = status;
 		this.name = 'CommitUpgradeError';
 	}
 }
@@ -3607,8 +3610,10 @@ export class CommitUpgradeError extends Error {
 A deferred upload's verification settled on a non-servable verdict.
 */
 export class CommitVerdictError extends Error {
-	constructor(public readonly verdict: string) {
+	public readonly verdict: string;
+	constructor(verdict: string) {
 		super(`Upload verification settled on ${verdict}`);
+		this.verdict = verdict;
 		this.name = 'CommitVerdictError';
 	}
 }
@@ -3799,15 +3804,23 @@ export async function framesThroughProbe(
 }
 
 export class CommitFixturePassesExhaustedError extends Error {
+	public readonly uploadId: UploadId;
+	public readonly server: string;
+	public readonly passes: number;
+	public readonly conversation: ReturnType<CommitConversation['diagnostics']>;
 	constructor(
-		public readonly uploadId: UploadId,
-		public readonly server: string,
-		public readonly passes: number,
-		public readonly conversation: ReturnType<CommitConversation['diagnostics']>
+		uploadId: UploadId,
+		server: string,
+		passes: number,
+		conversation: ReturnType<CommitConversation['diagnostics']>
 	) {
 		super(
 			`The commit fixture used all ${String(passes)} verification passes for upload ${uploadId} on ${server} without a verdict. Conversation state: ${JSON.stringify(conversation)}`
 		);
+		this.uploadId = uploadId;
+		this.server = server;
+		this.passes = passes;
+		this.conversation = conversation;
 		this.name = 'CommitFixturePassesExhaustedError';
 	}
 }
@@ -3819,15 +3832,23 @@ Identifies a commit fixture that was still waiting when its test ended, as
 happens when the Vitest hang limit stops a test that never gets a frame.
 */
 export class CommitFixtureStalledError extends Error {
+	public readonly phase: CommitFixturePhase;
+	public readonly uploadId: UploadId;
+	public readonly server: string;
+	public readonly conversation: ReturnType<CommitConversation['diagnostics']>;
 	constructor(
-		public readonly phase: CommitFixturePhase,
-		public readonly uploadId: UploadId,
-		public readonly server: string,
-		public readonly conversation: ReturnType<CommitConversation['diagnostics']>
+		phase: CommitFixturePhase,
+		uploadId: UploadId,
+		server: string,
+		conversation: ReturnType<CommitConversation['diagnostics']>
 	) {
 		super(
 			`The commit fixture was still waiting for ${phase} for upload ${uploadId} on ${server} when its test ended. Conversation state: ${JSON.stringify(conversation)}`
 		);
+		this.phase = phase;
+		this.uploadId = uploadId;
+		this.server = server;
+		this.conversation = conversation;
 		this.name = 'CommitFixtureStalledError';
 	}
 }

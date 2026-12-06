@@ -463,13 +463,14 @@ export function isCompleteOnExpand(
 An expansion prerequisite that is not an earlier transition in the plan.
 */
 export class SchemaTransitionDependencyError extends Error {
-	constructor(
-		readonly transition: string,
-		readonly dependency: string
-	) {
+	public readonly transition: string;
+	public readonly dependency: string;
+	constructor(transition: string, dependency: string) {
 		super(
 			`Schema transition '${transition}' requires completion of '${dependency}', which must be an earlier transition in the plan`
 		);
+		this.transition = transition;
+		this.dependency = dependency;
 		this.name = 'SchemaTransitionDependencyError';
 	}
 }

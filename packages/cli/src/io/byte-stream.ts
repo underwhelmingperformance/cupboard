@@ -41,8 +41,11 @@ export class ByteAccumulator {
 	private readonly complete: Buffer[] = [];
 
 	private total = 0;
+	readonly #size: number;
 
-	constructor(private readonly size: number) {}
+	constructor(size: number) {
+		this.#size = size;
+	}
 
 	/**
 	How many bytes have been written in total.
@@ -55,17 +58,17 @@ export class ByteAccumulator {
 		this.total += bytes.byteLength;
 
 		for (let offset = 0; offset < bytes.byteLength;) {
-			this.piece ??= Buffer.allocUnsafeSlow(this.size);
+			this.piece ??= Buffer.allocUnsafeSlow(this.#size);
 
 			const copied = Math.min(
-				this.size - this.filled,
+				this.#size - this.filled,
 				bytes.byteLength - offset
 			);
 			this.piece.set(bytes.subarray(offset, offset + copied), this.filled);
 			this.filled += copied;
 			offset += copied;
 
-			if (this.filled < this.size) {
+			if (this.filled < this.#size) {
 				continue;
 			}
 

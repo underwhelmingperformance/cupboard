@@ -33,7 +33,10 @@ negotiates publication keeps every grant from its upgrade request.
 Expiry-sorted keys permit bounded cleanup of expired records.
 */
 export class CommitReuseGrantsService {
-	constructor(private readonly storage: DurableObjectStorage) {}
+	readonly #storage: DurableObjectStorage;
+	constructor(storage: DurableObjectStorage) {
+		this.#storage = storage;
+	}
 
 	async save(
 		sessionId: SessionId,
@@ -41,8 +44,8 @@ export class CommitReuseGrantsService {
 		grants: AuthorizationDetails,
 		hasPublication = false
 	): Promise<void> {
-		await armAlarmNoLaterThan(this.storage, expiresAt);
-		await this.storage.put(
+		await armAlarmNoLaterThan(this.#storage, expiresAt);
+		await this.#storage.put(
 			sessionKey(sessionId, expiresAt),
 			hasPublication ? grants : reuseGrants(grants)
 		);
@@ -63,7 +66,7 @@ export class CommitReuseGrantsService {
 			return [];
 		}
 
-		const stored = await this.storage.get(
+		const stored = await this.#storage.get(
 			sessionKey(session.sessionId, session.authenticatedUntil)
 		);
 		const parsed = authorizationDetailsSchema.safeParse(stored);
@@ -79,23 +82,23 @@ export class CommitReuseGrantsService {
 			return;
 		}
 
-		await this.storage.delete(
+		await this.#storage.delete(
 			sessionKey(session.sessionId, session.authenticatedUntil)
 		);
 	}
 
 	async cleanupExpired(now: number): Promise<void> {
-		const expired = await this.storage.list({
+		const expired = await this.#storage.list({
 			prefix: commitReuseGrantsPrefix,
 			end: `${expiryPrefix(now)}~`,
 			limit: cleanupPageSize
 		});
 
 		if (expired.size > 0) {
-			await this.storage.delete(expired.keys().toArray());
+			await this.#storage.delete(expired.keys().toArray());
 		}
 
-		const remaining = await this.storage.list({
+		const remaining = await this.#storage.list({
 			prefix: commitReuseGrantsPrefix,
 			limit: 1
 		});
@@ -108,6 +111,6 @@ export class CommitReuseGrantsService {
 		const expiresAt = Number(
 			first.slice(commitReuseGrantsPrefix.length).split(':', 1)[0]
 		);
-		await armAlarmNoLaterThan(this.storage, Math.max(now, expiresAt));
+		await armAlarmNoLaterThan(this.#storage, Math.max(now, expiresAt));
 	}
 }

@@ -79,13 +79,14 @@ Cloudflare returned a queue consumer that Cupboard must update, but the response
 had no consumer ID.
 */
 export class QueueConsumerIdMissingError extends CliError {
-	constructor(
-		public readonly queueId: QueueId,
-		public readonly scriptName: ScriptName
-	) {
+	public readonly queueId: QueueId;
+	public readonly scriptName: ScriptName;
+	constructor(queueId: QueueId, scriptName: ScriptName) {
 		super(
 			`Cloudflare returned the consumer for Worker ${scriptName} on queue ${queueId} with settings Cupboard must update, but the response had no consumer ID.`
 		);
+		this.queueId = queueId;
+		this.scriptName = scriptName;
 		this.name = 'QueueConsumerIdMissingError';
 	}
 }

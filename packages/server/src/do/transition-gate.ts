@@ -31,15 +31,20 @@ writes them before it uploads this build's Workers.
 export class TransitionGate {
 	private cached: TransitionStates = new Map();
 	private readAt = -Infinity;
+	readonly #d1: DrizzleD1Database<typeof d1Schema>;
+	readonly #now: () => number;
 
 	constructor(
-		private readonly d1: DrizzleD1Database<typeof d1Schema>,
-		private readonly now: () => number = () => Date.now()
-	) {}
+		d1: DrizzleD1Database<typeof d1Schema>,
+		now: () => number = () => Date.now()
+	) {
+		this.#d1 = d1;
+		this.#now = now;
+	}
 
 	private async read(): Promise<TransitionStates> {
 		try {
-			return await readWithOneRetry(() => readRecordedTransitions(this.d1));
+			return await readWithOneRetry(() => readRecordedTransitions(this.#d1));
 		} catch (error) {
 			throw transitionReadFailure('deployment-transition-read', error);
 		}
@@ -50,7 +55,7 @@ export class TransitionGate {
 	*/
 	async refresh(): Promise<void> {
 		this.cached = await this.read();
-		this.readAt = this.now();
+		this.readAt = this.#now();
 	}
 
 	/**
@@ -59,7 +64,7 @@ export class TransitionGate {
 	describes how rows that this build does not define are read.
 	*/
 	async hasReached(id: TransitionId, state: TransitionState): Promise<boolean> {
-		const moment = this.now();
+		const moment = this.#now();
 
 		if (moment - this.readAt >= transitionCacheMs) {
 			this.cached = await this.read();

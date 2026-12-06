@@ -27,13 +27,14 @@ export interface JobOutputProtection {
 }
 
 export class JobOutputProtectionError extends CodedError {
-	constructor(
-		readonly storePath: string,
-		readonly status: number | null
-	) {
+	public readonly storePath: string;
+	public readonly status: number | null;
+	constructor(storePath: string, status: number | null) {
 		super(
 			`Could not protect ${storePath} from garbage collection before publication (nix-store exited ${String(status)}).`
 		);
+		this.storePath = storePath;
+		this.status = status;
 		this.name = 'JobOutputProtectionError';
 	}
 }

@@ -52,7 +52,10 @@ Records, reads and clears the build inputs of the narinfo rows that a cache
 already has.
 */
 export class BuildInputsService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	// SQLite counts the stored build inputs, so the request can check the
 	// count and its budget before it loads the set. A row with another store
@@ -197,16 +200,16 @@ export class BuildInputsService {
 				status: 'absent'
 			}))
 		});
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 
 		if (cache === undefined) {
 			return absent();
 		}
 
-		new CacheClosureService(this.context).assertWritable(cache);
+		new CacheClosureService(this.#context).assertWritable(cache);
 
-		return this.context.db.transaction((tx) => {
-			if (this.context.cacheRepository.isRemoved(cache.id)) {
+		return this.#context.db.transaction((tx) => {
+			if (this.#context.cacheRepository.isRemoved(cache.id)) {
 				return absent();
 			}
 
@@ -267,11 +270,11 @@ export class BuildInputsService {
 		cacheScope: CacheScope,
 		storePathHash: StorePathHash
 	): BuildInputsReadResponse {
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 		const row =
 			cache === undefined
 				? undefined
-				: this.context.db
+				: this.#context.db
 						.select({
 							buildInputsJson: schema.narInfos.buildInputsJson,
 							buildInputsVersion: schema.narInfos.buildInputsVersion
@@ -326,14 +329,14 @@ export class BuildInputsService {
 				status: 'absent'
 			}))
 		});
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 
 		if (cache === undefined) {
 			return absent();
 		}
 
-		const response = this.context.db.transaction((tx) => {
-			if (this.context.cacheRepository.isRemoved(cache.id)) {
+		const response = this.#context.db.transaction((tx) => {
+			if (this.#context.cacheRepository.isRemoved(cache.id)) {
 				return absent();
 			}
 
@@ -374,7 +377,7 @@ export class BuildInputsService {
 			}
 
 			if (cleared.length > 0) {
-				new GarbageCollectionInputs(this.context).recordChange(cache);
+				new GarbageCollectionInputs(this.#context).recordChange(cache);
 			}
 
 			return {

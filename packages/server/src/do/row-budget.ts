@@ -39,9 +39,12 @@ The storage binding debits the budget as statements run, so a pass cannot
 spend rows the budget does not see.
 */
 class RowBudget {
+	readonly #rows: number;
 	readonly meter = new DatabaseCostMeter();
 
-	constructor(private readonly rows: number) {}
+	constructor(rows: number) {
+		this.#rows = rows;
+	}
 
 	get spent(): number {
 		// A cursor's totals are final only once nothing reads it any more, so
@@ -58,7 +61,7 @@ class RowBudget {
 			return 0;
 		}
 
-		return Math.max(0, this.rows - this.spent);
+		return Math.max(0, this.#rows - this.spent);
 	}
 }
 

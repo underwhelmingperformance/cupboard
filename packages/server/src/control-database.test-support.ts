@@ -41,11 +41,13 @@ function asD1Database(database: unknown): D1Database {
 
 class ControlTestDatabase implements D1Database {
 	private bookmark = env.CUPBOARD_DB.withSession('first-primary').getBookmark();
+	readonly #service: Fetcher;
+	#session?: string;
 
-	constructor(
-		private readonly service: Fetcher,
-		private session?: string
-	) {}
+	constructor(service: Fetcher, session?: string) {
+		this.#service = service;
+		this.#session = session;
+	}
 
 	async execute(
 		operation: string,
@@ -55,7 +57,7 @@ class ControlTestDatabase implements D1Database {
 			readonly hasColumnNames?: boolean;
 		} = {}
 	): Promise<unknown> {
-		const response = await this.service.fetch(
+		const response = await this.#service.fetch(
 			'https://control-database.test/',
 			{
 				method: 'POST',
@@ -64,7 +66,7 @@ class ControlTestDatabase implements D1Database {
 					statements,
 					columnNames: options.hasColumnNames ?? false,
 					column: options.column,
-					session: this.session
+					session: this.#session
 				})
 			}
 		);
@@ -79,7 +81,7 @@ class ControlTestDatabase implements D1Database {
 			.parse(result);
 		this.bookmark = parsed.bookmark;
 		if (typeof parsed.bookmark === 'string') {
-			this.session = parsed.bookmark;
+			this.#session = parsed.bookmark;
 		}
 		return parsed.value;
 	}
@@ -115,7 +117,7 @@ class ControlTestDatabase implements D1Database {
 	withSession(
 		constraint: D1SessionBookmark = 'first-unconstrained'
 	): D1DatabaseSession {
-		const session = new ControlTestDatabase(this.service, constraint);
+		const session = new ControlTestDatabase(this.#service, constraint);
 		// The session binding is an abstract runtime class that cannot be
 		// constructed in the workers test pool, so the session is assembled
 		// on a plain prototype and asserted to the binding type.
@@ -136,14 +138,16 @@ class ControlTestDatabase implements D1Database {
 }
 
 class ControlTestStatement implements D1PreparedStatement {
-	constructor(
-		private readonly database: ControlTestDatabase,
-		readonly query: Statement
-	) {}
+	readonly #database: ControlTestDatabase;
+	public readonly query: Statement;
+	constructor(database: ControlTestDatabase, query: Statement) {
+		this.query = query;
+		this.#database = database;
+	}
 
 	bind(...values: unknown[]): D1PreparedStatement {
 		return asD1PreparedStatement(
-			new ControlTestStatement(this.database, {
+			new ControlTestStatement(this.#database, {
 				sql: this.query.sql,
 				values
 			})
@@ -151,20 +155,20 @@ class ControlTestStatement implements D1PreparedStatement {
 	}
 
 	async first<T = Record<string, unknown>>(column?: string): Promise<T | null> {
-		return (await this.database.execute('first', [this.query], {
+		return (await this.#database.execute('first', [this.query], {
 			column
 		})) as T | null;
 	}
 
 	async run<T = Record<string, unknown>>(): Promise<D1Result<T>> {
 		return resultSchema.parse(
-			await this.database.execute('run', [this.query])
+			await this.#database.execute('run', [this.query])
 		) as D1Result<T>;
 	}
 
 	async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
 		return resultSchema.parse(
-			await this.database.execute('all', [this.query])
+			await this.#database.execute('all', [this.query])
 		) as D1Result<T>;
 	}
 
@@ -175,7 +179,7 @@ class ControlTestStatement implements D1PreparedStatement {
 	async raw<T = unknown[]>(options?: {
 		columnNames?: boolean;
 	}): Promise<T[] | [string[], ...T[]]> {
-		const result = await this.database.execute('raw', [this.query], {
+		const result = await this.#database.execute('raw', [this.query], {
 			hasColumnNames: options?.columnNames
 		});
 		return z.array(z.array(z.unknown())).parse(result) as

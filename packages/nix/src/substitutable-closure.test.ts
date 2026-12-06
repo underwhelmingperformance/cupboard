@@ -54,14 +54,19 @@ function offer(downloadSize = 0, narSize = 0, narHash = sameBytes): Offer {
 }
 
 class FakeStore {
+	readonly #local: ReadonlyMap<StorePathString, NixValidPathInfo>;
+	readonly #offers: ReadonlyMap<StorePathString, Offer>;
 	readonly heldBatches: (readonly StorePathString[])[] = [];
 
 	readonly offeredBatches: (readonly StorePathString[])[] = [];
 
 	constructor(
-		private readonly local: ReadonlyMap<StorePathString, NixValidPathInfo>,
-		private readonly offers: ReadonlyMap<StorePathString, Offer>
-	) {}
+		local: ReadonlyMap<StorePathString, NixValidPathInfo>,
+		offers: ReadonlyMap<StorePathString, Offer>
+	) {
+		this.#local = local;
+		this.#offers = offers;
+	}
 
 	get queries(): SubstitutableClosureQueries {
 		return { heldLocally: this.heldLocally, offered: this.offered };
@@ -73,7 +78,7 @@ class FakeStore {
 
 			return Promise.resolve(
 				storePaths.flatMap((storePath) => {
-					const info = this.local.get(storePath);
+					const info = this.#local.get(storePath);
 
 					return info === undefined ? [] : [info];
 				})
@@ -86,7 +91,7 @@ class FakeStore {
 			this.offeredBatches.push(storePaths);
 
 			const infos = storePaths.flatMap((storePath): NixSubstituterOffer[] => {
-				const found = this.offers.get(storePath);
+				const found = this.#offers.get(storePath);
 
 				return found === undefined
 					? []

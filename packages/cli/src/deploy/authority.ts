@@ -172,10 +172,12 @@ export class AdminTokenRequiredError extends CliError {
 	refusal.
 	*/
 	readonly isAfterLogin: boolean;
+	public readonly url: URL;
+	public readonly admin: OwnerBinding;
 
 	constructor(
-		public readonly url: URL,
-		public readonly admin: OwnerBinding,
+		url: URL,
+		admin: OwnerBinding,
 		options: { readonly cause: unknown; readonly isAfterLogin?: boolean }
 	) {
 		const afterLoginAdvice =
@@ -205,6 +207,8 @@ export class AdminTokenRequiredError extends CliError {
 				'changed.',
 			{ cause: options.cause }
 		);
+		this.url = url;
+		this.admin = admin;
 		this.name = 'AdminTokenRequiredError';
 		this.humanMessage = `Updating this deployment requires its administrator. Sign in with \`${adminLoginCommand(url, admin)}\`. If access is still refused, restore the administrator’s permissions as described in docs/operator/operators.md, then rerun cupboard deploy. Nothing was changed.`;
 		this.isAfterLogin = options.isAfterLogin === true;
@@ -221,7 +225,8 @@ custom domain on an account without a workers.dev subdomain.
 */
 export class AdminNewUrlMissingError extends CliError {
 	override readonly humanMessage = this.message;
-	constructor(public readonly admin: OwnerBinding) {
+	public readonly admin: OwnerBinding;
+	constructor(admin: OwnerBinding) {
 		super(
 			`This deployment is administered by ${principalLabel(admin)}, and the ` +
 				'plan leaves it without a URL, so the deploy would not be able to ' +
@@ -230,6 +235,7 @@ export class AdminNewUrlMissingError extends CliError {
 				'the Cloudflare dashboard (Workers & Pages), then re-run ' +
 				'`cupboard init`. Nothing was changed.'
 		);
+		this.admin = admin;
 		this.name = 'AdminNewUrlMissingError';
 	}
 }
@@ -249,7 +255,8 @@ export class StoredSessionMismatchError extends CliError {
 
 export class AdminDeploymentUrlMissingError extends CliError {
 	override readonly humanMessage: string;
-	constructor(public readonly admin: OwnerBinding) {
+	public readonly admin: OwnerBinding;
+	constructor(admin: OwnerBinding) {
 		super(
 			`This deployment is administered by ${principalLabel(admin)}, but it ` +
 				'has no URL to check an admin token against. Register a ' +
@@ -257,6 +264,7 @@ export class AdminDeploymentUrlMissingError extends CliError {
 				'Pages) or route a custom domain to the control Worker, then ' +
 				're-run `cupboard init`. Nothing was changed.'
 		);
+		this.admin = admin;
 		this.name = 'AdminDeploymentUrlMissingError';
 		this.humanMessage =
 			'This deployment has an administrator but no reachable URL for checking administrator access. Register a workers.dev subdomain or configure a custom domain in Cloudflare, then rerun cupboard deploy. Nothing was changed.';
@@ -277,11 +285,15 @@ the admin in a database that the Workers are no longer bound to.
 */
 export class AdminDatabaseMismatchError extends CliError {
 	override readonly humanMessage: string;
+	public readonly boundDatabase: string;
+	public readonly plannedDatabase: string | undefined;
+	public readonly admin: OwnerBinding;
+	public readonly recordedIn: AdminRecordedIn;
 	constructor(
-		public readonly boundDatabase: string,
-		public readonly plannedDatabase: string | undefined,
-		public readonly admin: OwnerBinding,
-		public readonly recordedIn: AdminRecordedIn
+		boundDatabase: string,
+		plannedDatabase: string | undefined,
+		admin: OwnerBinding,
+		recordedIn: AdminRecordedIn
 	) {
 		const bound = boundDatabase;
 		const planned = plannedDatabase ?? 'no control database';
@@ -299,6 +311,10 @@ export class AdminDatabaseMismatchError extends CliError {
 				'"Changing the control database" in docs/operator/deploying.md. ' +
 				'Nothing was changed.'
 		);
+		this.boundDatabase = boundDatabase;
+		this.plannedDatabase = plannedDatabase;
+		this.admin = admin;
+		this.recordedIn = recordedIn;
 		this.name = 'AdminDatabaseMismatchError';
 		this.humanMessage = `The plan selects ${plannedDatabase ?? 'no database'}, but this deployment uses ${boundDatabase}. Select ${boundDatabase} in the plan, or follow the database-change procedure in docs/operator/deploying.md. Nothing was changed.`;
 	}
@@ -311,10 +327,13 @@ deployment until the control Worker is redeployed.
 */
 export class AdminControlWorkerMissingError extends CliError {
 	override readonly humanMessage: string;
+	public readonly admin: OwnerBinding;
+	public readonly controlScriptName: string;
+	public readonly adminDatabase: string | undefined;
 	constructor(
-		public readonly admin: OwnerBinding,
-		public readonly controlScriptName: string,
-		public readonly adminDatabase: string | undefined
+		admin: OwnerBinding,
+		controlScriptName: string,
+		adminDatabase: string | undefined
 	) {
 		const binding =
 			adminDatabase === undefined
@@ -329,6 +348,9 @@ export class AdminControlWorkerMissingError extends CliError {
 				'deleted" in docs/operator/deploying.md, then re-run ' +
 				'`cupboard init`. Nothing was changed.'
 		);
+		this.admin = admin;
+		this.controlScriptName = controlScriptName;
+		this.adminDatabase = adminDatabase;
 		this.name = 'AdminControlWorkerMissingError';
 		this.humanMessage = `The deployment service ${controlScriptName} was deleted. Restore the service with its existing database using the recovery procedure in docs/operator/deploying.md, then rerun cupboard deploy. Nothing was changed.`;
 	}
@@ -346,11 +368,14 @@ export class AdminTokenForNewUrlRequiredError extends CliError {
 	False for a run with `--github-oidc`, which never reads a stored session.
 	*/
 	readonly readsStoredSessions: boolean;
+	public readonly url: URL;
+	public readonly newUrl: URL;
+	public readonly admin: OwnerBinding;
 
 	constructor(
-		public readonly url: URL,
-		public readonly newUrl: URL,
-		public readonly admin: OwnerBinding,
+		url: URL,
+		newUrl: URL,
+		admin: OwnerBinding,
 		options: {
 			readonly cause?: unknown;
 			readonly readsStoredSessions: boolean;
@@ -376,6 +401,9 @@ export class AdminTokenForNewUrlRequiredError extends CliError {
 				`${advice}. Nothing was changed.`,
 			options.cause === undefined ? undefined : { cause: options.cause }
 		);
+		this.url = url;
+		this.newUrl = newUrl;
+		this.admin = admin;
 		this.name = 'AdminTokenForNewUrlRequiredError';
 		this.readsStoredSessions = options.readsStoredSessions;
 	}
@@ -525,10 +553,13 @@ has no `instance.get` procedure.
 */
 export class AdminCheckFailedError extends CliError {
 	override readonly humanMessage: string;
+	public readonly url: URL;
+	public readonly admin: OwnerBinding;
+	public readonly failure: AdminCheckFailure;
 	constructor(
-		public readonly url: URL,
-		public readonly admin: OwnerBinding,
-		public readonly failure: AdminCheckFailure,
+		url: URL,
+		admin: OwnerBinding,
+		failure: AdminCheckFailure,
 		controlScriptName: string,
 		options: { readonly cause: unknown }
 	) {
@@ -539,6 +570,9 @@ export class AdminCheckFailedError extends CliError {
 				'was changed.',
 			options
 		);
+		this.url = url;
+		this.admin = admin;
+		this.failure = failure;
 		this.name = 'AdminCheckFailedError';
 		this.humanMessage = `Administrator access could not be checked at ${url.origin}. Check that the deployment is reachable and compatible with this CLI, then rerun cupboard deploy. Nothing was changed. Use --debug for the diagnostic.`;
 	}
@@ -555,10 +589,9 @@ The login as the admin returned an identity other than the admin.
 */
 export class AdminLoginMismatchError extends CliError {
 	override readonly humanMessage = this.message;
-	constructor(
-		public readonly admin: OwnerBinding,
-		public readonly presented: Principal | undefined
-	) {
+	public readonly admin: OwnerBinding;
+	public readonly presented: Principal | undefined;
+	constructor(admin: OwnerBinding, presented: Principal | undefined) {
 		const presentedText =
 			presented === undefined
 				? 'an id_token without an issuer and subject'
@@ -571,6 +604,8 @@ export class AdminLoginMismatchError extends CliError {
 				'the browser first if needed, and re-run `cupboard init`. Nothing ' +
 				'was changed.'
 		);
+		this.admin = admin;
+		this.presented = presented;
 		this.name = 'AdminLoginMismatchError';
 	}
 }

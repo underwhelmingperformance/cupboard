@@ -27,11 +27,14 @@ import {
 // added the column, breaking the next deploy. Replaying the whole sequence here
 // catches such a duplicate before it reaches D1.
 export class MigrationApplyError extends CodedError {
+	public readonly file: string;
+	public readonly statement: string;
+	public readonly context: string;
 	constructor(
-		public readonly file: string,
-		public readonly statement: string,
+		file: string,
+		statement: string,
 		cause: unknown,
-		public readonly context = 'in name order'
+		context = 'in name order'
 	) {
 		const detail = cause instanceof Error ? cause.message : String(cause);
 
@@ -39,6 +42,9 @@ export class MigrationApplyError extends CodedError {
 			`D1 migration ${file} failed to apply ${context}:\n${statement}\n${detail}`,
 			{ cause }
 		);
+		this.file = file;
+		this.statement = statement;
+		this.context = context;
 		this.name = 'MigrationApplyError';
 	}
 }
@@ -51,13 +57,14 @@ from the name order. This check fails when the two orders differ, before a
 deploy runs.
 */
 export class MigrationJournalOrderError extends CodedError {
-	constructor(
-		public readonly files: readonly string[],
-		public readonly journal: readonly string[]
-	) {
+	public readonly files: readonly string[];
+	public readonly journal: readonly string[];
+	constructor(files: readonly string[], journal: readonly string[]) {
 		super(
 			`The D1 migration files and the journal disagree.\nFiles, in name order: ${files.join(', ')}\nJournal: ${journal.join(', ')}`
 		);
+		this.files = files;
+		this.journal = journal;
 		this.name = 'MigrationJournalOrderError';
 	}
 }
@@ -69,13 +76,14 @@ refuses an artifact whose files do not match; this check fails before a
 deploy runs.
 */
 export class TransitionSequenceError extends CodedError {
-	constructor(
-		public readonly files: readonly string[],
-		public readonly transitions: readonly string[]
-	) {
+	public readonly files: readonly string[];
+	public readonly transitions: readonly string[];
+	constructor(files: readonly string[], transitions: readonly string[]) {
 		super(
 			`The D1 migration files and the schema transitions in @cupboard/protocol/deployment disagree.\nFiles, in name order: ${files.join(', ')}\nTransitions: ${transitions.join(', ')}`
 		);
+		this.files = files;
+		this.transitions = transitions;
 		this.name = 'TransitionSequenceError';
 	}
 }
@@ -86,14 +94,16 @@ contract files must sort after every expand file. Otherwise the deploy would
 apply them out of name order.
 */
 export class ContractOrderError extends CodedError {
-	constructor(
-		public readonly transition: string,
-		public readonly lastExpand: string,
-		public readonly firstContract: string
-	) {
+	public readonly transition: string;
+	public readonly lastExpand: string;
+	public readonly firstContract: string;
+	constructor(transition: string, lastExpand: string, firstContract: string) {
 		super(
 			`Transition ${transition}: contract ${firstContract} sorts before expand ${lastExpand}`
 		);
+		this.transition = transition;
+		this.lastExpand = lastExpand;
+		this.firstContract = firstContract;
 		this.name = 'ContractOrderError';
 	}
 }
@@ -170,14 +180,20 @@ still produce a different schema, for example by creating a table or index
 with `IF NOT EXISTS` or by adding a column.
 */
 export class MigrationSchemaMismatchError extends CodedError {
+	public readonly context: string;
+	public readonly missing: readonly string[];
+	public readonly unexpected: readonly string[];
 	constructor(
-		public readonly context: string,
-		public readonly missing: readonly string[],
-		public readonly unexpected: readonly string[]
+		context: string,
+		missing: readonly string[],
+		unexpected: readonly string[]
 	) {
 		super(
 			`Applying the D1 migrations ${context} produces a different schema from applying them in name order.\nOnly in name order: ${missing.join('; ') || '(none)'}\nOnly ${context}: ${unexpected.join('; ') || '(none)'}`
 		);
+		this.context = context;
+		this.missing = missing;
+		this.unexpected = unexpected;
 		this.name = 'MigrationSchemaMismatchError';
 	}
 }

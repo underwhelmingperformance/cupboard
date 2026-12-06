@@ -356,16 +356,24 @@ export class SigningKeysService {
 	private keysPromise: Promise<readonly SigningKey[]> | undefined;
 	private publicKeyBody: TextBody | undefined;
 	private readonly purgeBackoff: CachePurgeBackoff;
+	readonly #context: ServerContext;
+	readonly #narInfoObjects: NarInfoObjectsService;
+	readonly #purgeRetryPolicy: CachePurgeRetryPolicy;
+	readonly #now: () => number;
+	readonly #purgePace: BackfillPurgePace;
 
 	constructor(
-		private readonly context: ServerContext,
-		private readonly narInfoObjects: NarInfoObjectsService,
-		private readonly purgeRetryPolicy: CachePurgeRetryPolicy = new CachePurgeRetryPolicy(),
-		private readonly now: () => number = () => Date.now(),
-		private readonly purgePace: BackfillPurgePace = new BackfillPurgePace(
-			context
-		)
+		context: ServerContext,
+		narInfoObjects: NarInfoObjectsService,
+		purgeRetryPolicy: CachePurgeRetryPolicy = new CachePurgeRetryPolicy(),
+		now: () => number = () => Date.now(),
+		purgePace: BackfillPurgePace = new BackfillPurgePace(context)
 	) {
+		this.#context = context;
+		this.#narInfoObjects = narInfoObjects;
+		this.#purgeRetryPolicy = purgeRetryPolicy;
+		this.#now = now;
+		this.#purgePace = purgePace;
 		this.purgeBackoff = new CachePurgeBackoff(
 			context.ctx.storage,
 			context.db,
@@ -389,7 +397,7 @@ export class SigningKeysService {
 	}
 
 	private async instanceName(): Promise<InstanceName> {
-		const configured = await this.context.d1
+		const configured = await this.#context.d1
 			.select({ name: d1Schema.instanceConfig.name })
 			.from(d1Schema.instanceConfig)
 			.get();
@@ -405,7 +413,7 @@ export class SigningKeysService {
 		const nextGeneration = signingKeyGenerationSchema.parse(
 			Math.max(0, ...keys.map((key) => key.generation)) + 1
 		);
-		const existing = this.context.db
+		const existing = this.#context.db
 			.select()
 			.from(schema.signingKeySequence)
 			.where(eq(schema.signingKeySequence.id, sequenceId))
@@ -415,7 +423,7 @@ export class SigningKeysService {
 			return;
 		}
 
-		this.context.db
+		this.#context.db
 			.insert(schema.signingKeySequence)
 			.values({ id: sequenceId, nextGeneration })
 			.run();
@@ -467,7 +475,7 @@ export class SigningKeysService {
 			next = signingKeyGenerationSchema.parse(Math.max(next, generation + 1));
 
 			if (generation !== row.generation) {
-				this.context.db
+				this.#context.db
 					.update(schema.signingKeys)
 					.set({ generation })
 					.where(eq(schema.signingKeys.id, row.id))
@@ -479,7 +487,7 @@ export class SigningKeysService {
 	}
 
 	private async loadOrCreateKeys(): Promise<readonly SigningKey[]> {
-		const storedRows = this.context.db.select().from(schema.signingKeys).all();
+		const storedRows = this.#context.db.select().from(schema.signingKeys).all();
 
 		if (storedRows.length > 0) {
 			const keys = this.reconcileLegacyGenerations(storedRows)
@@ -495,13 +503,13 @@ export class SigningKeysService {
 		const generation = signingKeyGenerationSchema.parse(1);
 		const name = signingKeyName(
 			await this.instanceName(),
-			this.context.requireTenant(),
+			this.#context.requireTenant(),
 			generation
 		);
 		const generated = await generateSigningKey(name);
 		const createdAt = isoTimestamp(new Date());
 
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.insert(schema.signingKeys)
 				.values({
 					id: bootstrapKeyId,
@@ -548,7 +556,7 @@ export class SigningKeysService {
 
 	private remaining(generation: SigningKeyGeneration): number {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ value: count() })
 				.from(schema.narInfos)
 				.where(
@@ -564,7 +572,7 @@ export class SigningKeysService {
 
 	private hasRemaining(generation: SigningKeyGeneration): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ cache: schema.narInfos.cacheId })
 				.from(schema.narInfos)
 				.where(
@@ -588,7 +596,7 @@ export class SigningKeysService {
 			return;
 		}
 
-		const existing = this.context.db
+		const existing = this.#context.db
 			.select()
 			.from(schema.signingKeyBackfills)
 			.where(eq(schema.signingKeyBackfills.keyId, target.id))
@@ -596,7 +604,7 @@ export class SigningKeysService {
 
 		if (existing === undefined) {
 			const startedAt = isoTimestamp(new Date());
-			this.context.db
+			this.#context.db
 				.insert(schema.signingKeyBackfills)
 				.values({
 					keyId: target.id,
@@ -616,7 +624,7 @@ export class SigningKeysService {
 		}
 
 		const updatedAt = isoTimestamp(new Date());
-		this.context.db
+		this.#context.db
 			.update(schema.signingKeyBackfills)
 			.set({
 				state: 'running',
@@ -628,13 +636,13 @@ export class SigningKeysService {
 	}
 
 	private async ensureBackfillAlarm(): Promise<void> {
-		const unfinished = this.context.db
+		const unfinished = this.#context.db
 			.select({ keyId: schema.signingKeyBackfills.keyId })
 			.from(schema.signingKeyBackfills)
 			.where(ne(schema.signingKeyBackfills.state, 'complete'))
 			.limit(1)
 			.get();
-		const continuation = this.context.db
+		const continuation = this.#context.db
 			.select({ id: schema.cachePurgeContinuations.id })
 			.from(schema.cachePurgeContinuations)
 			.where(eq(schema.cachePurgeContinuations.kind, 'backfill'))
@@ -642,15 +650,15 @@ export class SigningKeysService {
 			.get();
 
 		if (unfinished !== undefined || continuation !== undefined) {
-			await armAlarmNoLaterThan(this.context.ctx.storage, Date.now());
+			await armAlarmNoLaterThan(this.#context.ctx.storage, Date.now());
 		}
 	}
 
 	private async armBackfillAlarm(): Promise<void> {
-		const now = this.now();
+		const now = this.#now();
 
 		await armAlarmNoLaterThan(
-			this.context.ctx.storage,
+			this.#context.ctx.storage,
 			(await this.backfillWorkAt(now)) ?? now
 		);
 	}
@@ -716,7 +724,7 @@ export class SigningKeysService {
 			eq(schema.narInfos.generation, table.narInfoGeneration)
 		);
 		const total =
-			this.context.db
+			this.#context.db
 				.select({ value: count() })
 				.from(table)
 				.innerJoin(schema.narInfos, joined)
@@ -727,7 +735,7 @@ export class SigningKeysService {
 			return undefined;
 		}
 
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({
 				storePath: schema.narInfos.storePath,
 				cacheId: table.cacheId,
@@ -762,7 +770,7 @@ export class SigningKeysService {
 
 	private entries(keys: readonly SigningKey[]): SigningKeyEntryInput[] {
 		const backfills = new Map(
-			this.context.db
+			this.#context.db
 				.select()
 				.from(schema.signingKeyBackfills)
 				.all()
@@ -786,7 +794,7 @@ export class SigningKeysService {
 		const narInfos = schema.narInfos;
 
 		return (
-			this.context.db
+			this.#context.db
 				.select({
 					value: sql<number>`count(distinct ${table.cacheId} || ':' || ${table.storePathHash})`
 				})
@@ -868,7 +876,7 @@ export class SigningKeysService {
 		}
 
 		return (
-			this.context.db
+			this.#context.db
 				.select({ cache: schema.narInfos.cacheId })
 				.from(schema.narInfos)
 				.where(
@@ -888,7 +896,7 @@ export class SigningKeysService {
 		const table = schema.cachePurgeContinuations;
 
 		return (
-			this.context.db
+			this.#context.db
 				.select({ rows: count() })
 				.from(table)
 				.where(
@@ -938,8 +946,8 @@ export class SigningKeysService {
 	}
 
 	private async stageBackfill(row: BackfillRow): Promise<number> {
-		return this.context.criticalSection(async () => {
-			const rows = this.context.db
+		return this.#context.criticalSection(async () => {
+			const rows = this.#context.db
 				.select()
 				.from(schema.narInfos)
 				.where(
@@ -983,16 +991,16 @@ export class SigningKeysService {
 				rendered.push({ row: narInfoRow, sigs });
 			}
 
-			const createdAt = isoTimestamp(new Date(this.now()));
+			const createdAt = isoTimestamp(new Date(this.#now()));
 			const expiresAt = isoTimestamp(
-				new Date(this.now() + narInfoCacheTtlSeconds * 1000)
+				new Date(this.#now() + narInfoCacheTtlSeconds * 1000)
 			);
 			const continuationId = crypto.randomUUID();
 			const entries: PurgeEntry[] = [];
 			const failures: PublicationFailure[] = [];
 			let unregistered = 0;
 
-			this.context.db.transaction((tx) => {
+			this.#context.db.transaction((tx) => {
 				for (const item of rendered) {
 					const cache = this.registeredCache(item.row.cacheId);
 
@@ -1049,7 +1057,7 @@ export class SigningKeysService {
 						narInfoGeneration: updated.generation,
 						targetGeneration: row.generation,
 						tag: narInfoCacheTag(
-							this.context.requireTenant(),
+							this.#context.requireTenant(),
 							cache.scope,
 							updated.storePathHash
 						)
@@ -1109,7 +1117,7 @@ export class SigningKeysService {
 	// the cache registry.
 	private registeredCache(cacheId: CacheId): ResolvedCache | undefined {
 		try {
-			return this.context.cacheRepository.resolvedForId(cacheId);
+			return this.#context.cacheRepository.resolvedForId(cacheId);
 		} catch (error) {
 			if (error instanceof CacheIdentityMissingError) {
 				return undefined;
@@ -1283,7 +1291,7 @@ export class SigningKeysService {
 		entry: PurgeEntry,
 		hasFailedBefore: boolean
 	): Promise<PublicationFailure | undefined> {
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -1322,7 +1330,7 @@ export class SigningKeysService {
 			return { entry, error: signed };
 		}
 
-		const blob = await this.narInfoObjects.blobFields(signed.narHash);
+		const blob = await this.#narInfoObjects.blobFields(signed.narHash);
 
 		// Without the blob row the pass cannot write the narinfo object, so the
 		// object that readers are served keeps its old signatures. Recording
@@ -1337,7 +1345,7 @@ export class SigningKeysService {
 		let narInfo: NarInfo;
 
 		try {
-			narInfo = this.narInfoObjects.buildNarInfo(signed, blob);
+			narInfo = this.#narInfoObjects.buildNarInfo(signed, blob);
 			narInfo.render();
 		} catch (error) {
 			return {
@@ -1352,7 +1360,7 @@ export class SigningKeysService {
 			};
 		}
 
-		await this.narInfoObjects.publishNarInfoObject(
+		await this.#narInfoObjects.publishNarInfoObject(
 			cache,
 			entry.storePathHash,
 			entry.narInfoGeneration,
@@ -1395,7 +1403,7 @@ export class SigningKeysService {
 			return row;
 		}
 
-		const updated = this.context.db
+		const updated = this.#context.db
 			.update(schema.narInfos)
 			.set({ sigsJson })
 			.where(
@@ -1430,7 +1438,7 @@ export class SigningKeysService {
 		failed: FailedEntries | undefined,
 		now: IsoTimestamp
 	): ContinuationSettlement {
-		return this.context.db.transaction((tx) => {
+		return this.#context.db.transaction((tx) => {
 			let resigned = 0;
 
 			for (const entry of entries) {
@@ -1563,7 +1571,7 @@ export class SigningKeysService {
 		// Otherwise the binding would refuse a call part of the way through every
 		// attempt at the same page, and each attempt would fail as a whole.
 		const limit = Math.min(
-			backfillEntriesPerPass(this.context.subrequestsPerInvocation),
+			backfillEntriesPerPass(this.#context.subrequestsPerInvocation),
 			affordableSubrequestOperations(
 				subrequestsPerBackfillEntry,
 				subrequestsPerBackfillPurge
@@ -1579,7 +1587,7 @@ export class SigningKeysService {
 
 		const table = schema.cachePurgeContinuations;
 		let room = limit - first.entries.length;
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select()
 			.from(table)
 			.where(
@@ -1608,7 +1616,7 @@ export class SigningKeysService {
 
 	private hasBackfillContinuation(): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ id: schema.cachePurgeContinuations.id })
 				.from(schema.cachePurgeContinuations)
 				.where(eq(schema.cachePurgeContinuations.kind, 'backfill'))
@@ -1656,36 +1664,36 @@ export class SigningKeysService {
 		'none' | 'turn' | 'settled' | 'partial' | 'retrying' | 'waiting' | 'paced'
 	> {
 		this.reclassifyEarlierFailedRows();
-		const next = await this.nextBackfillRow(this.now());
+		const next = await this.nextBackfillRow(this.#now());
 
 		if (next === undefined) {
 			return 'none';
 		}
 
-		if (next.dueAt > this.now()) {
+		if (next.dueAt > this.#now()) {
 			return 'turn';
 		}
 
 		const continuation = next.row;
-		const dueAt = await this.attemptDueAt(this.now());
+		const dueAt = await this.attemptDueAt(this.#now());
 
-		if (dueAt > this.now()) {
-			await armAlarmNoLaterThan(this.context.ctx.storage, dueAt);
+		if (dueAt > this.#now()) {
+			await armAlarmNoLaterThan(this.#context.ctx.storage, dueAt);
 
 			return 'waiting';
 		}
 
-		const knownNextAt = await this.purgePace.knownNextAt();
+		const knownNextAt = await this.#purgePace.knownNextAt();
 
-		if (knownNextAt !== undefined && knownNextAt > this.now()) {
+		if (knownNextAt !== undefined && knownNextAt > this.#now()) {
 			return 'paced';
 		}
 
-		const now = isoTimestamp(new Date(this.now()));
+		const now = isoTimestamp(new Date(this.#now()));
 		let claim: BackfillPurgeClaim;
 
 		try {
-			claim = await this.purgePace.claim(this.now());
+			claim = await this.#purgePace.claim(this.#now());
 		} catch (error) {
 			await this.recordClaimFailure(continuation, error, now);
 
@@ -1697,8 +1705,8 @@ export class SigningKeysService {
 		}
 
 		if (continuation.priority === failingBackfillPriority) {
-			await this.context.ctx.storage.put(failingRowTurnKey, {
-				notBefore: this.now() + failingRowTurnMs
+			await this.#context.ctx.storage.put(failingRowTurnKey, {
+				notBefore: this.#now() + failingRowTurnMs
 			});
 		}
 
@@ -1726,7 +1734,7 @@ export class SigningKeysService {
 
 		if (published.length > 0) {
 			try {
-				await this.context.purgeCacheTags(published.map((entry) => entry.tag));
+				await this.#context.purgeCacheTags(published.map((entry) => entry.tag));
 			} catch (error) {
 				await this.recordAttemptFailure(
 					continuation,
@@ -1805,7 +1813,7 @@ export class SigningKeysService {
 		now: IsoTimestamp
 	): Promise<void> {
 		const message = errorMessage(error);
-		this.context.db
+		this.#context.db
 			.update(schema.cachePurgeContinuations)
 			.set({ lastAttemptAt: now, lastError: message })
 			.where(eq(schema.cachePurgeContinuations.id, continuation.id))
@@ -1816,8 +1824,8 @@ export class SigningKeysService {
 		}
 
 		await armAlarmNoLaterThan(
-			this.context.ctx.storage,
-			this.now() + noProgressRetryMs
+			this.#context.ctx.storage,
+			this.#now() + noProgressRetryMs
 		);
 	}
 
@@ -1832,9 +1840,9 @@ export class SigningKeysService {
 		operation: 'resigning' | 'cache-purge',
 		now: IsoTimestamp
 	): Promise<void> {
-		const failedAt = this.now();
+		const failedAt = this.#now();
 		const message = errorMessage(error);
-		this.context.db
+		this.#context.db
 			.update(schema.cachePurgeContinuations)
 			.set({
 				lastAttemptAt: isoTimestamp(new Date(failedAt)),
@@ -1848,8 +1856,8 @@ export class SigningKeysService {
 		} else {
 			const previous = await this.attemptRetry();
 			const failures = (previous?.failures ?? 0) + 1;
-			await this.context.ctx.storage.put(attemptRetryKey, {
-				notBefore: this.purgeRetryPolicy.nextAttemptAt(
+			await this.#context.ctx.storage.put(attemptRetryKey, {
+				notBefore: this.#purgeRetryPolicy.nextAttemptAt(
 					error,
 					failures,
 					failedAt
@@ -1863,7 +1871,7 @@ export class SigningKeysService {
 		}
 
 		await armAlarmNoLaterThan(
-			this.context.ctx.storage,
+			this.#context.ctx.storage,
 			await this.attemptDueAt(failedAt)
 		);
 	}
@@ -1871,7 +1879,7 @@ export class SigningKeysService {
 	private async attemptRetry(): Promise<
 		z.infer<typeof attemptRetrySchema> | undefined
 	> {
-		const stored = await this.context.ctx.storage.get(attemptRetryKey);
+		const stored = await this.#context.ctx.storage.get(attemptRetryKey);
 
 		return stored === undefined ? undefined : attemptRetrySchema.parse(stored);
 	}
@@ -1894,11 +1902,14 @@ export class SigningKeysService {
 			return;
 		}
 
-		await this.context.ctx.storage.delete(attemptRetryKey);
+		await this.#context.ctx.storage.delete(attemptRetryKey);
 	}
 
 	private async forgetBackfillWaits(): Promise<void> {
-		await this.context.ctx.storage.delete([failingRowTurnKey, attemptRetryKey]);
+		await this.#context.ctx.storage.delete([
+			failingRowTurnKey,
+			attemptRetryKey
+		]);
 	}
 
 	// An earlier build gave a row with a failure count priority 1 and a retry
@@ -1906,7 +1917,7 @@ export class SigningKeysService {
 	// priority 2, and no retry time apart from the tenant's turn.
 	private reclassifyEarlierFailedRows(): void {
 		const table = schema.cachePurgeContinuations;
-		this.context.db
+		this.#context.db
 			.update(table)
 			.set({ priority: failingBackfillPriority, nextAttemptAt: sql`null` })
 			.where(
@@ -1980,7 +1991,7 @@ export class SigningKeysService {
 			unfailed: eq(table.failedAttempts, 0)
 		}[failures];
 
-		return this.context.db
+		return this.#context.db
 			.select()
 			.from(table)
 			.where(
@@ -1995,7 +2006,7 @@ export class SigningKeysService {
 	}
 
 	private async failingRowTurnAt(): Promise<number | undefined> {
-		const stored = await this.context.ctx.storage.get(failingRowTurnKey);
+		const stored = await this.#context.ctx.storage.get(failingRowTurnKey);
 
 		return stored === undefined
 			? undefined
@@ -2008,7 +2019,7 @@ export class SigningKeysService {
 		failedAt: IsoTimestamp,
 		message: string
 	): void {
-		this.context.db
+		this.#context.db
 			.update(schema.signingKeyBackfills)
 			.set(retryingProgress(operation, failedAt, message))
 			.where(eq(schema.signingKeyBackfills.keyId, keyId))
@@ -2020,7 +2031,7 @@ export class SigningKeysService {
 			return false;
 		}
 
-		const pending = this.context.db
+		const pending = this.#context.db
 			.select({ id: schema.cachePurgeContinuations.id })
 			.from(schema.cachePurgeContinuations)
 			.where(eq(schema.cachePurgeContinuations.signingKeyId, row.keyId))
@@ -2031,7 +2042,7 @@ export class SigningKeysService {
 		}
 
 		const completedAt = isoTimestamp(new Date());
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.update(schema.signingKeyBackfills)
 				.set({
 					state: 'complete',
@@ -2068,9 +2079,9 @@ export class SigningKeysService {
 		const material = await generateSigningKeyMaterial();
 		const instance = await this.instanceName();
 
-		const response = await this.context.criticalSection(async () => {
+		const response = await this.#context.criticalSection(async () => {
 			await this.loadedKeys();
-			const unfinished = this.context.db
+			const unfinished = this.#context.db
 				.select({ keyId: schema.signingKeyBackfills.keyId })
 				.from(schema.signingKeyBackfills)
 				.where(ne(schema.signingKeyBackfills.state, 'complete'))
@@ -2083,7 +2094,7 @@ export class SigningKeysService {
 				);
 			}
 
-			const sequence = this.context.db
+			const sequence = this.#context.db
 				.select()
 				.from(schema.signingKeySequence)
 				.where(eq(schema.signingKeySequence.id, sequenceId))
@@ -2095,13 +2106,13 @@ export class SigningKeysService {
 
 			const generation = sequence.nextGeneration;
 			const publicKey = NixPublicKey.of(
-				signingKeyName(instance, this.context.requireTenant(), generation),
+				signingKeyName(instance, this.#context.requireTenant(), generation),
 				material.publicRaw
 			);
 			const id = signingKeyIdSchema.parse(crypto.randomUUID());
 			const startedAt = isoTimestamp(new Date());
 
-			this.context.db.transaction((tx) => {
+			this.#context.db.transaction((tx) => {
 				tx.insert(schema.signingKeys)
 					.values({
 						id,
@@ -2161,13 +2172,13 @@ export class SigningKeysService {
 			};
 		});
 
-		await armAlarmNoLaterThan(this.context.ctx.storage, Date.now());
+		await armAlarmNoLaterThan(this.#context.ctx.storage, Date.now());
 
 		return response;
 	}
 
 	async retireKey(id: SigningKeyId): Promise<KeyRetireResponseInput> {
-		const outcome = await this.context.criticalSection(async () => {
+		const outcome = await this.#context.criticalSection(async () => {
 			const keys = await this.loadedKeys();
 			const key = keys.find((candidate) => candidate.id === id);
 
@@ -2191,7 +2202,7 @@ export class SigningKeysService {
 					throw new SigningKeyBackfillIncompleteError(id);
 				}
 
-				this.context.db
+				this.#context.db
 					.update(schema.signingKeys)
 					.set({ signing: false })
 					.where(eq(schema.signingKeys.id, id))
@@ -2209,7 +2220,7 @@ export class SigningKeysService {
 				throw new SigningKeyBackfillIncompleteError(id);
 			}
 
-			this.context.db.transaction((tx) => {
+			this.#context.db.transaction((tx) => {
 				tx.delete(schema.signingKeys)
 					.where(eq(schema.signingKeys.id, id))
 					.run();
@@ -2231,7 +2242,7 @@ export class SigningKeysService {
 	}
 
 	async abortKeyRotation(id: SigningKeyId): Promise<KeyAbortResponseInput> {
-		const state = await this.context.criticalSection(async () => {
+		const state = await this.#context.criticalSection(async () => {
 			const keys = await this.loadedKeys();
 			const key = keys.find((candidate) => candidate.id === id);
 
@@ -2239,7 +2250,7 @@ export class SigningKeysService {
 				return 'absent' as const;
 			}
 
-			const backfill = this.context.db
+			const backfill = this.#context.db
 				.select()
 				.from(schema.signingKeyBackfills)
 				.where(eq(schema.signingKeyBackfills.keyId, id))
@@ -2260,7 +2271,7 @@ export class SigningKeysService {
 				throw new SigningKeyRotationAbortNotAllowedError(id);
 			}
 
-			this.context.db.transaction((tx) => {
+			this.#context.db.transaction((tx) => {
 				tx.delete(schema.cachePurgeContinuations)
 					.where(eq(schema.cachePurgeContinuations.signingKeyId, id))
 					.run();
@@ -2329,7 +2340,7 @@ export class SigningKeysService {
 	object's local storage, so it makes no D1 call.
 	*/
 	async backfillWorkAt(now: number): Promise<number | undefined> {
-		const backfill = this.context.db
+		const backfill = this.#context.db
 			.select({ generation: schema.signingKeyBackfills.generation })
 			.from(schema.signingKeyBackfills)
 			.where(ne(schema.signingKeyBackfills.state, 'complete'))
@@ -2348,7 +2359,7 @@ export class SigningKeysService {
 		return Math.max(
 			next.dueAt,
 			await this.attemptDueAt(now),
-			(await this.purgePace.knownNextAt()) ?? now
+			(await this.#purgePace.knownNextAt()) ?? now
 		);
 	}
 
@@ -2362,7 +2373,7 @@ export class SigningKeysService {
 		// Waiting for the pace is the scheduled rhythm of the backfill, so a
 		// paced pass reports no stall. It still stages, because `backfillWorkAt`
 		// makes a pass due at once while staging is due.
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.signingKeyBackfills)
 			.where(ne(schema.signingKeyBackfills.state, 'complete'))
@@ -2381,11 +2392,11 @@ export class SigningKeysService {
 		try {
 			await this.stageBackfills(row);
 		} catch (error) {
-			const failedAt = isoTimestamp(new Date(this.now()));
+			const failedAt = isoTimestamp(new Date(this.#now()));
 			this.markRetrying(row.keyId, 'resigning', failedAt, errorMessage(error));
 			await armAlarmNoLaterThan(
-				this.context.ctx.storage,
-				this.now() + noProgressRetryMs
+				this.#context.ctx.storage,
+				this.#now() + noProgressRetryMs
 			);
 			return 'stalled';
 		}

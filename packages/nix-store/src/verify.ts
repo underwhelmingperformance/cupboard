@@ -25,13 +25,14 @@ export class NixTrustedKeys {
 
 		return new NixTrustedKeys(keys);
 	}
+	readonly #keys: ReadonlyMap<NixKeyName, NixPublicKey>;
 
-	private constructor(
-		private readonly keys: ReadonlyMap<NixKeyName, NixPublicKey>
-	) {}
+	private constructor(keys: ReadonlyMap<NixKeyName, NixPublicKey>) {
+		this.#keys = keys;
+	}
 
 	get isEmpty(): boolean {
-		return this.keys.size === 0;
+		return this.#keys.size === 0;
 	}
 
 	/**
@@ -46,7 +47,7 @@ export class NixTrustedKeys {
 		const signed = new TextEncoder().encode(fingerprint);
 
 		for (const signature of NixSignature.parseAll(signatures)) {
-			const key = this.keys.get(signature.name);
+			const key = this.#keys.get(signature.name);
 
 			if (
 				key !== undefined &&

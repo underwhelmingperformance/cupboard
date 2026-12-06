@@ -20,8 +20,11 @@ class ControlledCopyProcess implements NixCopyProcess {
 		| undefined;
 
 	readonly signals: NodeJS.Signals[] = [];
+	public readonly stdin: Writable;
 
-	constructor(readonly stdin: Writable) {}
+	constructor(stdin: Writable) {
+		this.stdin = stdin;
+	}
 
 	kill(signal: NodeJS.Signals): boolean {
 		this.signals.push(signal);

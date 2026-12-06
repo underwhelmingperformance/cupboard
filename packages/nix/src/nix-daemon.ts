@@ -276,100 +276,124 @@ interface UnkeyedDaemonPathInfo {
 export abstract class NixDaemonError extends Error {}
 
 export class NixDaemonConnectionError extends NixDaemonError {
-	constructor(
-		public readonly socketPath: string,
-		public override readonly cause: unknown
-	) {
+	public readonly socketPath: string;
+	public readonly cause: unknown;
+	constructor(socketPath: string, cause: unknown) {
 		super(`Could not connect to Nix daemon: ${socketPath}`);
+		this.socketPath = socketPath;
+		this.cause = cause;
 		this.name = 'NixDaemonConnectionError';
 	}
 }
 
 export class NixDaemonProtocolMismatchError extends NixDaemonError {
-	constructor(public readonly magic: number) {
+	public readonly magic: number;
+	constructor(magic: number) {
 		super(`Nix daemon protocol mismatch: ${magic.toString(16)}`);
+		this.magic = magic;
 		this.name = 'NixDaemonProtocolMismatchError';
 	}
 }
 
 export class UnsupportedNixDaemonProtocolError extends NixDaemonError {
-	constructor(public readonly version: NixDaemonProtocolVersion) {
+	public readonly version: NixDaemonProtocolVersion;
+	constructor(version: NixDaemonProtocolVersion) {
 		super(
 			`Unsupported Nix daemon protocol version: ${String(version.major)}.${String(version.minor)}`
 		);
+		this.version = version;
 		this.name = 'UnsupportedNixDaemonProtocolError';
 	}
 }
 
 export class NixDaemonRemoteError extends NixDaemonError {
-	constructor(public readonly messageFromDaemon: string) {
+	public readonly messageFromDaemon: string;
+	constructor(messageFromDaemon: string) {
 		super(`Nix daemon error: ${messageFromDaemon}`);
+		this.messageFromDaemon = messageFromDaemon;
 		this.name = 'NixDaemonRemoteError';
 	}
 }
 
 export class UnsupportedNixDaemonStderrReadError extends NixDaemonError {
-	constructor(public readonly length: number) {
+	public readonly length: number;
+	constructor(length: number) {
 		super(`Nix daemon requested unsupported stdin read: ${String(length)}`);
+		this.length = length;
 		this.name = 'UnsupportedNixDaemonStderrReadError';
 	}
 }
 
 export class UnknownNixDaemonStderrMessageError extends NixDaemonError {
-	constructor(public readonly messageType: number) {
+	public readonly messageType: number;
+	constructor(messageType: number) {
 		super(`Unknown Nix daemon stderr message: ${messageType.toString(16)}`);
+		this.messageType = messageType;
 		this.name = 'UnknownNixDaemonStderrMessageError';
 	}
 }
 
 export class InvalidNixDaemonHashError extends NixDaemonError {
-	constructor(public readonly hash: string) {
+	public readonly hash: string;
+	constructor(hash: string) {
 		super(`Invalid Nix daemon SHA-256 hash: ${hash}`);
+		this.hash = hash;
 		this.name = 'InvalidNixDaemonHashError';
 	}
 }
 
 export class InvalidNixDaemonNarError extends NixDaemonError {
-	constructor(public readonly reason: string) {
+	public readonly reason: string;
+	constructor(reason: string) {
 		super(`The daemon sent bytes that do not form a NAR: ${reason}`);
+		this.reason = reason;
 		this.name = 'InvalidNixDaemonNarError';
 	}
 }
 
 export class NixDaemonFieldTooLargeError extends NixDaemonError {
-	constructor(
-		public readonly field: string,
-		public readonly maximumBytes: number,
-		public readonly observedBytes: number
-	) {
+	public readonly field: string;
+	public readonly maximumBytes: number;
+	public readonly observedBytes: number;
+	constructor(field: string, maximumBytes: number, observedBytes: number) {
 		super(
 			`Nix daemon ${field} is too large: received ${String(observedBytes)} bytes, maximum ${String(maximumBytes)}`
 		);
+		this.field = field;
+		this.maximumBytes = maximumBytes;
+		this.observedBytes = observedBytes;
 		this.name = 'NixDaemonFieldTooLargeError';
 	}
 }
 
 export class NixDaemonCollectionTooLargeError extends NixDaemonError {
+	public readonly collection: string;
+	public readonly maximumEntries: number;
+	public readonly observedEntries: number;
 	constructor(
-		public readonly collection: string,
-		public readonly maximumEntries: number,
-		public readonly observedEntries: number
+		collection: string,
+		maximumEntries: number,
+		observedEntries: number
 	) {
 		super(
 			`Nix daemon ${collection} has too many entries: received ${String(observedEntries)}, maximum ${String(maximumEntries)}`
 		);
+		this.collection = collection;
+		this.maximumEntries = maximumEntries;
+		this.observedEntries = observedEntries;
 		this.name = 'NixDaemonCollectionTooLargeError';
 	}
 }
 
 export class UnsupportedNixDaemonOperationError extends NixDaemonError {
-	constructor(
-		public readonly operation: string,
-		public readonly version: NixDaemonProtocolVersion
-	) {
+	public readonly operation: string;
+	public readonly version: NixDaemonProtocolVersion;
+	constructor(operation: string, version: NixDaemonProtocolVersion) {
 		super(
 			`The daemon's protocol ${String(version.major)}.${String(version.minor)} does not support ${operation}`
 		);
+		this.operation = operation;
+		this.version = version;
 		this.name = 'UnsupportedNixDaemonOperationError';
 	}
 }
@@ -834,8 +858,11 @@ interface NixDaemonConnectionLease {
 // of the connection.
 class NixDaemonConnectionSession implements NixDaemonSession {
 	private operationTail = Promise.resolve();
+	readonly #connection: NixDaemonConnection;
 
-	constructor(private readonly connection: NixDaemonConnection) {}
+	constructor(connection: NixDaemonConnection) {
+		this.#connection = connection;
+	}
 
 	private async acquireConnection(): Promise<NixDaemonConnectionLease> {
 		const preceding = this.operationTail;
@@ -862,7 +889,7 @@ class NixDaemonConnectionSession implements NixDaemonSession {
 	}
 
 	addTempRoot(storePath: StorePathString): Promise<void> {
-		return this.run(() => this.connection.addTempRoot(storePath));
+		return this.run(() => this.#connection.addTempRoot(storePath));
 	}
 
 	buildPathsWithResults(
@@ -870,12 +897,12 @@ class NixDaemonConnectionSession implements NixDaemonSession {
 		mode: NixBuildMode = 'normal'
 	): Promise<readonly NixBuildResult[]> {
 		return this.run(() =>
-			this.connection.buildPathsWithResults(sortedUnique(targets), mode)
+			this.#connection.buildPathsWithResults(sortedUnique(targets), mode)
 		);
 	}
 
 	readDerivation(drvPath: StorePathString): Promise<string> {
-		return this.run(() => this.connection.readDerivation(drvPath));
+		return this.run(() => this.#connection.readDerivation(drvPath));
 	}
 
 	resolveClosure(
@@ -883,13 +910,13 @@ class NixDaemonConnectionSession implements NixDaemonSession {
 	): Promise<readonly NixValidPathInfo[]> {
 		return this.run(() =>
 			resolveClosureBy(storePaths, (storePath) =>
-				this.connection.queryPathInfo(storePath)
+				this.#connection.queryPathInfo(storePath)
 			)
 		);
 	}
 
 	queryPathInfo(storePath: StorePathString): Promise<NixValidPathInfo> {
-		return this.run(() => this.connection.queryPathInfo(storePath));
+		return this.run(() => this.#connection.queryPathInfo(storePath));
 	}
 
 	queryValidPaths(
@@ -897,7 +924,7 @@ class NixDaemonConnectionSession implements NixDaemonSession {
 	): Promise<readonly StorePathString[]> {
 		return this.run(async () =>
 			sortedUnique(
-				await this.connection.queryValidPaths(sortedUnique(storePaths))
+				await this.#connection.queryValidPaths(sortedUnique(storePaths))
 			)
 		);
 	}
@@ -907,7 +934,7 @@ class NixDaemonConnectionSession implements NixDaemonSession {
 	): Promise<readonly StorePathString[]> {
 		return this.run(async () =>
 			sortedUnique(
-				await this.connection.querySubstitutablePaths(sortedUnique(storePaths))
+				await this.#connection.querySubstitutablePaths(sortedUnique(storePaths))
 			)
 		);
 	}
@@ -916,7 +943,7 @@ class NixDaemonConnectionSession implements NixDaemonSession {
 		storePaths: readonly StorePathString[]
 	): Promise<readonly NixDaemonOffer[]> {
 		return this.run(async () => {
-			const infos = await this.connection.querySubstitutablePathInfos(
+			const infos = await this.#connection.querySubstitutablePathInfos(
 				sortedUnique(storePaths)
 			);
 
@@ -930,7 +957,7 @@ class NixDaemonConnectionSession implements NixDaemonSession {
 		targets: readonly NixDerivedPathString[]
 	): Promise<NixMissingPartition> {
 		return this.run(async () => {
-			const partition = await this.connection.queryMissing(
+			const partition = await this.#connection.queryMissing(
 				sortedUnique(targets)
 			);
 
@@ -948,7 +975,7 @@ class NixDaemonConnectionSession implements NixDaemonSession {
 		const release = await this.acquireConnection();
 
 		try {
-			yield* this.connection.narFromPath(storePath);
+			yield* this.#connection.narFromPath(storePath);
 		} finally {
 			release.release();
 		}
@@ -969,8 +996,11 @@ class NixDaemonConnectionBudget {
 	private active = 0;
 
 	private readonly waiters: NixDaemonConnectionBudgetWaiter[] = [];
+	readonly #max: number;
 
-	constructor(private readonly max: number) {}
+	constructor(max: number) {
+		this.#max = max;
+	}
 
 	private lease(): () => void {
 		let isReleased = false;
@@ -1007,7 +1037,7 @@ class NixDaemonConnectionBudget {
 	async acquire(signal?: AbortSignal): Promise<() => void> {
 		signal?.throwIfAborted();
 
-		if (this.active < this.max) {
+		if (this.active < this.#max) {
 			this.active += 1;
 
 			return this.lease();
@@ -1067,17 +1097,19 @@ class NixDaemonConnectionPool {
 	private readonly shutdown = new AbortController();
 
 	private readonly opening = new Set<Promise<NixDaemonConnection>>();
+	readonly #open: (signal: AbortSignal) => Promise<NixDaemonConnection>;
+	readonly #max: number;
+	readonly #isReusable: (connection: NixDaemonConnection) => boolean;
 
 	constructor(
-		private readonly open: (
-			signal: AbortSignal
-		) => Promise<NixDaemonConnection>,
-		private readonly max: number,
+		open: (signal: AbortSignal) => Promise<NixDaemonConnection>,
+		max: number,
 		initialConnection?: NixDaemonConnection,
-		private readonly isReusable: (
-			connection: NixDaemonConnection
-		) => boolean = () => true
+		isReusable: (connection: NixDaemonConnection) => boolean = () => true
 	) {
+		this.#open = open;
+		this.#max = max;
+		this.#isReusable = isReusable;
 		if (initialConnection === undefined) {
 			return;
 		}
@@ -1095,7 +1127,7 @@ class NixDaemonConnectionPool {
 		let free = this.free.pop();
 
 		while (free !== undefined) {
-			if (this.isReusable(free)) {
+			if (this.#isReusable(free)) {
 				return free;
 			}
 
@@ -1103,7 +1135,7 @@ class NixDaemonConnectionPool {
 			free = this.free.pop();
 		}
 
-		if (this.opened < this.max) {
+		if (this.opened < this.#max) {
 			this.opened += 1;
 			const opening = this.openAndRegister();
 			this.opening.add(opening);
@@ -1124,7 +1156,7 @@ class NixDaemonConnectionPool {
 	}
 
 	private async openAndRegister(): Promise<NixDaemonConnection> {
-		const connection = await this.open(this.shutdown.signal);
+		const connection = await this.#open(this.shutdown.signal);
 
 		return this.registerOpened(connection);
 	}
@@ -1354,30 +1386,32 @@ async function runWithSignal<T>(
 
 class AbortableNixDaemonTransport implements NixDaemonTransport {
 	private closePromise?: Promise<void>;
+	readonly #transport: NixDaemonTransport;
+	readonly #signal: AbortSignal;
 
-	constructor(
-		private readonly transport: NixDaemonTransport,
-		private readonly signal: AbortSignal
-	) {}
+	constructor(transport: NixDaemonTransport, signal: AbortSignal) {
+		this.#transport = transport;
+		this.#signal = signal;
+	}
 
 	private async run<T>(operation: () => Promise<T>): Promise<T> {
-		this.signal.throwIfAborted();
+		this.#signal.throwIfAborted();
 
-		return runWithSignal(operation(), this.signal, () => {
+		return runWithSignal(operation(), this.#signal, () => {
 			void this.close();
 		});
 	}
 
 	write(bytes: Uint8Array): Promise<void> {
-		return this.run(() => this.transport.write(bytes));
+		return this.run(() => this.#transport.write(bytes));
 	}
 
 	read(byteLength: number): Promise<Uint8Array> {
-		return this.run(() => this.transport.read(byteLength));
+		return this.run(() => this.#transport.read(byteLength));
 	}
 
 	close(): Promise<void> {
-		this.closePromise ??= this.transport.close();
+		this.closePromise ??= this.#transport.close();
 
 		return this.closePromise;
 	}
@@ -1396,18 +1430,36 @@ class NixDaemonConnection {
 	private trustLevel: NixDaemonTrust = 'unknown';
 
 	private readonly features = new Set<string>();
+	readonly #transport: NixDaemonTransport;
+	readonly #shouldPreserveDaemonOptions: boolean;
+	readonly #options: NixDaemonSetOptions;
+	readonly #overrides: NixDaemonOverrides;
+	readonly #storeDirectory: StoreDirectory;
+	readonly #openedAt: number;
+	readonly #releaseBudget: () => void;
+	readonly #onCopy?: (record: NixCopyRecord) => void;
+	readonly #signal?: AbortSignal;
 
 	constructor(
-		private readonly transport: NixDaemonTransport,
-		private readonly shouldPreserveDaemonOptions: boolean,
-		private readonly options: NixDaemonSetOptions,
-		private readonly overrides: NixDaemonOverrides,
-		private readonly storeDirectory: StoreDirectory,
-		private readonly openedAt: number,
-		private readonly releaseBudget: () => void,
-		private readonly onCopy?: (record: NixCopyRecord) => void,
-		private readonly signal?: AbortSignal
+		transport: NixDaemonTransport,
+		shouldPreserveDaemonOptions: boolean,
+		options: NixDaemonSetOptions,
+		overrides: NixDaemonOverrides,
+		storeDirectory: StoreDirectory,
+		openedAt: number,
+		releaseBudget: () => void,
+		onCopy?: (record: NixCopyRecord) => void,
+		signal?: AbortSignal
 	) {
+		this.#transport = transport;
+		this.#shouldPreserveDaemonOptions = shouldPreserveDaemonOptions;
+		this.#options = options;
+		this.#overrides = overrides;
+		this.#storeDirectory = storeDirectory;
+		this.#openedAt = openedAt;
+		this.#releaseBudget = releaseBudget;
+		this.#onCopy = onCopy;
+		this.#signal = signal;
 		if (signal === undefined) {
 			return;
 		}
@@ -1424,13 +1476,13 @@ class NixDaemonConnection {
 
 	private async closeTransport(): Promise<void> {
 		if (this.abortListener !== undefined) {
-			this.signal?.removeEventListener('abort', this.abortListener);
+			this.#signal?.removeEventListener('abort', this.abortListener);
 		}
 
 		try {
-			await this.transport.close();
+			await this.#transport.close();
 		} finally {
-			this.releaseBudget();
+			this.#releaseBudget();
 		}
 	}
 
@@ -1439,7 +1491,7 @@ class NixDaemonConnection {
 		request.writeInteger(workerMagic1);
 		request.writeInteger(encodeVersion(this.version));
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 
 		const magic = await this.readInteger();
 
@@ -1468,7 +1520,7 @@ class NixDaemonConnection {
 		const features = new NixDaemonWriter();
 		features.writeStringSet([featureQueryPathInfos]);
 
-		await this.transport.write(features.bytes());
+		await this.#transport.write(features.bytes());
 		const daemonFeatures = await this.readStringSet(
 			'daemon features',
 			maximumDaemonFeatures
@@ -1490,7 +1542,7 @@ class NixDaemonConnection {
 			request.writeBoolean(false);
 		}
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 
 		if (this.version.minor >= 33) {
 			await this.readString('daemon version');
@@ -1507,20 +1559,20 @@ class NixDaemonConnection {
 
 		// Nix worker-protocol 1.38 SetOptions fields, matching RemoteStore
 		// and daemon ClientSettings order.
-		request.writeBoolean(this.options.keepFailed ?? false);
-		request.writeBoolean(this.options.keepGoing ?? false);
-		request.writeBoolean(this.options.tryFallback ?? false);
+		request.writeBoolean(this.#options.keepFailed ?? false);
+		request.writeBoolean(this.#options.keepGoing ?? false);
+		request.writeBoolean(this.#options.tryFallback ?? false);
 		request.writeInteger(0);
-		request.writeInteger(this.options.maxBuildJobs ?? 1);
-		request.writeInteger(this.options.maxSilentTime ?? 0);
+		request.writeInteger(this.#options.maxBuildJobs ?? 1);
+		request.writeInteger(this.#options.maxSilentTime ?? 0);
 		request.writeBoolean(true);
 		request.writeInteger(0);
 		request.writeInteger(0);
 		request.writeInteger(0);
-		request.writeInteger(this.options.buildCores ?? 0);
-		request.writeBoolean(this.options.useSubstitutes ?? true);
+		request.writeInteger(this.#options.buildCores ?? 0);
+		request.writeBoolean(this.#options.useSubstitutes ?? true);
 
-		const overrides = Object.entries(this.overrides).toSorted(
+		const overrides = Object.entries(this.#overrides).toSorted(
 			([left], [right]) => left.localeCompare(right)
 		);
 		request.writeInteger(overrides.length);
@@ -1530,7 +1582,7 @@ class NixDaemonConnection {
 			request.writeString(value);
 		}
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 	}
 
@@ -1541,7 +1593,7 @@ class NixDaemonConnection {
 		request.writeInteger(opQueryPathInfo);
 		request.writeString(storePath);
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 
 		const isValid = await this.readBoolean();
@@ -1660,7 +1712,7 @@ class NixDaemonConnection {
 		activityType: number,
 		fields: readonly NixLoggerField[]
 	): void {
-		if (activityType !== copyPathActivity || this.onCopy === undefined) {
+		if (activityType !== copyPathActivity || this.#onCopy === undefined) {
 			return;
 		}
 
@@ -1677,7 +1729,7 @@ class NixDaemonConnection {
 		const parsed = storePathSchema.safeParse(storePath);
 
 		if (parsed.success) {
-			this.onCopy({ storePath: parsed.data, source });
+			this.#onCopy({ storePath: parsed.data, source });
 		}
 	}
 
@@ -1783,7 +1835,7 @@ class NixDaemonConnection {
 
 			const outputPath = realisationOutputPath(
 				realisation,
-				this.storeDirectory
+				this.#storeDirectory
 			);
 
 			outputNames.add(outputName);
@@ -1822,11 +1874,11 @@ class NixDaemonConnection {
 		}
 
 		const bytes =
-			length === 0 ? new Uint8Array() : await this.transport.read(length);
+			length === 0 ? new Uint8Array() : await this.#transport.read(length);
 		const padding = paddingLength(length);
 
 		if (padding > 0) {
-			await this.transport.read(padding);
+			await this.#transport.read(padding);
 		}
 
 		const decoder = new TextDecoder();
@@ -1838,7 +1890,7 @@ class NixDaemonConnection {
 	}
 
 	private async readInteger(): Promise<number> {
-		return decodeInteger(await this.transport.read(8));
+		return decodeInteger(await this.#transport.read(8));
 	}
 
 	// A structural NAR token, decoded for the grammar walk, with the raw frames
@@ -1847,7 +1899,7 @@ class NixDaemonConnection {
 		readonly word: string;
 		readonly frames: readonly Uint8Array[];
 	}> {
-		const header = await this.transport.read(8);
+		const header = await this.#transport.read(8);
 		const length = decodeInteger(header);
 
 		if (length > maxNarWordLength) {
@@ -1860,7 +1912,7 @@ class NixDaemonConnection {
 			return { word: '', frames: [header] };
 		}
 
-		const padded = await this.transport.read(length + paddingLength(length));
+		const padded = await this.#transport.read(length + paddingLength(length));
 		const word = new TextDecoder().decode(padded.subarray(0, length));
 
 		return { word, frames: [header, padded] };
@@ -1881,14 +1933,14 @@ class NixDaemonConnection {
 	// Copy a value string (file contents, a symlink target, or an entry name) in
 	// bounded chunks without decoding it.
 	private async *copyNarBlob(): AsyncIterable<Uint8Array> {
-		const header = await this.transport.read(8);
+		const header = await this.#transport.read(8);
 		const length = decodeInteger(header);
 		yield header;
 
 		let remaining = length + paddingLength(length);
 
 		while (remaining > 0) {
-			const chunk = await this.transport.read(
+			const chunk = await this.#transport.read(
 				Math.min(remaining, narChunkSize)
 			);
 			remaining -= chunk.byteLength;
@@ -1984,7 +2036,7 @@ class NixDaemonConnection {
 	}
 
 	ageAt(now: number): number {
-		return (now - this.openedAt) / 1000;
+		return (now - this.#openedAt) / 1000;
 	}
 
 	close(): Promise<void> {
@@ -1998,7 +2050,7 @@ class NixDaemonConnection {
 		await this.postHandshake();
 		await this.processStderr();
 
-		if (!this.shouldPreserveDaemonOptions) {
+		if (!this.#shouldPreserveDaemonOptions) {
 			await this.setOptions();
 		}
 	}
@@ -2034,7 +2086,7 @@ class NixDaemonConnection {
 		// local validity, so the flag stays off.
 		request.writeBoolean(false);
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 
 		const validPaths = await this.readStringSet(
@@ -2052,7 +2104,7 @@ class NixDaemonConnection {
 		request.writeInteger(opQuerySubstitutablePaths);
 		request.writeStringSet(storePaths);
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 
 		const substitutablePaths = await this.readStringSet(
@@ -2095,7 +2147,7 @@ class NixDaemonConnection {
 			request.writeString('');
 		}
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 
 		const count = await this.readCount(
@@ -2138,7 +2190,7 @@ class NixDaemonConnection {
 		request.writeInteger(opQueryPathInfos);
 		request.writeStringSet(storePaths);
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 
 		const count = await this.readCount(
@@ -2181,7 +2233,7 @@ class NixDaemonConnection {
 		request.writeInteger(opAddTemporaryRoot);
 		request.writeString(storePath);
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 		await this.readInteger();
 	}
@@ -2197,7 +2249,7 @@ class NixDaemonConnection {
 		request.writeInteger(opNarFromPath);
 		request.writeString(storePath);
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 
 		yield* this.copyNar();
@@ -2220,7 +2272,7 @@ class NixDaemonConnection {
 		request.writeInteger(encodeBuildMode(mode));
 
 		const executions = new NixBuildExecutions(targets);
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr((activityType, fields) => {
 			executions.record(activityType, fields);
 		});
@@ -2245,7 +2297,7 @@ class NixDaemonConnection {
 		request.writeInteger(opQueryMissing);
 		request.writeStringSet(targets.map((target) => legacyDerivedPath(target)));
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 
 		const buildPaths = await this.readStorePathSet(
@@ -2281,7 +2333,7 @@ class NixDaemonConnection {
 		request.writeInteger(opQueryDerivationOutputMap);
 		request.writeString(drvPath);
 
-		await this.transport.write(request.bytes());
+		await this.#transport.write(request.bytes());
 		await this.processStderr();
 
 		const outputPaths: StorePathString[] = [];
@@ -2352,15 +2404,17 @@ class SocketNixDaemonTransport implements NixDaemonTransport {
 	private readonly reader: ByteStreamReader;
 
 	private closePromise?: Promise<void>;
+	readonly #socket: Socket;
 
-	constructor(private readonly socket: Socket) {
+	constructor(socket: Socket) {
+		this.#socket = socket;
 		this.reader = new ByteStreamReader(socket);
 	}
 
 	write(bytes: Uint8Array): Promise<void> {
 		return new Promise((resolve, reject) => {
 			// Node invokes the callback with null (not undefined) on success.
-			this.socket.write(bytes, (error) => {
+			this.#socket.write(bytes, (error) => {
 				if (error === undefined || error === null) {
 					resolve();
 					return;
@@ -2380,13 +2434,13 @@ class SocketNixDaemonTransport implements NixDaemonTransport {
 			return this.closePromise;
 		}
 
-		if (this.socket.destroyed) {
+		if (this.#socket.destroyed) {
 			return Promise.resolve();
 		}
 
 		this.closePromise = new Promise((resolve) => {
-			this.socket.once('close', resolve);
-			this.socket.destroy();
+			this.#socket.once('close', resolve);
+			this.#socket.destroy();
 		});
 
 		return this.closePromise;
@@ -2419,8 +2473,10 @@ export class ByteStreamReader {
 	private ended = false;
 
 	private failure?: Error;
+	readonly #source: ByteStreamSource;
 
-	constructor(private readonly source: ByteStreamSource) {
+	constructor(source: ByteStreamSource) {
+		this.#source = source;
 		source.pause();
 		source.on('data', (chunk: Buffer) => {
 			this.chunks.push(chunk);
@@ -2430,7 +2486,7 @@ export class ByteStreamReader {
 				this.pending === undefined ||
 				this.bufferedBytes >= this.pending.byteLength
 			) {
-				this.source.pause();
+				this.#source.pause();
 			}
 
 			this.resolvePendingRead();
@@ -2507,7 +2563,7 @@ export class ByteStreamReader {
 	Fail pending reads when the source ends without an `error` event.
 	*/
 	fail(error: Error): void {
-		this.source.pause();
+		this.#source.pause();
 		this.failure = error;
 		this.resolvePendingRead();
 	}
@@ -2527,7 +2583,7 @@ export class ByteStreamReader {
 
 		return new Promise((resolve, reject) => {
 			this.pending = { byteLength, resolve, reject };
-			this.source.resume();
+			this.#source.resume();
 		});
 	}
 }

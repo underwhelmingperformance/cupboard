@@ -103,7 +103,10 @@ export interface ResolvedReuseView {
 }
 
 export class ReuseViewAdminService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private unchangedView(
 		tx: Parameters<Parameters<ServerContext['db']['transaction']>[0]>[0],
@@ -159,8 +162,8 @@ export class ReuseViewAdminService {
 	}
 
 	listViews(): ReuseViewListResponse {
-		const views = this.context.db.select().from(schema.reuseViews).all();
-		const selectorRows = this.context.db
+		const views = this.#context.db.select().from(schema.reuseViews).all();
+		const selectorRows = this.#context.db
 			.select()
 			.from(schema.nativeReuseViewSelectors)
 			.all();
@@ -191,7 +194,7 @@ export class ReuseViewAdminService {
 	setView(name: ReuseViewName, body: ReuseViewSetBody): ReuseViewSummary {
 		const now = isoTimestamp(new Date());
 
-		return this.context.db.transaction((tx) => {
+		return this.#context.db.transaction((tx) => {
 			const unchanged = this.unchangedView(tx, name, body);
 
 			if (unchanged !== undefined) {
@@ -264,13 +267,13 @@ export class ReuseViewAdminService {
 	}
 
 	removeView(name: ReuseViewName): ReuseViewRemoveResponse {
-		const existing = this.context.db
+		const existing = this.#context.db
 			.select({ name: schema.reuseViews.name })
 			.from(schema.reuseViews)
 			.where(eq(schema.reuseViews.name, name))
 			.get();
 
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.delete(schema.nativeReuseViewSelectors)
 				.where(eq(schema.nativeReuseViewSelectors.view, name))
 				.run();
@@ -283,7 +286,7 @@ export class ReuseViewAdminService {
 	}
 
 	resolve(name: ReuseViewName): ResolvedReuseView | undefined {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({
 				access: schema.reuseViews.access,
 				revision: schema.reuseViews.revision,
@@ -299,7 +302,7 @@ export class ReuseViewAdminService {
 
 		const selectors = reuseViewSelectorsFromRows(
 			name,
-			this.context.db
+			this.#context.db
 				.select({
 					kind: schema.nativeReuseViewSelectors.kind,
 					cacheName: schema.nativeReuseViewSelectors.cacheName,

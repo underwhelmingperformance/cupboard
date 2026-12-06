@@ -164,15 +164,21 @@ export async function writeSecretFile(
 }
 
 class SecretFileCleanupError extends Error {
+	public readonly residuePath: string;
+	public readonly operationError: unknown;
+	public readonly cleanupError: unknown;
 	constructor(
-		public readonly residuePath: string,
-		public readonly operationError: unknown,
-		public readonly cleanupError: unknown
+		residuePath: string,
+		operationError: unknown,
+		cleanupError: unknown
 	) {
 		super(
 			`${errorMessage(operationError)}. The temporary credential remains at '${residuePath}' because cleanup failed: ${errorMessage(cleanupError)}`,
 			{ cause: operationError }
 		);
+		this.residuePath = residuePath;
+		this.operationError = operationError;
+		this.cleanupError = cleanupError;
 		this.name = 'SecretFileCleanupError';
 	}
 }
@@ -182,22 +188,28 @@ function errorMessage(error: unknown): string {
 }
 
 export class SecretDirectoryNotDirectoryError extends CliError {
-	constructor(public readonly directory: string) {
+	public readonly directory: string;
+	constructor(directory: string) {
 		super(`Secret directory '${directory}' is not a directory`);
+		this.directory = directory;
 		this.name = 'SecretDirectoryNotDirectoryError';
 	}
 }
 
 export class SecretDirectoryOwnerError extends CliError {
-	constructor(public readonly directory: string) {
+	public readonly directory: string;
+	constructor(directory: string) {
 		super(`Secret directory '${directory}' is not owned by this user`);
+		this.directory = directory;
 		this.name = 'SecretDirectoryOwnerError';
 	}
 }
 
 export class SecretDirectorySymlinkError extends CliError {
-	constructor(public readonly symlink: string) {
+	public readonly symlink: string;
+	constructor(symlink: string) {
 		super(`Secret directory component '${symlink}' is a symbolic link`);
+		this.symlink = symlink;
 		this.name = 'SecretDirectorySymlinkError';
 	}
 }

@@ -10,22 +10,28 @@ import { expandComponents } from '../../actions/src/publish-plan.ts';
 export abstract class ManifestError extends UsageError {}
 
 export class ManifestJsonError extends ManifestError {
-	constructor(override readonly cause: SyntaxError) {
+	public readonly cause: SyntaxError;
+	constructor(cause: SyntaxError) {
 		super(`The target manifest is not JSON: ${cause.message}`);
+		this.cause = cause;
 		this.name = 'ManifestJsonError';
 	}
 }
 
 export class ManifestSchemaError extends ManifestError {
-	constructor(override readonly cause: z.ZodError) {
+	public readonly cause: z.ZodError;
+	constructor(cause: z.ZodError) {
 		super('The target manifest does not match the publish target schema');
+		this.cause = cause;
 		this.name = 'ManifestSchemaError';
 	}
 }
 
 export class DuplicateTargetAttributeError extends ManifestError {
-	constructor(readonly attribute: string) {
+	public readonly attribute: string;
+	constructor(attribute: string) {
 		super(`The target manifest declares ${attribute} more than once`);
+		this.attribute = attribute;
 		this.name = 'DuplicateTargetAttributeError';
 	}
 }

@@ -24,22 +24,25 @@ export const pathReadDemotionPendingKey = 'read-authority:demotion-pending';
 export const pathReadDemotionPageSize = 100;
 
 export class PathReadAuthorityService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	async requireWritable(): Promise<void> {
-		if (this.context.referenceStorageContracted) {
+		if (this.#context.referenceStorageContracted) {
 			return;
 		}
-		await this.context.transitions.refresh();
+		await this.#context.transitions.refresh();
 		if (
-			!(await this.context.transitions.hasReached(
+			!(await this.#context.transitions.hasReached(
 				'blob-reference-read-authority',
 				'complete'
 			))
 		) {
 			throw new PathReadAuthorityMigrationPendingError();
 		}
-		this.context.referenceStorageContracted = true;
+		this.#context.referenceStorageContracted = true;
 	}
 
 	async revoke(
@@ -52,16 +55,16 @@ export class PathReadAuthorityService {
 		if (paths.length === 0) {
 			return;
 		}
-		await this.context.ctx.storage.put(pathReadDemotionPendingKey, true);
+		await this.#context.ctx.storage.put(pathReadDemotionPendingKey, true);
 		const fence = schema.pathReadRevocation;
 		for (const page of chunk(paths, pathReadDemotionPageSize)) {
 			await batchNonEmpty(
-				this.context.d1,
+				this.#context.d1,
 				page.map((entry) =>
-					this.context.d1
+					this.#context.d1
 						.insert(fence)
 						.values({
-							tenant: this.context.requireTenant(),
+							tenant: this.#context.requireTenant(),
 							...cacheIdentityColumns(cache.scope),
 							storePathHash: entry.storePathHash,
 							cacheGeneration: cache.generation,
@@ -87,12 +90,12 @@ export class PathReadAuthorityService {
 				)
 			);
 		}
-		await armAlarmNoLaterThan(this.context.ctx.storage, Date.now());
+		await armAlarmNoLaterThan(this.#context.ctx.storage, Date.now());
 	}
 
 	async hasPending(): Promise<boolean> {
 		return (
-			(await this.context.ctx.storage.get<boolean>(
+			(await this.#context.ctx.storage.get<boolean>(
 				pathReadDemotionPendingKey
 			)) === true
 		);
@@ -105,10 +108,10 @@ export class PathReadAuthorityService {
 		await this.requireWritable();
 		const fence = schema.pathReadRevocation;
 		const pendingFilter = and(
-			eq(fence.tenant, this.context.requireTenant()),
+			eq(fence.tenant, this.#context.requireTenant()),
 			eq(fence.isPending, true)
 		);
-		const [pending] = await this.context.d1
+		const [pending] = await this.#context.d1
 			.select()
 			.from(fence)
 			.where(pendingFilter)
@@ -116,7 +119,7 @@ export class PathReadAuthorityService {
 			.limit(1)
 			.all();
 		if (pending === undefined) {
-			await this.context.ctx.storage.delete(pathReadDemotionPendingKey);
+			await this.#context.ctx.storage.delete(pathReadDemotionPendingKey);
 			return 'progressed';
 		}
 		let cache: CacheScope;
@@ -152,14 +155,14 @@ export class PathReadAuthorityService {
 			sql`${reference.generation} <= ${pending.generation}`,
 			eq(reference.readable, true)
 		);
-		const [blobs, references] = await this.context.d1.batch([
-			this.context.d1
+		const [blobs, references] = await this.#context.d1.batch([
+			this.#context.d1
 				.select({ generation: blob.generation })
 				.from(blob)
 				.where(blobFilter)
 				.orderBy(blob.generation)
 				.limit(pathReadDemotionPageSize + 1),
-			this.context.d1
+			this.#context.d1
 				.select({
 					generation: reference.generation,
 					predicateType: reference.predicateType,
@@ -196,7 +199,7 @@ export class PathReadAuthorityService {
 			selectedBlobs.length === 0
 				? []
 				: [
-						this.context.d1
+						this.#context.d1
 							.update(blob)
 							.set({ readable: false })
 							.where(selectedBlobFilter)
@@ -205,15 +208,15 @@ export class PathReadAuthorityService {
 			selectedReferences.length === 0
 				? []
 				: [
-						this.context.d1
+						this.#context.d1
 							.update(reference)
 							.set({ readable: false })
 							.where(selectedReferenceFilter)
 					];
-		await batchNonEmpty(this.context.d1, [
+		await batchNonEmpty(this.#context.d1, [
 			...blobDemotion,
 			...referenceDemotion,
-			this.context.d1.update(fence).set({ isPending: hasMore }).where(identity)
+			this.#context.d1.update(fence).set({ isPending: hasMore }).where(identity)
 		]);
 
 		return 'progressed';

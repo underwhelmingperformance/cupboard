@@ -57,12 +57,18 @@ class CopyExecution implements AbortableChildProcessLifecycle {
 	#status: number | null | undefined;
 	#spawnError: Error | undefined;
 	#inputError: Error | undefined;
+	public readonly child: NixCopyProcess;
+	public readonly callerSignal: AbortSignal | undefined;
+	public readonly description: string;
 
 	constructor(
-		readonly child: NixCopyProcess,
-		readonly callerSignal: AbortSignal | undefined,
-		readonly description: string
+		child: NixCopyProcess,
+		callerSignal: AbortSignal | undefined,
+		description: string
 	) {
+		this.child = child;
+		this.callerSignal = callerSignal;
+		this.description = description;
 		this.#signal =
 			callerSignal === undefined
 				? this.#inputFailure.signal

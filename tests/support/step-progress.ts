@@ -31,11 +31,10 @@ line later, for example when the teardown stops the container it waits on.
 export class StepProgress {
 	private readonly write: (line: string) => void;
 	private readonly now: () => number;
+	readonly #label: string;
 
-	constructor(
-		private readonly label: string,
-		options: StepProgressOptions = {}
-	) {
+	constructor(label: string, options: StepProgressOptions = {}) {
+		this.#label = label;
 		this.write = options.write ?? writeToStandardError;
 		this.now = options.now ?? (() => performance.now());
 	}
@@ -50,19 +49,19 @@ export class StepProgress {
 	then thrown again unchanged.
 	*/
 	async step<T>(name: string, run: () => Promise<T>): Promise<T> {
-		this.write(`${this.label}: ${name} started`);
+		this.write(`${this.#label}: ${name} started`);
 		const startedAt = this.now();
 
 		try {
 			const result = await run();
 			this.write(
-				`${this.label}: ${name} finished in ${this.elapsed(startedAt)} ms`
+				`${this.#label}: ${name} finished in ${this.elapsed(startedAt)} ms`
 			);
 
 			return result;
 		} catch (error) {
 			this.write(
-				`${this.label}: ${name} failed after ${this.elapsed(startedAt)} ms`
+				`${this.#label}: ${name} failed after ${this.elapsed(startedAt)} ms`
 			);
 
 			throw error;

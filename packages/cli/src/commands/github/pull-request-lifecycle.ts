@@ -256,8 +256,10 @@ function cacheIdentity(job: DiscoveredPublishingJob): string | undefined {
 }
 
 export class PullRequestLifecycleMissingFinding extends FailedCheckFinding {
-	constructor(public readonly lifecycle: PullRequestLifecycle) {
+	public readonly lifecycle: PullRequestLifecycle;
+	constructor(lifecycle: PullRequestLifecycle) {
 		super('pull-request lifecycle');
+		this.lifecycle = lifecycle;
 	}
 
 	detail(): string {
@@ -270,8 +272,10 @@ export class PullRequestLifecycleMissingFinding extends FailedCheckFinding {
 
 export class PullRequestLifecycleUnverifiedFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
-	constructor(public readonly lifecycle: PullRequestLifecycle) {
+	public readonly lifecycle: PullRequestLifecycle;
+	constructor(lifecycle: PullRequestLifecycle) {
 		super('pull-request lifecycle');
+		this.lifecycle = lifecycle;
 	}
 
 	detail(): string {

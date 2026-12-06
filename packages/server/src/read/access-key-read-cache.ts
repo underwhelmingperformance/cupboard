@@ -59,22 +59,29 @@ a concurrent lookup with the right one fail.
 export class AccessKeyReadCache {
 	readonly #entries = new Map<string, CachedAccessKey>();
 	readonly #pending = new Map<string, PendingVerification>();
+	readonly #nowMs: () => number;
+	readonly #lifetimeMs: number;
+	readonly #maxEntries: number;
 
 	constructor(
-		private readonly nowMs: () => number = Date.now,
-		private readonly lifetimeMs: number = accessKeyReadCacheLifetimeMs,
-		private readonly maxEntries: number = accessKeyReadCacheEntries
-	) {}
+		nowMs: () => number = Date.now,
+		lifetimeMs: number = accessKeyReadCacheLifetimeMs,
+		maxEntries: number = accessKeyReadCacheEntries
+	) {
+		this.#nowMs = nowMs;
+		this.#lifetimeMs = lifetimeMs;
+		this.#maxEntries = maxEntries;
+	}
 
 	private isFresh(cached: CachedAccessKey, now: number): boolean {
 		return (
-			now - cached.cachedAtMs < this.lifetimeMs &&
+			now - cached.cachedAtMs < this.#lifetimeMs &&
 			(cached.key.expiresAtMs === undefined || now < cached.key.expiresAtMs)
 		);
 	}
 
 	private store(entryKey: string, entry: CachedAccessKey): void {
-		if (this.#entries.size >= this.maxEntries) {
+		if (this.#entries.size >= this.#maxEntries) {
 			const oldest = this.#entries.keys().next();
 
 			if (oldest.done !== true) {
@@ -103,7 +110,7 @@ export class AccessKeyReadCache {
 
 		const id = accessKeyIdOf(parsed.data);
 		const entryKey = `${tenant}/${id}`;
-		const now = this.nowMs();
+		const now = this.#nowMs();
 		const cached = this.#entries.get(entryKey);
 
 		if (cached !== undefined && this.isFresh(cached, now)) {

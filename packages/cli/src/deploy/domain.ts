@@ -10,11 +10,12 @@ export type DomainProblem =
 	| 'too-long';
 
 export class InvalidDomainError extends CliError {
-	constructor(
-		public readonly domain: string,
-		public readonly problem: DomainProblem
-	) {
+	public readonly domain: string;
+	public readonly problem: DomainProblem;
+	constructor(domain: string, problem: DomainProblem) {
 		super(`Invalid --domain ${domain}: ${domainProblemMessage(problem)}`);
+		this.domain = domain;
+		this.problem = problem;
 		this.name = 'InvalidDomainError';
 	}
 }

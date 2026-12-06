@@ -494,15 +494,28 @@ export class CommitPipelineService {
 	// Counts the commits of each upload that are running in this instance. A
 	// client can resend a commit while the first one still runs.
 	private readonly runningCommits = new Map<UploadId, number>();
+	readonly #context: ServerContext;
+	private readonly signingKeysService: SigningKeysService;
+	readonly #uploadState: UploadStateService;
+	readonly #narInfoObjects: NarInfoObjectsService;
+	readonly #retention: RetentionService;
+	readonly #attestations: AttestationsService;
 
 	constructor(
-		private readonly context: ServerContext,
-		private readonly signingKeysService: SigningKeysService,
-		private readonly uploadState: UploadStateService,
-		private readonly narInfoObjects: NarInfoObjectsService,
-		private readonly retention: RetentionService,
-		private readonly attestations: AttestationsService
-	) {}
+		context: ServerContext,
+		signingKeysService: SigningKeysService,
+		uploadState: UploadStateService,
+		narInfoObjects: NarInfoObjectsService,
+		retention: RetentionService,
+		attestations: AttestationsService
+	) {
+		this.#context = context;
+		this.signingKeysService = signingKeysService;
+		this.#uploadState = uploadState;
+		this.#narInfoObjects = narInfoObjects;
+		this.#retention = retention;
+		this.#attestations = attestations;
+	}
 
 	// Read the session ID at notification time so a reconnect receives the
 	// verdict. Exclude the committing session because it receives the result as
@@ -512,7 +525,7 @@ export class CommitPipelineService {
 		excludeSessionId: SessionId | null | undefined,
 		status: 'committed' | 'already-present'
 	): void {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({
 				id: schema.pendingUploads.id,
 				sessionId: schema.pendingUploads.sessionId,
@@ -535,7 +548,7 @@ export class CommitPipelineService {
 		}
 
 		sendUploadVerdict(
-			this.context,
+			this.#context,
 			sessionId,
 			row,
 			status === 'committed' ? 'servable' : 'absent'
@@ -549,7 +562,7 @@ export class CommitPipelineService {
 		blob: CommitBlobDeclaration
 	): void {
 		if (pending.declaredFileHash === null) {
-			this.context.db
+			this.#context.db
 				.update(schema.pendingUploads)
 				.set({
 					declaredFileHash: blob.fileHash,
@@ -647,7 +660,7 @@ export class CommitPipelineService {
 		}
 
 		if (outcome.kind === 'deferred') {
-			this.uploadState.markUploadPending(uploadId);
+			this.#uploadState.markUploadPending(uploadId);
 
 			return {
 				kind: 'deferred',
@@ -662,14 +675,14 @@ export class CommitPipelineService {
 		if (outcome.kind === 'materialised') {
 			// Publish the narinfo object before clearing the saga marker. A crash
 			// between those operations must leave the commit available for recovery.
-			await this.narInfoObjects.publishNarInfoObject(
+			await this.#narInfoObjects.publishNarInfoObject(
 				cache,
 				metadata.storePathHash,
 				generation,
 				metadata.narHash,
 				outcome.narInfo
 			);
-			await this.attestations.queueInheritance(
+			await this.#attestations.queueInheritance(
 				cache,
 				metadata.storePathHash,
 				generation,
@@ -684,7 +697,7 @@ export class CommitPipelineService {
 				generation
 			);
 			this.notifyUploadWaiters(uploadId, committingSessionId, status);
-			await this.uploadState.clearPendingUpload(uploadId, {
+			await this.#uploadState.clearPendingUpload(uploadId, {
 				logger,
 				outcome: 'servable'
 			});
@@ -722,7 +735,7 @@ export class CommitPipelineService {
 			// The tenant can be resumed, so another started commit of the
 			// reservation can still complete it.
 			const read = await this.readReservation(cache, metadata, generation);
-			const release = await this.context.criticalSection(() =>
+			const release = await this.#context.criticalSection(() =>
 				this.releaseReservation({
 					uploadId,
 					cache,
@@ -735,13 +748,13 @@ export class CommitPipelineService {
 			if (release === 'stale-read') {
 				return this.deferToVerification(uploadId, metadata, graceDecision);
 			}
-			await this.uploadState.clearPendingUpload(uploadId, {
+			await this.#uploadState.clearPendingUpload(uploadId, {
 				logger,
 				outcome: 'absent'
 			});
 
 			throw new TenantWritesStoppedError(
-				this.context.requireTenant(),
+				this.#context.requireTenant(),
 				outcome.tenantStatus
 			);
 		}
@@ -763,7 +776,7 @@ export class CommitPipelineService {
 		}
 
 		if (confirmed !== undefined) {
-			await this.attestations.queueInheritance(
+			await this.#attestations.queueInheritance(
 				cache,
 				metadata.storePathHash,
 				generation,
@@ -777,7 +790,7 @@ export class CommitPipelineService {
 				generation
 			);
 			this.notifyUploadWaiters(uploadId, committingSessionId, status);
-			await this.uploadState.clearPendingUpload(uploadId, {
+			await this.#uploadState.clearPendingUpload(uploadId, {
 				logger,
 				outcome: 'servable'
 			});
@@ -795,13 +808,13 @@ export class CommitPipelineService {
 			};
 		}
 
-		await this.uploadState.clearPendingUpload(uploadId, {
+		await this.#uploadState.clearPendingUpload(uploadId, {
 			logger,
 			outcome: 'absent'
 		});
 
 		if (outcome.kind === 'over-quota') {
-			throw new QuotaExceededError(this.context.requireTenant());
+			throw new QuotaExceededError(this.#context.requireTenant());
 		}
 		throw new UploadedObjectNotFoundError(canonicalKey);
 	}
@@ -811,7 +824,7 @@ export class CommitPipelineService {
 	private async tenantAccount(
 		tenant: TenantId
 	): Promise<TenantAccount | undefined> {
-		return this.context.d1
+		return this.#context.d1
 			.select({
 				status: d1Schema.tenant.status,
 				usageTenant: d1Schema.tenantUsage.tenant,
@@ -850,7 +863,7 @@ export class CommitPipelineService {
 			gte(schema.pendingUploads.expiresAt, nowIso),
 			awaitingVerdict
 		);
-		const rival = this.context.db
+		const rival = this.#context.db
 			.select({ id: schema.pendingUploads.id })
 			.from(schema.pendingUploads)
 			.where(rivalFilter)
@@ -872,11 +885,11 @@ export class CommitPipelineService {
 		nowIso: IsoTimestamp
 	): Promise<boolean> {
 		if (this.hasLiveRival(cache, row.narHash, uploadId, nowIso)) {
-			this.uploadState.markUploadPending(uploadId);
+			this.#uploadState.markUploadPending(uploadId);
 			return true;
 		}
 		const read = await this.readReservation(cache, row, row.generation);
-		const release = await this.context.criticalSection(() =>
+		const release = await this.#context.criticalSection(() =>
 			this.releaseReservation({
 				uploadId,
 				cache,
@@ -889,7 +902,7 @@ export class CommitPipelineService {
 		if (release !== 'shared' && release !== 'stale-read') {
 			return false;
 		}
-		this.uploadState.markUploadPending(uploadId);
+		this.#uploadState.markUploadPending(uploadId);
 		return true;
 	}
 
@@ -901,7 +914,7 @@ export class CommitPipelineService {
 		metadata: UploadPathNegotiation,
 		graceDecision: GraceDecision | undefined
 	): CommitOutcome {
-		this.uploadState.markUploadPending(uploadId);
+		this.#uploadState.markUploadPending(uploadId);
 		return {
 			kind: 'deferred',
 			storePathHash: metadata.storePathHash,
@@ -922,7 +935,7 @@ export class CommitPipelineService {
 		row: typeof schema.narInfos.$inferSelect,
 		graceDecision: GraceDecision | undefined
 	): Promise<ConfirmedGrace | undefined> {
-		return this.context.narInfoDemotions.watching(
+		return this.#context.narInfoDemotions.watching(
 			cache.id,
 			[row.storePathHash],
 			async (demotions) => {
@@ -934,8 +947,8 @@ export class CommitPipelineService {
 				}
 
 				return confirmGrace(
-					this.context,
-					this.retention,
+					this.#context,
+					this.#retention,
 					cache,
 					row.storePathHash,
 					row.generation,
@@ -962,7 +975,7 @@ export class CommitPipelineService {
 		graceDecision: GraceDecision | undefined,
 		attachRootName: RootName | undefined
 	): Promise<ConfirmedGrace | 'stale-read' | undefined> {
-		return this.context.narInfoDemotions.watching(
+		return this.#context.narInfoDemotions.watching(
 			cache.id,
 			[metadata.storePathHash],
 			async (demotions) => {
@@ -971,7 +984,7 @@ export class CommitPipelineService {
 					read.isCharged &&
 					(await this.servesGeneration(cache, metadata, generation));
 
-				return this.context.criticalSection(async () => {
+				return this.#context.criticalSection(async () => {
 					const reclaim = await this.releaseReservation({
 						uploadId,
 						cache,
@@ -990,7 +1003,7 @@ export class CommitPipelineService {
 					// The upload fails, so it stops sharing the charged reservation, as it
 					// does when `releaseReservation` decides the failure.
 					if (!isServed || demotions.wasDemoted(metadata.storePathHash)) {
-						this.uploadState.releaseStartedCommit(uploadId);
+						this.#uploadState.releaseStartedCommit(uploadId);
 						return;
 					}
 
@@ -1006,8 +1019,8 @@ export class CommitPipelineService {
 					);
 
 					return confirmGrace(
-						this.context,
-						this.retention,
+						this.#context,
+						this.#retention,
 						cache,
 						metadata.storePathHash,
 						generation,
@@ -1110,7 +1123,7 @@ export class CommitPipelineService {
 		tenant: TenantId,
 		narHash: NixSha256HashString
 	): Promise<boolean> {
-		const owned = await this.context.d1
+		const owned = await this.#context.d1
 			.select({ narHash: d1Schema.tenantBlob.narHash })
 			.from(d1Schema.tenantBlob)
 			.where(
@@ -1128,9 +1141,9 @@ export class CommitPipelineService {
 		narHashes: readonly NixSha256HashString[]
 	): Promise<Map<NixSha256HashString, CanonicalBlobFacts>> {
 		const pages = await batchNonEmpty(
-			this.context.d1,
+			this.#context.d1,
 			jsonValueLists(narHashes).map((list) =>
-				this.context.d1
+				this.#context.d1
 					.select({
 						narHash: d1Schema.blobState.narHash,
 						fileHash: d1Schema.blobState.fileHash,
@@ -1165,7 +1178,7 @@ export class CommitPipelineService {
 	// version, which a new reference must not use.
 	private currentStateRow() {
 		return registryAllowsIncarnation(
-			this.context.d1,
+			this.#context.d1,
 			'nar',
 			d1Schema.blobState.narHash,
 			d1Schema.blobState.incarnation
@@ -1176,7 +1189,7 @@ export class CommitPipelineService {
 		tenant: TenantId,
 		narHashes: JsonValueList<NixSha256HashString>
 	) {
-		return this.context.d1
+		return this.#context.d1
 			.select({ narHash: d1Schema.tenantBlob.narHash })
 			.from(d1Schema.tenantBlob)
 			.where(
@@ -1202,7 +1215,7 @@ export class CommitPipelineService {
 	): BatchItem<'sqlite'>[] {
 		const { cache, metadata, generation, blob, publication } = charge;
 		const usageRowPresent = exists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.tenantUsage)
 				.where(eq(d1Schema.tenantUsage.tenant, tenant))
@@ -1216,7 +1229,7 @@ export class CommitPipelineService {
 			usageRowPresent
 		);
 		const tenantChargeable = exists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: d1Schema.tenant.id })
 				.from(d1Schema.tenant)
 				.where(chargeableTenantFilter)
@@ -1232,12 +1245,12 @@ export class CommitPipelineService {
 			eq(d1Schema.blobReference.generation, generation)
 		);
 		const edgeMissing = notExists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.blobReference)
 				.where(edgeFilter)
 		);
-		const objectReferenceable = referenceableObjectVersion(this.context.d1, {
+		const objectReferenceable = referenceableObjectVersion(this.#context.d1, {
 			kind: 'nar',
 			narHash: metadata.narHash,
 			incarnation: blob.incarnation
@@ -1247,7 +1260,7 @@ export class CommitPipelineService {
 			eq(d1Schema.tenantBlob.narHash, metadata.narHash)
 		);
 		const presenceMissing = notExists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.tenantBlob)
 				.where(presenceFilter)
@@ -1274,14 +1287,14 @@ export class CommitPipelineService {
 		const cacheIdentity = cacheIdentityColumns(cache.scope);
 
 		return [
-			this.context.d1
+			this.#context.d1
 				.update(d1Schema.tenantUsage)
 				.set({
 					narinfos: sql`${d1Schema.tenantUsage.narinfos} + 1`,
 					updatedAt: now
 				})
 				.where(creditNarInfoFilter),
-			this.context.d1
+			this.#context.d1
 				.update(d1Schema.tenantUsage)
 				.set({
 					bytes: sql`${d1Schema.tenantUsage.bytes} + ${blob.fileSize}`,
@@ -1289,7 +1302,7 @@ export class CommitPipelineService {
 					updatedAt: now
 				})
 				.where(creditBytesFilter),
-			this.context.d1
+			this.#context.d1
 				.insert(d1Schema.publication)
 				.select((qb) =>
 					qb
@@ -1321,7 +1334,7 @@ export class CommitPipelineService {
 						)
 				)
 				.onConflictDoNothing(),
-			this.context.d1
+			this.#context.d1
 				.insert(d1Schema.blobReference)
 				.select((qb) =>
 					qb
@@ -1354,7 +1367,7 @@ export class CommitPipelineService {
 						.where(and(chargeableTenantFilter, objectReferenceable))
 				)
 				.onConflictDoNothing(),
-			this.context.d1
+			this.#context.d1
 				.insert(d1Schema.tenantBlob)
 				.select((qb) =>
 					qb
@@ -1369,7 +1382,7 @@ export class CommitPipelineService {
 						.where(and(chargeableTenantFilter, objectReferenceable))
 				)
 				.onConflictDoNothing(),
-			this.context.d1
+			this.#context.d1
 				.update(d1Schema.blobState)
 				.set({ deleteAfter: sql`null` })
 				.where(graceClearFilter)
@@ -1385,7 +1398,7 @@ export class CommitPipelineService {
 	) {
 		const { cache, metadata, generation } = charge;
 
-		return this.context.d1
+		return this.#context.d1
 			.select({ narHash: d1Schema.blobReference.narHash })
 			.from(d1Schema.blobReference)
 			.where(
@@ -1409,7 +1422,7 @@ export class CommitPipelineService {
 	// SQL prefix to fail the in-gate read alone, and the prefix differs from
 	// the advisory account read only after the second column.
 	private tenantChargeGateSelect(tenant: TenantId) {
-		return this.context.d1
+		return this.#context.d1
 			.select({
 				status: d1Schema.tenant.status,
 				usageTenant: d1Schema.tenantUsage.tenant
@@ -1452,7 +1465,7 @@ export class CommitPipelineService {
 		};
 		let results;
 		try {
-			results = await this.context.d1.batch([
+			results = await this.#context.d1.batch([
 				this.tenantChargeGateSelect(tenant),
 				...charges.flatMap((charge) =>
 					this.chargeStatements(tenant, charge, now)
@@ -1489,7 +1502,7 @@ export class CommitPipelineService {
 		tenant: TenantId,
 		charge: MaterialisationCharge
 	): Promise<ChargeOutcome> {
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
 		const { metadata, blob } = charge;
 		const now = isoTimestamp(new Date());
@@ -1532,7 +1545,7 @@ export class CommitPipelineService {
 		tenant: TenantId,
 		charges: readonly MaterialisationCharge[]
 	): Promise<BatchChargeOutcome> {
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
 		const now = isoTimestamp(new Date());
 
@@ -1556,7 +1569,7 @@ export class CommitPipelineService {
 	// Do not postpone an existing future deadline when more work is deferred.
 	// Once a stored deadline is due, start a new backstop cycle.
 	private async armVerifyBackstop(now: number): Promise<void> {
-		const storage = this.context.ctx.storage;
+		const storage = this.#context.ctx.storage;
 		const dueAt = now + verifyBackstopDelayMs;
 		const existing = await storage.get<number>(verifyBackstopKey);
 		const effective =
@@ -1584,11 +1597,11 @@ export class CommitPipelineService {
 		// A tenant can stop accepting writes after the Worker admits this commit.
 		// Recheck inside the gate so no new edge can land behind the offboarding
 		// drain and keep a shared blob alive.
-		if (this.context.offboarding || account?.status !== 'active') {
+		if (this.#context.offboarding || account?.status !== 'active') {
 			return {
 				outcome: {
 					kind: 'tenant-inactive',
-					tenantStatus: this.context.offboarding
+					tenantStatus: this.#context.offboarding
 						? 'offboarding'
 						: account?.status
 				}
@@ -1605,7 +1618,7 @@ export class CommitPipelineService {
 			return { outcome: { kind: 'blob-gone' } };
 		}
 
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -1626,7 +1639,7 @@ export class CommitPipelineService {
 		if (
 			row?.generation !== expected.generation ||
 			row.narHash !== expected.narHash ||
-			this.context.cacheRepository.isRemoved(cache.id)
+			this.#context.cacheRepository.isRemoved(cache.id)
 		) {
 			return { outcome: { kind: 'superseded' } };
 		}
@@ -1638,7 +1651,7 @@ export class CommitPipelineService {
 		}
 
 		return {
-			narInfo: this.narInfoObjects.buildNarInfo(
+			narInfo: this.#narInfoObjects.buildNarInfo(
 				request.replacement?.row ?? row,
 				probe.blob
 			),
@@ -1708,7 +1721,7 @@ export class CommitPipelineService {
 			return outcomes;
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const charged = await this.reserveEdgesAndCharge(
 			tenant,
 			chargeable.map((charge) => ({
@@ -1770,7 +1783,7 @@ export class CommitPipelineService {
 	// Replaces the lost row with the upload's row in one transaction, after the
 	// charge of the upload's generation succeeded.
 	private replaceLostRow(replacement: NarInfoReplacement): boolean {
-		return this.context.db.transaction((tx) => {
+		return this.#context.db.transaction((tx) => {
 			if (!replacement.removeLost(tx)) {
 				return false;
 			}
@@ -1808,7 +1821,7 @@ export class CommitPipelineService {
 			}
 
 			const graceSeconds = request.graceDecision?.graceSeconds;
-			const close = new CacheClosureService(this.context).firstClose(
+			const close = new CacheClosureService(this.#context).firstClose(
 				request.cache,
 				request.graceDecision?.retentionEpoch ?? 0
 			);
@@ -1828,7 +1841,7 @@ export class CommitPipelineService {
 			const retainUntil =
 				request.graceDecision?.publicationId === undefined
 					? candidate
-					: new PublicationStore(this.context).graceDeadline(
+					: new PublicationStore(this.#context).graceDeadline(
 							request.graceDecision.publicationId,
 							candidate
 						);
@@ -1844,13 +1857,13 @@ export class CommitPipelineService {
 		}
 
 		for (const cache of managedCaches.values()) {
-			this.retention.markCacheGraceManaged(cache);
+			this.#retention.markCacheGraceManaged(cache);
 		}
 
 		for (const group of extensions.values()) {
 			const hashes = group.entries.map((entry) => entry.hash);
 
-			this.retention.extendGraceDeadlines(
+			this.#retention.extendGraceDeadlines(
 				group.cache,
 				hashes,
 				group.retainUntil
@@ -1858,7 +1871,11 @@ export class CommitPipelineService {
 
 			// The upsert is monotonic. Report the stored maximum, which may come
 			// from an earlier grace decision or a root transition.
-			const stored = storedGraceDeadlines(this.context.db, group.cache, hashes);
+			const stored = storedGraceDeadlines(
+				this.#context.db,
+				group.cache,
+				hashes
+			);
 
 			for (const entry of group.entries) {
 				const outcome = outcomes[entry.index];
@@ -1895,7 +1912,7 @@ export class CommitPipelineService {
 			if (
 				outcomes[index]?.kind !== 'materialised' ||
 				request.attachRootName === undefined ||
-				new CacheClosureService(this.context).firstClose(
+				new CacheClosureService(this.#context).firstClose(
 					request.cache,
 					request.graceDecision?.retentionEpoch ?? 0
 				) !== undefined
@@ -1918,7 +1935,7 @@ export class CommitPipelineService {
 
 		for (const { cache, rootName, targets } of byRoot.values()) {
 			const root = existingRootIncarnationKey(
-				this.context.db,
+				this.#context.db,
 				cache.id,
 				rootName
 			);
@@ -1929,8 +1946,8 @@ export class CommitPipelineService {
 			}
 
 			insertLiveRootTargets(
-				this.context.db,
-				this.retention,
+				this.#context.db,
+				this.#retention,
 				cache,
 				root,
 				targets
@@ -1966,9 +1983,9 @@ export class CommitPipelineService {
 
 			// Read the account outside the gate. The charge batch rechecks any value
 			// that becomes stale before this flush runs.
-			const account = await this.tenantAccount(this.context.requireTenant());
+			const account = await this.tenantAccount(this.#context.requireTenant());
 
-			await this.context.criticalSection(async () => {
+			await this.#context.criticalSection(async () => {
 				batch = this.materialiseQueue.splice(0, affordable);
 				outcomes = await this.processMaterialiseFlushLocked(
 					batch.map((item) => item.request),
@@ -2031,7 +2048,7 @@ export class CommitPipelineService {
 		isCharged: boolean,
 		isStillSettleable?: () => boolean
 	): Promise<'reclaimed' | 'committed-current' | 'superseded'> {
-		const current = this.context.db
+		const current = this.#context.db
 			.select({
 				generation: schema.narInfos.generation,
 				narHash: schema.narInfos.narHash
@@ -2052,7 +2069,7 @@ export class CommitPipelineService {
 		if (
 			current.generation !== generation ||
 			current.narHash !== narHash ||
-			this.context.cacheRepository.isRemoved(cache.id)
+			this.#context.cacheRepository.isRemoved(cache.id)
 		) {
 			return 'superseded';
 		}
@@ -2065,7 +2082,7 @@ export class CommitPipelineService {
 			return 'committed-current';
 		}
 
-		await this.narInfoObjects.deleteNarInfoObject(cache, storePathHash);
+		await this.#narInfoObjects.deleteNarInfoObject(cache, storePathHash);
 
 		if (isStillSettleable !== undefined && !isStillSettleable()) {
 			return 'superseded';
@@ -2073,7 +2090,7 @@ export class CommitPipelineService {
 
 		// Delete the grace deadline with the reserved row. A dangling deadline could
 		// otherwise retain a later generation of the same path.
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.delete(schema.narInfos)
 				.where(
 					and(
@@ -2116,8 +2133,8 @@ export class CommitPipelineService {
 		) {
 			return 'stale-read';
 		}
-		if (this.uploadState.hasOtherStartedCommit(uploadId, cache, path)) {
-			const row = this.context.db
+		if (this.#uploadState.hasOtherStartedCommit(uploadId, cache, path)) {
+			const row = this.#context.db
 				.select({
 					generation: schema.narInfos.generation,
 					narHash: schema.narInfos.narHash
@@ -2130,7 +2147,7 @@ export class CommitPipelineService {
 					)
 				)
 				.get();
-			if (this.context.cacheRepository.isRemoved(cache.id)) {
+			if (this.#context.cacheRepository.isRemoved(cache.id)) {
 				return 'superseded';
 			}
 			return isCharged &&
@@ -2148,7 +2165,7 @@ export class CommitPipelineService {
 			request.isStillSettleable
 		);
 		if (result === 'reclaimed') {
-			deletePathTargets(this.context.db, cache.id, path.storePathHash);
+			deletePathTargets(this.#context.db, cache.id, path.storePathHash);
 		}
 		return result;
 	}
@@ -2210,7 +2227,7 @@ export class CommitPipelineService {
 		uploadId: UploadId
 	): Promise<void> {
 		try {
-			const row = this.context.db
+			const row = this.#context.db
 				.select({ verdict: schema.pendingUploads.verdict })
 				.from(schema.pendingUploads)
 				.where(eq(schema.pendingUploads.id, uploadId))
@@ -2237,7 +2254,7 @@ export class CommitPipelineService {
 		uploadId: UploadId,
 		committingSessionId: SessionId | undefined
 	): Promise<never> {
-		const pending = this.context.db
+		const pending = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(eq(schema.pendingUploads.id, uploadId))
@@ -2245,7 +2262,7 @@ export class CommitPipelineService {
 		const cleared =
 			pending === undefined
 				? undefined
-				: await this.uploadState.clearPendingUploadAndStaging(
+				: await this.#uploadState.clearPendingUploadAndStaging(
 						uploadId,
 						pending.r2Key,
 						pending.narHash,
@@ -2256,7 +2273,7 @@ export class CommitPipelineService {
 			cleared.sessionId !== null &&
 			cleared.sessionId !== committingSessionId
 		) {
-			sendCacheRemovedVerdict(this.context, cleared.sessionId, cleared);
+			sendCacheRemovedVerdict(this.#context, cleared.sessionId, cleared);
 		}
 
 		throw new CacheNotFoundError(cache.scope);
@@ -2267,7 +2284,7 @@ export class CommitPipelineService {
 	still makes the authoritative status and quota decision for each entry.
 	*/
 	async readTenantAccount(): Promise<TenantAccount | undefined> {
-		return this.tenantAccount(this.context.requireTenant());
+		return this.tenantAccount(this.#context.requireTenant());
 	}
 
 	/**
@@ -2286,17 +2303,17 @@ export class CommitPipelineService {
 		if (
 			rootName === null ||
 			rootName === undefined ||
-			new CacheClosureService(this.context).firstClose(
+			new CacheClosureService(this.#context).firstClose(
 				cache,
 				retentionEpoch
 			) !== undefined ||
-			this.context.cacheRepository.isRemoved(cache.id)
+			this.#context.cacheRepository.isRemoved(cache.id)
 		) {
 			return;
 		}
 
 		const root = existingRootIncarnationKey(
-			this.context.db,
+			this.#context.db,
 			cache.id,
 			rootName
 		);
@@ -2307,7 +2324,7 @@ export class CommitPipelineService {
 			return;
 		}
 
-		insertLiveRootTargets(this.context.db, this.retention, cache, root, [
+		insertLiveRootTargets(this.#context.db, this.#retention, cache, root, [
 			{ storePathHash, storePath }
 		]);
 	}
@@ -2326,7 +2343,7 @@ export class CommitPipelineService {
 	): Promise<CommitOutcome> {
 		// The charge fence reports a removed cache's row as superseded, and the
 		// removed cache's path stays committed until its teardown retires it.
-		if (this.context.cacheRepository.isRemoved(cache.id)) {
+		if (this.#context.cacheRepository.isRemoved(cache.id)) {
 			return this.refuseRemovedCache(
 				logger,
 				cache,
@@ -2385,7 +2402,7 @@ export class CommitPipelineService {
 		// bounded number of times, then leave the upload for verification so churn
 		// cannot pin this request indefinitely.
 		for (let attempt = 0; attempt < concedeAttemptLimit; attempt += 1) {
-			const winner = await this.narInfoObjects.committedNarInfoRow(
+			const winner = await this.#narInfoObjects.committedNarInfoRow(
 				cache,
 				metadata.storePathHash
 			);
@@ -2418,7 +2435,7 @@ export class CommitPipelineService {
 				graceDecision?.retentionEpoch ?? 0
 			);
 
-			const cleared = await this.uploadState.clearPendingUploadAndStaging(
+			const cleared = await this.#uploadState.clearPendingUploadAndStaging(
 				uploadId,
 				upload.stagingKey,
 				metadata.narHash,
@@ -2461,14 +2478,14 @@ export class CommitPipelineService {
 	*/
 	async armRecoveryBackstop(): Promise<void> {
 		const running = this.runningUploads();
-		if (!this.uploadState.hasCommittingUploads(running)) {
+		if (!this.#uploadState.hasCommittingUploads(running)) {
 			return;
 		}
-		const storage = this.context.ctx.storage;
+		const storage = this.#context.ctx.storage;
 		if ((await storage.get<number>(verifyBackstopKey)) !== undefined) {
 			return;
 		}
-		const dueAt = new UploadRetrySchedule(this.context).freshAt(running);
+		const dueAt = new UploadRetrySchedule(this.#context).freshAt(running);
 		if (dueAt === undefined) {
 			return;
 		}
@@ -2504,7 +2521,7 @@ export class CommitPipelineService {
 		const message: MaintenanceQueueMessage = { kind: 'tenant-verify', tenant };
 
 		try {
-			await this.context.env.MAINTENANCE_QUEUE.send(message);
+			await this.#context.env.MAINTENANCE_QUEUE.send(message);
 		} catch {
 			this.verifyRequestedAt = undefined;
 			logger.warn('verification request not enqueued', {
@@ -2537,14 +2554,14 @@ export class CommitPipelineService {
 	): Promise<CommitOutcome> {
 		// Do not defer a commit after offboarding begins. It could otherwise be
 		// restored after the drain has removed this tenant's references.
-		if (this.context.offboarding) {
+		if (this.#context.offboarding) {
 			throw new TenantWritesStoppedError(
-				this.context.requireTenant(),
+				this.#context.requireTenant(),
 				'offboarding'
 			);
 		}
 
-		const pending = this.context.db
+		const pending = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(eq(schema.pendingUploads.id, uploadId))
@@ -2559,18 +2576,18 @@ export class CommitPipelineService {
 			// session of the cache now registered under the removed cache's name
 			// learns that the upload is gone. Every other session receives the
 			// refusal for a live upload of another cache.
-			if (this.context.cacheRepository.wasReplacedBy(pending.cacheId, cache)) {
+			if (this.#context.cacheRepository.wasReplacedBy(pending.cacheId, cache)) {
 				throw new UploadNotFoundError(uploadId);
 			}
 
 			throw new UploadCacheMismatchError(
 				uploadId,
-				this.context.cacheRepository.scopeForId(pending.cacheId),
+				this.#context.cacheRepository.scopeForId(pending.cacheId),
 				cache.scope
 			);
 		}
 
-		new PublicationStore(this.context).assertLive(uploadId);
+		new PublicationStore(this.#context).assertLive(uploadId);
 		const graceDecision = parseStoredGraceDecision(pending.graceDecisionJson);
 		const nowIso = isoTimestamp(new Date());
 
@@ -2581,7 +2598,7 @@ export class CommitPipelineService {
 			pending.verdict === 'committing' || pending.verdict === 'pending';
 
 		if (!isLiveCommit && pending.expiresAt < nowIso) {
-			await this.uploadState.clearPendingUploadAndStaging(
+			await this.#uploadState.clearPendingUploadAndStaging(
 				uploadId,
 				pending.r2Key,
 				pending.narHash,
@@ -2599,7 +2616,7 @@ export class CommitPipelineService {
 			pending.recoveryDeadline ?? Date.now() + 15 * 60 * 1000
 		);
 
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({
 				acceptedExpiresAt: sql`coalesce(${schema.pendingUploads.acceptedExpiresAt}, ${schema.pendingUploads.expiresAt})`,
@@ -2613,7 +2630,7 @@ export class CommitPipelineService {
 			pending.metadataJson
 		);
 		onStorePathHash?.(metadata.storePathHash);
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const account = advisory?.account ?? (await this.tenantAccount(tenant));
 
 		// Refuse here as well as at the charge. A deferred upload is published or
@@ -2621,7 +2638,7 @@ export class CommitPipelineService {
 		// refusal; the client would wait until the upload expired.
 		this.refuseUnmeteredTenant(tenant, account);
 
-		const existingNarInfo = this.context.db
+		const existingNarInfo = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -2638,7 +2655,7 @@ export class CommitPipelineService {
 			if (pending.verdict === 'committing' || pending.verdict === 'pending') {
 				// A reuse commit can crash before its first queue request. A retry must
 				// request verification instead of waiting for the scheduled backstop.
-				await this.requestVerification(logger, this.context.requireTenant());
+				await this.requestVerification(logger, this.#context.requireTenant());
 
 				return {
 					kind: 'deferred',
@@ -2653,7 +2670,7 @@ export class CommitPipelineService {
 			// A committed path that cannot be served has lost its NAR. The commit
 			// goes on with this upload's bytes, and verification restores the NAR or
 			// replaces the path's row.
-			const isCommitted = await this.narInfoObjects.hasCommittedReference(
+			const isCommitted = await this.#narInfoObjects.hasCommittedReference(
 				cache,
 				existingNarInfo
 			);
@@ -2667,8 +2684,8 @@ export class CommitPipelineService {
 				// its identity moved, keep the decision for verification to apply to
 				// the current winner.
 				if (!confirmed.matched) {
-					this.uploadState.markUploadPending(uploadId);
-					await this.requestVerification(logger, this.context.requireTenant());
+					this.#uploadState.markUploadPending(uploadId);
+					await this.requestVerification(logger, this.#context.requireTenant());
 
 					return {
 						kind: 'deferred',
@@ -2688,7 +2705,7 @@ export class CommitPipelineService {
 					pending.retentionEpoch
 				);
 
-				await this.uploadState.clearPendingUploadAndStaging(
+				await this.#uploadState.clearPendingUploadAndStaging(
 					uploadId,
 					pending.r2Key,
 					metadata.narHash,
@@ -2715,7 +2732,7 @@ export class CommitPipelineService {
 					nowIso
 				))
 			) {
-				await this.requestVerification(logger, this.context.requireTenant());
+				await this.requestVerification(logger, this.#context.requireTenant());
 
 				return {
 					kind: 'deferred',
@@ -2733,10 +2750,10 @@ export class CommitPipelineService {
 
 		const [probe, stagedObject, reuseReferences] = await Promise.all([
 			this.probeMaterialisation(metadata, advisory?.prefetched),
-			isReuse ? undefined : this.context.env.BLOBS.head(pending.r2Key),
+			isReuse ? undefined : this.#context.env.BLOBS.head(pending.r2Key),
 			isReuse
 				? (advisory?.reuseReferences ??
-					this.uploadState.readableReferences([metadata.narHash]))
+					this.#uploadState.readableReferences([metadata.narHash]))
 				: []
 		]);
 
@@ -2749,11 +2766,11 @@ export class CommitPipelineService {
 			!authority.permitsAny(reuseReferences) &&
 			!authority.permitsAny(
 				new ProtectedInheritanceService(
-					this.context
+					this.#context
 				).deletedSourcesAfterAcceptance(uploadId, metadata.storePathHash)
 			)
 		) {
-			await this.uploadState.clearPendingUpload(uploadId, {
+			await this.#uploadState.clearPendingUpload(uploadId, {
 				logger,
 				outcome: 'absent'
 			});
@@ -2770,7 +2787,7 @@ export class CommitPipelineService {
 
 		if (stagedSize === undefined) {
 			if (pending.r2Key === canonicalKey) {
-				await this.uploadState.markCanonicalNarMissing(metadata.narHash);
+				await this.#uploadState.markCanonicalNarMissing(metadata.narHash);
 			}
 
 			throw new UploadedObjectNotFoundError(pending.r2Key);
@@ -2792,7 +2809,7 @@ export class CommitPipelineService {
 			// Store the saga marker before any reservation or handoff. After a
 			// crash, verification can distinguish this work from an upload still
 			// receiving bytes and resume it.
-			this.uploadState.markUploadCommitting(uploadId);
+			this.#uploadState.markUploadCommitting(uploadId);
 
 			// Canonical bytes passed verification when they entered the CAS, so
 			// reuse does not decode them again.
@@ -2815,7 +2832,7 @@ export class CommitPipelineService {
 			// above the verifier's hard limit; defer every other fresh upload to
 			// the same queue.
 			if (metadata.narSize > verifiableMaxBytes) {
-				await this.uploadState.clearPendingUploadAndStaging(
+				await this.#uploadState.clearPendingUploadAndStaging(
 					uploadId,
 					pending.r2Key,
 					metadata.narHash,
@@ -2889,7 +2906,7 @@ export class CommitPipelineService {
 		if (!input.isStillOwned()) {
 			return;
 		}
-		return this.context.db.transaction((tx) => {
+		return this.#context.db.transaction((tx) => {
 			const current = tx
 				.select()
 				.from(schema.narInfos)
@@ -2961,12 +2978,12 @@ export class CommitPipelineService {
 
 		// Read, stamp, and advance the generation atomically. The sequence survives
 		// deletion, so a recommit cannot reuse an old edge identity.
-		return this.context.db.transaction((tx) => {
+		return this.#context.db.transaction((tx) => {
 			if (isStillOwned?.() === false) {
 				return;
 			}
 
-			if (this.context.cacheRepository.isRemoved(cache.id)) {
+			if (this.#context.cacheRepository.isRemoved(cache.id)) {
 				return { kind: 'cache-removed' };
 			}
 
@@ -3049,7 +3066,7 @@ export class CommitPipelineService {
 		if (prefetched !== undefined) {
 			const isCanonicalPresent =
 				prefetched.blob !== undefined &&
-				(await this.context.env.BLOBS.head(
+				(await this.#context.env.BLOBS.head(
 					narObjectKey(metadata.narHash, prefetched.blob.incarnation)
 				)) !== null;
 
@@ -3060,7 +3077,7 @@ export class CommitPipelineService {
 			};
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const canonicalFilter = and(
 			eq(d1Schema.blobState.narHash, metadata.narHash),
 			this.currentStateRow()
@@ -3073,8 +3090,8 @@ export class CommitPipelineService {
 		// Read the shared blob row and tenant ownership edge in one D1 batch. The
 		// persisted `incarnation` value identifies the object version to use in the
 		// physical R2 key.
-		const d1Rows = await this.context.d1.batch([
-			this.context.d1
+		const d1Rows = await this.#context.d1.batch([
+			this.#context.d1
 				.select({
 					fileHash: d1Schema.blobState.fileHash,
 					fileSize: d1Schema.blobState.fileSize,
@@ -3083,7 +3100,7 @@ export class CommitPipelineService {
 				})
 				.from(d1Schema.blobState)
 				.where(canonicalFilter),
-			this.context.d1
+			this.#context.d1
 				.select({ narHash: d1Schema.tenantBlob.narHash })
 				.from(d1Schema.tenantBlob)
 				.where(ownedFilter)
@@ -3093,7 +3110,7 @@ export class CommitPipelineService {
 		const blob = blobRows[0];
 		const isCanonicalPresent =
 			blob !== undefined &&
-			(await this.context.env.BLOBS.head(
+			(await this.#context.env.BLOBS.head(
 				narObjectKey(metadata.narHash, blob.incarnation)
 			)) !== null;
 
@@ -3110,13 +3127,13 @@ export class CommitPipelineService {
 	async prefetchMaterialisationFacts(
 		narHashes: readonly NixSha256HashString[]
 	): Promise<Map<NixSha256HashString, PrefetchedMaterialisationFacts>> {
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const unique = [...new Set(narHashes)];
 
 		const [blobByHash, ownedPages] = await Promise.all([
 			this.canonicalBlobFacts(unique),
 			batchNonEmpty(
-				this.context.d1,
+				this.#context.d1,
 				jsonValueLists(unique).map((list) =>
 					this.ownedNarHashSelect(tenant, list)
 				)
@@ -3140,7 +3157,7 @@ export class CommitPipelineService {
 	async prefetchCommitFacts(
 		narHashes: readonly NixSha256HashString[]
 	): Promise<Map<NixSha256HashString, PrefetchedCommitFacts>> {
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const unique = [...new Set(narHashes)];
 
 		const [blobByHash, pages] = await Promise.all([
@@ -3149,9 +3166,9 @@ export class CommitPipelineService {
 				jsonValueLists(unique),
 				maxOutgoingConnections,
 				(list) =>
-					this.context.d1.batch([
+					this.#context.d1.batch([
 						this.ownedNarHashSelect(tenant, list),
-						readableReferenceSelect(this.context.d1, tenant, list)
+						readableReferenceSelect(this.#context.d1, tenant, list)
 					])
 			)
 		]);
@@ -3183,8 +3200,8 @@ export class CommitPipelineService {
 		metadata: UploadPathNegotiation,
 		generation: NarInfoGeneration
 	): Promise<'committed' | 'already-present'> {
-		const tenant = this.context.requireTenant();
-		const publisher = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const publisher = await this.#context.d1
 			.select({ uploadId: d1Schema.publication.uploadId })
 			.from(d1Schema.publication)
 			.where(
@@ -3219,7 +3236,7 @@ export class CommitPipelineService {
 	): Promise<boolean> {
 		const [isCharged, isCurrentObject] = await Promise.all([
 			this.isGenerationCharged(cache, metadata, generation),
-			this.narInfoObjects.isCurrentPublishedVersion(
+			this.#narInfoObjects.isCurrentPublishedVersion(
 				cache,
 				metadata.storePathHash,
 				generation,
@@ -3238,8 +3255,8 @@ export class CommitPipelineService {
 		metadata: Pick<UploadPathNegotiation, 'storePathHash' | 'narHash'>,
 		generation: NarInfoGeneration
 	): Promise<boolean> {
-		const tenant = this.context.requireTenant();
-		const edge = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const edge = await this.#context.d1
 			.select({ narHash: d1Schema.blobReference.narHash })
 			.from(d1Schema.blobReference)
 			.where(
@@ -3290,7 +3307,7 @@ export class CommitPipelineService {
 		path: Pick<UploadPathNegotiation, 'storePathHash' | 'narHash'>,
 		generation: NarInfoGeneration
 	): Promise<boolean> {
-		const versions = await this.narInfoObjects.servableNarInfoVersions(cache, [
+		const versions = await this.#narInfoObjects.servableNarInfoVersions(cache, [
 			path.storePathHash
 		]);
 		const served = versions.get(path.storePathHash);
@@ -3352,7 +3369,7 @@ export class CommitPipelineService {
 			request.reason === 'failed-upload' &&
 			request.isStillSettleable?.() !== false
 		) {
-			this.uploadState.releaseStartedCommit(request.uploadId);
+			this.#uploadState.releaseStartedCommit(request.uploadId);
 		}
 		return result;
 	}

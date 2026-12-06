@@ -29,18 +29,21 @@ vi.mock('@actions/attest', () => ({
 }));
 
 class SigningFailure extends Error {
-	constructor(
-		public readonly code: SigningStageCode,
-		public override readonly cause: unknown
-	) {
+	public readonly code: SigningStageCode;
+	public readonly cause: unknown;
+	constructor(code: SigningStageCode, cause: unknown) {
 		super('the signing attempt failed');
+		this.code = code;
+		this.cause = cause;
 		this.name = 'SigningFailure';
 	}
 }
 
 class HttpFailure extends Error {
-	constructor(public readonly statusCode: number) {
+	public readonly statusCode: number;
+	constructor(statusCode: number) {
 		super('the service answered with an error status');
+		this.statusCode = statusCode;
 		this.name = 'HttpFailure';
 	}
 }

@@ -119,9 +119,11 @@ export interface PublicationModel {
 
 export class PublicationUnmodelledFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly reason: string;
 
-	constructor(public readonly reason: string) {
+	constructor(reason: string) {
 		super('publication model');
+		this.reason = reason;
 	}
 
 	detail(): string {
@@ -145,14 +147,22 @@ const filterRemedies: Readonly<Record<FilterRemedy, string>> = {
 
 export class ReferenceFilterExcludesFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly filter: ReferenceFilterKey;
+	public readonly patterns: readonly string[];
+	public readonly branch: string;
+	public readonly remedy: FilterRemedy;
 
 	constructor(
-		public readonly filter: ReferenceFilterKey,
-		public readonly patterns: readonly string[],
-		public readonly branch: string,
-		public readonly remedy: FilterRemedy
+		filter: ReferenceFilterKey,
+		patterns: readonly string[],
+		branch: string,
+		remedy: FilterRemedy
 	) {
 		super('ref filter');
+		this.filter = filter;
+		this.patterns = patterns;
+		this.branch = branch;
+		this.remedy = remedy;
 	}
 
 	detail(): string {
@@ -162,12 +172,13 @@ export class ReferenceFilterExcludesFinding extends CheckFinding {
 
 export class ReferenceFilterUnsupportedFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly filter: ReferenceFilterKey;
+	public readonly pattern: string;
 
-	constructor(
-		public readonly filter: ReferenceFilterKey,
-		public readonly pattern: string
-	) {
+	constructor(filter: ReferenceFilterKey, pattern: string) {
 		super('ref filter');
+		this.filter = filter;
+		this.pattern = pattern;
 	}
 
 	detail(): string {
@@ -177,9 +188,11 @@ export class ReferenceFilterUnsupportedFinding extends CheckFinding {
 
 export class TagsIgnoreUnmodelledFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly patterns: readonly string[];
 
-	constructor(public readonly patterns: readonly string[]) {
+	constructor(patterns: readonly string[]) {
 		super('ref filter');
+		this.patterns = patterns;
 	}
 
 	detail(): string {
@@ -189,9 +202,11 @@ export class TagsIgnoreUnmodelledFinding extends CheckFinding {
 
 export class TagPatternCoverageFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly pattern: string;
 
-	constructor(public readonly pattern: string) {
+	constructor(pattern: string) {
 		super('tag coverage');
+		this.pattern = pattern;
 	}
 
 	detail(): string {
@@ -201,13 +216,19 @@ export class TagPatternCoverageFinding extends CheckFinding {
 
 export class BranchFilterCoverageFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly filter: 'branches' | 'branches-ignore';
+	public readonly patterns: readonly string[];
+	public readonly branch: string;
 
 	constructor(
-		public readonly filter: 'branches' | 'branches-ignore',
-		public readonly patterns: readonly string[],
-		public readonly branch: string
+		filter: 'branches' | 'branches-ignore',
+		patterns: readonly string[],
+		branch: string
 	) {
 		super('branch coverage');
+		this.filter = filter;
+		this.patterns = patterns;
+		this.branch = branch;
 	}
 
 	detail(): string {
@@ -229,9 +250,11 @@ export class PresetTagPushFinding extends CheckFinding {
 
 export class PushCoverageFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly branch: string;
 
-	constructor(public readonly branch: string) {
+	constructor(branch: string) {
 		super('push coverage');
+		this.branch = branch;
 	}
 
 	detail(): string {
@@ -241,9 +264,11 @@ export class PushCoverageFinding extends CheckFinding {
 
 export class PresetPushFilterFinding extends CheckFinding {
 	readonly status = 'failed' as const;
+	public readonly branch: string;
 
-	constructor(public readonly branch: string) {
+	constructor(branch: string) {
 		super('push coverage');
+		this.branch = branch;
 	}
 
 	detail(): string {
@@ -265,9 +290,11 @@ export class ForkPullRequestFinding extends CheckFinding {
 
 export class CustomReuseViewFinding extends CheckFinding {
 	readonly status = 'ok' as const;
+	public readonly view: string;
 
-	constructor(public readonly view: string) {
+	constructor(view: string) {
 		super('reuse view');
+		this.view = view;
 	}
 
 	detail(): string {
@@ -289,9 +316,11 @@ export class PathFilterNotModelledFinding extends CheckFinding {
 
 export class JobConditionUndecidedFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly conditions: readonly string[];
 
-	constructor(public readonly conditions: readonly string[]) {
+	constructor(conditions: readonly string[]) {
 		super('job condition');
+		this.conditions = conditions;
 	}
 
 	detail(): string {
@@ -301,9 +330,11 @@ export class JobConditionUndecidedFinding extends CheckFinding {
 
 export class ManualRunBranchFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly branch: string;
 
-	constructor(public readonly branch: string) {
+	constructor(branch: string) {
 		super('manual run');
+		this.branch = branch;
 	}
 
 	detail(): string {

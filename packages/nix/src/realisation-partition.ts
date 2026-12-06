@@ -34,29 +34,34 @@ The walk reached its path limit before it could claim the next derived path.
 A partial partition cannot describe all work required by the targets.
 */
 export class RealisationWalkOverCapError extends NixStoreError {
-	constructor(public readonly maxPaths: number) {
+	public readonly maxPaths: number;
+	constructor(maxPaths: number) {
 		super(
 			`Realisation planning reached the limit of ${String(maxPaths)} derived paths before the walk was complete`
 		);
+		this.maxPaths = maxPaths;
 		this.name = 'RealisationWalkOverCapError';
 	}
 }
 
 export class EmptyOutputSelectionError extends NixStoreError {
-	constructor(public readonly drvPath: StorePathString) {
+	public readonly drvPath: StorePathString;
+	constructor(drvPath: StorePathString) {
 		super(`The target '${drvPath}^' selects no outputs to realise`);
+		this.drvPath = drvPath;
 		this.name = 'EmptyOutputSelectionError';
 	}
 }
 
 export class UndeclaredOutputError extends NixStoreError {
-	constructor(
-		public readonly drvPath: StorePathString,
-		public readonly outputName: string
-	) {
+	public readonly drvPath: StorePathString;
+	public readonly outputName: string;
+	constructor(drvPath: StorePathString, outputName: string) {
 		super(
 			`Derivation ${drvPath} does not declare an output named '${outputName}'`
 		);
+		this.drvPath = drvPath;
+		this.outputName = outputName;
 		this.name = 'UndeclaredOutputError';
 	}
 }
@@ -67,13 +72,14 @@ cannot query its validity or substitution availability, so it rejects the
 target.
 */
 export class FloatingOutputUnsupportedError extends NixStoreError {
-	constructor(
-		public readonly drvPath: StorePathString,
-		public readonly outputName: string
-	) {
+	public readonly drvPath: StorePathString;
+	public readonly outputName: string;
+	constructor(drvPath: StorePathString, outputName: string) {
 		super(
 			`Cannot plan the '${outputName}' output of ${drvPath}: the output is floating and has no store path until it is built`
 		);
+		this.drvPath = drvPath;
+		this.outputName = outputName;
 		this.name = 'FloatingOutputUnsupportedError';
 	}
 }
@@ -157,8 +163,10 @@ class RealisationWalk {
 	private narSize = 0;
 
 	private readonly maxPaths: PositiveSafeInteger;
+	readonly #source: RealisationPartitionSource;
 
-	constructor(private readonly source: RealisationPartitionSource) {
+	constructor(source: RealisationPartitionSource) {
+		this.#source = source;
 		this.maxPaths = positiveSafeInteger(
 			source.maxPaths ?? defaultRealisationWalkCap,
 			'maxPaths'
@@ -243,7 +251,7 @@ class RealisationWalk {
 			defaultDerivationReadConcurrency,
 			async (target) => ({
 				target,
-				derivation: await this.source.readDerivation(target.drvPath)
+				derivation: await this.#source.readDerivation(target.drvPath)
 			})
 		);
 		const wanted = read.map(({ target, derivation }) => ({
@@ -312,17 +320,17 @@ class RealisationWalk {
 	}
 
 	private mayBeSubstituted(derivation: Derivation): boolean {
-		if (!this.source.substitute) {
+		if (!this.#source.substitute) {
 			return false;
 		}
 
-		return this.source.alwaysAllowSubstitutes || derivation.allowsSubstitutes;
+		return this.#source.alwaysAllowSubstitutes || derivation.allowsSubstitutes;
 	}
 
 	private async invalid(
 		storePaths: readonly StorePathString[]
 	): Promise<readonly StorePathString[]> {
-		const held = new Set(await this.source.validPaths(storePaths));
+		const held = new Set(await this.#source.validPaths(storePaths));
 
 		return storePaths.filter((storePath) => !held.has(storePath));
 	}
@@ -335,7 +343,7 @@ class RealisationWalk {
 		];
 
 		if (unasked.length > 0) {
-			const infos = await this.source.substitutablePathInfos(unasked);
+			const infos = await this.#source.substitutablePathInfos(unasked);
 			const answered = new Map(infos.map((info) => [info.storePath, info]));
 
 			for (const storePath of unasked) {
@@ -367,7 +375,7 @@ class RealisationWalk {
 		);
 
 		while (frontier.length > 0) {
-			this.source.signal?.throwIfAborted();
+			this.#source.signal?.throwIfAborted();
 
 			const [built, opaque] = partitionTargets(frontier);
 

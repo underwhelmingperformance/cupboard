@@ -43,11 +43,10 @@ interface StatusOptions {
 }
 
 class StatusOptionsError extends CliUsageError {
-	constructor(
-		message: string,
-		override readonly cause?: unknown
-	) {
+	public readonly cause?: unknown;
+	constructor(message: string, cause?: unknown) {
 		super(message, { cause });
+		this.cause = cause;
 		this.name = 'StatusOptionsError';
 	}
 }

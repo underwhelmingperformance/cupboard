@@ -51,10 +51,12 @@ const commandResult = z.object({
 const queryResults = z.array(commandResult);
 
 export class LocalWranglerDatabase implements LocalDevelopmentDatabase {
-	constructor(
-		private readonly persistTo?: string,
-		readonly binding = 'CUPBOARD_DB'
-	) {}
+	readonly #persistTo?: string;
+	public readonly binding: string;
+	constructor(persistTo?: string, binding = 'CUPBOARD_DB') {
+		this.binding = binding;
+		this.#persistTo = persistTo;
+	}
 
 	private async wrangler(
 		command: readonly string[],
@@ -69,7 +71,7 @@ export class LocalWranglerDatabase implements LocalDevelopmentDatabase {
 			configuration,
 			'--local',
 			'--persist-to',
-			this.persistTo ?? path.join(serverDirectory, '.wrangler/state')
+			this.#persistTo ?? path.join(serverDirectory, '.wrangler/state')
 		];
 		try {
 			const { stdout } = await executeFile(process.execPath, commandArguments, {
@@ -150,7 +152,7 @@ export class LocalWranglerDatabase implements LocalDevelopmentDatabase {
 	}
 
 	async setup(): Promise<void> {
-		await setupLocalDatabases(this.persistTo);
+		await setupLocalDatabases(this.#persistTo);
 	}
 }
 

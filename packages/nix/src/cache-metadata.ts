@@ -102,14 +102,12 @@ interface SourceOfferOptions {
 }
 
 export class CachedClosureSourceUnavailableError extends Error {
-	constructor(
-		storePath: StorePathString,
-		source: URL,
-		readonly status: number
-	) {
+	public readonly status: number;
+	constructor(storePath: StorePathString, source: URL, status: number) {
 		super(
 			`The cache at ${sourceLabel(source)} returned HTTP ${String(status)} for ${storePath}`
 		);
+		this.status = status;
 		this.name = 'CachedClosureSourceUnavailableError';
 	}
 }
@@ -140,14 +138,16 @@ function metadataRefusalReason(
 }
 
 export class CachedClosureMetadataUnavailableError extends Error {
+	public readonly storePaths: readonly StorePathString[];
 	constructor(
 		source: URL,
-		readonly storePaths: readonly StorePathString[],
+		storePaths: readonly StorePathString[],
 		refusal: MetadataRefusal
 	) {
 		super(
 			`The cache at ${sourceLabel(source)} returned HTTP ${String(refusal.status)} ${metadataRefusalReason(storePaths, refusal.error)}`
 		);
+		this.storePaths = storePaths;
 		this.name = 'CachedClosureMetadataUnavailableError';
 	}
 }
@@ -181,10 +181,12 @@ type MetadataSizeErrorCode =
 	typeof readRequestTooLargeErrorCode | typeof narInfoTooLargeErrorCode;
 
 export class CachedClosureMetadataTooLargeError extends Error {
+	public readonly storePaths: readonly StorePathString[];
+	public readonly code: MetadataSizeErrorCode;
 	constructor(
 		source: URL,
-		public readonly storePaths: readonly StorePathString[],
-		public readonly code: MetadataSizeErrorCode
+		storePaths: readonly StorePathString[],
+		code: MetadataSizeErrorCode
 	) {
 		const reason =
 			code === readRequestTooLargeErrorCode
@@ -193,6 +195,8 @@ export class CachedClosureMetadataTooLargeError extends Error {
 		super(
 			`The cache at ${sourceLabel(source)} rejected metadata for ${storePaths.join(', ')}. ${reason}`
 		);
+		this.storePaths = storePaths;
+		this.code = code;
 		this.name = 'CachedClosureMetadataTooLargeError';
 	}
 }
@@ -366,12 +370,16 @@ export class CachedClosureReader {
 
 	readonly signal: AbortSignal | undefined;
 	readonly onProgress: ((progress: CachedClosureProgress) => void) | undefined;
+	public readonly source: CachedClosureSource;
+	public readonly fetcher: typeof fetch;
 
 	constructor(
-		readonly source: CachedClosureSource,
-		readonly fetcher: typeof fetch,
+		source: CachedClosureSource,
+		fetcher: typeof fetch,
 		options: CachedClosureReaderOptions = {}
 	) {
+		this.source = source;
+		this.fetcher = fetcher;
 		this.signal = options.signal;
 		this.onProgress = options.onProgress;
 		this.#random = options.random;

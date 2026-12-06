@@ -790,8 +790,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			this.deletionQueue,
 			this.reconcileQueue,
 			this.retention,
-			this.roots,
-			this.commitPipeline
+			this.roots
 		);
 		this.confirmation = new ConfirmationService(
 			this.context,

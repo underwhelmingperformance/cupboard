@@ -112,8 +112,10 @@ export async function nativeBuildPost(environment: Environment): Promise<void> {
 }
 
 class NativeActionSignalError extends CodedError {
-	constructor(readonly signal: 'SIGINT' | 'SIGTERM') {
+	public readonly signal: 'SIGINT' | 'SIGTERM';
+	constructor(signal: 'SIGINT' | 'SIGTERM') {
 		super(`Build action cancelled by ${signal}`);
+		this.signal = signal;
 		this.name = 'NativeActionSignalError';
 	}
 	override get exitCode(): number {

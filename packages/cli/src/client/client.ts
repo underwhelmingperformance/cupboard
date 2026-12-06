@@ -103,12 +103,7 @@ const badRequestStatus: number = StatusCodes.BAD_REQUEST;
 
 export class CupboardClient {
 	static fromUrl(value: URL, options: CupboardClientOptions): CupboardClient {
-		return new CupboardClient(
-			new URL(value),
-			keepAliveFetch,
-			options.cache,
-			options.signal
-		);
+		return new CupboardClient(new URL(value), options);
 	}
 
 	private readonly replaySafeFetcher: typeof fetch;
@@ -118,18 +113,30 @@ export class CupboardClient {
 	private readonly replayUnsafeFetcher: typeof fetch;
 
 	private readonly singleAttemptFetcher: typeof fetch;
+	readonly #connectSocket: CommitSocketConnect;
+	readonly #random?: RandomSource;
+	readonly #refreshTiming: RefreshRetryTiming;
+	public readonly baseUrl: URL;
+	public readonly fetcher: typeof fetch;
+	public readonly cache: CacheScope;
+	public readonly signal?: AbortSignal;
 
-	constructor(
-		public readonly baseUrl: URL,
-		public readonly fetcher: typeof fetch = keepAliveFetch,
-		// Keep the cache scope separate from `baseUrl`. Resolving an absolute
-		// route can discard the base path, including a tenant prefix.
-		public readonly cache: CacheScope,
-		public readonly signal?: AbortSignal,
-		private readonly connectSocket: CommitSocketConnect = connectCommitSocket,
-		private readonly random?: RandomSource,
-		private readonly refreshTiming: RefreshRetryTiming = systemRefreshRetryTiming
-	) {
+	constructor(baseUrl: URL, options: CupboardClientOptions) {
+		const {
+			fetcher = keepAliveFetch,
+			cache,
+			signal,
+			connectSocket = connectCommitSocket,
+			random,
+			refreshTiming = systemRefreshRetryTiming
+		} = options;
+		this.baseUrl = baseUrl;
+		this.fetcher = fetcher;
+		this.cache = cache;
+		this.signal = signal;
+		this.#connectSocket = connectSocket;
+		this.#random = random;
+		this.#refreshTiming = refreshTiming;
 		this.replaySafeFetcher = resilientFetcher(
 			'replay-safe',
 			fetcher,
@@ -177,7 +184,7 @@ export class CupboardClient {
 					maximumBytes: maximumErrorResponseBytes,
 					signal: this.signal
 				}),
-				rayOf(response)
+				{ ray: rayOf(response) }
 			);
 		}
 
@@ -221,7 +228,7 @@ export class CupboardClient {
 		const path = this.selectorScoped('/commit');
 
 		return runCommitSession(
-			this.connectSocket,
+			this.#connectSocket,
 			this.socketUrl(path),
 			credentials,
 			{
@@ -294,7 +301,7 @@ export class CupboardClient {
 				maximumBytes: maximumErrorResponseBytes,
 				signal
 			}),
-			rayOf(response)
+			{ ray: rayOf(response) }
 		);
 	}
 
@@ -521,7 +528,7 @@ export class CupboardClient {
 					maximumBytes: maximumErrorResponseBytes,
 					signal: this.signal
 				}),
-				rayOf(response)
+				{ ray: rayOf(response) }
 			);
 		}
 
@@ -647,18 +654,24 @@ export class CupboardClient {
 
 		return retryRefresh((signal) => this.refreshAttempt(body, signal), {
 			window,
-			timing: this.refreshTiming,
+			timing: this.#refreshTiming,
 			host: this.baseUrl.host,
 			target: this.resolve('/token').href,
-			random: this.random,
+			random: this.#random,
 			signal: this.signal
 		});
 	}
 }
 
 export interface CupboardClientOptions {
+	readonly fetcher?: typeof fetch;
+	// Keep the cache scope separate from `baseUrl`. Resolving an absolute
+	// route can discard the base path, including a tenant prefix.
 	readonly cache: CacheScope;
 	readonly signal?: AbortSignal;
+	readonly connectSocket?: CommitSocketConnect;
+	readonly random?: RandomSource;
+	readonly refreshTiming?: RefreshRetryTiming;
 }
 
 /**

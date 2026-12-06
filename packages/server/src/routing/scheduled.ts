@@ -967,24 +967,30 @@ function blobReaper(env: Env): BlobReaperService {
 
 // Each tenant Durable Object remains the single writer for its narinfo objects.
 class TenantNarInfoDemoter implements NarInfoDemoter {
-	constructor(private readonly env: Env) {}
+	readonly #env: Env;
+	constructor(env: Env) {
+		this.#env = env;
+	}
 
 	demote(
 		tenant: TenantId,
 		demotions: readonly NarInfoDemotion[]
 	): Promise<void> {
-		return tenantServer(this.env, tenant).demoteNarInfoObjects(demotions);
+		return tenantServer(this.#env, tenant).demoteNarInfoObjects(demotions);
 	}
 }
 
 class TenantCasReferenceDemoter implements CasReferenceDemoter {
-	constructor(private readonly env: Env) {}
+	readonly #env: Env;
+	constructor(env: Env) {
+		this.#env = env;
+	}
 
 	demote(
 		tenant: TenantId,
 		demotions: readonly CasReferenceDemotion[]
 	): Promise<void> {
-		return tenantServer(this.env, tenant).demoteAttestationReferences(
+		return tenantServer(this.#env, tenant).demoteAttestationReferences(
 			demotions
 		);
 	}
@@ -1300,15 +1306,22 @@ export class VerdictRecorder {
 	private failure: { readonly error: unknown } | undefined;
 	private isOverloaded = false;
 	private failures = { restart: 0, other: 0 };
+	readonly #logger: Logger;
+	readonly #record: (results: readonly VerificationResult[]) => Promise<number>;
+	readonly #retry: RecordRetrySchedule;
+	readonly #signal?: AbortSignal;
 
 	constructor(
-		private readonly logger: Logger,
-		private readonly record: (
-			results: readonly VerificationResult[]
-		) => Promise<number>,
-		private readonly retry = recordRetrySchedule,
-		private readonly signal?: AbortSignal
-	) {}
+		logger: Logger,
+		record: (results: readonly VerificationResult[]) => Promise<number>,
+		retry = recordRetrySchedule,
+		signal?: AbortSignal
+	) {
+		this.#logger = logger;
+		this.#record = record;
+		this.#retry = retry;
+		this.#signal = signal;
+	}
 
 	private async flush(): Promise<void> {
 		while (this.pending.length > 0 && !this.isOverloaded) {
@@ -1339,7 +1352,7 @@ export class VerdictRecorder {
 			return undefined;
 		}
 
-		const delayMs = this.retry[failure].at(this.failures[failure]);
+		const delayMs = this.#retry[failure].at(this.failures[failure]);
 		this.failures[failure] += 1;
 
 		return delayMs;
@@ -1349,18 +1362,18 @@ export class VerdictRecorder {
 		batch: readonly VerificationResult[]
 	): Promise<number> {
 		for (;;) {
-			this.signal?.throwIfAborted();
+			this.#signal?.throwIfAborted();
 
 			try {
-				const applied = await this.record(batch);
+				const applied = await this.#record(batch);
 				this.failures = { restart: 0, other: 0 };
 
 				return applied;
 			} catch (error) {
-				this.signal?.throwIfAborted();
+				this.#signal?.throwIfAborted();
 				const failure = recordFailure(error);
 				const delayMs = this.retryDelay(failure);
-				this.logger.warn('verification verdicts not recorded', {
+				this.#logger.warn('verification verdicts not recorded', {
 					kind: 'fresh',
 					count: batch.length,
 					reason: 'record-rpc-failed',
@@ -1372,13 +1385,13 @@ export class VerdictRecorder {
 					throw error;
 				}
 
-				await abortableDelay(delayMs, this.signal);
+				await abortableDelay(delayMs, this.#signal);
 			}
 		}
 	}
 
 	add(result: VerificationResult): void {
-		this.signal?.throwIfAborted();
+		this.#signal?.throwIfAborted();
 
 		if (this.isOverloaded) {
 			this.unrecorded = [...this.unrecorded, result];
@@ -1405,7 +1418,7 @@ export class VerdictRecorder {
 			throw this.failure.error;
 		}
 
-		this.signal?.throwIfAborted();
+		this.#signal?.throwIfAborted();
 
 		return this.applied;
 	}
@@ -1419,11 +1432,12 @@ that follow therefore use a new stub.
 */
 export class TenantObjectCalls {
 	private stub: DurableObjectStub<CupboardServer>;
+	readonly #env: Env;
+	readonly #tenant: TenantId;
 
-	constructor(
-		private readonly env: Env,
-		private readonly tenant: TenantId
-	) {
+	constructor(env: Env, tenant: TenantId) {
+		this.#env = env;
+		this.#tenant = tenant;
 		this.stub = tenantServer(env, tenant);
 	}
 
@@ -1444,7 +1458,7 @@ export class TenantObjectCalls {
 		} catch (error) {
 			// A concurrent call can already have replaced the stub.
 			if (this.stub === stub) {
-				this.stub = tenantServer(this.env, this.tenant);
+				this.stub = tenantServer(this.#env, this.#tenant);
 			}
 
 			throw error;

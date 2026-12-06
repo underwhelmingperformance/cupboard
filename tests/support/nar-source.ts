@@ -28,8 +28,10 @@ Fails an open of an exclusive `MemoryNarSource` that starts while another
 open is still being read.
 */
 export class ConcurrentNarOpenError extends Error {
-	constructor(public readonly offset: number) {
+	public readonly offset: number;
+	constructor(offset: number) {
 		super(`The NAR was opened at ${String(offset)} while it was still open`);
+		this.offset = offset;
 		this.name = 'ConcurrentNarOpenError';
 	}
 }
@@ -47,12 +49,15 @@ export class MemoryNarSource implements NarSource {
 	private active = 0;
 
 	private closedOpens = 0;
+	readonly #options: MemoryNarSourceOptions;
 
 	readonly opens: number[] = [];
 
 	readonly bytesRead: number[] = [];
 
-	constructor(private readonly options: MemoryNarSourceOptions) {}
+	constructor(options: MemoryNarSourceOptions) {
+		this.#options = options;
+	}
 
 	/**
 	The number of opens whose reading has finished or been stopped.
@@ -62,7 +67,7 @@ export class MemoryNarSource implements NarSource {
 	}
 
 	async *open(offset: number): AsyncIterable<Uint8Array> {
-		if (this.options.isExclusive === true && this.active > 0) {
+		if (this.#options.isExclusive === true && this.active > 0) {
 			throw new ConcurrentNarOpenError(offset);
 		}
 
@@ -72,11 +77,11 @@ export class MemoryNarSource implements NarSource {
 		this.active += 1;
 
 		try {
-			const contents = this.options.contents(open);
-			const pieceSize = this.options.pieceSize?.(open) ?? 1024 * 1024;
+			const contents = this.#options.contents(open);
+			const pieceSize = this.#options.pieceSize?.(open) ?? 1024 * 1024;
 
 			for (let at = offset; at < contents.byteLength; at += pieceSize) {
-				await this.options.beforePiece?.(open, at);
+				await this.#options.beforePiece?.(open, at);
 
 				const piece = contents.subarray(at, at + pieceSize);
 				this.bytesRead[open] = (this.bytesRead[open] ?? 0) + piece.byteLength;

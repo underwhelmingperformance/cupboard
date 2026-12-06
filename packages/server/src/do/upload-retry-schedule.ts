@@ -8,7 +8,10 @@ import { pendingUploadOfLiveCache } from './removed-cache.ts';
 import { RetryClockService } from './retry-clock-service.ts';
 
 export class UploadRetrySchedule {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private firstAt(
 		phase: 'fresh' | 'recorded',
@@ -18,7 +21,7 @@ export class UploadRetrySchedule {
 			phase === 'recorded'
 				? sql<string>`CASE WHEN ${schema.pendingUploads.recordedVerdictJson} IS NOT NULL THEN COALESCE(${schema.pendingUploads.settleRetryAfter}, '') ELSE MAX(COALESCE(${schema.pendingUploads.settleRetryAfter}, ''), COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', ${schema.pendingUploads.claimedAt}, '+360 seconds'), '')) END`
 				: sql<string>`MAX(COALESCE(${schema.pendingUploads.settleRetryAfter}, ''), COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', ${schema.pendingUploads.claimedAt}, '+360 seconds'), ''))`;
-		const row = this.context.db.all<{ readyAt: string }>(
+		const row = this.#context.db.all<{ readyAt: string }>(
 			phase === 'recorded'
 				? sql`SELECT ${readyAt} AS readyAt FROM pending_upload INDEXED BY pending_upload_recorded_ready_idx
 				WHERE (recorded_verdict_json IS NOT NULL OR settle_exhaustion IS NOT NULL) AND ${pendingUploadOfLiveCache()}${excludedIds(excluded)} ORDER BY ${readyAt}, id LIMIT 1`
@@ -30,7 +33,7 @@ export class UploadRetrySchedule {
 		if (row === undefined) {
 			return undefined;
 		}
-		const now = this.context.settleClock.now();
+		const now = this.#context.settleClock.now();
 		return row.readyAt === '' ? now : Math.max(now, Date.parse(row.readyAt));
 	}
 
@@ -46,7 +49,7 @@ export class UploadRetrySchedule {
 	ready, ignoring the uploads in `excluded`.
 	*/
 	freshAt(excluded: readonly UploadId[]): number | undefined {
-		return new RetryClockService(this.context).isBlocked()
+		return new RetryClockService(this.#context).isBlocked()
 			? undefined
 			: this.firstAt('fresh', excluded);
 	}
@@ -56,7 +59,7 @@ export class UploadRetrySchedule {
 	ignoring the uploads in `excluded`.
 	*/
 	recordedAt(excluded: readonly UploadId[]): number | undefined {
-		return new RetryClockService(this.context).isBlocked()
+		return new RetryClockService(this.#context).isBlocked()
 			? undefined
 			: this.firstAt('recorded', excluded);
 	}

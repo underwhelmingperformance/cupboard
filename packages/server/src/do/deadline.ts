@@ -138,14 +138,13 @@ one budget.
 */
 export class SharedDeadline {
 	private readonly deadline: number;
+	readonly #now: () => number;
 
 	/**
 	@param now The clock that the deadline starts and ends on.
 	*/
-	constructor(
-		budgetMs: number,
-		private readonly now: () => number = Date.now
-	) {
+	constructor(budgetMs: number, now: () => number = Date.now) {
+		this.#now = now;
 		this.deadline = now() + budgetMs;
 	}
 
@@ -158,7 +157,7 @@ export class SharedDeadline {
 	}
 
 	remainingMs(): number {
-		return Math.max(0, this.deadline - this.now());
+		return Math.max(0, this.deadline - this.#now());
 	}
 }
 

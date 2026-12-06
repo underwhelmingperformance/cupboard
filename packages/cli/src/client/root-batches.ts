@@ -15,14 +15,15 @@ export type RootBatchEntry = RootBatchBody['roots'][number];
 export const separateRootRequestConcurrency = 6;
 
 export class RootTargetLimitError extends UsageError {
-	constructor(
-		public readonly count: number,
-		public readonly limit: number
-	) {
+	public readonly count: number;
+	public readonly limit: number;
+	constructor(count: number, limit: number) {
 		super(
 			`the root update would carry ${String(count)} targets, but one update ` +
 				`accepts at most ${String(limit)}; split the paths across named roots`
 		);
+		this.count = count;
+		this.limit = limit;
 		this.name = 'RootTargetLimitError';
 	}
 }

@@ -17,11 +17,10 @@ bytes. Every exit path must call `release`; a second call has no effect.
 export class NarReadBufferLease {
 	private isReleased = false;
 	private current: ArrayBuffer;
+	readonly #onRelease: (buffer: ArrayBuffer) => void;
 
-	constructor(
-		buffer: ArrayBuffer,
-		private readonly onRelease: (buffer: ArrayBuffer) => void
-	) {
+	constructor(buffer: ArrayBuffer, onRelease: (buffer: ArrayBuffer) => void) {
+		this.#onRelease = onRelease;
 		this.current = buffer;
 	}
 
@@ -44,7 +43,7 @@ export class NarReadBufferLease {
 		}
 
 		this.isReleased = true;
-		this.onRelease(this.current);
+		this.#onRelease(this.current);
 	}
 }
 

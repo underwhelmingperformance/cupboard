@@ -44,38 +44,45 @@ export interface NarDigest {
 }
 
 export class UnsupportedNarPathTypeError extends NarError {
-	constructor(public readonly path: string) {
+	public readonly path: string;
+	constructor(path: string) {
 		super(`Unsupported file type in NAR path: ${path}`);
+		this.path = path;
 		this.name = 'UnsupportedNarPathTypeError';
 	}
 }
 
 export class InvalidNarStringLengthError extends NarError {
-	constructor(public readonly length: number) {
+	public readonly length: number;
+	constructor(length: number) {
 		super(`Invalid NAR string length: ${String(length)}`);
+		this.length = length;
 		this.name = 'InvalidNarStringLengthError';
 	}
 }
 
 export class NarFileShrankError extends NarError {
-	constructor(
-		public readonly path: string,
-		public readonly expected: number,
-		public readonly actual: number
-	) {
+	public readonly path: string;
+	public readonly expected: number;
+	public readonly actual: number;
+	constructor(path: string, expected: number, actual: number) {
 		super(
 			`File shrank while building NAR for ${path}: expected ${String(expected)} bytes, read ${String(actual)}`
 		);
+		this.path = path;
+		this.expected = expected;
+		this.actual = actual;
 		this.name = 'NarFileShrankError';
 	}
 }
 
 export class NarFilenameCollisionError extends NarError {
-	constructor(
-		public readonly firstPath: string,
-		public readonly secondPath: string
-	) {
+	public readonly firstPath: string;
+	public readonly secondPath: string;
+	constructor(firstPath: string, secondPath: string) {
 		super(`NAR filename collision between ${firstPath} and ${secondPath}`);
+		this.firstPath = firstPath;
+		this.secondPath = secondPath;
 		this.name = 'NarFilenameCollisionError';
 	}
 }
@@ -107,29 +114,34 @@ tree's metadata to find the node that contains the offset, without reading
 the contents of the files before it.
 */
 export class NarArchive implements AsyncIterable<Uint8Array>, NarSource {
+	readonly #settings: NixArchiveSettings;
+	public readonly path: string;
 	constructor(
-		public readonly path: string,
-		private readonly settings: NixArchiveSettings = discoverNixArchiveSettings()
-	) {}
+		path: string,
+		settings: NixArchiveSettings = discoverNixArchiveSettings()
+	) {
+		this.path = path;
+		this.#settings = settings;
+	}
 
 	[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
-		return narFromPath(this.path, { offset: 0, settings: this.settings })[
+		return narFromPath(this.path, { offset: 0, settings: this.#settings })[
 			Symbol.asyncIterator
 		]();
 	}
 
 	open(offset: number): AsyncIterable<Uint8Array> {
-		return narFromPath(this.path, { offset, settings: this.settings });
+		return narFromPath(this.path, { offset, settings: this.#settings });
 	}
 
 	stream(): ReadableStream<Uint8Array> {
 		return byteStream(
-			narFromPath(this.path, { offset: 0, settings: this.settings })
+			narFromPath(this.path, { offset: 0, settings: this.#settings })
 		);
 	}
 
 	hash(): Promise<NarDigest> {
-		return hashNar(this.path, this.settings);
+		return hashNar(this.path, this.#settings);
 	}
 }
 
@@ -218,7 +230,10 @@ class EventLoopTurns {
 }
 
 class NarPath {
-	constructor(readonly bytes: Buffer) {}
+	public readonly bytes: Buffer;
+	constructor(bytes: Buffer) {
+		this.bytes = bytes;
+	}
 
 	child(name: Buffer): NarPath {
 		return new NarPath(
@@ -241,18 +256,20 @@ A directory whose entries are being written, in archive filename order.
 */
 class OpenDirectory {
 	private index = 0;
+	readonly #path: NarPath;
+	readonly #entries: readonly NarDirectoryEntry[];
 
-	constructor(
-		private readonly path: NarPath,
-		private readonly entries: readonly NarDirectoryEntry[]
-	) {}
+	constructor(path: NarPath, entries: readonly NarDirectoryEntry[]) {
+		this.#path = path;
+		this.#entries = entries;
+	}
 
 	/**
 	Writes the start of the next entry and returns the path of its node, or
 	returns `undefined` once every entry has been written.
 	*/
 	nextEntry(writer: NarWriter): NarPath | undefined {
-		const entry = this.entries[this.index];
+		const entry = this.#entries[this.index];
 
 		if (entry === undefined) {
 			return undefined;
@@ -264,7 +281,7 @@ class OpenDirectory {
 		writer.bytes(entry.archiveName);
 		writer.string('node');
 
-		return this.path.child(entry.fileName);
+		return this.#path.child(entry.fileName);
 	}
 }
 
@@ -463,8 +480,11 @@ class NarWriter {
 	private readonly pieces = new ByteAccumulator(pieceSize);
 
 	private position = 0;
+	readonly #start: number;
 
-	constructor(private readonly start: number) {}
+	constructor(start: number) {
+		this.#start = start;
+	}
 
 	/**
 	The NAR offset after the bytes written so far.
@@ -477,7 +497,7 @@ class NarWriter {
 	Whether the next `length` bytes are all before the start.
 	*/
 	skips(length: number): boolean {
-		return this.position + length <= this.start;
+		return this.position + length <= this.#start;
 	}
 
 	/**
@@ -485,7 +505,7 @@ class NarWriter {
 	the start, and returns how many it counted.
 	*/
 	skip(length: number): number {
-		const skipped = Math.max(0, Math.min(length, this.start - this.position));
+		const skipped = Math.max(0, Math.min(length, this.#start - this.position));
 		this.position += skipped;
 
 		return skipped;

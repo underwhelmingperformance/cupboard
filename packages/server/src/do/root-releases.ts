@@ -60,10 +60,12 @@ paths of the page in the transaction that deletes their target rows, so a
 released path has a seed or a deadline until the deadline passes.
 */
 export class RootReleaseService {
-	constructor(
-		private readonly context: ServerContext,
-		private readonly retention: RetentionService
-	) {}
+	readonly #context: ServerContext;
+	readonly #retention: RetentionService;
+	constructor(context: ServerContext, retention: RetentionService) {
+		this.#context = context;
+		this.#retention = retention;
+	}
 
 	private insert(
 		writer: SchemaWriter,
@@ -85,12 +87,12 @@ export class RootReleaseService {
 	}
 
 	private nextRelease(cache: ResolvedCache | undefined): Release | undefined {
-		const teardown = this.context.db
+		const teardown = this.#context.db
 			.select({ cacheId: schema.cacheTeardowns.cacheId })
 			.from(schema.cacheTeardowns)
 			.where(eq(schema.cacheTeardowns.cacheId, releases.cacheId));
 
-		return this.context.db
+		return this.#context.db
 			.select()
 			.from(releases)
 			.where(
@@ -133,14 +135,14 @@ export class RootReleaseService {
 	// Grants the deadline of a release to one page of its paths and deletes
 	// their target rows in one transaction. A short page ends the release.
 	private step(release: Release): number {
-		const cache = this.context.cacheRepository.resolvedForId(release.cacheId);
+		const cache = this.#context.cacheRepository.resolvedForId(release.cacheId);
 
-		return this.context.db.transaction((tx) => {
+		return this.#context.db.transaction((tx) => {
 			const released = this.page(tx, release);
 
 			if (released.length > 0) {
 				if (release.retainUntil !== null) {
-					this.retention.extendReleasedGraceDeadlines(
+					this.#retention.extendReleasedGraceDeadlines(
 						cache,
 						released,
 						{
@@ -185,7 +187,7 @@ export class RootReleaseService {
 		releasedAt: IsoTimestamp,
 		writer: SchemaWriter
 	): ReleaseGrace {
-		const close = new CacheClosureService(this.context).firstClose(
+		const close = new CacheClosureService(this.#context).firstClose(
 			cache,
 			root.retentionEpoch
 		);
@@ -225,11 +227,11 @@ export class RootReleaseService {
 
 		return (anchor) => {
 			if (resolved === undefined) {
-				const graceSeconds = this.retention.resolveGraceSeconds(cache);
+				const graceSeconds = this.#retention.resolveGraceSeconds(cache);
 				resolved = { graceSeconds };
 
 				if (graceSeconds !== undefined) {
-					this.retention.markCacheGraceManaged(cache, writer);
+					this.#retention.markCacheGraceManaged(cache, writer);
 				}
 			}
 

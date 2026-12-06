@@ -97,19 +97,26 @@ export class GithubWebhookService {
 	// alarm asks when the retention pass is due, so the object reads the log
 	// only when a write or a deletion may have changed the answer.
 	private oldestEntry: { readonly at: IsoTimestamp | undefined } | undefined;
+	readonly #context: ServerContext;
+	readonly #cacheAdmin: Pick<CacheAdminService, 'closeInSection'>;
+	readonly #oidcTrust: OidcTrustService;
 
 	constructor(
-		private readonly context: ServerContext,
-		private readonly cacheAdmin: Pick<CacheAdminService, 'closeInSection'>,
-		private readonly oidcTrust: OidcTrustService
-	) {}
+		context: ServerContext,
+		cacheAdmin: Pick<CacheAdminService, 'closeInSection'>,
+		oidcTrust: OidcTrustService
+	) {
+		this.#context = context;
+		this.#cacheAdmin = cacheAdmin;
+		this.#oidcTrust = oidcTrust;
+	}
 
 	private async processInSection(
 		logger: Logger,
 		message: GithubWebhookMessage,
 		attempts: number
 	): Promise<GithubWebhookDeliveryResult> {
-		const key = this.context.accessKeys.webhookKey(message.accessKeyId);
+		const key = this.#context.accessKeys.webhookKey(message.accessKeyId);
 		const refusal = keyRefusal(key, message);
 
 		if (refusal !== undefined || key === undefined) {
@@ -150,7 +157,7 @@ export class GithubWebhookService {
 
 		const result: GithubWebhookDeliveryResult = { outcome: 'key-deleted' };
 
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			deleteAccessKeysBelow(tx, { kind: 'access-key', id: key.id });
 			this.record(tx, message, attempts, result);
 		});
@@ -205,8 +212,8 @@ export class GithubWebhookService {
 		}
 
 		const status = new WebhookKeyStates(
-			this.context,
-			this.oidcTrust,
+			this.#context,
+			this.#oidcTrust,
 			logger
 		).chainStatus(key, grant);
 
@@ -236,7 +243,7 @@ export class GithubWebhookService {
 			throw error;
 		}
 
-		const cache = this.context.cacheRepository.resolve({
+		const cache = this.#context.cacheRepository.resolve({
 			kind: 'named',
 			name: cacheName
 		});
@@ -255,8 +262,8 @@ export class GithubWebhookService {
 			});
 		}
 
-		return this.context.db.transaction((tx) => {
-			const closed = this.cacheAdmin.closeInSection(cache, new Date(), tx);
+		return this.#context.db.transaction((tx) => {
+			const closed = this.#cacheAdmin.closeInSection(cache, new Date(), tx);
 			const result: GithubWebhookDeliveryResult = {
 				outcome: closed.outcome,
 				cacheName
@@ -275,7 +282,7 @@ export class GithubWebhookService {
 	// request is active again. A replayed closure therefore cannot close a
 	// reopened cache.
 	private isSuperseded(cacheId: CacheId, closedAt: IsoTimestamp): boolean {
-		const identity = this.context.db
+		const identity = this.#context.db
 			.select({
 				createdAt: schema.cacheIdentities.createdAt,
 				reopenedAt: schema.cacheIdentities.reopenedAt
@@ -285,7 +292,7 @@ export class GithubWebhookService {
 			.get();
 		const created = identity?.createdAt;
 		const reopened = identity?.reopenedAt ?? undefined;
-		const written = this.context.db
+		const written = this.#context.db
 			.select({ updatedAt: max(schema.retentionRoots.updatedAt) })
 			.from(schema.retentionRoots)
 			.where(eq(schema.retentionRoots.cacheId, cacheId))
@@ -303,7 +310,7 @@ export class GithubWebhookService {
 		attempts: number,
 		result: GithubWebhookDeliveryResult
 	): GithubWebhookDeliveryResult {
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			this.record(tx, message, attempts, result);
 		});
 
@@ -384,12 +391,12 @@ export class GithubWebhookService {
 		attempts: number
 	): Promise<GithubWebhookDeliveryResult> {
 		try {
-			return await this.context.criticalSection(() =>
+			return await this.#context.criticalSection(() =>
 				this.processInSection(logger, message, attempts)
 			);
 		} catch (error) {
 			if (attempts >= finalGithubWebhookDeliveryAttempt) {
-				this.context.db.transaction((tx) => {
+				this.#context.db.transaction((tx) => {
 					this.record(tx, message, attempts, { outcome: 'failed' }, error);
 				});
 			}
@@ -417,7 +424,7 @@ export class GithubWebhookService {
 			input.repositoryId === undefined
 				? undefined
 				: eq(table.repositoryId, input.repositoryId);
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select()
 			.from(table)
 			.where(and(repository, beforeCursor))
@@ -448,14 +455,14 @@ export class GithubWebhookService {
 	async configure(
 		input: GithubWebhookConfigureInput
 	): Promise<GithubWebhookConfiguration> {
-		const deploymentKey = currentGithubWebhookKey(this.context.env);
+		const deploymentKey = currentGithubWebhookKey(this.#context.env);
 
 		if (deploymentKey === undefined) {
 			throw new GithubWebhookSecretUnavailableError();
 		}
 
-		const key = await this.context.criticalSection(() => {
-			const store = this.context.accessKeys;
+		const key = await this.#context.criticalSection(() => {
+			const store = this.#context.accessKeys;
 
 			if (store.webhookKey(input.id) === undefined) {
 				throw new GithubWebhookKeyNotFoundError();
@@ -476,8 +483,8 @@ export class GithubWebhookService {
 			throw new GithubWebhookKeyNotFoundError();
 		}
 
-		const tenant = this.context.requireTenant();
-		const identity = this.context.db
+		const tenant = this.#context.requireTenant();
+		const identity = this.#context.db
 			.select({ audience: schema.tenantIdentity.audience })
 			.from(schema.tenantIdentity)
 			.get();
@@ -502,7 +509,7 @@ export class GithubWebhookService {
 	retentionDueAt(): number | undefined {
 		this.oldestEntry ??= {
 			at:
-				this.context.db
+				this.#context.db
 					.select({
 						receivedAt: min(schema.githubWebhookDeliveries.receivedAt)
 					})
@@ -524,7 +531,7 @@ export class GithubWebhookService {
 		const cutoff = isoTimestamp(
 			new Date(now.getTime() - githubWebhookDeliveryRetentionMs)
 		);
-		const expired = this.context.db
+		const expired = this.#context.db
 			.select({ rowid: sql<number>`rowid` })
 			.from(table)
 			.where(lt(table.receivedAt, cutoff))
@@ -533,7 +540,7 @@ export class GithubWebhookService {
 
 		this.oldestEntry = undefined;
 
-		return this.context.db
+		return this.#context.db
 			.delete(table)
 			.where(inArray(sql`rowid`, expired))
 			.returning({ payloadSha256: table.payloadSha256 })

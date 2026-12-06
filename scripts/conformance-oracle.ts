@@ -104,14 +104,15 @@ export interface AcceptedWidthProbes {
 }
 
 export class UnknownIntegerWidthError extends CodedError {
-	constructor(
-		public readonly setting: string,
-		public readonly accepted: AcceptedWidthProbes
-	) {
+	public readonly setting: string;
+	public readonly accepted: AcceptedWidthProbes;
+	constructor(setting: string, accepted: AcceptedWidthProbes) {
 		super(
 			`the pinned Nix accepts a combination of values for '${setting}' that ` +
 				'does not match a supported integer width'
 		);
+		this.setting = setting;
+		this.accepted = accepted;
 		this.name = 'UnknownIntegerWidthError';
 	}
 }
@@ -169,8 +170,10 @@ export class UnparsableOracleFileError extends CodedError {
 }
 
 export class InvalidOracleFileError extends CodedError {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super(`${oracleFilePath} does not have the expected shape`);
+		this.issues = issues;
 		this.name = 'InvalidOracleFileError';
 	}
 }
@@ -183,24 +186,28 @@ export class UnparsableFlakeLockError extends CodedError {
 }
 
 export class InvalidFlakeLockError extends CodedError {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super('flake.lock does not pin a nixpkgs revision');
+		this.issues = issues;
 		this.name = 'InvalidFlakeLockError';
 	}
 }
 
 export class SettingTypesVersionDriftError extends CodedError {
-	constructor(
-		public readonly system: OracleSystem,
-		public readonly oracle: string,
-		public readonly generated: string
-	) {
+	public readonly system: OracleSystem;
+	public readonly oracle: string;
+	public readonly generated: string;
+	constructor(system: OracleSystem, oracle: string, generated: string) {
 		super(
 			`${oracleFilePath} records Nix version ${oracle} for ${system}, but ` +
 				`${systemSettingTypesFilePath(system)} was generated from Nix version ` +
 				`${generated}. Run ` +
 				`\`${updateCommand}\` to refresh them.`
 		);
+		this.system = system;
+		this.oracle = oracle;
+		this.generated = generated;
 		this.name = 'SettingTypesVersionDriftError';
 	}
 }
@@ -213,18 +220,21 @@ export class UnparsableSettingsDocumentError extends CodedError {
 }
 
 export class InvalidSettingsDocumentError extends CodedError {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super('the Nix settings document does not have the expected shape');
+		this.issues = issues;
 		this.name = 'InvalidSettingsDocumentError';
 	}
 }
 
 export class NixSettingsCommandError extends CodedError {
-	constructor(
-		public readonly status: number | null,
-		public readonly stderr: string
-	) {
+	public readonly status: number | null;
+	public readonly stderr: string;
+	constructor(status: number | null, stderr: string) {
 		super(`nix config show exited with status ${String(status)}:\n${stderr}`);
+		this.status = status;
+		this.stderr = stderr;
 		this.name = 'NixSettingsCommandError';
 	}
 }
@@ -237,76 +247,88 @@ export class UnparsableOracleProbeError extends CodedError {
 }
 
 export class InvalidOracleProbeError extends CodedError {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super('the conformance oracle probe returned data in an unexpected format');
+		this.issues = issues;
 		this.name = 'InvalidOracleProbeError';
 	}
 }
 
 export class IncompleteOracleProbeError extends CodedError {
-	constructor(public readonly setting: string) {
+	public readonly setting: string;
+	constructor(setting: string) {
 		super(
 			`the conformance oracle probe did not report integer boundary results for '${setting}'`
 		);
+		this.setting = setting;
 		this.name = 'IncompleteOracleProbeError';
 	}
 }
 
 export class OracleProbeSystemMismatchError extends CodedError {
-	constructor(
-		public readonly expected: OracleSystem,
-		public readonly reported: OracleSystem
-	) {
+	public readonly expected: OracleSystem;
+	public readonly reported: OracleSystem;
+	constructor(expected: OracleSystem, reported: OracleSystem) {
 		super(`the oracle probe requested ${expected}, but reported ${reported}`);
+		this.expected = expected;
+		this.reported = reported;
 		this.name = 'OracleProbeSystemMismatchError';
 	}
 }
 
 export class InvalidOracleSystemError extends CodedError {
-	constructor(public readonly system: string) {
+	public readonly system: string;
+	constructor(system: string) {
 		super(
 			`'${system}' is not a supported conformance oracle system. Expected one of: ${oracleSystems.join(', ')}`
 		);
+		this.system = system;
 		this.name = 'InvalidOracleSystemError';
 	}
 }
 
 export class IncompleteOracleUpdateError extends CodedError {
-	constructor(public readonly missingSystems: readonly OracleSystem[]) {
+	public readonly missingSystems: readonly OracleSystem[];
+	constructor(missingSystems: readonly OracleSystem[]) {
 		super(
 			`the oracle update has no data for: ${missingSystems.join(', ')}. ` +
 				'Provide probes for every system when creating the record.'
 		);
+		this.missingSystems = missingSystems;
 		this.name = 'IncompleteOracleUpdateError';
 	}
 }
 
 export class UnsupportedNixSystemError extends CodedError {
-	constructor(public readonly reported: string) {
+	public readonly reported: string;
+	constructor(reported: string) {
 		super(`the pinned Nix reports the unsupported system '${reported}'`);
+		this.reported = reported;
 		this.name = 'UnsupportedNixSystemError';
 	}
 }
 
 export class ConformanceNixUnavailableError extends CodedError {
+	public readonly reason: string;
 	constructor(
-		public readonly reason: string,
+		reason: string,
 		options: { cause?: unknown; output?: string } = {}
 	) {
 		const output = options.output ?? conformanceNixOutput;
 		super(`could not resolve the conformance output ${output}:\n${reason}`, {
 			...(options.cause !== undefined && { cause: options.cause })
 		});
+		this.reason = reason;
 		this.name = 'ConformanceNixUnavailableError';
 	}
 }
 
 export class NixNotRunnableError extends CodedError {
-	constructor(
-		public readonly binary: string,
-		options: { cause: unknown }
-	) {
+	public readonly binary: string;
+	constructor(binary: string, options: { cause: unknown }) {
 		super(`${binary} could not be started`, options);
+		this.binary = binary;
 		this.name = 'NixNotRunnableError';
 	}
 }
@@ -326,11 +348,15 @@ error's message and causes, not its properties. `stderr` has all of the
 output.
 */
 export class NixTimedOutError extends CodedError {
+	public readonly binary: string;
+	public readonly arguments_: readonly string[];
+	public readonly deadlineMilliseconds: number;
+	public readonly stderr: string;
 	constructor(
-		public readonly binary: string,
-		public readonly arguments_: readonly string[],
-		public readonly deadlineMilliseconds: number,
-		public readonly stderr: string
+		binary: string,
+		arguments_: readonly string[],
+		deadlineMilliseconds: number,
+		stderr: string
 	) {
 		const excerpt = lastLines(stderr, timedOutStderrLines);
 
@@ -338,6 +364,10 @@ export class NixTimedOutError extends CodedError {
 			`${binary} ${arguments_.join(' ')} did not finish within ${String(deadlineMilliseconds)} ms and was killed` +
 				(excerpt === '' ? '' : `:\n${excerpt}`)
 		);
+		this.binary = binary;
+		this.arguments_ = arguments_;
+		this.deadlineMilliseconds = deadlineMilliseconds;
+		this.stderr = stderr;
 		this.name = 'NixTimedOutError';
 	}
 }

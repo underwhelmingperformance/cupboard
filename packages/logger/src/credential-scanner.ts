@@ -221,12 +221,16 @@ that `requiresBoundary` matches only where no letter, digit, hyphen or low line
 follows it.
 */
 class Keyword {
+	readonly #parts: readonly [string, ...KeywordPart[]];
+	readonly #requiresBoundary: boolean;
 	readonly firstLetter: number;
 
 	constructor(
-		private readonly parts: readonly [string, ...KeywordPart[]],
-		private readonly requiresBoundary = false
+		parts: readonly [string, ...KeywordPart[]],
+		requiresBoundary = false
 	) {
+		this.#parts = parts;
+		this.#requiresBoundary = requiresBoundary;
 		this.firstLetter = parts[0].codePointAt(0) ?? noCharacter;
 	}
 
@@ -235,11 +239,11 @@ class Keyword {
 		index: number,
 		partIndex: number
 	): boolean {
-		const part = this.parts[partIndex];
+		const part = this.#parts[partIndex];
 
 		if (part === undefined) {
 			return (
-				!this.requiresBoundary || !isOptionCharacter(characterAt(text, index))
+				!this.#requiresBoundary || !isOptionCharacter(characterAt(text, index))
 			);
 		}
 
@@ -272,12 +276,15 @@ A set of keywords. It reads the character at a position once and tries only
 the keywords that start with that letter.
 */
 class Keywords {
-	constructor(private readonly keywords: readonly Keyword[]) {}
+	readonly #keywords: readonly Keyword[];
+	constructor(keywords: readonly Keyword[]) {
+		this.#keywords = keywords;
+	}
 
 	occurAt(text: ScannedText, index: number): boolean {
 		const first = fold(characterAt(text, index));
 
-		for (const keyword of this.keywords) {
+		for (const keyword of this.#keywords) {
 			if (keyword.firstLetter === first && keyword.occursAt(text, index)) {
 				return true;
 			}
@@ -452,20 +459,23 @@ class Redaction {
 	private result = '';
 
 	private copied = 0;
+	readonly #text: ScannedText;
 
-	constructor(private readonly text: ScannedText) {}
+	constructor(text: ScannedText) {
+		this.#text = text;
+	}
 
 	/**
 	Keeps the text before `start`, replaces the text from `start` to `end` with
 	`replacement`, and continues after `end`.
 	*/
 	replace(start: number, end: number, replacement: string): void {
-		this.result += `${this.text.slice(this.copied, start)}${replacement}`;
+		this.result += `${this.#text.slice(this.copied, start)}${replacement}`;
 		this.copied = end;
 	}
 
 	toString(): string {
-		return `${this.result}${this.text.slice(this.copied)}`;
+		return `${this.result}${this.#text.slice(this.copied)}`;
 	}
 }
 

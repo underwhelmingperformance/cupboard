@@ -27,11 +27,13 @@ Worker binds the class, and every tenant Worker defines it. Deploying would
 replace an unrelated Worker.
 */
 export class UnrecognisedWorkerError extends CliUsageError {
-	constructor(public readonly worker: ScriptName) {
+	public readonly worker: ScriptName;
+	constructor(worker: ScriptName) {
 		super(
 			`The account has a Worker called ${worker}, but it is not one of a cupboard deployment's Workers: it has no Durable Object binding to the CupboardServer class. ` +
 				'Choose another --deployment-name. Nothing was changed.'
 		);
+		this.worker = worker;
 		this.name = 'UnrecognisedWorkerError';
 	}
 }
@@ -45,14 +47,15 @@ databases. Deploying would apply cupboard's migrations to an unrelated
 database.
 */
 export class UnrecognisedDatabaseError extends CliUsageError {
-	constructor(
-		public readonly database: string,
-		public readonly firstMigration: string
-	) {
+	public readonly database: string;
+	public readonly firstMigration: string;
+	constructor(database: string, firstMigration: string) {
 		super(
 			`The account has a D1 database called ${database}, but cupboard did not create it: it has tables, and it has not recorded cupboard's first migration, ${firstMigration}. ` +
 				'Choose another --deployment-name, or another database name in the plan. Nothing was changed.'
 		);
+		this.database = database;
+		this.firstMigration = firstMigration;
 		this.name = 'UnrecognisedDatabaseError';
 	}
 }
@@ -75,15 +78,17 @@ when the plan menu renames a resource to another deployment's. Deploying
 would let two deployments share it.
 */
 export class ResourceOfOtherWorkerError extends CliUsageError {
-	constructor(
-		public readonly kind: SharedResourceKind,
-		public readonly resource: string,
-		public readonly worker: ScriptName
-	) {
+	public readonly kind: SharedResourceKind;
+	public readonly resource: string;
+	public readonly worker: ScriptName;
+	constructor(kind: SharedResourceKind, resource: string, worker: ScriptName) {
 		super(
 			`The ${sharedResourceDescriptions[kind]} ${resource} is used by the Worker ${worker}, which is not part of this deployment, so it belongs to another deployment. ` +
 				'Choose another name in the plan, or another --deployment-name. Nothing was changed.'
 		);
+		this.kind = kind;
+		this.resource = resource;
+		this.worker = worker;
 		this.name = 'ResourceOfOtherWorkerError';
 	}
 }
@@ -93,15 +98,14 @@ The deploy could not read the bindings of a Worker on the account, so it
 cannot tell whether that Worker uses one of the plan's resources.
 */
 export class WorkerBindingsUnreadableError extends CliUsageError {
-	constructor(
-		public readonly worker: ScriptName,
-		options: { readonly cause: unknown }
-	) {
+	public readonly worker: ScriptName;
+	constructor(worker: ScriptName, options: { readonly cause: unknown }) {
 		super(
 			`The deploy could not read the bindings of the Worker ${worker} (${causeText(options.cause)}), so it cannot check whether that Worker uses a resource of this plan. ` +
 				"Deploy again once Cloudflare returns the Worker's settings. Nothing was changed.",
 			options
 		);
+		this.worker = worker;
 		this.name = 'WorkerBindingsUnreadableError';
 	}
 }
@@ -148,14 +152,15 @@ needs the Workers Routes: Edit permission on its zone, so the deploy would
 fail after it had uploaded the Workers.
 */
 export class RoutesPermissionRequiredError extends CliUsageError {
-	constructor(
-		public readonly hostname: string,
-		public readonly action: CustomDomainAction
-	) {
+	public readonly hostname: string;
+	public readonly action: CustomDomainAction;
+	constructor(hostname: string, action: CustomDomainAction) {
 		super(
 			`The Cloudflare token may not list the Workers routes in the zone of ${hostname}, and ${customDomainActionVerbs[action]} the custom domain ${hostname} needs the Workers Routes: Edit permission on that zone. ` +
 				`Give the token that permission${domainActionAlternative[action]}. Nothing was changed.`
 		);
+		this.hostname = hostname;
+		this.action = action;
 		this.name = 'RoutesPermissionRequiredError';
 	}
 }
@@ -165,14 +170,15 @@ The token cannot see the zone of a custom domain that the plan attaches or
 removes, so the deploy cannot change that domain.
 */
 export class DomainZoneUnavailableError extends CliUsageError {
-	constructor(
-		public readonly hostname: string,
-		public readonly action: CustomDomainAction
-	) {
+	public readonly hostname: string;
+	public readonly action: CustomDomainAction;
+	constructor(hostname: string, action: CustomDomainAction) {
 		super(
 			`The Cloudflare token cannot see a zone for ${hostname}, so the deploy cannot ${action} the custom domain ${hostname}. ` +
 				`The zone must be in this account, and the token needs Zone: Read and Workers Routes: Edit on it${domainActionAlternative[action]}. Nothing was changed.`
 		);
+		this.hostname = hostname;
+		this.action = action;
 		this.name = 'DomainZoneUnavailableError';
 	}
 }
@@ -201,11 +207,10 @@ A Worker whose bindings the scan could not read. The scan throws it so that
 no further reads start.
 */
 class UnreadableWorker extends Error {
-	constructor(
-		readonly worker: ScriptName,
-		options: { readonly cause: unknown }
-	) {
+	public readonly worker: ScriptName;
+	constructor(worker: ScriptName, options: { readonly cause: unknown }) {
 		super(`Could not read the bindings of ${worker}`, options);
+		this.worker = worker;
 		this.name = 'UnreadableWorker';
 	}
 }
@@ -348,14 +353,15 @@ cupboard's lifecycle rules to the bucket, consume the queue or write to the
 namespace.
 */
 export class UnrecognisedResourceError extends CliUsageError {
-	constructor(
-		public readonly kind: CheckedResourceKind,
-		public readonly resource: string
-	) {
+	public readonly kind: CheckedResourceKind;
+	public readonly resource: string;
+	constructor(kind: CheckedResourceKind, resource: string) {
 		super(
 			`The account has ${resourceDescriptions[kind]} called ${resource}, and ${resourceUses[kind]}, but none of this deployment's Workers uses it, so cupboard did not create it. ` +
 				'Choose another --deployment-name, or another name in the plan. Nothing was changed.'
 		);
+		this.kind = kind;
+		this.resource = resource;
 		this.name = 'UnrecognisedResourceError';
 	}
 }
@@ -366,14 +372,15 @@ the deployment's Workers. Attaching the domain would take it from that
 Worker.
 */
 export class DomainServedByOtherWorkerError extends CliUsageError {
-	constructor(
-		public readonly hostname: string,
-		public readonly worker: ScriptName
-	) {
+	public readonly hostname: string;
+	public readonly worker: ScriptName;
+	constructor(hostname: string, worker: ScriptName) {
 		super(
 			`${hostname} is a custom domain of the Worker ${worker}, which does not belong to this deployment. ` +
 				'Choose another domain, or remove the custom domain from that Worker first. Nothing was changed.'
 		);
+		this.hostname = hostname;
+		this.worker = worker;
 		this.name = 'DomainServedByOtherWorkerError';
 	}
 }

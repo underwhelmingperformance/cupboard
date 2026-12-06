@@ -7,10 +7,13 @@ import { assertRetentionMigrationSettled } from '../migration/cache-retention.ts
 import type { ServerContext } from './context.ts';
 
 export class CacheCreationDefaultsService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	get(): CacheCreationDefaults {
-		const graceSeconds = this.context.db
+		const graceSeconds = this.#context.db
 			.select({ graceSeconds: schema.cacheCreationDefaults.graceSeconds })
 			.from(schema.cacheCreationDefaults)
 			.where(eq(schema.cacheCreationDefaults.id, 1))
@@ -25,13 +28,13 @@ export class CacheCreationDefaultsService {
 	}
 
 	set(configuration: CacheCreationDefaults): Promise<CacheCreationDefaults> {
-		return this.context.criticalSection(() => {
-			assertRetentionMigrationSettled(this.context.db);
+		return this.#context.criticalSection(() => {
+			assertRetentionMigrationSettled(this.#context.db);
 			const graceSeconds =
 				configuration.grace.kind === 'duration'
 					? configuration.grace.graceSeconds
 					: sql`NULL`;
-			this.context.db
+			this.#context.db
 				.insert(schema.cacheCreationDefaults)
 				.values({ id: 1, graceSeconds })
 				.onConflictDoUpdate({

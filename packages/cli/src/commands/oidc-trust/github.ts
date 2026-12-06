@@ -25,18 +25,22 @@ export interface RepositoryIdentity {
 }
 
 export class InvalidRepositoryError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`--repo must be <owner>/<name>, got '${value}'.`);
+		this.value = value;
 		this.name = 'InvalidRepositoryError';
 	}
 }
 
 export class RepositoryNotFoundError extends Error {
-	constructor(public readonly repository: string) {
+	public readonly repository: string;
+	constructor(repository: string) {
 		super(
 			`GitHub repository '${repository}' was not found or is not accessible. ` +
 				'Check --repo, and set GH_TOKEN or GITHUB_TOKEN to a token with permission to read a private repository.'
 		);
+		this.repository = repository;
 		this.name = 'RepositoryNotFoundError';
 	}
 }
@@ -53,11 +57,13 @@ export class GithubRateLimitError extends CliError {
 }
 
 export class GithubPermissionError extends CliError {
-	constructor(public readonly resource: string) {
+	public readonly resource: string;
+	constructor(resource: string) {
 		super(
 			`GitHub denied access to ${resource}; set GH_TOKEN or GITHUB_TOKEN ` +
 				'to a token with permission to read it.'
 		);
+		this.resource = resource;
 		this.name = 'GithubPermissionError';
 	}
 
@@ -103,9 +109,11 @@ function cacheReadError(error: unknown, cachePath: string): unknown {
 }
 
 export class GithubTemporaryError extends CliError {
+	public readonly resource: string;
+	public readonly status: number | undefined;
 	constructor(
-		public readonly resource: string,
-		public readonly status: number | undefined,
+		resource: string,
+		status: number | undefined,
 		options: ErrorOptions
 	) {
 		super(
@@ -114,6 +122,8 @@ export class GithubTemporaryError extends CliError {
 				: `GitHub temporarily failed while reading ${resource} (HTTP ${String(status)}). Check https://www.githubstatus.com/ and try again.`,
 			options
 		);
+		this.resource = resource;
+		this.status = status;
 		this.name = 'GithubTemporaryError';
 	}
 

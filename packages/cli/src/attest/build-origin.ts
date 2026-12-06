@@ -16,14 +16,16 @@ match the statement's schema. `fields` names each failing part of the
 predicate as a dotted path.
 */
 export class BuildOriginStatementInvalidError extends CliError {
-	constructor(
-		public readonly bundle: string,
-		public readonly fields: readonly string[],
-		public override readonly cause: z.ZodError
-	) {
+	public readonly bundle: string;
+	public readonly fields: readonly string[];
+	public readonly cause: z.ZodError;
+	constructor(bundle: string, fields: readonly string[], cause: z.ZodError) {
 		super(
 			`Build-origin statement in ${bundle} did not match the expected schema:\n${z.prettifyError(cause)}`
 		);
+		this.bundle = bundle;
+		this.fields = fields;
+		this.cause = cause;
 		this.name = 'BuildOriginStatementInvalidError';
 	}
 }

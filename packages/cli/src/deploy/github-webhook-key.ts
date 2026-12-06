@@ -93,24 +93,28 @@ export interface GithubWebhookKeyPlan {
 }
 
 export class GithubWebhookKeyRotationRefusedError extends CliUsageError {
+	public readonly slot: GithubWebhookKeySlot;
 	/**
 	`slot` is the slot that is not current, which a retirement deletes.
 	*/
-	constructor(readonly slot: GithubWebhookKeySlot) {
+	constructor(slot: GithubWebhookKeySlot) {
 		super(
 			`Both GitHub webhook key slots are set. Re-run \`cupboard github setup\` for every repository whose hook still uses slot ${slot}. ` +
 				'`cupboard github deliveries` shows the slot of each delivery. ' +
 				`Then retire slot ${slot} with \`cupboard deploy --retire-github-webhook-key\` before rotating again.`
 		);
+		this.slot = slot;
 		this.name = 'GithubWebhookKeyRotationRefusedError';
 	}
 }
 
 export class GithubWebhookKeyMissingError extends CliUsageError {
-	constructor(readonly slot: GithubWebhookKeySlot) {
+	public readonly slot: GithubWebhookKeySlot;
+	constructor(slot: GithubWebhookKeySlot) {
 		super(
 			`Neither Worker has the current GitHub webhook key, slot ${slot}. Run \`cupboard deploy\` without a key option first, which generates it.`
 		);
+		this.slot = slot;
 		this.name = 'GithubWebhookKeyMissingError';
 	}
 }
@@ -121,15 +125,16 @@ that the other Worker still has and invalidate every installed hook, so the
 deploy refuses.
 */
 export class GithubWebhookKeyPartialError extends CliUsageError {
-	constructor(
-		readonly slot: GithubWebhookKeySlot,
-		readonly worker: 'control' | 'tenant'
-	) {
+	public readonly slot: GithubWebhookKeySlot;
+	public readonly worker: 'control' | 'tenant';
+	constructor(slot: GithubWebhookKeySlot, worker: 'control' | 'tenant') {
 		const name = githubWebhookKeySecretName(slot);
 
 		super(
 			`Only the ${worker} Worker has ${name}, the current GitHub webhook key. Set ${name} in the environment to the saved value and deploy again, which restores it on both Workers. Without the value, rotate the key with \`cupboard deploy --rotate-github-webhook-key\` and re-run \`cupboard github setup\` for every repository.`
 		);
+		this.slot = slot;
+		this.worker = worker;
 		this.name = 'GithubWebhookKeyPartialError';
 	}
 }

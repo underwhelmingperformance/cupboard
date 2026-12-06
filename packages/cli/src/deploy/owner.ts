@@ -98,13 +98,15 @@ The id_token from the login cannot claim the deployment, because `/signup`
 would refuse it.
 */
 export class ClaimTokenUnusableError extends CliError {
-	constructor(public readonly problem: ClaimTokenProblem) {
+	public readonly problem: ClaimTokenProblem;
+	constructor(problem: ClaimTokenProblem) {
 		super(
 			'The id_token from the login cannot claim the deployment: ' +
 				`${claimTokenProblemText(problem)}. Log in with an issuer and client ` +
 				'whose id_tokens meet this, using `--oidc-issuer` and `--client-id`. ' +
 				'Nothing was changed.'
 		);
+		this.problem = problem;
 		this.name = 'ClaimTokenUnusableError';
 	}
 }

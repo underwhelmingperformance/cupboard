@@ -341,41 +341,52 @@ const exchangedTokenRenewalMarginMs = 5 * 60 * 1000;
 class GithubOidcTokenProvider implements TokenProvider {
 	#token: string | undefined;
 	#expiresAtMs: number | undefined;
+	readonly #client: CupboardClient;
+	readonly #audience: string;
+	readonly #authorizationDetails: AuthorizationDetails | undefined;
+	readonly #environment?: GithubOidcEnvironment;
+	readonly #now: () => number;
 
 	constructor(
-		private readonly client: CupboardClient,
-		private readonly audience: string,
-		private readonly authorizationDetails: AuthorizationDetails | undefined,
-		private readonly environment?: GithubOidcEnvironment,
-		private readonly now: () => number = Date.now
-	) {}
+		client: CupboardClient,
+		audience: string,
+		authorizationDetails: AuthorizationDetails | undefined,
+		environment?: GithubOidcEnvironment,
+		now: () => number = Date.now
+	) {
+		this.#client = client;
+		this.#audience = audience;
+		this.#authorizationDetails = authorizationDetails;
+		this.#environment = environment;
+		this.#now = now;
+	}
 
 	private async exchange(): Promise<string> {
 		const subjectToken = await fetchGithubOidcToken({
-			audience: this.audience,
-			environment: this.environment,
-			fetcher: this.client.fetcher,
-			signal: this.client.signal
+			audience: this.#audience,
+			environment: this.#environment,
+			fetcher: this.#client.fetcher,
+			signal: this.#client.signal
 		});
 		let response: TokenResponse;
 
 		try {
-			response = await this.client.tokenExchange(
+			response = await this.#client.tokenExchange(
 				subjectToken,
 				subjectTokenTypeIdToken,
-				{ authorizationDetails: this.authorizationDetails }
+				{ authorizationDetails: this.#authorizationDetails }
 			);
 		} catch (error) {
 			throw githubOidcExchangeFailure(
 				error,
-				this.client.baseUrl,
-				this.audience
+				this.#client.baseUrl,
+				this.#audience
 			);
 		}
 
 		const { access_token, expires_in } = response;
 		this.#token = access_token;
-		this.#expiresAtMs = this.now() + expires_in * 1000;
+		this.#expiresAtMs = this.#now() + expires_in * 1000;
 
 		return access_token;
 	}
@@ -383,7 +394,7 @@ class GithubOidcTokenProvider implements TokenProvider {
 	private isFresh(): boolean {
 		return (
 			this.#expiresAtMs !== undefined &&
-			this.#expiresAtMs - this.now() > exchangedTokenRenewalMarginMs
+			this.#expiresAtMs - this.#now() > exchangedTokenRenewalMarginMs
 		);
 	}
 

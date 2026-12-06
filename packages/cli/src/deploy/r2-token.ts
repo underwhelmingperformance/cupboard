@@ -24,18 +24,21 @@ export class TokenManagementNotPermittedError extends CliError {
 }
 
 export class R2PermissionGroupsError extends CliError {
-	constructor(public readonly wanted: readonly string[]) {
+	public readonly wanted: readonly string[];
+	constructor(wanted: readonly string[]) {
 		super(`Could not find the token permission groups: ${wanted.join(', ')}`);
+		this.wanted = wanted;
 		this.name = 'R2PermissionGroupsError';
 	}
 }
 
 export class ApiTokenResponseError extends CliError {
-	constructor(
-		public readonly hasId: boolean,
-		public readonly hasValue: boolean
-	) {
+	public readonly hasId: boolean;
+	public readonly hasValue: boolean;
+	constructor(hasId: boolean, hasValue: boolean) {
 		super('Cloudflare returned an API token without an id or value');
+		this.hasId = hasId;
+		this.hasValue = hasValue;
 		this.name = 'ApiTokenResponseError';
 	}
 }

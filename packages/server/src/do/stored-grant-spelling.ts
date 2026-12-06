@@ -11,10 +11,13 @@ Stores trust-rule grants in the selector spelling until the cache-identity
 transition permits the scope spelling.
 */
 export class StoredGrantSpelling {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	permittedGrantsForWrite(prepared: string): string {
-		return this.context.grantsContracted
+		return this.#context.grantsContracted
 			? JSON.stringify(storedPermittedGrantsSchema.parse(JSON.parse(prepared)))
 			: prepared;
 	}
@@ -23,7 +26,7 @@ export class StoredGrantSpelling {
 		grants: readonly PermittedGrant[]
 	): Promise<string> {
 		if (
-			await this.context.transitions.hasReached('cache-identity', 'complete')
+			await this.#context.transitions.hasReached('cache-identity', 'complete')
 		) {
 			return JSON.stringify(grants);
 		}
@@ -32,7 +35,7 @@ export class StoredGrantSpelling {
 			permittedGrantsInSelectorSpelling(
 				grants,
 				(name) =>
-					this.context.cacheRepository.resolve({ kind: 'named', name })?.access
+					this.#context.cacheRepository.resolve({ kind: 'named', name })?.access
 			)
 		);
 	}

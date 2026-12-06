@@ -40,10 +40,12 @@ export interface WhoamiOptions extends IdentityLoginOptions {
 
 export class NoCachedSessionError extends CliError {
 	override readonly humanMessage: string;
-	constructor(public readonly url: string) {
+	public readonly url: string;
+	constructor(url: string) {
 		super(
 			`No session is cached for ${url}. Sign in with \`cupboard login ${url}\`.`
 		);
+		this.url = url;
 		this.name = 'NoCachedSessionError';
 		this.humanMessage = `No saved sign-in for ${url}. Run \`cupboard login ${url}\` to sign in.`;
 	}

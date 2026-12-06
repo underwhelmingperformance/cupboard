@@ -47,8 +47,10 @@ const wakeImmediately = isoTimestamp(new Date(0));
 const passInProgress = isoTimestamp(new Date(-1));
 
 class MaintenanceProjectionTestError extends Error {
-	constructor(public readonly operation: 'mark') {
+	public readonly operation: 'mark';
+	constructor(operation: 'mark') {
 		super(`projection ${operation} failed`);
+		this.operation = operation;
 	}
 }
 

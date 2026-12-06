@@ -8,14 +8,19 @@ demoted since the watch began.
 */
 export class NarInfoDemotionWatch {
 	private readonly demoted = new Set<StorePathHash>();
+	readonly #cacheId: CacheId;
+	readonly #storePathHashes: ReadonlySet<StorePathHash>;
 
-	constructor(
-		private readonly cacheId: CacheId,
-		private readonly storePathHashes: ReadonlySet<StorePathHash>
-	) {}
+	constructor(cacheId: CacheId, storePathHashes: ReadonlySet<StorePathHash>) {
+		this.#cacheId = cacheId;
+		this.#storePathHashes = storePathHashes;
+	}
 
 	noteDemotion(cacheId: CacheId, storePathHash: StorePathHash): void {
-		if (cacheId !== this.cacheId || !this.storePathHashes.has(storePathHash)) {
+		if (
+			cacheId !== this.#cacheId ||
+			!this.#storePathHashes.has(storePathHash)
+		) {
 			return;
 		}
 

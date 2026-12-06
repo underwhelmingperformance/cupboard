@@ -51,17 +51,22 @@ interface RecordedPlan {
 }
 
 class ScriptedPlanner implements RealisationPlanner {
+	readonly #derivations: Readonly<Record<string, StorePathString>>;
+	readonly #partitions: Readonly<Record<string, NixMissingPartition>>;
 	readonly plans: RecordedPlan[] = [];
 
 	seeded: readonly StorePathString[] = [];
 
 	constructor(
-		private readonly derivations: Readonly<Record<string, StorePathString>>,
-		private readonly partitions: Readonly<Record<string, NixMissingPartition>>
-	) {}
+		derivations: Readonly<Record<string, StorePathString>>,
+		partitions: Readonly<Record<string, NixMissingPartition>>
+	) {
+		this.#derivations = derivations;
+		this.#partitions = partitions;
+	}
 
 	resolve(target: PublishTarget): Promise<ResolvedDerivation> {
-		const drvPath = this.derivations[target.attr];
+		const drvPath = this.#derivations[target.attr];
 
 		if (drvPath === undefined) {
 			throw new Error(`No scripted derivation for ${target.attr}`);
@@ -81,7 +86,7 @@ class ScriptedPlanner implements RealisationPlanner {
 	): Promise<NixMissingPartition> {
 		this.plans.push({ installables });
 
-		const partition = this.partitions[installables.join(' ')];
+		const partition = this.#partitions[installables.join(' ')];
 
 		if (partition === undefined) {
 			throw new Error(`No scripted partition for ${installables.join(' ')}`);

@@ -1114,18 +1114,33 @@ export class VerificationService {
 	// that the application is still running in this object.
 	private readonly applyingRecordedVerdicts = new Map<string, UploadId>();
 	private finishedScan: FinishedScan | undefined;
+	readonly #context: ServerContext;
+	private readonly commitPipeline: CommitPipelineService;
+	readonly #deletionQueue: DeletionQueueService;
+	private readonly narInfoObjects: NarInfoObjectsService;
+	private readonly uploadState: UploadStateService;
+	readonly #retention: RetentionService;
+	readonly #attestations: AttestationsService;
 	constructor(
-		private readonly context: ServerContext,
-		private readonly commitPipeline: CommitPipelineService,
-		private readonly deletionQueue: DeletionQueueService,
-		private readonly narInfoObjects: NarInfoObjectsService,
-		private readonly uploadState: UploadStateService,
-		private readonly retention: RetentionService,
-		private readonly attestations: AttestationsService
-	) {}
+		context: ServerContext,
+		commitPipeline: CommitPipelineService,
+		deletionQueue: DeletionQueueService,
+		narInfoObjects: NarInfoObjectsService,
+		uploadState: UploadStateService,
+		retention: RetentionService,
+		attestations: AttestationsService
+	) {
+		this.#context = context;
+		this.commitPipeline = commitPipeline;
+		this.#deletionQueue = deletionQueue;
+		this.narInfoObjects = narInfoObjects;
+		this.uploadState = uploadState;
+		this.#retention = retention;
+		this.#attestations = attestations;
+	}
 
 	private settleNow(): Date {
-		return new Date(this.context.settleClock.now());
+		return new Date(this.#context.settleClock.now());
 	}
 
 	private async finishExhaustedUpload(
@@ -1177,7 +1192,7 @@ export class VerificationService {
 					read?.isCharged === true
 						? await this.chargedGeneration(pending, metadata, read.generation)
 						: unservedGeneration;
-				return this.context.criticalSection(async () => {
+				return this.#context.criticalSection(async () => {
 					if (!this.ownsActiveClaim(owner, pending, signal)) {
 						return;
 					}
@@ -1219,8 +1234,8 @@ export class VerificationService {
 					}
 					const grace = parseStoredGraceDecision(pending.graceDecisionJson);
 					const confirmed = confirmGrace(
-						this.context,
-						this.retention,
+						this.#context,
+						this.#retention,
 						this.cache(pending.cacheId),
 						metadata.storePathHash,
 						row.generation,
@@ -1238,7 +1253,7 @@ export class VerificationService {
 						pending.retentionEpoch
 					);
 					await this.inheritAfterCommit(pending, metadata, row.generation);
-					await new ReconcileQueueService(this.context).enqueue(undefined, [
+					await new ReconcileQueueService(this.#context).enqueue(undefined, [
 						{ cacheId: pending.cacheId, storePathHash: metadata.storePathHash }
 					]);
 					// The path is published with this upload's NAR. When another upload
@@ -1283,7 +1298,7 @@ export class VerificationService {
 		// clear has recorded the operation's outcome, and orphan staging collection
 		// removes the object if that delete fails.
 		const isPublication =
-			new PublicationStore(this.context).get(pending.id) !== undefined;
+			new PublicationStore(this.#context).get(pending.id) !== undefined;
 		if (!isPublication) {
 			await this.deleteStagingObject(pending);
 			signal?.throwIfAborted();
@@ -1317,7 +1332,7 @@ export class VerificationService {
 	}
 
 	private cache(cacheId: CacheId): ResolvedCache {
-		return this.context.cacheRepository.resolvedForId(cacheId);
+		return this.#context.cacheRepository.resolvedForId(cacheId);
 	}
 
 	private beginRetryRows(
@@ -1325,7 +1340,7 @@ export class VerificationService {
 		rows: readonly PendingUploadRow[],
 		clock: EligibleRetryClock
 	): PendingUploadRow[] {
-		const now = this.context.settleClock.now();
+		const now = this.#context.settleClock.now();
 		const eligible: PendingUploadRow[] = [];
 		const awaitingFilter = or(
 			eq(schema.pendingUploads.verdict, 'pending'),
@@ -1338,7 +1353,7 @@ export class VerificationService {
 				failures: pending.settleFailures,
 				eligibleAgeMs: clock.ageAt(startedAt, now)
 			});
-			const updated = this.context.db
+			const updated = this.#context.db
 				.update(schema.pendingUploads)
 				.set({
 					retryStartedActiveMs: startedAt,
@@ -1375,7 +1390,7 @@ export class VerificationService {
 		metadata: UploadPathNegotiation,
 		generation: NarInfoGeneration
 	): Promise<void> {
-		await this.attestations.queueInheritance(
+		await this.#attestations.queueInheritance(
 			this.cache(pending.cacheId),
 			metadata.storePathHash,
 			generation,
@@ -1391,7 +1406,7 @@ export class VerificationService {
 	// acceptance, and use the captured row's session after settlement has
 	// removed that row.
 	private currentSessionId(pending: PendingUploadRow): SessionId | null {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ sessionId: schema.pendingUploads.sessionId })
 			.from(schema.pendingUploads)
 			.where(
@@ -1451,7 +1466,7 @@ export class VerificationService {
 		metadata: UploadPathNegotiation,
 		run: (isDemoted: () => boolean) => Promise<T>
 	): Promise<T> {
-		return this.context.narInfoDemotions.watching(
+		return this.#context.narInfoDemotions.watching(
 			pending.cacheId,
 			[metadata.storePathHash],
 			(demotions) => run(() => demotions.wasDemoted(metadata.storePathHash))
@@ -1468,7 +1483,7 @@ export class VerificationService {
 			return;
 		}
 
-		sendUploadVerdict(this.context, sessionId, pending, status);
+		sendUploadVerdict(this.#context, sessionId, pending, status);
 	}
 
 	// A session that did not accept `conceded-verdict` receives `absent`.
@@ -1483,7 +1498,7 @@ export class VerificationService {
 			return;
 		}
 
-		sendConcededVerdict(this.context, sessionId, pending, narHash, grace);
+		sendConcededVerdict(this.#context, sessionId, pending, narHash, grace);
 	}
 
 	// A session that did not accept `cache-removed-verdict` receives `absent`.
@@ -1495,10 +1510,10 @@ export class VerificationService {
 		}
 
 		sendCacheRemovedVerdict(
-			this.context,
+			this.#context,
 			sessionId,
 			pending,
-			uploadVerdictFrame(this.context, pending, 'absent')
+			uploadVerdictFrame(this.#context, pending, 'absent')
 		);
 	}
 
@@ -1513,7 +1528,7 @@ export class VerificationService {
 		const uploadId = captured.id;
 		await this.uploadState.migratePendingNarRefreshMarkers(uploadId);
 		signal?.throwIfAborted();
-		const pending = this.context.db
+		const pending = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(
@@ -1730,10 +1745,10 @@ export class VerificationService {
 			eq(schema.pendingUploads.verdict, 'committing')
 		);
 		const hasRecordedVerdict = pending.recordedVerdictJson !== null;
-		const now = this.context.settleClock.now();
+		const now = this.#context.settleClock.now();
 		const delayMs = contendedRetryDelayMs(Date.parse(pending.createdAt), now);
 		const retryAt = isoTimestamp(new Date(now + delayMs));
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({
 				settleRetryAfter: retryAt,
@@ -1906,7 +1921,7 @@ export class VerificationService {
 					?.recoveryDeadline,
 				isStillOwned: () => this.ownsActiveClaim(owner, pending, signal),
 				queueCleanup: (handle, replacement, chargeDeadline) => {
-					this.deletionQueue.queueReplacementCleanup(
+					this.#deletionQueue.queueReplacementCleanup(
 						handle,
 						cache,
 						replacement,
@@ -1939,13 +1954,13 @@ export class VerificationService {
 				return (
 					current?.generation === planned.lost.generation &&
 					current.narHash === planned.lost.narHash &&
-					this.deletionQueue.cancelReplacementCleanup(
+					this.#deletionQueue.cancelReplacementCleanup(
 						handle,
 						cache.id,
 						planned.row.storePathHash,
 						planned.row.generation
 					) &&
-					this.deletionQueue.removeNarInfoRow(handle, planned.lost)
+					this.#deletionQueue.removeNarInfoRow(handle, planned.lost)
 				);
 			}
 		};
@@ -2013,7 +2028,7 @@ export class VerificationService {
 			generation
 		);
 		return this.whileDeletingStaging(pending, async () => {
-			const cleared = await this.context.criticalSection(async () =>
+			const cleared = await this.#context.criticalSection(async () =>
 				isDemoted()
 					? 'continue'
 					: this.finaliseIfAlreadyCommittedLocked(
@@ -2061,8 +2076,8 @@ export class VerificationService {
 		// update make repeated application safe.
 		const graceDecision = parseStoredGraceDecision(pending.graceDecisionJson);
 		const confirmed = confirmGrace(
-			this.context,
-			this.retention,
+			this.#context,
+			this.#retention,
 			this.cache(pending.cacheId),
 			metadata.storePathHash,
 			generation,
@@ -2214,7 +2229,7 @@ export class VerificationService {
 				await this.uploadState.markPendingNarRefresh(pending.id);
 			}
 
-			const activation = await this.context.criticalSection(async () => {
+			const activation = await this.#context.criticalSection(async () => {
 				if (!this.ownsActiveClaim(owner, pending, signal)) {
 					return { result: 'ignored' as const, wasActivated: false };
 				}
@@ -2249,11 +2264,11 @@ export class VerificationService {
 				await this.uploadState.clearCanonicalNarMissing(metadata.narHash);
 
 				if (this.uploadState.hasPendingNarRefresh(pending.id)) {
-					await this.context.env.MAINTENANCE_QUEUE.send({
+					await this.#context.env.MAINTENANCE_QUEUE.send({
 						kind: 'narinfo-refresh',
 						narHash: metadata.narHash
 					});
-					await this.context.criticalSection(async () => {
+					await this.#context.criticalSection(async () => {
 						if (this.ownsActiveClaim(owner, pending, signal)) {
 							await this.uploadState.clearDeliveredNarRefresh(pending.id);
 						}
@@ -2422,7 +2437,7 @@ export class VerificationService {
 					const charged = read.isCharged
 						? await this.chargedGeneration(pending, metadata, generation)
 						: unservedGeneration;
-					return this.context.criticalSection(async () => {
+					return this.#context.criticalSection(async () => {
 						if (!this.ownsActiveClaim(owner, pending, signal)) {
 							return {
 								reclaim: 'superseded' as const,
@@ -2467,8 +2482,8 @@ export class VerificationService {
 							pending.retentionEpoch
 						);
 						confirmGrace(
-							this.context,
-							this.retention,
+							this.#context,
+							this.#retention,
 							this.cache(pending.cacheId),
 							metadata.storePathHash,
 							generation,
@@ -2608,7 +2623,7 @@ export class VerificationService {
 	): Promise<T> {
 		return pending.r2Key === narObjectKey(pending.narHash)
 			? run()
-			: this.context.stagingDeletes.around(pending.r2Key, run);
+			: this.#context.stagingDeletes.around(pending.r2Key, run);
 	}
 
 	// Never delete a reuse row's shared canonical object. Other paths can refer to
@@ -2625,8 +2640,8 @@ export class VerificationService {
 			return;
 		}
 
-		await this.context.stagingDeletes.delete(
-			this.context.env.BLOBS,
+		await this.#context.stagingDeletes.delete(
+			this.#context.env.BLOBS,
 			pending.r2Key
 		);
 	}
@@ -2668,7 +2683,7 @@ export class VerificationService {
 			metadata,
 			generation
 		);
-		const reclaim = await this.context.criticalSection(async () => {
+		const reclaim = await this.#context.criticalSection(async () => {
 			if (!this.ownsActiveClaim(owner, pending, signal)) {
 				return 'superseded' as const;
 			}
@@ -2769,11 +2784,11 @@ export class VerificationService {
 		storePathHash: StorePathHash
 	): NarInfoRow | undefined {
 		const cache = this.cache(cacheId);
-		if (this.context.cacheRepository.isRemoved(cache.id)) {
+		if (this.#context.cacheRepository.isRemoved(cache.id)) {
 			return undefined;
 		}
 
-		return this.context.db
+		return this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -2795,7 +2810,7 @@ export class VerificationService {
 			{ readonly recoveryDeadline: string; readonly id: string } | undefined
 	) {
 		const due = (after?: SQL, limit = maxExpiredPublicationsPerRun) =>
-			this.context.db
+			this.#context.db
 				.select()
 				.from(schema.publicationOperations)
 				.where(
@@ -2832,8 +2847,8 @@ export class VerificationService {
 	// The local state that expiry reads before its remote reads and again
 	// inside its gate.
 	private expiryState(id: UploadId): ExpiryState {
-		const operation = new PublicationStore(this.context).get(id);
-		const pending = this.context.db
+		const operation = new PublicationStore(this.#context).get(id);
+		const pending = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(eq(schema.pendingUploads.id, id))
@@ -2847,8 +2862,8 @@ export class VerificationService {
 		);
 		// After a removal, the scope can resolve to a cache registered again under
 		// the same name, which is a different cache.
-		const live = this.context.cacheRepository.resolve(
-			this.context.cacheRepository.scopeForId(pending.cacheId)
+		const live = this.#context.cacheRepository.resolve(
+			this.#context.cacheRepository.scopeForId(pending.cacheId)
 		);
 		const cache = live?.id === pending.cacheId ? live : undefined;
 		return {
@@ -2879,7 +2894,7 @@ export class VerificationService {
 			const outcome = await this.watchingExpiry(observed, async (isDemoted) => {
 				const commit = await this.expiryCommit(observed);
 				const expire = async () => {
-					const expired = await this.context.criticalSection(() =>
+					const expired = await this.#context.criticalSection(() =>
 						this.expireObserved(logger, store, observed, commit, isDemoted)
 					);
 					if (expired.kind !== 'cleared') {
@@ -2913,7 +2928,7 @@ export class VerificationService {
 				return pending === undefined ||
 					pending.r2Key === narObjectKey(pending.narHash)
 					? expire()
-					: this.context.stagingDeletes.around(pending.r2Key, expire);
+					: this.#context.stagingDeletes.around(pending.r2Key, expire);
 			});
 			if (outcome.kind === 'changed') {
 				continue;
@@ -2935,7 +2950,7 @@ export class VerificationService {
 			return run(() => false);
 		}
 
-		return this.context.narInfoDemotions.watching(
+		return this.#context.narInfoDemotions.watching(
 			cache.id,
 			[metadata.storePathHash],
 			(demotions) => run(() => demotions.wasDemoted(metadata.storePathHash))
@@ -3057,8 +3072,8 @@ export class VerificationService {
 		row: NarInfoRow
 	): Promise<ExpiryOutcome> {
 		confirmGrace(
-			this.context,
-			this.retention,
+			this.#context,
+			this.#retention,
 			cache,
 			metadata.storePathHash,
 			row.generation,
@@ -3084,7 +3099,7 @@ export class VerificationService {
 		logger: Logger,
 		outcome: 'servable' | 'absent'
 	): PendingUploadRow | undefined {
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({ claimOwner: sql`null` })
 			.where(eq(schema.pendingUploads.id, uploadId))
@@ -3099,8 +3114,8 @@ export class VerificationService {
 		logger: Logger,
 		signal?: AbortSignal
 	): Promise<void> {
-		const store = new PublicationStore(this.context);
-		const { storage } = this.context.ctx;
+		const store = new PublicationStore(this.#context);
+		const { storage } = this.#context.ctx;
 		const retryAt = await storage.get(publicationExpiryRetryKey);
 		if (typeof retryAt === 'number' && Date.now() < retryAt) {
 			// An earlier alarm can run this pass and clear the stored alarm, so arm
@@ -3206,14 +3221,14 @@ export class VerificationService {
 	private async currentNarKey(
 		narHash: NixSha256HashString
 	): Promise<R2ObjectKey | undefined> {
-		const state = await this.context.d1
+		const state = await this.#context.d1
 			.select({ incarnation: d1Schema.blobState.incarnation })
 			.from(d1Schema.blobState)
 			.where(
 				and(
 					eq(d1Schema.blobState.narHash, narHash),
 					registryAllowsIncarnation(
-						this.context.d1,
+						this.#context.d1,
 						'nar',
 						d1Schema.blobState.narHash,
 						d1Schema.blobState.incarnation
@@ -3228,7 +3243,7 @@ export class VerificationService {
 
 		const key = narObjectKey(narHash, state.incarnation);
 
-		return (await this.context.env.BLOBS.head(key)) === null ? undefined : key;
+		return (await this.#context.env.BLOBS.head(key)) === null ? undefined : key;
 	}
 
 	// A targeted reconciliation checks a small set of unrelated paths, so probe
@@ -3237,12 +3252,12 @@ export class VerificationService {
 		row: NarInfoRow
 	): Promise<R2Object | undefined> {
 		const key = this.narInfoKey(
-			this.context.requireTenant(),
+			this.#context.requireTenant(),
 			this.cache(row.cacheId),
 			row.storePathHash
 		);
 
-		return (await this.context.env.BLOBS.head(key)) ?? undefined;
+		return (await this.#context.env.BLOBS.head(key)) ?? undefined;
 	}
 
 	// The cache's generation is part of the key, so the objects of a deleted
@@ -3273,7 +3288,7 @@ export class VerificationService {
 			return new Map();
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const prefix = narInfoObjectPrefix(tenant);
 
 		let minKey: string | undefined;
@@ -3328,7 +3343,7 @@ export class VerificationService {
 
 				// Include the metadata so the scan can compare each recorded NAR URL
 				// with the URL of the NAR's current incarnation.
-				const listed = await this.context.env.BLOBS.list({
+				const listed = await this.#context.env.BLOBS.list({
 					prefix,
 					include: ['customMetadata'],
 					...(cursor === undefined ? { startAfter } : { cursor })
@@ -3380,7 +3395,7 @@ export class VerificationService {
 			return { keys: new Set(), covered: new Set() };
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const hashes = [...new Set(rows.map((row) => row.storePathHash))];
 		const keys = new Set<string>();
 		const covered = new Set<StorePathHash>();
@@ -3390,7 +3405,7 @@ export class VerificationService {
 				break;
 			}
 
-			const edges = await this.context.d1
+			const edges = await this.#context.d1
 				.select({
 					cacheKind: d1Schema.blobReference.cacheKind,
 					cacheName: d1Schema.blobReference.cacheName,
@@ -3458,7 +3473,7 @@ export class VerificationService {
 
 		try {
 			if (!isNarPresent) {
-				await this.deletionQueue.reconcileMissingNar(current, origin);
+				await this.#deletionQueue.reconcileMissingNar(current, origin);
 
 				return 'removed';
 			}
@@ -3498,7 +3513,7 @@ export class VerificationService {
 		owner: string
 	): void {
 		for (const ids of jsonValueLists(uploadIds)) {
-			buildLeaseUpdate(this.context.db, ids, isoTimestamp(now), owner).run();
+			buildLeaseUpdate(this.#context.db, ids, isoTimestamp(now), owner).run();
 		}
 	}
 
@@ -3522,7 +3537,7 @@ export class VerificationService {
 				sql`(${schema.pendingUploads.recoveryDeadline} IS NULL OR ${schema.pendingUploads.recoveryDeadline} > ${isoTimestamp(page.now)})`,
 				page.filter
 			) ?? sql`1`;
-		const rows = this.context.db.all<{
+		const rows = this.#context.db.all<{
 			readonly id: string;
 			readonly readyAt: string;
 			readonly isMatch: number;
@@ -3579,7 +3594,7 @@ export class VerificationService {
 				? this.claimableTail(page, head.scannedTo, after)
 				: undefined;
 		const ids = [...head.ids, ...(tail?.window.ids ?? [])].slice(0, page.limit);
-		const selected = this.context.db
+		const selected = this.#context.db
 			.select({
 				...getTableColumns(schema.pendingUploads),
 				readyAt: claimableReadyAt()
@@ -3622,7 +3637,7 @@ export class VerificationService {
 				continue;
 			}
 
-			this.context.db
+			this.#context.db
 				.update(schema.pendingUploads)
 				.set({
 					settleExhaustion: 'attempt-limit',
@@ -3686,7 +3701,7 @@ export class VerificationService {
 			eq(schema.narInfos.cacheId, schema.pendingUploads.cacheId),
 			eq(schema.narInfos.storePathHash, pendingStorePathHash)
 		);
-		const matchingNarInfoQuery = this.context.db
+		const matchingNarInfoQuery = this.#context.db
 			.select({ storePathHash: schema.narInfos.storePathHash })
 			.from(schema.narInfos)
 			.where(matchingNarInfo);
@@ -3704,7 +3719,7 @@ export class VerificationService {
 			after,
 			limit
 		});
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({
 				...getTableColumns(schema.pendingUploads),
 				readyAt: claimableReadyAt()
@@ -3744,7 +3759,7 @@ export class VerificationService {
 	private async persistDecodeFreeCursor(
 		cursor: DecodeFreeCursorState
 	): Promise<void> {
-		await this.context.ctx.storage.put(pendingDecodeFreeCursorKey, cursor);
+		await this.#context.ctx.storage.put(pendingDecodeFreeCursorKey, cursor);
 	}
 
 	// `cursor` is undefined when the claim leaves the stored state unchanged.
@@ -3778,12 +3793,12 @@ export class VerificationService {
 		readonly reuse: readonly PendingUploadRow[];
 		readonly recoveryCandidates: readonly PendingUploadRow[];
 	}> {
-		return this.context.criticalSection(async () => {
+		return this.#context.criticalSection(async () => {
 			signal?.throwIfAborted();
 			const now = this.settleNow();
 			const owner = crypto.randomUUID();
 			const storedCursor = await raceVerificationOperation(
-				this.context.ctx.storage.get(pendingDecodeFreeCursorKey),
+				this.#context.ctx.storage.get(pendingDecodeFreeCursorKey),
 				signal
 			);
 			signal?.throwIfAborted();
@@ -3910,7 +3925,7 @@ export class VerificationService {
 			eq(schema.pendingUploads.verdict, 'pending'),
 			eq(schema.pendingUploads.verdict, 'committing')
 		);
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({ claimedAt: sql`null`, claimOwner: sql`null` })
 			.where(
@@ -3942,7 +3957,7 @@ export class VerificationService {
 		if (error instanceof ObjectIncarnationReservationContendedError) {
 			const retryAt = isoTimestamp(
 				new Date(
-					this.context.settleClock.now() + error.retryAfterSeconds * 1000
+					this.#context.settleClock.now() + error.retryAfterSeconds * 1000
 				)
 			);
 			const owned = and(
@@ -3952,7 +3967,7 @@ export class VerificationService {
 				this.recordedVerdictFilter(pending),
 				awaitingFilter
 			);
-			this.context.db
+			this.#context.db
 				.update(schema.pendingUploads)
 				.set({ settleRetryAfter: retryAt })
 				.where(owned)
@@ -3971,7 +3986,7 @@ export class VerificationService {
 		}
 
 		const now = this.settleNow();
-		const current = this.context.db
+		const current = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(
@@ -4005,7 +4020,7 @@ export class VerificationService {
 			this.recordedVerdictFilter(pending),
 			awaitingFilter
 		);
-		const [failure] = this.context.db
+		const [failure] = this.#context.db
 			.update(schema.pendingUploads)
 			.set({
 				settleFailures: decision.failures,
@@ -4110,7 +4125,7 @@ export class VerificationService {
 			eq(schema.pendingUploads.verdict, 'committing')
 		);
 		return (
-			this.context.db
+			this.#context.db
 				.select({ id: schema.pendingUploads.id })
 				.from(schema.pendingUploads)
 				.where(
@@ -4153,7 +4168,7 @@ export class VerificationService {
 			}
 
 			if (verdict.kind === 'abandoned') {
-				const pending = this.context.db
+				const pending = this.#context.db
 					.select()
 					.from(schema.pendingUploads)
 					.where(eq(schema.pendingUploads.id, uploadId))
@@ -4165,7 +4180,7 @@ export class VerificationService {
 				continue;
 			}
 
-			this.context.db
+			this.#context.db
 				.update(schema.pendingUploads)
 				.set({
 					recordedVerdictJson: JSON.stringify({
@@ -4198,7 +4213,7 @@ export class VerificationService {
 			return undefined;
 		}
 
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ narHash: schema.pendingUploads.narHash })
 			.from(schema.pendingUploads)
 			.where(eq(schema.pendingUploads.id, uploadId))
@@ -4265,7 +4280,7 @@ export class VerificationService {
 			awaitingFilter,
 			notRunning(this.commitPipeline.runningUploads())
 		);
-		const current = this.context.db
+		const current = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(filter)
@@ -4302,7 +4317,7 @@ export class VerificationService {
 				? undefined
 				: sql`(${readyAt}, ${schema.pendingUploads.id}) <= (${through.readyAt}, ${through.id})`
 		);
-		return this.context.db
+		return this.#context.db
 			.select({ ...getTableColumns(schema.pendingUploads), readyAt })
 			.from(schema.pendingUploads)
 			.where(filter)
@@ -4371,7 +4386,7 @@ export class VerificationService {
 			return false;
 		}
 
-		const cleared = this.context.db
+		const cleared = this.#context.db
 			.update(schema.pendingUploads)
 			.set({ recordedVerdictJson: sql`null` })
 			.where(
@@ -4397,14 +4412,14 @@ export class VerificationService {
 	// backstop alarm and the other triggers still make one claim each.
 	private async recordFinishedScan(signal?: AbortSignal): Promise<void> {
 		const retryAt = await raceVerificationOperation(
-			this.context.ctx.storage.get(publicationExpiryRetryKey),
+			this.#context.ctx.storage.get(publicationExpiryRetryKey),
 			signal
 		);
 		this.finishedScan =
 			typeof retryAt === 'number' && Date.now() < retryAt
 				? {
 						until: retryAt,
-						sequence: new WorkSequenceService(this.context.db).current()
+						sequence: new WorkSequenceService(this.#context.db).current()
 					}
 				: undefined;
 	}
@@ -4414,7 +4429,7 @@ export class VerificationService {
 		if (
 			scan === undefined ||
 			Date.now() >= scan.until ||
-			new WorkSequenceService(this.context.db).current() !== scan.sequence
+			new WorkSequenceService(this.#context.db).current() !== scan.sequence
 		) {
 			this.finishedScan = undefined;
 			return false;
@@ -4429,7 +4444,7 @@ export class VerificationService {
 		const distinctIds = [...new Set(uploadIds)];
 
 		for (const ids of jsonValueLists(distinctIds)) {
-			this.context.db
+			this.#context.db
 				.update(schema.pendingUploads)
 				.set({ claimedAt: sql`null`, claimOwner: sql`null` })
 				.where(
@@ -4454,7 +4469,7 @@ export class VerificationService {
 		const distinctIds = [...new Set(uploadIds)];
 
 		for (const ids of jsonValueLists(distinctIds)) {
-			this.context.db
+			this.#context.db
 				.update(schema.pendingUploads)
 				.set({ claimedAt: sql`null`, claimOwner: sql`null` })
 				.where(
@@ -4483,7 +4498,7 @@ export class VerificationService {
 		);
 
 		for (const ids of jsonValueLists(distinctIds)) {
-			const rows = this.context.db
+			const rows = this.#context.db
 				.select({ id: schema.pendingUploads.id })
 				.from(schema.pendingUploads)
 				.where(
@@ -4510,7 +4525,7 @@ export class VerificationService {
 		let renewed = 0;
 
 		for (const ids of jsonValueLists(distinctIds)) {
-			renewed += this.context.db
+			renewed += this.#context.db
 				.update(schema.pendingUploads)
 				.set({ claimedAt: isoTimestamp(this.settleNow()) })
 				.where(
@@ -4571,7 +4586,7 @@ export class VerificationService {
 			reconcileCandidates(observations)
 		);
 
-		await this.context.criticalSection(async () => {
+		await this.#context.criticalSection(async () => {
 			for (const [index, row] of probed.entries()) {
 				const observation = observations[index];
 
@@ -4629,7 +4644,7 @@ export class VerificationService {
 		// Snapshot the cursor and the batch synchronously. Synchronous SQLite on
 		// the single-threaded DO cannot interleave with anything, so this is an
 		// atomic read without a critical section.
-		const cursor = this.context.db
+		const cursor = this.#context.db
 			.select()
 			.from(schema.verificationCursor)
 			.where(eq(schema.verificationCursor.id, 'active'))
@@ -4674,7 +4689,7 @@ export class VerificationService {
 		// Verification spans every cache and resumes after the composite
 		// `(cache, storePathHash)` cursor.
 		const rows = liveNarInfoPage(
-			this.context,
+			this.#context,
 			resumeCursor === undefined
 				? undefined
 				: {
@@ -4691,7 +4706,7 @@ export class VerificationService {
 		// row; a list fault falls back to per-row heads. The per-row NAR head stays,
 		// since a `blob_state` proxy would hide the object-versus-fact drift this
 		// reconcile exists to heal.
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const startAfter =
 			resumeCursor === undefined
 				? undefined
@@ -4727,7 +4742,7 @@ export class VerificationService {
 		// Apply the repairs and advance the cursor in one short critical section.
 		// The section contains synchronous SQLite work and an occasional write for
 		// an unhealthy row.
-		return this.context.criticalSection(async () => {
+		return this.#context.criticalSection(async () => {
 			let narInfoObjectsRestored = 0;
 			let danglingNarInfosRemoved = 0;
 			let reconciled = 0;
@@ -4789,7 +4804,7 @@ export class VerificationService {
 			const now = isoTimestamp(new Date());
 
 			if (nextCursor === undefined || nextCache === undefined) {
-				this.context.db
+				this.#context.db
 					.delete(schema.verificationCursor)
 					.where(eq(schema.verificationCursor.id, 'active'))
 					.run();
@@ -4802,7 +4817,7 @@ export class VerificationService {
 					updatedAt: now
 				};
 
-				this.context.db
+				this.#context.db
 					.insert(schema.verificationCursor)
 					.values({ id: 'active', ...cursor })
 					.onConflictDoUpdate({
@@ -4849,7 +4864,7 @@ export class VerificationService {
 	method runs even during that wait.
 	*/
 	async expireOperation(logger: Logger, id: UploadId): Promise<void> {
-		const store = new PublicationStore(this.context);
+		const store = new PublicationStore(this.#context);
 		const operation = store.get(id);
 		if (
 			operation?.state !== 'accepted' ||
@@ -4880,7 +4895,7 @@ export class VerificationService {
 		}
 
 		const clock = await raceVerificationOperation(
-			new RetryClockService(this.context).read(),
+			new RetryClockService(this.#context).read(),
 			signal
 		);
 		signal?.throwIfAborted();
@@ -4895,7 +4910,7 @@ export class VerificationService {
 
 		const ids = new Set<UploadId>();
 		for (const claim of batch.claims) {
-			const pending = this.context.db
+			const pending = this.#context.db
 				.select()
 				.from(schema.pendingUploads)
 				.where(eq(schema.pendingUploads.id, claim.uploadId))
@@ -4926,7 +4941,7 @@ export class VerificationService {
 		maxNarBytes: number,
 		signal?: AbortSignal
 	): Promise<PendingVerificationBatch> {
-		const { storage } = this.context.ctx;
+		const { storage } = this.#context.ctx;
 		const after = parseReadinessCursor(
 			await raceVerificationOperation(
 				storage.get(verificationClaimCursorKey),
@@ -4968,7 +4983,7 @@ export class VerificationService {
 				await raceVerificationOperation(
 					this.commitPipeline.requestVerification(
 						rootLogger(),
-						this.context.requireTenant()
+						this.#context.requireTenant()
 					),
 					signal
 				);
@@ -4987,7 +5002,7 @@ export class VerificationService {
 		const first = sql`(SELECT ${schema.pendingUploads.id} FROM ${schema.pendingUploads} INDEXED BY pending_upload_fresh_ready_idx
 			WHERE ${claimableFilter(this.settleNow(), this.commitPipeline.runningUploads())} LIMIT 1)`;
 		return (
-			this.context.db
+			this.#context.db
 				.select({ id: schema.pendingUploads.id })
 				.from(schema.pendingUploads)
 				.where(inArray(schema.pendingUploads.id, first))
@@ -5029,7 +5044,7 @@ export class VerificationService {
 		}
 
 		const clock = await raceVerificationOperation(
-			new RetryClockService(this.context).read(),
+			new RetryClockService(this.#context).read(),
 			signal
 		);
 		signal?.throwIfAborted();
@@ -5168,7 +5183,7 @@ export class VerificationService {
 		owner: string,
 		uploadId: UploadId
 	): Promise<CanonicalWriteReservation> {
-		const pending = this.context.db
+		const pending = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(eq(schema.pendingUploads.id, uploadId))
@@ -5241,7 +5256,7 @@ export class VerificationService {
 		const { abandoned, unownedWrites } = this.holdVerdicts(owner, results);
 		await this.abandonWrites(owner, unownedWrites);
 		const clock = await raceVerificationOperation(
-			new RetryClockService(this.context).read(),
+			new RetryClockService(this.#context).read(),
 			signal
 		);
 		signal?.throwIfAborted();
@@ -5276,7 +5291,7 @@ export class VerificationService {
 		signal?: AbortSignal,
 		clockSnapshot?: EligibleRetryClock
 	): Promise<number> {
-		const now = this.context.settleClock.now();
+		const now = this.#context.settleClock.now();
 		const awaitingFilter = or(
 			eq(schema.pendingUploads.verdict, 'pending'),
 			eq(schema.pendingUploads.verdict, 'committing')
@@ -5300,7 +5315,7 @@ export class VerificationService {
 				notRunning(this.commitPipeline.runningUploads()),
 				pendingUploadOfLiveCache()
 			);
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select()
 			.from(schema.pendingUploads)
 			.where(eligible())
@@ -5312,7 +5327,7 @@ export class VerificationService {
 			return 0;
 		}
 		const clock =
-			clockSnapshot ?? (await new RetryClockService(this.context).read());
+			clockSnapshot ?? (await new RetryClockService(this.#context).read());
 		if (!clock?.isActive) {
 			return 0;
 		}
@@ -5321,7 +5336,7 @@ export class VerificationService {
 		for (const row of rows) {
 			signal?.throwIfAborted();
 			const filter = and(eq(schema.pendingUploads.id, row.id), eligible());
-			const pending = this.context.db
+			const pending = this.#context.db
 				.update(schema.pendingUploads)
 				.set({ claimOwner: owner, claimedAt, commitReleased: false })
 				.where(filter)
@@ -5339,9 +5354,9 @@ export class VerificationService {
 			} catch {
 				signal?.throwIfAborted();
 				const retryAfter = isoTimestamp(
-					new Date(this.context.settleClock.now() + 10 * 60_000)
+					new Date(this.#context.settleClock.now() + 10 * 60_000)
 				);
-				this.context.db
+				this.#context.db
 					.update(schema.pendingUploads)
 					.set({
 						settleRetryAfter: retryAfter,
@@ -5376,7 +5391,7 @@ export class VerificationService {
 	*/
 	hasRecordedVerdicts(): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ id: schema.pendingUploads.id })
 				.from(schema.pendingUploads)
 				.where(isNotNull(schema.pendingUploads.recordedVerdictJson))
@@ -5390,7 +5405,7 @@ export class VerificationService {
 	pass in this object is applying, for as long as that pass runs.
 	*/
 	recordedVerdictDueAt(): number | undefined {
-		return new UploadRetrySchedule(this.context).recordedAt([
+		return new UploadRetrySchedule(this.#context).recordedAt([
 			...this.applyingRecordedVerdicts.values(),
 			...this.commitPipeline.runningUploads()
 		]);
@@ -5424,12 +5439,12 @@ export class VerificationService {
 		}
 
 		const after = parseReadinessCursor(
-			await this.context.ctx.storage.get(recordedVerdictCursorKey)
+			await this.#context.ctx.storage.get(recordedVerdictCursorKey)
 		);
 		const { held, discarded } = this.heldVerdicts(after, affordable);
 
 		if (held.length === 0) {
-			await this.context.ctx.storage.delete(recordedVerdictCursorKey);
+			await this.#context.ctx.storage.delete(recordedVerdictCursorKey);
 
 			return {
 				applied: 0,
@@ -5442,7 +5457,7 @@ export class VerificationService {
 		const clock =
 			clockSnapshot ??
 			(await raceVerificationOperation(
-				new RetryClockService(this.context).read(),
+				new RetryClockService(this.#context).read(),
 				signal
 			));
 		signal?.throwIfAborted();
@@ -5458,7 +5473,7 @@ export class VerificationService {
 		const last = held.at(-1);
 
 		if (last !== undefined) {
-			await this.context.ctx.storage.put(
+			await this.#context.ctx.storage.put(
 				recordedVerdictCursorKey,
 				readinessCursorSchema.parse({
 					id: last.pending.id,
@@ -5716,7 +5731,7 @@ export class VerificationService {
 								reserved.generation
 							)
 						: unservedGeneration;
-					return this.context.criticalSection(async () => {
+					return this.#context.criticalSection(async () => {
 						if (!this.ownsActiveClaim(owner, pending, signal)) {
 							return {
 								reclaim: 'superseded' as const,
@@ -5764,8 +5779,8 @@ export class VerificationService {
 							pending.retentionEpoch
 						);
 						confirmGrace(
-							this.context,
-							this.retention,
+							this.#context,
+							this.#retention,
 							this.cache(pending.cacheId),
 							metadata.storePathHash,
 							reserved.generation,

@@ -300,8 +300,10 @@ export function dependencyWalk(
 The dependency status answer has no entry for a path in the graph.
 */
 export class DependencyStatusMissingError extends Error {
-	constructor(readonly storePath: StorePathString) {
+	public readonly storePath: StorePathString;
+	constructor(storePath: StorePathString) {
 		super(`The dependency status has no entry for ${storePath}`);
+		this.storePath = storePath;
 		this.name = 'DependencyStatusMissingError';
 	}
 }

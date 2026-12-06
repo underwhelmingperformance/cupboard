@@ -69,7 +69,8 @@ deploy sends admin credentials to that URL, so it refuses the value.
 */
 export class RecordedDeploymentUrlInvalidError extends CliError {
 	override readonly humanMessage: string;
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`The control Worker records ${deploymentUrlVariable} as ` +
 				`${JSON.stringify(value)}, which is not an HTTPS URL. Set it to the ` +
@@ -77,6 +78,7 @@ export class RecordedDeploymentUrlInvalidError extends CliError {
 				'the Cloudflare dashboard, then re-run `cupboard init`. Nothing was ' +
 				'changed.'
 		);
+		this.value = value;
 		this.name = 'RecordedDeploymentUrlInvalidError';
 		this.humanMessage =
 			'The recorded deployment URL is invalid. In the Cloudflare dashboard, correct or remove CUPBOARD_DEPLOYMENT_URL in the deployment settings, then rerun cupboard deploy. Nothing was changed.';

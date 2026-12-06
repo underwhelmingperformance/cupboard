@@ -19,13 +19,12 @@ The activity log exists but could not be read. A caller that decides from the
 log must stop, because an empty log looks like a run without failures.
 */
 export class ActivityLogReadError extends CodedError {
-	constructor(
-		public readonly logFile: string,
-		options: { readonly cause: unknown }
-	) {
+	public readonly logFile: string;
+	constructor(logFile: string, options: { readonly cause: unknown }) {
 		super(`The build activity log ${logFile} could not be read.`, {
 			cause: options.cause
 		});
+		this.logFile = logFile;
 		this.name = 'ActivityLogReadError';
 	}
 }
@@ -38,14 +37,16 @@ classify failures from the records, and a partial set would give wrong answers
 for both, so the read stops.
 */
 export class ActivityLogTooLargeError extends CodedError {
-	constructor(
-		public readonly logFile: string,
-		public readonly maxBytes: number,
-		public readonly limit: 'record' | 'records'
-	) {
+	public readonly logFile: string;
+	public readonly maxBytes: number;
+	public readonly limit: 'record' | 'records';
+	constructor(logFile: string, maxBytes: number, limit: 'record' | 'records') {
 		super(
 			`The build activity log ${logFile} has ${limit === 'record' ? 'a record' : 'build records'} of more than ${String(maxBytes)} bytes.`
 		);
+		this.logFile = logFile;
+		this.maxBytes = maxBytes;
+		this.limit = limit;
 		this.name = 'ActivityLogTooLargeError';
 	}
 }
@@ -78,20 +79,23 @@ class RecordFilter {
 	private keptBytes = 0;
 	private readonly pending: Buffer[] = [];
 	private pendingBytes = 0;
+	readonly #logFile: string;
+	readonly #maxBytes: number;
+	readonly #maxRecordBytes: number;
 
-	constructor(
-		private readonly logFile: string,
-		private readonly maxBytes: number,
-		private readonly maxRecordBytes: number
-	) {}
+	constructor(logFile: string, maxBytes: number, maxRecordBytes: number) {
+		this.#logFile = logFile;
+		this.#maxBytes = maxBytes;
+		this.#maxRecordBytes = maxRecordBytes;
+	}
 
 	private append(part: Buffer): void {
 		this.pendingBytes += part.length;
 
-		if (this.pendingBytes > this.maxRecordBytes) {
+		if (this.pendingBytes > this.#maxRecordBytes) {
 			throw new ActivityLogTooLargeError(
-				this.logFile,
-				this.maxRecordBytes,
+				this.#logFile,
+				this.#maxRecordBytes,
 				'record'
 			);
 		}
@@ -113,10 +117,10 @@ class RecordFilter {
 
 		this.keptBytes += Buffer.byteLength(record) + 1;
 
-		if (this.keptBytes > this.maxBytes) {
+		if (this.keptBytes > this.#maxBytes) {
 			throw new ActivityLogTooLargeError(
-				this.logFile,
-				this.maxBytes,
+				this.#logFile,
+				this.#maxBytes,
 				'records'
 			);
 		}

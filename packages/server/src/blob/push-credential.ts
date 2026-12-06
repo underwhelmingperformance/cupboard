@@ -109,14 +109,21 @@ storing per-push state.
 */
 export class PushCredentialIssuer {
 	private hmacKey: Promise<CryptoKey> | undefined;
+	readonly #configuration: () => R2PresignerConfiguration;
+	readonly #signingKey: PushIdSigningKey;
+	readonly #tenant: TenantId;
 
 	// Read the R2 configuration only when issuing a credential. Negotiation can
 	// then verify a push ID when R2 credentials are not configured.
 	constructor(
-		private readonly configuration: () => R2PresignerConfiguration,
-		private readonly signingKey: PushIdSigningKey,
-		private readonly tenant: TenantId
-	) {}
+		configuration: () => R2PresignerConfiguration,
+		signingKey: PushIdSigningKey,
+		tenant: TenantId
+	) {
+		this.#configuration = configuration;
+		this.#signingKey = signingKey;
+		this.#tenant = tenant;
+	}
 
 	// A renewed credential uses the existing push ID so it retains access to
 	// bytes already staged for that push.
@@ -149,13 +156,13 @@ export class PushCredentialIssuer {
 		// R2 rejects credentials that contain both scope and actions. Use the
 		// write-only action set with this push's staging prefix.
 		const credential = await createR2TemporaryCredentials(
-			this.configuration(),
+			this.#configuration(),
 			{
 				actions: pushUploadActions,
 				prefixPaths: [
 					stagingPushPrefix(pushId),
 					...(hasPublication
-						? [publicationPushPrefix(this.tenant, pushId)]
+						? [publicationPushPrefix(this.#tenant, pushId)]
 						: [])
 				],
 				ttlSeconds: r2CredentialTtlSecondsSchema.parse(boundedTtl)
@@ -174,7 +181,7 @@ export class PushCredentialIssuer {
 		const expiresAtMilliseconds = now.getTime() + pushIdTtlSeconds * 1000;
 
 		return this.issueFor(
-			await createPushId(this.signingKey, this.tenant, expiresAtMilliseconds),
+			await createPushId(this.#signingKey, this.#tenant, expiresAtMilliseconds),
 			ttlSeconds,
 			now,
 			hasPublication
@@ -182,12 +189,12 @@ export class PushCredentialIssuer {
 	}
 
 	verify(pushId: PushId, now = new Date()): Promise<boolean> {
-		return isPushIdValid(this.signingKey, pushId, this.tenant, now);
+		return isPushIdValid(this.#signingKey, pushId, this.#tenant, now);
 	}
 
 	async isIssuedToTenant(pushId: PushId): Promise<boolean> {
-		this.hmacKey ??= importPushIdKey(this.signingKey);
+		this.hmacKey ??= importPushIdKey(this.#signingKey);
 
-		return isPushIdIssuedTo(await this.hmacKey, pushId, this.tenant);
+		return isPushIdIssuedTo(await this.hmacKey, pushId, this.#tenant);
 	}
 }

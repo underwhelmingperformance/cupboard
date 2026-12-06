@@ -55,19 +55,28 @@ rewrite narinfo objects in R2 that no longer match their rows, and can queue
 purges of the cached public responses for those objects.
 */
 export class ConfirmationService {
+	readonly #context: ServerContext;
+	readonly #narInfoObjects: NarInfoObjectsService;
+	readonly #retention: RetentionService;
+	readonly #roots: RootsService;
 	constructor(
-		private readonly context: ServerContext,
-		private readonly narInfoObjects: NarInfoObjectsService,
-		private readonly retention: RetentionService,
-		private readonly roots: RootsService
-	) {}
+		context: ServerContext,
+		narInfoObjects: NarInfoObjectsService,
+		retention: RetentionService,
+		roots: RootsService
+	) {
+		this.#context = context;
+		this.#narInfoObjects = narInfoObjects;
+		this.#retention = retention;
+		this.#roots = roots;
+	}
 
 	private async requireCurrentGeneration(
 		scope: CacheScope,
 		cacheGeneration: UploadConfirmPresentRequest['cacheGeneration']
 	): Promise<void> {
-		const tenant = this.context.requireTenant();
-		const account = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const account = await this.#context.d1
 			.select({
 				generation: currentCacheGeneration(tenant, scope),
 				status: d1Schema.tenant.status,
@@ -80,10 +89,10 @@ export class ConfirmationService {
 			)
 			.where(eq(d1Schema.tenant.id, tenant))
 			.get();
-		if (this.context.offboarding || account?.status !== 'active') {
+		if (this.#context.offboarding || account?.status !== 'active') {
 			throw new TenantWritesStoppedError(
 				tenant,
-				this.context.offboarding ? 'offboarding' : account?.status
+				this.#context.offboarding ? 'offboarding' : account?.status
 			);
 		}
 		if (account.usageTenant === null) {
@@ -100,7 +109,7 @@ export class ConfirmationService {
 		scope: CacheScope,
 		cacheGeneration: UploadConfirmPresentRequest['cacheGeneration']
 	): CacheRemovedDuringPushError | PublicationConflictError {
-		return this.context.cacheRepository.wasDeletedAtGeneration(
+		return this.#context.cacheRepository.wasDeletedAtGeneration(
 			scope,
 			cacheGeneration
 		)
@@ -109,18 +118,18 @@ export class ConfirmationService {
 	}
 
 	private requireCurrentCache(cache: ResolvedCache): void {
-		if (this.context.offboarding) {
+		if (this.#context.offboarding) {
 			throw new TenantWritesStoppedError(
-				this.context.requireTenant(),
+				this.#context.requireTenant(),
 				'offboarding'
 			);
 		}
-		const current = this.context.cacheRepository.resolve(cache.scope);
+		const current = this.#context.cacheRepository.resolve(cache.scope);
 		if (current?.id !== cache.id || current.generation !== cache.generation) {
 			throw generationConflict();
 		}
-		new CacheClosureService(this.context).assertWritable(cache);
-		assertRetentionMigrationSettled(this.context.db);
+		new CacheClosureService(this.#context).assertWritable(cache);
+		assertRetentionMigrationSettled(this.#context.db);
 	}
 
 	/**
@@ -139,7 +148,7 @@ export class ConfirmationService {
 		requireServedStorePaths(request.paths.map((path) => path.storePath));
 		await this.requireCurrentGeneration(scope, request.cacheGeneration);
 
-		const cache = this.context.cacheRepository.resolve(scope);
+		const cache = this.#context.cacheRepository.resolve(scope);
 		if (cache === undefined) {
 			return {
 				paths: request.paths.map(({ storePathHash }) => missing(storePathHash))
@@ -152,13 +161,13 @@ export class ConfirmationService {
 		const declared = new Map(
 			request.paths.map((path) => [path.storePathHash, path])
 		);
-		const candidates = this.narInfoObjects
+		const candidates = this.#narInfoObjects
 			.narInfoRowsFor(cache, declared.keys().toArray())
 			.filter(
 				(row) => declared.get(row.storePathHash)?.storePath === row.storePath
 			)
 			.map((row) => row.storePathHash);
-		return this.context.narInfoDemotions.watching(
+		return this.#context.narInfoDemotions.watching(
 			cache.id,
 			candidates,
 			async (demotions) => {
@@ -166,21 +175,25 @@ export class ConfirmationService {
 					candidates.length === 0
 						? new Map<StorePathHash, NarInfoReferenceVersion>()
 						: await withHeldSubrequests(trailingEligibilitySubrequests, () =>
-								this.narInfoObjects.servableNarInfoVersions(cache, candidates, {
-									withinSlice: true
-								})
+								this.#narInfoObjects.servableNarInfoVersions(
+									cache,
+									candidates,
+									{
+										withinSlice: true
+									}
+								)
 							);
 
-				return this.context.criticalSection(() => {
+				return this.#context.criticalSection(() => {
 					this.requireCurrentCache(cache);
 					// The section runs no other statement, so the rows written while the
 					// transaction runs are its own, including those written by triggers.
-					this.context.dbCost.recordOutstanding();
-					const writtenBefore = this.context.dbCost.rowsWritten;
-					const response = this.context.db.transaction(
+					this.#context.dbCost.recordOutstanding();
+					const writtenBefore = this.#context.dbCost.rowsWritten;
+					const response = this.#context.db.transaction(
 						(tx): UploadConfirmPresentResponse => {
 							const rows = new Map(
-								this.narInfoObjects
+								this.#narInfoObjects
 									.narInfoRowsFor(cache, probed.keys().toArray())
 									.map((row) => [row.storePathHash, row])
 							);
@@ -195,8 +208,8 @@ export class ConfirmationService {
 								}
 							);
 							const grace = confirmGraceBatch(
-								this.context,
-								this.retention,
+								this.#context,
+								this.#retention,
 								cache,
 								retained.map(({ storePathHash, generation, narHash }) => ({
 									storePathHash,
@@ -205,8 +218,8 @@ export class ConfirmationService {
 								})),
 								{
 									reportsGrace: true,
-									graceSeconds: this.retention.resolveGraceSeconds(cache),
-									retentionEpoch: new CacheClosureService(this.context).epoch(
+									graceSeconds: this.#retention.resolveGraceSeconds(cache),
+									retentionEpoch: new CacheClosureService(this.#context).epoch(
 										cache
 									)
 								},
@@ -219,13 +232,13 @@ export class ConfirmationService {
 									storePath
 								}));
 							if (request.attachRoot !== undefined && targets.length > 0) {
-								this.roots.bindRunRoot(
+								this.#roots.bindRunRoot(
 									cache,
 									request.attachRoot.name,
 									request.attachRoot.retention,
 									tx
 								);
-								this.roots.attachRunRootTargets(
+								this.#roots.attachRunRootTargets(
 									cache,
 									request.attachRoot.name,
 									targets,
@@ -251,8 +264,8 @@ export class ConfirmationService {
 							};
 						}
 					);
-					this.context.dbCost.recordOutstanding();
-					if (this.context.dbCost.rowsWritten > writtenBefore) {
+					this.#context.dbCost.recordOutstanding();
+					if (this.#context.dbCost.rowsWritten > writtenBefore) {
 						onChange();
 					}
 

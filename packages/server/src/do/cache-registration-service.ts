@@ -59,7 +59,10 @@ The write paths create a named cache on its first write through this
 service, so it depends on nothing but the context.
 */
 export class CacheRegistrationService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	/**
 	Writes this cache's lifecycle row when the tenant registers the cache,
@@ -81,15 +84,15 @@ export class CacheRegistrationService {
 	async recordLifecycle(
 		cache: Pick<ResolvedCache, 'scope' | 'access'>
 	): Promise<CacheLifecycleVersion> {
-		return writeCacheLifecycle(this.context.d1, async (table) => {
-			const tenant = this.context.requireTenant();
+		return writeCacheLifecycle(this.#context.d1, async (table) => {
+			const tenant = this.#context.requireTenant();
 			const { scope, access } = cache;
 			const now = isoTimestamp(new Date());
 			const version = {
 				generation: table.generation,
 				readRevision: table.readRevision
 			};
-			const updated = await this.context.d1
+			const updated = await this.#context.d1
 				.update(table)
 				.set({
 					access,
@@ -108,7 +111,7 @@ export class CacheRegistrationService {
 				return updatedVersion;
 			}
 
-			return this.context.d1
+			return this.#context.d1
 				.insert(table)
 				.values({
 					tenant,
@@ -134,20 +137,23 @@ export class CacheRegistrationService {
 		configuration: CacheCreation,
 		afterCreate?: (cache: ResolvedCache, database: SchemaWriter) => void
 	): Promise<ResolvedCache> {
-		if (this.context.cacheRepository.resolve(scope) !== undefined) {
+		if (this.#context.cacheRepository.resolve(scope) !== undefined) {
 			throw new CacheAlreadyExistsError(scope);
 		}
 
-		assertRetentionMigrationSettled(this.context.db);
+		assertRetentionMigrationSettled(this.#context.db);
 
 		const version = await this.recordLifecycle({
 			scope,
 			access: configuration.access
 		});
 
-		return this.context.db.transaction((tx) => {
-			const created = this.context.cacheRepository.create(scope, configuration);
-			const cache = this.context.cacheRepository.stampGeneration(
+		return this.#context.db.transaction((tx) => {
+			const created = this.#context.cacheRepository.create(
+				scope,
+				configuration
+			);
+			const cache = this.#context.cacheRepository.stampGeneration(
 				created,
 				version.generation
 			);
@@ -170,7 +176,7 @@ export class CacheRegistrationService {
 			return;
 		}
 
-		if (this.context.cacheRepository.wasDeletedSince(scope, firstRemoval)) {
+		if (this.#context.cacheRepository.wasDeletedSince(scope, firstRemoval)) {
 			throw new CacheRemovedDuringPushError(scope);
 		}
 	}
@@ -186,7 +192,7 @@ export class CacheRegistrationService {
 		scope: CacheScope,
 		expectedGeneration?: CacheGeneration
 	): Promise<ResolvedCache> {
-		const existing = this.context.cacheRepository.resolve(scope);
+		const existing = this.#context.cacheRepository.resolve(scope);
 
 		if (existing !== undefined) {
 			if (
@@ -198,7 +204,7 @@ export class CacheRegistrationService {
 					'generation-conflict'
 				);
 			}
-			new CacheClosureService(this.context).assertWritable(existing);
+			new CacheClosureService(this.#context).assertWritable(existing);
 			return existing;
 		}
 
@@ -206,15 +212,15 @@ export class CacheRegistrationService {
 			throw new CacheNotFoundError(scope);
 		}
 
-		const access = this.context.cacheRepository.require({
+		const access = this.#context.cacheRepository.require({
 			kind: 'default'
 		}).access;
 
 		try {
-			return await this.context.criticalSection(async () => {
+			return await this.#context.criticalSection(async () => {
 				if (expectedGeneration !== undefined) {
-					const tenant = this.context.requireTenant();
-					const version = await this.context.d1
+					const tenant = this.#context.requireTenant();
+					const version = await this.#context.d1
 						.select({ generation: currentCacheGeneration(tenant, scope) })
 						.from(d1Schema.tenant)
 						.where(eq(d1Schema.tenant.id, tenant))
@@ -228,7 +234,7 @@ export class CacheRegistrationService {
 						);
 					}
 				}
-				const defaults = new CacheCreationDefaultsService(this.context).get();
+				const defaults = new CacheCreationDefaultsService(this.#context).get();
 				return this.createInSection(scope, {
 					access,
 					priority: cachePrioritySchema.parse(CacheInfo.default.priority),
@@ -240,7 +246,7 @@ export class CacheRegistrationService {
 		} catch (error) {
 			// Another write created the cache while this one waited at the gate.
 			if (error instanceof CacheAlreadyExistsError) {
-				const current = this.context.cacheRepository.require(scope);
+				const current = this.#context.cacheRepository.require(scope);
 				if (
 					expectedGeneration !== undefined &&
 					current.generation !== expectedGeneration
@@ -250,7 +256,7 @@ export class CacheRegistrationService {
 						'generation-conflict'
 					);
 				}
-				new CacheClosureService(this.context).assertWritable(current);
+				new CacheClosureService(this.#context).assertWritable(current);
 				return current;
 			}
 

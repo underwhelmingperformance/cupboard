@@ -101,14 +101,13 @@ export class UnreadableReadCredentialFileError extends CliError {
 }
 
 export class RunExecutableNotFoundError extends CliError {
-	constructor(
-		readonly executable: string,
-		options: ErrorOptions
-	) {
+	public readonly executable: string;
+	constructor(executable: string, options: ErrorOptions) {
 		super(
 			`Command executable '${executable}' was not found. Install it or pass its full path.`,
 			options
 		);
+		this.executable = executable;
 		this.name = 'RunExecutableNotFoundError';
 	}
 
@@ -119,16 +118,17 @@ export class RunExecutableNotFoundError extends CliError {
 
 export class RunCommandFailedError extends CliError {
 	override readonly humanMessage: string;
+	public readonly status: number | undefined;
+	public readonly signal: NodeJS.Signals | undefined;
 
-	constructor(
-		readonly status: number | undefined,
-		readonly signal: NodeJS.Signals | undefined
-	) {
+	constructor(status: number | undefined, signal: NodeJS.Signals | undefined) {
 		super(
 			signal === undefined
 				? `Command exited with status ${String(status)}`
 				: `Command was terminated by ${signal}`
 		);
+		this.status = status;
+		this.signal = signal;
 		this.name = 'RunCommandFailedError';
 		this.humanMessage = this.message;
 	}

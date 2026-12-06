@@ -22,17 +22,19 @@ Stores a separate random age identity for each archive until its ticket expires.
 */
 export class PlanArchiveStore {
 	private isKnownEmpty = false;
+	readonly #database: SchemaWriter;
+	readonly #now: () => number;
 
-	constructor(
-		private readonly database: SchemaWriter,
-		private readonly now: () => number = Date.now
-	) {}
+	constructor(database: SchemaWriter, now: () => number = Date.now) {
+		this.#database = database;
+		this.#now = now;
+	}
 
 	earliestExpiry(): IsoTimestamp | undefined {
 		if (this.isKnownEmpty) {
 			return undefined;
 		}
-		const expiry = this.database
+		const expiry = this.#database
 			.select({ at: planArchiveIdentities.expiresAt })
 			.from(planArchiveIdentities)
 			.orderBy(planArchiveIdentities.expiresAt)
@@ -47,14 +49,14 @@ export class PlanArchiveStore {
 		if (earliest === undefined || earliest > now) {
 			return false;
 		}
-		const due = this.database
+		const due = this.#database
 			.select({ ticket: planArchiveIdentities.ticket })
 			.from(planArchiveIdentities)
 			.where(lte(planArchiveIdentities.expiresAt, now))
 			.orderBy(planArchiveIdentities.expiresAt)
 			.limit(limit);
 		return (
-			this.database
+			this.#database
 				.delete(planArchiveIdentities)
 				.where(inArray(planArchiveIdentities.ticket, due))
 				.returning({ ticket: planArchiveIdentities.ticket })
@@ -64,9 +66,9 @@ export class PlanArchiveStore {
 
 	issue(
 		binding: PlanArchiveBinding,
-		transaction: SchemaWriter = this.database
+		transaction: SchemaWriter = this.#database
 	): PlanArchiveRecipient {
-		const expiry = this.now() + lifetimeMs;
+		const expiry = this.#now() + lifetimeMs;
 		const ticket =
 			'v1.' + bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
 		const secret = x25519.utils.randomSecretKey();
@@ -92,7 +94,7 @@ export class PlanArchiveStore {
 
 	redeem(binding: PlanArchiveBinding, ticket: string): PlanArchiveIdentity {
 		const where = eq(planArchiveIdentities.ticket, ticket);
-		const row = this.database
+		const row = this.#database
 			.select({
 				identity: planArchiveIdentities.identity,
 				binding: planArchiveIdentities.binding,
@@ -104,8 +106,8 @@ export class PlanArchiveStore {
 		if (!row || !isDeepEqual(JSON.parse(row.binding), binding)) {
 			throw new InvalidPlanArchiveTicketError();
 		}
-		if (Date.parse(row.expiresAt) <= this.now()) {
-			this.database.delete(planArchiveIdentities).where(where).run();
+		if (Date.parse(row.expiresAt) <= this.#now()) {
+			this.#database.delete(planArchiveIdentities).where(where).run();
 			throw new InvalidPlanArchiveTicketError();
 		}
 		return { identity: row.identity };

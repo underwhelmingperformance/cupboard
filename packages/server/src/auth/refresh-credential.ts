@@ -135,23 +135,34 @@ export class RefreshCredential {
 
 		return new RefreshCredential(value, id, secret, version, authority);
 	}
+	readonly #version: RefreshCredentialVersion;
+	readonly #encodedAuthority: string;
+	public readonly value: string;
+	public readonly id: string;
+	public readonly secret: string;
 
 	private constructor(
-		readonly value: string,
-		readonly id: string,
-		readonly secret: string,
-		private readonly version: RefreshCredentialVersion,
-		private readonly encodedAuthority: string
-	) {}
+		value: string,
+		id: string,
+		secret: string,
+		version: RefreshCredentialVersion,
+		encodedAuthority: string
+	) {
+		this.value = value;
+		this.id = id;
+		this.secret = secret;
+		this.#version = version;
+		this.#encodedAuthority = encodedAuthority;
+	}
 
 	private async authorityBytes(
 		context: RefreshKeyContext
 	): Promise<Uint8Array | undefined> {
-		if (this.version === 1) {
-			return base64UrlToBytes(this.encodedAuthority);
+		if (this.#version === 1) {
+			return base64UrlToBytes(this.#encodedAuthority);
 		}
 
-		const [iv, ciphertext] = this.encodedAuthority
+		const [iv, ciphertext] = this.#encodedAuthority
 			.split('.', 2)
 			.map((segment) => base64UrlToBytes(segment));
 
@@ -198,7 +209,7 @@ export class RefreshCredential {
 
 		const parsed = parseBoundAuthority(authority, context);
 
-		if (parsed?.version !== this.version || parsed.memberId !== this.id) {
+		if (parsed?.version !== this.#version || parsed.memberId !== this.id) {
 			return undefined;
 		}
 

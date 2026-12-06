@@ -146,12 +146,14 @@ function abortError(signal: AbortSignal | undefined): Error {
 }
 
 export class ProbeTimeoutError extends CodedError {
+	public readonly target: string;
 	/**
 	@param target The request that timed out: its URL, or a description such
 	as `the caches.list procedure`.
 	*/
-	constructor(public readonly target: string) {
+	constructor(target: string) {
 		super(`Timed out waiting for a response from ${target}`);
+		this.target = target;
 		this.name = 'ProbeTimeoutError';
 	}
 

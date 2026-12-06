@@ -108,13 +108,12 @@ export class OidcKeysUnreachableError extends Error {
 }
 
 export class OidcDiscoveryError extends Error {
-	constructor(
-		public readonly issuer: OidcIssuer,
-		options: { readonly cause: unknown }
-	) {
+	public readonly issuer: OidcIssuer;
+	constructor(issuer: OidcIssuer, options: { readonly cause: unknown }) {
 		super(`Could not resolve OIDC metadata for issuer ${issuer}`, {
 			cause: options.cause
 		});
+		this.issuer = issuer;
 		this.name = 'OidcDiscoveryError';
 	}
 }

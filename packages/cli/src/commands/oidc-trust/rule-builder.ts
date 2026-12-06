@@ -100,35 +100,43 @@ const templateSources = {
 export type TemplateSource = keyof typeof templateSources;
 
 export class UnknownAllowError extends Error {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`Unknown --allow value '${value}'. Expected one of: ${Object.keys(allowExpansions).join(', ')}.`
 		);
+		this.value = value;
 		this.name = 'UnknownAllowError';
 	}
 }
 
 export class UnknownTemplateSourceError extends Error {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`Unknown --template-source '${value}'. Expected one of: ${Object.keys(templateSources).join(', ')}.`
 		);
+		this.value = value;
 		this.name = 'UnknownTemplateSourceError';
 	}
 }
 
 export class InvalidCaptureSpecError extends Error {
-	constructor(public readonly spec: string) {
+	public readonly spec: string;
+	constructor(spec: string) {
 		super(`--capture must be <claim>=<pattern>, got '${spec}'.`);
+		this.spec = spec;
 		this.name = 'InvalidCaptureSpecError';
 	}
 }
 
 export class DuplicateCaptureVariableError extends Error {
-	constructor(public readonly variable: string) {
+	public readonly variable: string;
+	constructor(variable: string) {
 		super(
 			`Template variable '${variable}' is defined by more than one capture.`
 		);
+		this.variable = variable;
 		this.name = 'DuplicateCaptureVariableError';
 	}
 }

@@ -72,6 +72,7 @@ bridged pipes carry the same protocol as the socket transport.
 */
 export class FakeDaemonChild implements DaemonChildProcess {
 	private exitListener: ((error: Error) => void) | undefined;
+	readonly #daemon: FakeDaemonTransport;
 
 	readonly stdout = new FakeByteSource();
 
@@ -86,16 +87,18 @@ export class FakeDaemonChild implements DaemonChildProcess {
 		}
 	};
 
-	constructor(private readonly daemon: FakeDaemonTransport) {}
+	constructor(daemon: FakeDaemonTransport) {
+		this.#daemon = daemon;
+	}
 
 	private async pump(
 		chunk: Uint8Array,
 		callback: (error?: Error | null) => void
 	): Promise<void> {
 		try {
-			await this.daemon.write(chunk);
+			await this.#daemon.write(chunk);
 
-			for (const frame of this.daemon.takeResponses()) {
+			for (const frame of this.#daemon.takeResponses()) {
 				this.stdout.emitData(frame);
 			}
 
@@ -153,6 +156,7 @@ its error event and, having never run, emits no exit.
 */
 export class UnspawnableDaemonChild implements DaemonChildProcess {
 	private errorListener: ((error: Error) => void) | undefined;
+	readonly #spawnError: Error;
 
 	readonly stdout = new FakeByteSource();
 
@@ -163,12 +167,14 @@ export class UnspawnableDaemonChild implements DaemonChildProcess {
 			_chunk: Uint8Array,
 			callback: (error?: Error | null) => void
 		): void => {
-			this.errorListener?.(this.spawnError);
+			this.errorListener?.(this.#spawnError);
 			callback();
 		}
 	};
 
-	constructor(private readonly spawnError: Error) {}
+	constructor(spawnError: Error) {
+		this.#spawnError = spawnError;
+	}
 
 	once(event: 'exit' | 'error', listener: (error: Error) => void): void {
 		if (event === 'error') {

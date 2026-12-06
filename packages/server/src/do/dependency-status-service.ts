@@ -91,7 +91,10 @@ SQLite. All caches of a tenant live in this object, so the procedure reads
 no D1 and no R2, and it writes nothing.
 */
 export class DependencyStatusService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private destinationRows(
 		destination: ResolvedCache,
@@ -102,13 +105,13 @@ export class DependencyStatusService {
 		}
 
 		const inFlight = exists(
-			inFlightUploadSelect(this.context.db, destination.id)
+			inFlightUploadSelect(this.#context.db, destination.id)
 		).mapWith(Boolean);
 		const listed = inArray(
 			schema.narInfos.storePathHash,
 			jsonValueList(storePathHashes)
 		);
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({
 				storePathHash: schema.narInfos.storePathHash,
 				buildInputsVersion: schema.narInfos.buildInputsVersion,
@@ -138,7 +141,7 @@ export class DependencyStatusService {
 		}
 
 		return (
-			this.context.cacheRepository.resolve({ kind: 'default' })?.access ??
+			this.#context.cacheRepository.resolve({ kind: 'default' })?.access ??
 			'public'
 		);
 	}
@@ -167,7 +170,7 @@ export class DependencyStatusService {
 				continue;
 			}
 
-			const cache = this.context.cacheRepository.resolve(source.cache);
+			const cache = this.#context.cacheRepository.resolve(source.cache);
 
 			if (
 				cache === undefined ||
@@ -203,7 +206,7 @@ export class DependencyStatusService {
 
 		const scopes = new Map(caches.map((cache) => [cache.id, cache.scope]));
 		const committed = notExists(
-			inFlightUploadSelect(this.context.db, schema.narInfos.cacheId)
+			inFlightUploadSelect(this.#context.db, schema.narInfos.cacheId)
 		);
 		const columns = schema.narInfos;
 		const cacheIds = jsonValueList(scopes.keys().toArray());
@@ -213,7 +216,7 @@ export class DependencyStatusService {
 			inArray(columns.storePathHash, hashes),
 			committed
 		);
-		const rows = this.context.collectCandidateRows(
+		const rows = this.#context.collectCandidateRows(
 			sql`
 				SELECT ${columns.storePathHash} AS storePathHash,
 				       ${columns.cacheId} AS cacheId,
@@ -260,7 +263,7 @@ export class DependencyStatusService {
 		budget: CandidateBudget
 	): Map<StorePathHash, SourceRow[]> {
 		const candidates = new ReuseViewLookupService(
-			this.context
+			this.#context
 		).committedViewCandidates(
 			source.view,
 			storePathHashes,
@@ -302,7 +305,7 @@ export class DependencyStatusService {
 		}
 
 		const policy: SourcePolicy = {
-			authority: new ReuseViewLookupService(this.context).reuseAuthority(
+			authority: new ReuseViewLookupService(this.#context).reuseAuthority(
 				scope,
 				grants
 			),
@@ -326,12 +329,12 @@ export class DependencyStatusService {
 				? sql`0`
 				: exists(
 						inFlightUploadSelect(
-							this.context.db,
+							this.#context.db,
 							destination.id,
 							sql`requested.value`
 						)
 					);
-		const rows = this.context.db.all<{
+		const rows = this.#context.db.all<{
 			storePathHash: StorePathHash;
 			uploading: number;
 		}>(sql`
@@ -389,7 +392,7 @@ export class DependencyStatusService {
 		}
 
 		const requested = [...new Set(storePathHashes)];
-		const destination = this.context.cacheRepository.resolve(scope);
+		const destination = this.#context.cacheRepository.resolve(scope);
 		const rows =
 			destination === undefined
 				? new Map<StorePathHash, DestinationRow>()

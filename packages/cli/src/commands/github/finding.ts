@@ -19,8 +19,11 @@ export interface SerialisedCheckFinding {
 
 export abstract class CheckFinding {
 	abstract readonly status: CheckStatus;
+	public readonly check: string;
 
-	constructor(public readonly check: string) {}
+	constructor(check: string) {
+		this.check = check;
+	}
 
 	abstract detail(): string | undefined;
 
@@ -51,9 +54,11 @@ export abstract class FailedCheckFinding extends CheckFinding {
 
 export class ReadAuthenticationUnverifiedFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly resource: 'cache' | 'view';
 
-	constructor(public readonly resource: 'cache' | 'view') {
+	constructor(resource: 'cache' | 'view') {
 		super('read authentication');
+		this.resource = resource;
 	}
 
 	detail(): string {
@@ -63,8 +68,10 @@ export class ReadAuthenticationUnverifiedFinding extends CheckFinding {
 
 export class ReadAuthenticationConfiguredFinding extends CheckFinding {
 	readonly status = 'ok' as const;
-	constructor(public readonly resource: 'cache' | 'view') {
+	public readonly resource: 'cache' | 'view';
+	constructor(resource: 'cache' | 'view') {
 		super('read authentication');
+		this.resource = resource;
 	}
 
 	detail(): string {
@@ -82,9 +89,11 @@ export class PassedCheckFinding extends CheckFinding {
 
 export class BranchWorkflowTrustFinding extends CheckFinding {
 	readonly status = 'ok' as const;
+	public readonly reference: string;
 
-	constructor(public readonly reference: string) {
+	constructor(reference: string) {
 		super('branch workflow trust');
+		this.reference = reference;
 	}
 
 	detail(): string {
@@ -93,11 +102,10 @@ export class BranchWorkflowTrustFinding extends CheckFinding {
 }
 
 export class ReuseViewMissingFinding extends FailedCheckFinding {
-	constructor(
-		check: string,
-		public readonly view: string
-	) {
+	public readonly view: string;
+	constructor(check: string, view: string) {
 		super(check);
+		this.view = view;
 	}
 
 	detail(): string {
@@ -106,11 +114,10 @@ export class ReuseViewMissingFinding extends FailedCheckFinding {
 }
 
 export class ReuseViewSelectorsMismatchFinding extends FailedCheckFinding {
-	constructor(
-		check: string,
-		public readonly cachePrefix: string
-	) {
+	public readonly cachePrefix: string;
+	constructor(check: string, cachePrefix: string) {
 		super(check);
+		this.cachePrefix = cachePrefix;
 	}
 
 	detail(): string {
@@ -119,11 +126,10 @@ export class ReuseViewSelectorsMismatchFinding extends FailedCheckFinding {
 }
 
 export class ReuseViewUnreadableFinding extends FailedCheckFinding {
-	constructor(
-		check: string,
-		public readonly view: string
-	) {
+	public readonly view: string;
+	constructor(check: string, view: string) {
 		super(check);
+		this.view = view;
 	}
 
 	detail(): string {
@@ -132,12 +138,16 @@ export class ReuseViewUnreadableFinding extends FailedCheckFinding {
 }
 
 export class ReuseViewStoreDirectoryMismatchFinding extends FailedCheckFinding {
+	public readonly viewStoreDirectory: string;
+	public readonly destinationStoreDirectory: string;
 	constructor(
 		check: string,
-		public readonly viewStoreDirectory: string,
-		public readonly destinationStoreDirectory: string
+		viewStoreDirectory: string,
+		destinationStoreDirectory: string
 	) {
 		super(check);
+		this.viewStoreDirectory = viewStoreDirectory;
+		this.destinationStoreDirectory = destinationStoreDirectory;
 	}
 
 	detail(): string {
@@ -146,12 +156,16 @@ export class ReuseViewStoreDirectoryMismatchFinding extends FailedCheckFinding {
 }
 
 export class ReuseViewPriorityInsufficientFinding extends FailedCheckFinding {
+	public readonly viewPriority: number;
+	public readonly destinationPriority: number;
 	constructor(
 		check: string,
-		public readonly viewPriority: number,
-		public readonly destinationPriority: number
+		viewPriority: number,
+		destinationPriority: number
 	) {
 		super(check);
+		this.viewPriority = viewPriority;
+		this.destinationPriority = destinationPriority;
 	}
 
 	detail(): string {
@@ -160,14 +174,22 @@ export class ReuseViewPriorityInsufficientFinding extends FailedCheckFinding {
 }
 
 export class ReuseViewCacheAccessMismatchFinding extends FailedCheckFinding {
+	public readonly viewName: string;
+	public readonly viewAccess: string;
+	public readonly cacheNames: readonly string[];
+	public readonly cacheAccess: string;
 	constructor(
 		check: string,
-		public readonly viewName: string,
-		public readonly viewAccess: string,
-		public readonly cacheNames: readonly string[],
-		public readonly cacheAccess: string
+		viewName: string,
+		viewAccess: string,
+		cacheNames: readonly string[],
+		cacheAccess: string
 	) {
 		super(check);
+		this.viewName = viewName;
+		this.viewAccess = viewAccess;
+		this.cacheNames = cacheNames;
+		this.cacheAccess = cacheAccess;
 	}
 
 	detail(): string {
@@ -176,15 +198,22 @@ export class ReuseViewCacheAccessMismatchFinding extends FailedCheckFinding {
 }
 
 export class ReuseViewAccessModeMismatchFinding extends FailedCheckFinding {
+	public readonly viewName: string;
+	public readonly viewAccess: string;
+	public readonly requestedAccess: string;
+	public readonly source: 'workflow-input' | 'tenant-default';
 	constructor(
 		check: string,
-		public readonly viewName: string,
-		public readonly viewAccess: string,
-		public readonly requestedAccess: string,
-		public readonly source:
-			'workflow-input' | 'tenant-default' = 'workflow-input'
+		viewName: string,
+		viewAccess: string,
+		requestedAccess: string,
+		source: 'workflow-input' | 'tenant-default' = 'workflow-input'
 	) {
 		super(check);
+		this.viewName = viewName;
+		this.viewAccess = viewAccess;
+		this.requestedAccess = requestedAccess;
+		this.source = source;
 	}
 
 	detail(): string {
@@ -205,12 +234,12 @@ export class RootPrefixUnspecifiedFinding extends CheckFinding {
 }
 
 export class RootPrefixOutsideGrantFinding extends FailedCheckFinding {
-	constructor(
-		check: string,
-		public readonly rootPrefix: string,
-		public readonly grantedPrefix: string
-	) {
+	public readonly rootPrefix: string;
+	public readonly grantedPrefix: string;
+	constructor(check: string, rootPrefix: string, grantedPrefix: string) {
 		super(check);
+		this.rootPrefix = rootPrefix;
+		this.grantedPrefix = grantedPrefix;
 	}
 
 	detail(): string {
@@ -220,12 +249,11 @@ export class RootPrefixOutsideGrantFinding extends FailedCheckFinding {
 
 export class RootGrantPrefixUnverifiedFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly root: string;
 
-	constructor(
-		check: string,
-		public readonly root: string
-	) {
+	constructor(check: string, root: string) {
 		super(check);
+		this.root = root;
 	}
 
 	detail(): string {
@@ -270,12 +298,14 @@ publication still succeeds, so the finding does not fail the job.
 */
 export class BuildInputsGrantMissingFinding extends CheckFinding {
 	readonly status = 'ok' as const;
+	public readonly repair: BuildInputsGrantRepair;
 
 	constructor(
-		public readonly repair: BuildInputsGrantRepair = 'extend',
+		repair: BuildInputsGrantRepair = 'extend',
 		check = 'build inputs grant'
 	) {
 		super(check);
+		this.repair = repair;
 	}
 
 	detail(): string {
@@ -294,9 +324,11 @@ not fail the job.
 */
 export class BuildInputsGrantUnverifiedFinding extends CheckFinding {
 	readonly status = 'ok' as const;
+	public readonly reason: unknown;
 
-	constructor(public readonly reason: unknown) {
+	constructor(reason: unknown) {
 		super('build inputs grant');
+		this.reason = reason;
 	}
 
 	detail(): string {
@@ -312,12 +344,13 @@ fail the job.
 */
 export class BuildInputsRecordingUnverifiedFinding extends CheckFinding {
 	readonly status = 'ok' as const;
+	public readonly workflowReference: string;
+	public readonly reason: string;
 
-	constructor(
-		public readonly workflowReference: string,
-		public readonly reason: string
-	) {
+	constructor(workflowReference: string, reason: string) {
 		super('build inputs grant');
+		this.workflowReference = workflowReference;
+		this.reason = reason;
 	}
 
 	detail(): string {
@@ -327,8 +360,10 @@ export class BuildInputsRecordingUnverifiedFinding extends CheckFinding {
 
 export class TrustedContributorReuseFinding extends CheckFinding {
 	readonly status = 'ok' as const;
-	constructor(public readonly isEnabled: boolean) {
+	public readonly isEnabled: boolean;
+	constructor(isEnabled: boolean) {
 		super('reuse direction');
+		this.isEnabled = isEnabled;
 	}
 	detail(): string {
 		return this.isEnabled
@@ -339,8 +374,10 @@ export class TrustedContributorReuseFinding extends CheckFinding {
 
 export class PullRequestsReadPermissionFinding extends CheckFinding {
 	readonly status: CheckStatus;
-	constructor(public readonly permission: 'granted' | 'missing' | 'unknown') {
+	public readonly permission: 'granted' | 'missing' | 'unknown';
+	constructor(permission: 'granted' | 'missing' | 'unknown') {
 		super('pull request lookup permission');
+		this.permission = permission;
 		this.status =
 			permission === 'granted'
 				? 'ok'
@@ -356,11 +393,12 @@ export class PullRequestsReadPermissionFinding extends CheckFinding {
 }
 
 export class PullRequestCacheAccessMismatchFinding extends FailedCheckFinding {
-	constructor(
-		public readonly caches: readonly string[],
-		public readonly expectedAccess: string
-	) {
+	public readonly caches: readonly string[];
+	public readonly expectedAccess: string;
+	constructor(caches: readonly string[], expectedAccess: string) {
 		super('pull-request cache access');
+		this.caches = caches;
+		this.expectedAccess = expectedAccess;
 	}
 	detail(): string {
 		return `${this.caches.join(', ')} has access that differs from the selected ${this.expectedAccess} mode`;

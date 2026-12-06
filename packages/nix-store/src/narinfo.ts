@@ -286,20 +286,43 @@ export class NarInfo {
 	static parseStored(source: string): NarInfo {
 		return parseStoredNarInfo(source);
 	}
+	public readonly storePath: StorePath;
+	public readonly url: string;
+	public readonly compression: 'zstd';
+	public readonly fileHash: NixSha256Hash;
+	public readonly fileSize: number;
+	public readonly narHash: NixSha256Hash;
+	public readonly narSize: number;
+	public readonly references: readonly StorePathBasename[];
+	public readonly deriver?: string;
+	public readonly ca?: string;
+	public readonly sigs: readonly string[];
 
 	constructor(
-		public readonly storePath: StorePath,
-		public readonly url: string,
-		public readonly compression: 'zstd',
-		public readonly fileHash: NixSha256Hash,
-		public readonly fileSize: number,
-		public readonly narHash: NixSha256Hash,
-		public readonly narSize: number,
-		public readonly references: readonly StorePathBasename[],
-		public readonly deriver?: string,
-		public readonly ca?: string,
-		public readonly sigs: readonly string[] = []
-	) {}
+		storePath: StorePath,
+		url: string,
+		compression: 'zstd',
+		fileHash: NixSha256Hash,
+		fileSize: number,
+		narHash: NixSha256Hash,
+		narSize: number,
+		references: readonly StorePathBasename[],
+		deriver?: string,
+		ca?: string,
+		sigs: readonly string[] = []
+	) {
+		this.storePath = storePath;
+		this.url = url;
+		this.compression = compression;
+		this.fileHash = fileHash;
+		this.fileSize = fileSize;
+		this.narHash = narHash;
+		this.narSize = narSize;
+		this.references = references;
+		this.deriver = deriver;
+		this.ca = ca;
+		this.sigs = sigs;
+	}
 
 	withSignature(signature: string): NarInfo {
 		return new NarInfo(

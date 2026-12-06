@@ -48,11 +48,15 @@ difference between NAR and on-disk sizes, so passing this check does not
 guarantee that the build will fit.
 */
 export class StoreCapacityError extends CliError {
+	public readonly measured: CapacityMeasurement;
+	public readonly available: number;
+	public readonly headroom: number;
+	public readonly detected: DetectedCapacityOptions;
 	constructor(
-		public readonly measured: CapacityMeasurement,
-		public readonly available: number,
-		public readonly headroom: number,
-		public readonly detected: DetectedCapacityOptions
+		measured: CapacityMeasurement,
+		available: number,
+		headroom: number,
+		detected: DetectedCapacityOptions
 	) {
 		super(
 			`Measured ${String(measured.narSize)} substitutable NAR byte(s) ` +
@@ -61,6 +65,10 @@ export class StoreCapacityError extends CliError {
 				`against ${String(available)} available byte(s) with a ` +
 				`${String(headroom)} byte headroom`
 		);
+		this.measured = measured;
+		this.available = available;
+		this.headroom = headroom;
+		this.detected = detected;
 		this.name = 'StoreCapacityError';
 	}
 

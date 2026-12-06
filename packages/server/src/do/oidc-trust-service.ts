@@ -78,10 +78,15 @@ The enabled trust rules that the server can read, together with the stored
 issuer and audience of each enabled row that it cannot read.
 */
 export class EnabledOidcTrustRules {
+	readonly #unreadable: readonly UnreadableOidcTrustRow[];
+	public readonly snapshots: readonly OidcTrustRuleSnapshot[];
 	constructor(
-		readonly snapshots: readonly OidcTrustRuleSnapshot[],
-		private readonly unreadable: readonly UnreadableOidcTrustRow[]
-	) {}
+		snapshots: readonly OidcTrustRuleSnapshot[],
+		unreadable: readonly UnreadableOidcTrustRow[]
+	) {
+		this.snapshots = snapshots;
+		this.#unreadable = unreadable;
+	}
 
 	get rules(): OidcTrustRule[] {
 		return this.snapshots.map(({ rule }) => rule);
@@ -94,7 +99,7 @@ export class EnabledOidcTrustRules {
 	therefore give the token more authority than the row would have allowed.
 	*/
 	requireReadableFor(claims: OidcClaims): void {
-		const match = this.unreadable.find((row) =>
+		const match = this.#unreadable.find((row) =>
 			hasMatchingIssuerAndAudience(row, claims)
 		);
 
@@ -110,21 +115,22 @@ export class OidcTrustService {
 	private enabled:
 		| { readonly revision: number; readonly rules: EnabledOidcTrustRules }
 		| undefined;
+	readonly #context: ServerContext;
+	readonly #tenantIdentity: TenantIdentityService;
 
-	constructor(
-		private readonly context: ServerContext,
-		private readonly tenantIdentity: TenantIdentityService
-	) {
+	constructor(context: ServerContext, tenantIdentity: TenantIdentityService) {
+		this.#context = context;
+		this.#tenantIdentity = tenantIdentity;
 		this.grantSpelling = new StoredGrantSpelling(context);
 		this.verifier = new InboundTokenVerifier(context.discovery);
 	}
 
 	private ownerConfig(
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): OwnerConfig | undefined {
 		// Tenant identity is the only source for the owner rule. An unconfigured
 		// Durable Object therefore has no owner rule to seed.
-		const identity = this.tenantIdentity.current(database);
+		const identity = this.#tenantIdentity.current(database);
 
 		if (identity === undefined) {
 			return undefined;
@@ -156,7 +162,7 @@ export class OidcTrustService {
 			issuerUrl === undefined ||
 			!isAllowedIssuerTransport(
 				issuerUrl.value,
-				canUseLoopbackHttp(this.context.env)
+				canUseLoopbackHttp(this.#context.env)
 			)
 		) {
 			throw new OwnerConfigurationInvalidError(issuer);
@@ -172,7 +178,7 @@ export class OidcTrustService {
 	private loadEnabledOidcTrustRules(logger: Logger): EnabledOidcTrustRules {
 		const snapshots: OidcTrustRuleSnapshot[] = [];
 		const unreadable: UnreadableOidcTrustRow[] = [];
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select()
 			.from(schema.oidcTrust)
 			.where(isNull(schema.oidcTrust.disabledAt))
@@ -182,7 +188,10 @@ export class OidcTrustService {
 		for (const row of rows) {
 			try {
 				snapshots.push({
-					rule: oidcTrustRuleFromRow(row, canUseLoopbackHttp(this.context.env)),
+					rule: oidcTrustRuleFromRow(
+						row,
+						canUseLoopbackHttp(this.#context.env)
+					),
 					row
 				});
 			} catch (error: unknown) {
@@ -211,20 +220,20 @@ export class OidcTrustService {
 	}
 
 	listRules(): OidcTrustListResponse {
-		const rules = this.context.db
+		const rules = this.#context.db
 			.select()
 			.from(schema.oidcTrust)
 			.orderBy(asc(schema.oidcTrust.createdAt), asc(schema.oidcTrust.id))
 			.all()
 			.map((row) =>
-				oidcTrustSummaryFromRow(row, canUseLoopbackHttp(this.context.env))
+				oidcTrustSummaryFromRow(row, canUseLoopbackHttp(this.#context.env))
 			);
 
 		return { rules };
 	}
 
 	getRule(id: TrustRuleId): OidcTrustSummary {
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.oidcTrust)
 			.where(eq(schema.oidcTrust.id, id))
@@ -234,14 +243,14 @@ export class OidcTrustService {
 			throw new OidcTrustRuleNotFoundError(id);
 		}
 
-		return oidcTrustSummaryFromRow(row, canUseLoopbackHttp(this.context.env));
+		return oidcTrustSummaryFromRow(row, canUseLoopbackHttp(this.#context.env));
 	}
 
 	async addRule(body: OidcTrustAddBody): Promise<OidcTrustSummary> {
 		if (
 			!isAllowedIssuerTransport(
 				body.issuer,
-				canUseLoopbackHttp(this.context.env)
+				canUseLoopbackHttp(this.#context.env)
 			)
 		) {
 			throw new OidcIssuerTransportRequiredError(body.issuer);
@@ -257,7 +266,7 @@ export class OidcTrustService {
 			body.permittedGrants
 		);
 
-		this.context.db
+		this.#context.db
 			.insert(schema.oidcTrust)
 			.values({
 				id,
@@ -305,7 +314,7 @@ export class OidcTrustService {
 
 		const prepared = await this.grantSpelling.permittedGrantsJson(grants);
 
-		return this.context.db.transaction((tx) => {
+		return this.#context.db.transaction((tx) => {
 			const row = tx
 				.select()
 				.from(schema.oidcTrust)
@@ -315,7 +324,7 @@ export class OidcTrustService {
 			if (
 				row?.disabledAt !== null ||
 				!isDeepEqual(
-					oidcTrustSummaryFromRow(row, canUseLoopbackHttp(this.context.env)),
+					oidcTrustSummaryFromRow(row, canUseLoopbackHttp(this.#context.env)),
 					body.expected
 				)
 			) {
@@ -335,7 +344,7 @@ export class OidcTrustService {
 	}
 
 	removeRule(id: TrustRuleId): OidcTrustRemoveResponse {
-		const existing = this.context.db
+		const existing = this.#context.db
 			.select()
 			.from(schema.oidcTrust)
 			.where(eq(schema.oidcTrust.id, id))
@@ -350,7 +359,7 @@ export class OidcTrustService {
 		const wasRemoved = existing !== undefined && !existing.disabledAt;
 
 		if (wasRemoved) {
-			this.context.db
+			this.#context.db
 				.update(schema.oidcTrust)
 				.set({ disabledAt: isoTimestamp(new Date()) })
 				.where(eq(schema.oidcTrust.id, id))
@@ -422,7 +431,7 @@ export class OidcTrustService {
 	*/
 	enabledOidcTrustRuleSnapshots(logger: Logger): EnabledOidcTrustRules {
 		const revision =
-			this.context.db
+			this.#context.db
 				.select({ revision: schema.oidcTrustRevision.revision })
 				.from(schema.oidcTrustRevision)
 				.get()?.revision ?? 0;
@@ -439,7 +448,7 @@ export class OidcTrustService {
 
 	isEnabledSnapshotCurrent(
 		snapshot: OidcTrustRuleSnapshot,
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): boolean {
 		const { row } = snapshot;
 		const displayMatches =
@@ -467,7 +476,7 @@ export class OidcTrustService {
 		);
 	}
 
-	seedOwnerRule(database: SchemaWriter = this.context.db): void {
+	seedOwnerRule(database: SchemaWriter = this.#context.db): void {
 		const owner = this.ownerConfig(database);
 
 		if (owner === undefined) {

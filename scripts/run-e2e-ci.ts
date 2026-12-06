@@ -72,22 +72,29 @@ export class OwnedNixDaemonSocket {
 			throw error;
 		}
 	}
+	readonly #socketPath: string;
+	readonly #device: bigint;
+	readonly #inode: bigint;
 
-	private constructor(
-		private readonly socketPath: string,
-		private readonly device: bigint,
-		private readonly inode: bigint
-	) {}
+	private constructor(socketPath: string, device: bigint, inode: bigint) {
+		this.#socketPath = socketPath;
+		this.#device = device;
+		this.#inode = inode;
+	}
 
 	async remove(): Promise<void> {
-		const current = OwnedNixDaemonSocket.capture(this.socketPath);
+		const current = OwnedNixDaemonSocket.capture(this.#socketPath);
 
-		if (current?.device !== this.device || current.inode !== this.inode) {
+		if (
+			current === undefined ||
+			current.#device !== this.#device ||
+			current.#inode !== this.#inode
+		) {
 			return;
 		}
 
 		try {
-			await unlink(this.socketPath);
+			await unlink(this.#socketPath);
 		} catch (error) {
 			if (
 				error instanceof Error &&
@@ -200,16 +207,22 @@ export class RunningCiNixDaemon implements CiEndToEndDaemon {
 	#stopping: Promise<void> | undefined;
 	#hasEscalated = false;
 	#processError: Error | undefined;
+	readonly #child: ChildProcess;
+	readonly #socketPath: string;
+	readonly #waitForSocket: DaemonSocketWait;
 	readonly diagnostics = (): string => {
 		const stderr = Buffer.concat(this.#stderr).toString('utf8');
 		return stderr === '' ? (this.#processError?.message ?? '') : stderr;
 	};
 
 	private constructor(
-		private readonly child: ChildProcess,
-		private readonly socketPath: string,
-		private readonly waitForSocket: DaemonSocketWait
+		child: ChildProcess,
+		socketPath: string,
+		waitForSocket: DaemonSocketWait
 	) {
+		this.#child = child;
+		this.#socketPath = socketPath;
+		this.#waitForSocket = waitForSocket;
 		const onError = (error: Error): void => {
 			this.#processError = error;
 		};
@@ -226,21 +239,21 @@ export class RunningCiNixDaemon implements CiEndToEndDaemon {
 	}
 
 	private rememberSocket(): void {
-		this.#socket ??= OwnedNixDaemonSocket.capture(this.socketPath);
+		this.#socket ??= OwnedNixDaemonSocket.capture(this.#socketPath);
 	}
 
 	private async stopProcess(): Promise<void> {
-		if (this.child.exitCode !== null || this.child.signalCode !== null) {
-			terminateProcessGroup(this.child, 'SIGKILL');
+		if (this.#child.exitCode !== null || this.#child.signalCode !== null) {
+			terminateProcessGroup(this.#child, 'SIGKILL');
 			await this.#closed;
 			return;
 		}
 
-		terminateProcessGroup(this.child, 'SIGTERM');
+		terminateProcessGroup(this.#child, 'SIGTERM');
 		const escalationFailure = Promise.withResolvers<never>();
 		const deadline = setTimeout(() => {
 			try {
-				terminateProcessGroup(this.child, 'SIGKILL');
+				terminateProcessGroup(this.#child, 'SIGKILL');
 				this.#hasEscalated = true;
 			} catch (error) {
 				escalationFailure.reject(error);
@@ -252,7 +265,7 @@ export class RunningCiNixDaemon implements CiEndToEndDaemon {
 			await Promise.race([this.#closed, escalationFailure.promise]);
 
 			if (!this.#hasEscalated) {
-				terminateProcessGroup(this.child, 'SIGKILL');
+				terminateProcessGroup(this.#child, 'SIGKILL');
 			}
 		} finally {
 			clearTimeout(deadline);
@@ -268,7 +281,7 @@ export class RunningCiNixDaemon implements CiEndToEndDaemon {
 	}
 	async trust(signal: AbortSignal): Promise<NixDaemonTrust> {
 		return new NixDaemonStoreClient({
-			socketPath: this.socketPath,
+			socketPath: this.#socketPath,
 			signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
 		}).daemonTrust();
 	}
@@ -296,9 +309,9 @@ export class RunningCiNixDaemon implements CiEndToEndDaemon {
 		}
 
 		try {
-			await this.waitForSocket(
-				this.child,
-				this.socketPath,
+			await this.#waitForSocket(
+				this.#child,
+				this.#socketPath,
 				this.diagnostics,
 				startupSignal
 			);

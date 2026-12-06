@@ -180,26 +180,43 @@ export class Nix {
 			options.storeKind ?? 'local-filesystem'
 		);
 	}
+	readonly #store: NixStoreClient;
+	readonly #offers: QuerySubstitutablePathInfos;
+	readonly #realStoreDirectory: string;
+	readonly #realpath: RealPath;
+	public readonly storeDirectory: StoreDirectory;
+	public readonly stateDirectory: string | undefined;
+	public readonly storeKind: NixStoreKind;
+	public readonly unknownSettings: readonly string[];
 
 	private constructor(
-		private readonly store: NixStoreClient,
-		private readonly offers: QuerySubstitutablePathInfos,
-		public readonly storeDirectory: StoreDirectory,
-		public readonly stateDirectory: string | undefined,
-		private readonly realStoreDirectory: string,
-		private readonly realpath: RealPath,
-		public readonly storeKind: NixStoreKind,
+		store: NixStoreClient,
+		offers: QuerySubstitutablePathInfos,
+		storeDirectory: StoreDirectory,
+		stateDirectory: string | undefined,
+		realStoreDirectory: string,
+		realpath: RealPath,
+		storeKind: NixStoreKind,
 		/**
 		Unrecognised setting names from the source configuration. The client
 		ignores their values, matching Nix, and exposes the names for callers to
 		report.
 		*/
-		public readonly unknownSettings: readonly string[] = []
-	) {}
+		unknownSettings: readonly string[] = []
+	) {
+		this.#store = store;
+		this.#offers = offers;
+		this.storeDirectory = storeDirectory;
+		this.stateDirectory = stateDirectory;
+		this.#realStoreDirectory = realStoreDirectory;
+		this.#realpath = realpath;
+		this.storeKind = storeKind;
+		this.unknownSettings = unknownSettings;
+	}
 
 	private resolveRealPath(path: string): string {
 		try {
-			return this.realpath(path);
+			return this.#realpath(path);
 		} catch {
 			return path;
 		}
@@ -219,7 +236,7 @@ export class Nix {
 	}
 
 	async queryPathInfo(path: string): Promise<NixValidPathInfo> {
-		return this.store.queryPathInfo(this.toStorePath(path));
+		return this.#store.queryPathInfo(this.toStorePath(path));
 	}
 
 	/**
@@ -229,7 +246,7 @@ export class Nix {
 	async queryPathsInfo(
 		paths: readonly string[]
 	): Promise<readonly NixValidPathInfo[]> {
-		return this.store.queryPathsInfo(
+		return this.#store.queryPathsInfo(
 			paths.map((path) => this.toStorePath(path))
 		);
 	}
@@ -241,7 +258,7 @@ export class Nix {
 	already present and copies requested through another client.
 	*/
 	observedCopies(): ReadonlyMap<StorePathString, readonly string[]> {
-		return this.store.observedCopies?.() ?? new Map();
+		return this.#store.observedCopies?.() ?? new Map();
 	}
 
 	/**
@@ -251,7 +268,7 @@ export class Nix {
 	async queryValidPathsInfo(
 		paths: readonly string[]
 	): Promise<readonly NixValidPathInfo[]> {
-		return this.store.queryValidPathsInfo(
+		return this.#store.queryValidPathsInfo(
 			paths.map((path) => this.toStorePath(path))
 		);
 	}
@@ -260,7 +277,7 @@ export class Nix {
 	Returns the arguments that are valid in this store, deduplicated and sorted.
 	*/
 	async queryValidPaths(paths: readonly string[]): Promise<readonly string[]> {
-		return this.store.queryValidPaths(
+		return this.#store.queryValidPaths(
 			paths.map((path) => this.toStorePath(path))
 		);
 	}
@@ -272,7 +289,7 @@ export class Nix {
 	async querySubstitutablePaths(
 		paths: readonly string[]
 	): Promise<readonly string[]> {
-		return this.store.querySubstitutablePaths(
+		return this.#store.querySubstitutablePaths(
 			paths.map((path) => this.toStorePath(path))
 		);
 	}
@@ -289,7 +306,7 @@ export class Nix {
 	async querySubstitutablePathInfos(
 		paths: readonly string[]
 	): Promise<readonly NixSubstitutablePathInfo[]> {
-		return this.store.querySubstitutablePathInfos(
+		return this.#store.querySubstitutablePathInfos(
 			paths.map((path) => this.toStorePath(path))
 		);
 	}
@@ -312,8 +329,9 @@ export class Nix {
 		return resolveSubstitutableClosure(
 			this.toStorePath(path),
 			{
-				heldLocally: (storePaths) => this.store.queryValidPathsInfo(storePaths),
-				offered: (storePaths) => this.offers(storePaths)
+				heldLocally: (storePaths) =>
+					this.#store.queryValidPathsInfo(storePaths),
+				offered: (storePaths) => this.#offers(storePaths)
 			},
 			options
 		);
@@ -327,7 +345,7 @@ export class Nix {
 	async queryMissing(
 		targets: readonly NixDerivedPathString[]
 	): Promise<NixMissingPartition> {
-		return this.store.queryMissing(targets);
+		return this.#store.queryMissing(targets);
 	}
 
 	/**
@@ -336,7 +354,7 @@ export class Nix {
 	`unknown`, as does an unset handshake flag.
 	*/
 	async daemonTrust(): Promise<NixDaemonTrust> {
-		return (await this.store.daemonTrust?.()) ?? 'unknown';
+		return (await this.#store.daemonTrust?.()) ?? 'unknown';
 	}
 
 	/**
@@ -346,7 +364,7 @@ export class Nix {
 	daemon-backed store returns an empty list here.
 	*/
 	async unreachableSubstituters(): Promise<readonly UnreachableSubstituter[]> {
-		return (await this.store.unreachableSubstituters?.()) ?? [];
+		return (await this.#store.unreachableSubstituters?.()) ?? [];
 	}
 
 	/**
@@ -360,7 +378,7 @@ export class Nix {
 	}
 
 	get preservesDaemonOptions(): boolean {
-		return this.store.preservesDaemonOptions ?? false;
+		return this.#store.preservesDaemonOptions ?? false;
 	}
 
 	/**
@@ -391,7 +409,7 @@ export class Nix {
 	}
 
 	narFromPath(path: string): AsyncIterable<Uint8Array> {
-		return this.store.narFromPath(this.toStorePath(path));
+		return this.#store.narFromPath(this.toStorePath(path));
 	}
 
 	/**
@@ -401,7 +419,7 @@ export class Nix {
 	async buildPathsWithResults(
 		targets: readonly NixDerivedPathString[]
 	): Promise<readonly NixBuildResult[]> {
-		return this.store.buildPathsWithResults(targets);
+		return this.#store.buildPathsWithResults(targets);
 	}
 
 	/**
@@ -412,13 +430,13 @@ export class Nix {
 	async withConnection<T>(
 		use: (session: NixDaemonSession) => Promise<T>
 	): Promise<T> {
-		if (!(this.store instanceof NixDaemonStoreClient)) {
+		if (!(this.#store instanceof NixDaemonStoreClient)) {
 			throw new UnsupportedNixStoreOperationError(
 				'connection-scoped operations'
 			);
 		}
 
-		return this.store.withConnection(use);
+		return this.#store.withConnection(use);
 	}
 
 	/**
@@ -447,7 +465,9 @@ export class Nix {
 	operation reads that file without reading its outputs.
 	*/
 	async readDerivation(drvPath: string): Promise<Derivation> {
-		const contents = await this.store.readDerivation(this.toStorePath(drvPath));
+		const contents = await this.#store.readDerivation(
+			this.toStorePath(drvPath)
+		);
 
 		return Derivation.parse(contents);
 	}
@@ -455,7 +475,7 @@ export class Nix {
 	async queryDerivationOutputPaths(
 		drvPaths: readonly string[]
 	): Promise<readonly string[]> {
-		return this.store.queryDerivationOutputPaths(
+		return this.#store.queryDerivationOutputPaths(
 			drvPaths.map((drvPath) => this.toStorePath(drvPath))
 		);
 	}
@@ -463,7 +483,7 @@ export class Nix {
 	async resolveClosure(
 		paths: readonly string[]
 	): Promise<readonly NixValidPathInfo[]> {
-		return this.store.resolveClosure(
+		return this.#store.resolveClosure(
 			paths.map((path) => this.toStorePath(path))
 		);
 	}
@@ -504,7 +524,7 @@ export class Nix {
 	*/
 	storePathOnDisk(path: string): string {
 		return pathModule.join(
-			this.realStoreDirectory,
+			this.#realStoreDirectory,
 			pathModule.basename(this.toStorePath(path))
 		);
 	}

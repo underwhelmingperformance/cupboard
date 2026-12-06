@@ -269,25 +269,27 @@ export class NixSha256Hash {
 			digest
 		);
 	}
+	readonly #bytes: Uint8Array;
+	public readonly value: NixSha256HashString;
 
-	private constructor(
-		public readonly value: NixSha256HashString,
-		private readonly bytes: Uint8Array
-	) {}
+	private constructor(value: NixSha256HashString, bytes: Uint8Array) {
+		this.value = value;
+		this.#bytes = bytes;
+	}
 
 	digestBytes(): Uint8Array {
-		return Uint8Array.from(this.bytes);
+		return Uint8Array.from(this.#bytes);
 	}
 
 	digestBase64(): string {
-		return bytesToBase64(this.bytes);
+		return bytesToBase64(this.#bytes);
 	}
 
 	/**
 	The raw digest as lowercase hex, the form an in-toto subject uses.
 	*/
 	digestHex(): Sha256HexDigest {
-		return sha256HexDigestSchema.parse(bytesToHex(this.bytes));
+		return sha256HexDigestSchema.parse(bytesToHex(this.#bytes));
 	}
 
 	toString(): NixSha256HashString {

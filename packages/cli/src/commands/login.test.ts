@@ -158,8 +158,11 @@ describe('signInTo', () => {
 
 			await signInTo(sessionTarget, {
 				signIn,
-				client: new CupboardClient(sessionTarget, fetcher, {
-					kind: 'default'
+				client: new CupboardClient(sessionTarget, {
+					fetcher: fetcher,
+					cache: {
+						kind: 'default'
+					}
 				}),
 				cacheSession: (response, target) => cacheLoginSession(response, target)
 			});

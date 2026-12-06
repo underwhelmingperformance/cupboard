@@ -151,11 +151,14 @@ const blanks = new Set([' ', '\t']);
 class NetrcReader {
 	private at = 0;
 	private lineHasToken = false;
+	readonly #source: string;
 
-	constructor(private readonly source: string) {}
+	constructor(source: string) {
+		this.#source = source;
+	}
 
 	private passBlanks(): void {
-		while (blanks.has(this.source.charAt(this.at))) {
+		while (blanks.has(this.#source.charAt(this.at))) {
 			this.at += 1;
 		}
 	}
@@ -168,7 +171,7 @@ class NetrcReader {
 	private plainToken(): string {
 		const start = this.at;
 
-		while (this.source.charAt(this.at) > ' ') {
+		while (this.#source.charAt(this.at) > ' ') {
 			this.at += 1;
 		}
 
@@ -178,7 +181,7 @@ class NetrcReader {
 			);
 		}
 
-		return this.source.slice(start, this.at);
+		return this.#source.slice(start, this.at);
 	}
 
 	/**
@@ -193,7 +196,7 @@ class NetrcReader {
 		let text = '';
 
 		for (;;) {
-			const character = this.source.charAt(this.at);
+			const character = this.#source.charAt(this.at);
 
 			if (character === '') {
 				throw new NixNetrcSyntaxError('a quoted token that is never closed');
@@ -210,7 +213,7 @@ class NetrcReader {
 				continue;
 			}
 
-			const escaped = this.source.charAt(this.at);
+			const escaped = this.#source.charAt(this.at);
 
 			if (escaped === '') {
 				throw new NixNetrcSyntaxError('a quoted token that is never closed');
@@ -224,7 +227,7 @@ class NetrcReader {
 	next(): NetrcToken | undefined {
 		this.passBlanks();
 
-		const character = this.source.charAt(this.at);
+		const character = this.#source.charAt(this.at);
 
 		if (character === '') {
 			return;

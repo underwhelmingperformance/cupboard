@@ -154,20 +154,22 @@ decode, and with `onOutput`'s rejection reason when the promise from
 export class ZstdDecoder {
 	private readonly failure = Promise.withResolvers<ZstdFailure>();
 	private run: ZstdRun;
+	readonly #options: ZstdDecoderOptions;
 
-	constructor(private readonly options: ZstdDecoderOptions) {
+	constructor(options: ZstdDecoderOptions) {
+		this.#options = options;
 		this.run = this.startRun();
 	}
 
 	private startRun(): ZstdRun {
 		const zstd = createZstdDecompress({
-			chunkSize: this.options.chunkSize,
-			params: { [constants.ZSTD_d_windowLogMax]: this.options.windowLogMax }
+			chunkSize: this.#options.chunkSize,
+			params: { [constants.ZSTD_d_windowLogMax]: this.#options.windowLogMax }
 		});
 		const ended = Promise.withResolvers<undefined>();
 
 		zstd.on('data', (chunk: Uint8Array) => {
-			const handled = this.options.onOutput(chunk);
+			const handled = this.#options.onOutput(chunk);
 
 			if (handled === undefined) {
 				return;

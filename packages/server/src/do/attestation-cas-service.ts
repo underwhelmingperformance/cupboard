@@ -90,7 +90,10 @@ const reservedReferenceRowsSchema = z.array(
 );
 
 export class AttestationCasService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private async ensureCasObject(
 		bundle: MeasuredAttestationBundle,
@@ -99,7 +102,7 @@ export class AttestationCasService {
 		replaceMissingIncarnation?: number
 	): Promise<number> {
 		const key = casObjectKey(bundle.digest, incarnation);
-		const existing = await this.context.env.BLOBS.head(key);
+		const existing = await this.#context.env.BLOBS.head(key);
 
 		if (existing !== null) {
 			return incarnation;
@@ -118,7 +121,7 @@ export class AttestationCasService {
 			return this.ensureCasObject(bundle, replacement, true);
 		}
 
-		const written = await this.context.env.BLOBS.put(key, bundle.bytes, {
+		const written = await this.#context.env.BLOBS.put(key, bundle.bytes, {
 			sha256: bundle.digest,
 			onlyIf: { etagDoesNotMatch: '*' }
 		});
@@ -127,7 +130,7 @@ export class AttestationCasService {
 			return incarnation;
 		}
 
-		const winner = await this.context.env.BLOBS.head(key);
+		const winner = await this.#context.env.BLOBS.head(key);
 
 		if (winner === null) {
 			throw new UploadedObjectNotFoundError(key);
@@ -156,7 +159,7 @@ export class AttestationCasService {
 			eq(d1Schema.objectIncarnation.incarnation, incarnation + 1),
 			eq(d1Schema.objectIncarnation.state, 'pending')
 		);
-		const reserve = this.context.d1
+		const reserve = this.#context.d1
 			.update(d1Schema.objectIncarnation)
 			.set({
 				incarnation: incarnation + 1,
@@ -165,7 +168,7 @@ export class AttestationCasService {
 				updatedAt: now
 			})
 			.where(captured);
-		const superseded = this.context.d1
+		const superseded = this.#context.d1
 			.select({
 				kind: d1Schema.objectIncarnation.kind,
 				objectId: d1Schema.objectIncarnation.objectId,
@@ -176,7 +179,7 @@ export class AttestationCasService {
 			})
 			.from(d1Schema.objectIncarnation)
 			.where(replacement);
-		const queueSuperseded = this.context.d1
+		const queueSuperseded = this.#context.d1
 			.insert(d1Schema.objectDeletion)
 			.select(superseded)
 			.onConflictDoUpdate({
@@ -190,10 +193,10 @@ export class AttestationCasService {
 				}
 			});
 
-		await this.context.d1.batch([reserve, queueSuperseded]);
+		await this.#context.d1.batch([reserve, queueSuperseded]);
 
 		const reserved = await reserveObjectIncarnation(
-			this.context.d1,
+			this.#context.d1,
 			'cas',
 			digest
 		);
@@ -220,7 +223,7 @@ export class AttestationCasService {
 		tenant: TenantId,
 		reference: AttestationReference
 	): Promise<boolean> {
-		const existing = await this.context.d1
+		const existing = await this.#context.d1
 			.select({ digest: d1Schema.attestationReference.digest })
 			.from(d1Schema.attestationReference)
 			.where(this.edgeFilter(tenant, reference))
@@ -246,22 +249,22 @@ export class AttestationCasService {
 				? undefined
 				: eq(d1Schema.casObject.incarnation, incarnation),
 			registeredLiveObjectIncarnation(
-				this.context.d1,
+				this.#context.d1,
 				'cas',
 				digest,
 				d1Schema.casObject.incarnation
 			)
 		);
 		const armed = and(live, isNotNull(d1Schema.casObject.deleteAfter));
-		const clearDeadline = this.context.d1
+		const clearDeadline = this.#context.d1
 			.update(d1Schema.casObject)
 			.set({ deleteAfter: sql`null` })
 			.where(armed);
-		const readIncarnation = this.context.d1
+		const readIncarnation = this.#context.d1
 			.select({ incarnation: d1Schema.casObject.incarnation })
 			.from(d1Schema.casObject)
 			.where(live);
-		const [, [claimed]] = await this.context.d1.batch([
+		const [, [claimed]] = await this.#context.d1.batch([
 			clearDeadline,
 			readIncarnation
 		]);
@@ -272,7 +275,7 @@ export class AttestationCasService {
 	async measureStagedBundle(
 		stagingKey: R2ObjectKey
 	): Promise<MeasuredAttestationBundle> {
-		const metadata = await this.context.env.BLOBS.head(stagingKey);
+		const metadata = await this.#context.env.BLOBS.head(stagingKey);
 
 		if (metadata === null) {
 			throw new UploadedObjectNotFoundError(stagingKey);
@@ -285,7 +288,7 @@ export class AttestationCasService {
 			);
 		}
 
-		const object = await this.context.env.BLOBS.get(stagingKey);
+		const object = await this.#context.env.BLOBS.get(stagingKey);
 
 		if (object === null) {
 			throw new UploadedObjectNotFoundError(stagingKey);
@@ -320,7 +323,7 @@ export class AttestationCasService {
 			return false;
 		}
 
-		return isObjectIncarnationLive(this.context.d1, 'cas', digest, claimed);
+		return isObjectIncarnationLive(this.#context.d1, 'cas', digest, claimed);
 	}
 
 	/**
@@ -335,7 +338,7 @@ export class AttestationCasService {
 		const claimed = await this.claimLiveIncarnation(bundle.digest);
 		const reserved =
 			claimed === undefined
-				? await reserveObjectIncarnation(this.context.d1, 'cas', bundle.digest)
+				? await reserveObjectIncarnation(this.#context.d1, 'cas', bundle.digest)
 				: { incarnation: claimed };
 
 		const incarnation = await this.ensureCasObject(
@@ -346,7 +349,7 @@ export class AttestationCasService {
 		);
 
 		const activation = await activateObjectIncarnation(
-			this.context.d1,
+			this.#context.d1,
 			'cas',
 			bundle.digest,
 			incarnation
@@ -359,7 +362,7 @@ export class AttestationCasService {
 		}
 
 		const now = isoTimestamp(new Date());
-		await this.context.d1
+		await this.#context.d1
 			.insert(d1Schema.casObject)
 			.values({
 				digest: bundle.digest,
@@ -384,7 +387,7 @@ export class AttestationCasService {
 
 		if (
 			await isObjectIncarnationLive(
-				this.context.d1,
+				this.#context.d1,
 				'cas',
 				bundle.digest,
 				incarnation
@@ -394,7 +397,7 @@ export class AttestationCasService {
 		}
 
 		await queueObjectDeletion(
-			this.context.d1,
+			this.#context.d1,
 			'cas',
 			bundle.digest,
 			incarnation
@@ -412,15 +415,15 @@ export class AttestationCasService {
 	`reserveReferenceAndCharge`.
 	*/
 	reservationReads(reference: AttestationReference) {
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 
 		return [
-			this.context.d1
+			this.#context.d1
 				.select({ digest: d1Schema.attestationReference.digest })
 				.from(d1Schema.attestationReference)
 				.where(this.edgeFilter(tenant, reference))
 				.limit(1),
-			this.context.d1
+			this.#context.d1
 				.select({
 					bytes: d1Schema.tenantUsage.bytes,
 					casBytes: d1Schema.tenantUsage.casBytes,
@@ -428,7 +431,7 @@ export class AttestationCasService {
 				})
 				.from(d1Schema.tenantUsage)
 				.where(eq(d1Schema.tenantUsage.tenant, tenant)),
-			this.context.d1
+			this.#context.d1
 				.select({ digest: d1Schema.tenantCasBlob.digest })
 				.from(d1Schema.tenantCasBlob)
 				.where(this.presenceFilter(tenant, reference.digest))
@@ -445,12 +448,12 @@ export class AttestationCasService {
 			throw new ReservationChecksMismatchError();
 		}
 
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const [existing, usageRows, ownedRows] =
 			checks?.rows ??
-			(await this.context.d1.batch(this.reservationReads(reference)));
+			(await this.#context.d1.batch(this.reservationReads(reference)));
 
 		if (existing.length > 0) {
 			return 'already-present';
@@ -467,16 +470,16 @@ export class AttestationCasService {
 		}
 
 		const now = isoTimestamp(new Date());
-		const cache = this.context.cacheRepository.require(reference.cache);
+		const cache = this.#context.cacheRepository.require(reference.cache);
 		const cacheIdentity = cacheIdentityColumns(cache.scope);
 		const presenceMissing = notExists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.tenantCasBlob)
 				.where(this.presenceFilter(tenant, reference.digest))
 		);
 		const usagePresent = exists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.tenantUsage)
 				.where(eq(d1Schema.tenantUsage.tenant, tenant))
@@ -487,12 +490,12 @@ export class AttestationCasService {
 			usagePresent
 		);
 		const tenantChargeable = exists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.tenant)
 				.where(chargeableTenantFilter)
 		);
-		const objectReferenceable = referenceableObjectVersion(this.context.d1, {
+		const objectReferenceable = referenceableObjectVersion(this.#context.d1, {
 			kind: 'cas',
 			digest: reference.digest,
 			incarnation
@@ -512,8 +515,8 @@ export class AttestationCasService {
 			objectReferenceable
 		);
 
-		const results = await this.context.d1.batch([
-			this.context.d1
+		const results = await this.#context.d1.batch([
+			this.#context.d1
 				.select({
 					status: d1Schema.tenant.status,
 					usageTenant: d1Schema.tenantUsage.tenant
@@ -524,7 +527,7 @@ export class AttestationCasService {
 					eq(d1Schema.tenantUsage.tenant, d1Schema.tenant.id)
 				)
 				.where(eq(d1Schema.tenant.id, tenant)),
-			this.context.d1
+			this.#context.d1
 				.update(d1Schema.tenantUsage)
 				.set({
 					casBytes: sql`${d1Schema.tenantUsage.casBytes} + ${size}`,
@@ -532,7 +535,7 @@ export class AttestationCasService {
 					updatedAt: now
 				})
 				.where(chargeFilter),
-			this.context.d1
+			this.#context.d1
 				.insert(d1Schema.attestationReference)
 				.select((qb) =>
 					qb
@@ -565,7 +568,7 @@ export class AttestationCasService {
 						.where(and(chargeableTenantFilter, objectReferenceable))
 				)
 				.onConflictDoNothing(),
-			this.context.d1
+			this.#context.d1
 				.insert(d1Schema.tenantCasBlob)
 				.select((qb) =>
 					qb
@@ -578,14 +581,14 @@ export class AttestationCasService {
 						.where(and(chargeableTenantFilter, objectReferenceable))
 				)
 				.onConflictDoNothing(),
-			this.context.d1
+			this.#context.d1
 				.update(d1Schema.casObject)
 				.set({ deleteAfter: sql`null` })
 				.where(graceClearFilter),
 			// A refused reservation writes nothing, and neither does a replay. The
 			// reference exists after a reservation or a replay and is missing
 			// after a refusal, so this read comes last and tells them apart.
-			this.context.d1
+			this.#context.d1
 				.select({ digest: d1Schema.attestationReference.digest })
 				.from(d1Schema.attestationReference)
 				.where(this.edgeFilter(tenant, reference))
@@ -625,16 +628,16 @@ export class AttestationCasService {
 	async hasCapturedReference(
 		reference: AttestationReference
 	): Promise<boolean> {
-		return this.hasReference(this.context.requireTenant(), reference);
+		return this.hasReference(this.#context.requireTenant(), reference);
 	}
 
 	async removeCapturedReference(
 		reference: AttestationReference,
 		fenceIncarnation?: number
 	): Promise<void> {
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const now = isoTimestamp(new Date());
 
 		// A pending repair has advanced the registry but has not yet published its
@@ -659,13 +662,13 @@ export class AttestationCasService {
 				? undefined
 				: and(
 						notExists(
-							this.context.d1
+							this.#context.d1
 								.select({ one: sql`1` })
 								.from(d1Schema.casObject)
 								.where(repromotedFilter)
 						),
 						notExists(
-							this.context.d1
+							this.#context.d1
 								.select({ one: sql`1` })
 								.from(d1Schema.objectIncarnation)
 								.where(repromotedRegistryFilter)
@@ -681,18 +684,18 @@ export class AttestationCasService {
 			eq(d1Schema.attestationReference.digest, reference.digest)
 		);
 		const noReferenceRemains = notExists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.attestationReference)
 				.where(remainingReferenceFilter)
 		);
 		const presenceFilter = this.presenceFilter(tenant, reference.digest);
-		const presenceSize = this.context.d1
+		const presenceSize = this.#context.d1
 			.select({ size: d1Schema.tenantCasBlob.size })
 			.from(d1Schema.tenantCasBlob)
 			.where(presenceFilter);
 		const presenceExists = exists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.tenantCasBlob)
 				.where(presenceFilter)
@@ -707,11 +710,11 @@ export class AttestationCasService {
 		// the presence delete see the edge delete and any reference that a
 		// reservation committed before this batch. The credit reads the size from
 		// the presence row, so it must run before the presence delete.
-		await this.context.d1.batch([
-			this.context.d1
+		await this.#context.d1.batch([
+			this.#context.d1
 				.delete(d1Schema.attestationReference)
 				.where(edgeDeleteFilter),
-			this.context.d1
+			this.#context.d1
 				.update(d1Schema.tenantUsage)
 				.set({
 					casBytes: sql`${d1Schema.tenantUsage.casBytes} - (${presenceSize})`,
@@ -719,11 +722,11 @@ export class AttestationCasService {
 					updatedAt: now
 				})
 				.where(creditFilter),
-			this.context.d1
+			this.#context.d1
 				.delete(d1Schema.tenantCasBlob)
 				.where(and(presenceFilter, noReferenceRemains)),
 			reclaimPathReadFence(
-				this.context.d1,
+				this.#context.d1,
 				tenant,
 				reference.cache,
 				jsonRowList([{ storePathHash: reference.storePathHash }])

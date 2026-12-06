@@ -86,7 +86,10 @@ describe('a pass asking what it can afford', () => {
 
 	it('uses the receiver allowance and shares it through nested dispatch', () => {
 		class Receiver {
-			constructor(readonly subrequests: number) {}
+			public readonly subrequests: number;
+			constructor(subrequests: number) {
+				this.subrequests = subrequests;
+			}
 
 			remaining(): number | undefined {
 				return subrequestsAvailable();

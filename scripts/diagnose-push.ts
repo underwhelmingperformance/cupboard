@@ -94,41 +94,44 @@ const defaultSearchMinutes = 120;
 export abstract class DiagnoseError extends CodedError {}
 
 export class InvalidOutputModeError extends DiagnoseError {
-	constructor(public readonly mode: string) {
+	public readonly mode: string;
+	constructor(mode: string) {
 		super(`Output mode must be terminal or json, not ${mode}`);
+		this.mode = mode;
 		this.name = 'InvalidOutputModeError';
 	}
 }
 
 export class InvalidGitHubJobUrlError extends DiagnoseError {
-	constructor(
-		public readonly value: string,
-		options: { readonly cause?: unknown } = {}
-	) {
+	public readonly value: string;
+	constructor(value: string, options: { readonly cause?: unknown } = {}) {
 		super(
 			'The positional argument must identify a GitHub Actions job',
 			options
 		);
+		this.value = value;
 		this.name = 'InvalidGitHubJobUrlError';
 	}
 }
 
 export class GitHubJobRequestError extends DiagnoseError {
-	constructor(
-		public readonly reference: GitHubJobReference,
-		public readonly status: number
-	) {
+	public readonly reference: GitHubJobReference;
+	public readonly status: number;
+	constructor(reference: GitHubJobReference, status: number) {
 		super(`GitHub returned HTTP ${String(status)} for the selected job`);
+		this.reference = reference;
+		this.status = status;
 		this.name = 'GitHubJobRequestError';
 	}
 }
 
 export class InvalidGitHubJobMetadataError extends DiagnoseError {
-	constructor(
-		public readonly reference: GitHubJobReference,
-		public readonly metadata: unknown
-	) {
+	public readonly reference: GitHubJobReference;
+	public readonly metadata: unknown;
+	constructor(reference: GitHubJobReference, metadata: unknown) {
 		super('GitHub returned invalid metadata for the selected job');
+		this.reference = reference;
+		this.metadata = metadata;
 		this.name = 'InvalidGitHubJobMetadataError';
 	}
 }
@@ -141,15 +144,19 @@ export class EmptyCloudflareClientIdError extends DiagnoseError {
 }
 
 export class CloudflareTokenRequestError extends DiagnoseError {
-	constructor(public readonly status: number) {
+	public readonly status: number;
+	constructor(status: number) {
 		super(`Token request failed with HTTP ${String(status)}`);
+		this.status = status;
 		this.name = 'CloudflareTokenRequestError';
 	}
 }
 
 export class InvalidCloudflareTokenResponseError extends DiagnoseError {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super('Token response did not include an access token');
+		this.issues = issues;
 		this.name = 'InvalidCloudflareTokenResponseError';
 	}
 }
@@ -160,12 +167,14 @@ interface CloudflareAccountSummary {
 }
 
 export class CloudflareAccountRequiredError extends DiagnoseError {
-	constructor(public readonly accounts: readonly CloudflareAccountSummary[]) {
+	public readonly accounts: readonly CloudflareAccountSummary[];
+	constructor(accounts: readonly CloudflareAccountSummary[]) {
 		super(
 			`Pass --account <id>; available accounts:\n${accounts
 				.map((account) => `  ${account.id}  ${account.name}`)
 				.join('\n')}`
 		);
+		this.accounts = accounts;
 		this.name = 'CloudflareAccountRequiredError';
 	}
 }
@@ -680,10 +689,12 @@ const httpRequestSchema = z.object({
 });
 
 export class InvalidHttpResponseEventError extends DiagnoseError {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super(
 			'Cloudflare returned an invalid HTTP response event; the status query is incomplete'
 		);
+		this.issues = issues;
 		this.name = 'InvalidHttpResponseEventError';
 	}
 }
@@ -2864,8 +2875,10 @@ function isTruncatedBodyError(error: unknown): boolean {
 class AdaptivePageLimit {
 	private limit: number;
 	private cleanPages = 0;
+	readonly #ceiling: number;
 
-	constructor(private readonly ceiling: number = pageLimit) {
+	constructor(ceiling: number = pageLimit) {
+		this.#ceiling = ceiling;
 		this.limit = ceiling;
 	}
 
@@ -2888,7 +2901,7 @@ class AdaptivePageLimit {
 
 	// A page parsed cleanly. After a short run of them, ease the limit back up.
 	relax(): void {
-		if (this.limit >= this.ceiling) {
+		if (this.limit >= this.#ceiling) {
 			return;
 		}
 
@@ -2898,7 +2911,7 @@ class AdaptivePageLimit {
 			return;
 		}
 
-		this.limit = Math.min(this.ceiling, this.limit * 2);
+		this.limit = Math.min(this.#ceiling, this.limit * 2);
 		this.cleanPages = 0;
 	}
 }

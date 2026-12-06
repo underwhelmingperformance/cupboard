@@ -56,8 +56,11 @@ export class IssuerUrl {
 
 		return new IssuerUrl(raw);
 	}
+	public readonly value: string;
 
-	private constructor(readonly value: string) {}
+	private constructor(value: string) {
+		this.value = value;
+	}
 
 	get discoveryUrl(): string {
 		const separator = this.value.endsWith('/') ? '' : '/';

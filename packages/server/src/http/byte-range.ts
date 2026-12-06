@@ -53,18 +53,20 @@ export class ByteRangeRequest {
 
 		return new ByteRangeRequest(spec, request.headers.get('if-range'));
 	}
+	readonly #spec: RangeSpec;
+	readonly #ifRange: string | null;
 
-	private constructor(
-		private readonly spec: RangeSpec,
-		private readonly ifRange: string | null
-	) {}
+	private constructor(spec: RangeSpec, ifRange: string | null) {
+		this.#spec = spec;
+		this.#ifRange = ifRange;
+	}
 
 	/**
 	Whether the range has an explicit first position after byte 0, as a resumed
 	download's range has. A suffix range has no explicit first position.
 	*/
 	startsAfterFirstByte(): boolean {
-		return this.spec.kind !== 'suffix' && this.spec.first > 0;
+		return this.#spec.kind !== 'suffix' && this.#spec.first > 0;
 	}
 
 	/**
@@ -82,27 +84,27 @@ export class ByteRangeRequest {
 	unsatisfiable.
 	*/
 	select(size: number, etag: string): ByteRangeSelection {
-		if (this.ifRange !== null && this.ifRange.trim() !== etag) {
+		if (this.#ifRange !== null && this.#ifRange.trim() !== etag) {
 			return whole;
 		}
 
-		switch (this.spec.kind) {
+		switch (this.#spec.kind) {
 			case 'from': {
-				if (this.spec.first === size) {
+				if (this.#spec.first === size) {
 					return whole;
 				}
 
-				return partialOrUnsatisfiable(this.spec.first, size - 1, size);
+				return partialOrUnsatisfiable(this.#spec.first, size - 1, size);
 			}
 			case 'bounded': {
 				return partialOrUnsatisfiable(
-					this.spec.first,
-					Math.min(this.spec.last, size - 1),
+					this.#spec.first,
+					Math.min(this.#spec.last, size - 1),
 					size
 				);
 			}
 			case 'suffix': {
-				if (this.spec.length === 0) {
+				if (this.#spec.length === 0) {
 					return unsatisfiable(size);
 				}
 
@@ -111,7 +113,7 @@ export class ByteRangeRequest {
 				}
 
 				return partialOrUnsatisfiable(
-					Math.max(size - this.spec.length, 0),
+					Math.max(size - this.#spec.length, 0),
 					size - 1,
 					size
 				);

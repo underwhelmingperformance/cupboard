@@ -101,84 +101,102 @@ const singleColumnRowsSchema = z.array(z.record(z.string(), z.unknown()));
 const versionPath = '/_version';
 
 class FixtureD1QueryShapeError extends Error {
-	constructor(
-		public readonly columnCount: number,
-		public readonly value: unknown
-	) {
+	public readonly columnCount: number;
+	public readonly value: unknown;
+	constructor(columnCount: number, value: unknown) {
 		super('The D1 fixture query did not return exactly one text column');
+		this.columnCount = columnCount;
+		this.value = value;
 		this.name = 'FixtureD1QueryShapeError';
 	}
 }
 
 class FixtureRequestError extends Error {
-	constructor(
-		public readonly pathname: string,
-		public readonly status: number,
-		public readonly body: string
-	) {
+	public readonly pathname: string;
+	public readonly status: number;
+	public readonly body: string;
+	constructor(pathname: string, status: number, body: string) {
 		super(`Fixture request ${pathname} failed with ${String(status)}: ${body}`);
+		this.pathname = pathname;
+		this.status = status;
+		this.body = body;
 		this.name = 'FixtureRequestError';
 	}
 }
 
 class PredecessorSnapshotError extends Error {
-	constructor(
-		public readonly tenant: FixtureTenant,
-		public readonly status: number
-	) {
+	public readonly tenant: FixtureTenant;
+	public readonly status: number;
+	constructor(tenant: FixtureTenant, status: number) {
 		super(`Predecessor snapshot for ${tenant} failed with ${String(status)}`);
+		this.tenant = tenant;
+		this.status = status;
 		this.name = 'PredecessorSnapshotError';
 	}
 }
 
 class RuntimeHealthError extends Error {
+	public readonly runtime: 'control' | 'predecessor-pair';
+	public readonly statuses: Readonly<Record<string, number>>;
 	constructor(
-		public readonly runtime: 'control' | 'predecessor-pair',
-		public readonly statuses: Readonly<Record<string, number>>
+		runtime: 'control' | 'predecessor-pair',
+		statuses: Readonly<Record<string, number>>
 	) {
 		super(
 			`${runtime === 'control' ? 'Control runtime' : 'The predecessor Worker pair'} is not healthy: ${JSON.stringify(statuses)}`
 		);
+		this.runtime = runtime;
+		this.statuses = statuses;
 		this.name = 'RuntimeHealthError';
 	}
 }
 
 class RuntimeVersionRequestError extends Error {
-	constructor(
-		public readonly runtime: 'control',
-		public readonly status: number
-	) {
+	public readonly runtime: 'control';
+	public readonly status: number;
+	constructor(runtime: 'control', status: number) {
 		super(
 			`The ${runtime} Worker answered ${String(status)} for its build version`
 		);
+		this.runtime = runtime;
+		this.status = status;
 		this.name = 'RuntimeVersionRequestError';
 	}
 }
 
 class RuntimeVersionMismatchError extends Error {
+	public readonly runtime: 'control' | 'tenant';
+	public readonly expected: string;
+	public readonly serving: string;
 	constructor(
-		public readonly runtime: 'control' | 'tenant',
-		public readonly expected: string,
-		public readonly serving: string
+		runtime: 'control' | 'tenant',
+		expected: string,
+		serving: string
 	) {
 		super(`The ${runtime} Worker serves ${serving}, not ${expected}`);
+		this.runtime = runtime;
+		this.expected = expected;
+		this.serving = serving;
 		this.name = 'RuntimeVersionMismatchError';
 	}
 }
 
 class DeploymentTokenExchangeError extends Error {
-	constructor(
-		public readonly status: number,
-		public readonly body: string
-	) {
+	public readonly status: number;
+	public readonly body: string;
+	constructor(status: number, body: string) {
 		super(`Deployment token exchange failed with ${String(status)}: ${body}`);
+		this.status = status;
+		this.body = body;
 		this.name = 'DeploymentTokenExchangeError';
 	}
 }
 
 class PredecessorMigrationMissingError extends Error {
-	constructor(public readonly migration: string) {
+	public readonly migration: string;
+	constructor(migration: string) {
 		super(`The artifact does not contain predecessor migration ${migration}`);
+		this.migration = migration;
 		this.name = 'PredecessorMigrationMissingError';
 	}
 }
@@ -545,28 +563,41 @@ export class StagedDeploymentServer {
 
 		return server;
 	}
+	readonly #issuer: StubOidcIssuer;
+	#miniflare: Miniflare;
+	#persistedRuntime: PersistedRuntime;
+	readonly #bindingsScript: string;
+	public readonly paths: StagedDeploymentPaths;
+	public readonly artifact: DeploymentArtifact;
 
 	private constructor(
-		readonly paths: StagedDeploymentPaths,
-		readonly artifact: DeploymentArtifact,
-		private readonly issuer: StubOidcIssuer,
-		private miniflare: Miniflare,
-		private persistedRuntime: PersistedRuntime,
-		private readonly bindingsScript: string
-	) {}
+		paths: StagedDeploymentPaths,
+		artifact: DeploymentArtifact,
+		issuer: StubOidcIssuer,
+		miniflare: Miniflare,
+		persistedRuntime: PersistedRuntime,
+		bindingsScript: string
+	) {
+		this.paths = paths;
+		this.artifact = artifact;
+		this.#issuer = issuer;
+		this.#miniflare = miniflare;
+		this.#persistedRuntime = persistedRuntime;
+		this.#bindingsScript = bindingsScript;
+	}
 
 	private get bindings(): WorkerBindings {
-		return new WorkerBindings(this.miniflare);
+		return new WorkerBindings(this.#miniflare);
 	}
 
 	private async deployArtifact(
 		artifact: DeploymentArtifact,
 		stage: 'intermediate' | 'current'
 	): Promise<void> {
-		await this.miniflare.setOptions(
-			currentOptions(this.paths, artifact, this.bindingsScript)
+		await this.#miniflare.setOptions(
+			currentOptions(this.paths, artifact, this.#bindingsScript)
 		);
-		this.persistedRuntime = { kind: 'release', stage, artifact };
+		this.#persistedRuntime = { kind: 'release', stage, artifact };
 		const health = await this.workerFetch('/_health');
 
 		if (!health.ok) {
@@ -593,7 +624,7 @@ export class StagedDeploymentServer {
 				? new URL('https://cupboard.invalid')
 				: this.tenantUrl(tenant);
 		const bound = await signBound(
-			this.issuer,
+			this.#issuer,
 			{ aud: operatorAudience, sub: operatorSubject },
 			target
 		);
@@ -678,14 +709,19 @@ export class StagedDeploymentServer {
 					`INSERT INTO global_admin (id, issuer, subject, claimed_at, audience)
 					 VALUES ('singleton', ?, ?, ?, ?)`
 				)
-				.bind(this.issuer.issuer, operatorSubject, createdAt, operatorAudience),
+				.bind(
+					this.#issuer.issuer,
+					operatorSubject,
+					createdAt,
+					operatorAudience
+				),
 			database
 				.prepare(
 					`INSERT INTO control_trust (id, issuer, audience, claims_json, permitted_grants_json, created_at)
 					 VALUES ('signup', ?, ?, ?, '[{"type":"cupboard_wildcard"}]', ?)`
 				)
 				.bind(
-					this.issuer.issuer,
+					this.#issuer.issuer,
 					operatorAudience,
 					JSON.stringify({ sub: operatorSubject }),
 					createdAt
@@ -848,7 +884,7 @@ export class StagedDeploymentServer {
 				? new URL(input, 'https://cupboard.invalid')
 				: input;
 		const request = new Request(source, init);
-		const response = await this.miniflare.dispatchFetch(request.url, request);
+		const response = await this.#miniflare.dispatchFetch(request.url, request);
 
 		return new Response(
 			response.body === null ? undefined : await response.arrayBuffer(),
@@ -865,9 +901,9 @@ export class StagedDeploymentServer {
 	}
 
 	get deploymentStage(): 'predecessor' | 'intermediate' | 'current' {
-		return this.persistedRuntime.kind === 'predecessor'
+		return this.#persistedRuntime.kind === 'predecessor'
 			? 'predecessor'
-			: this.persistedRuntime.stage;
+			: this.#persistedRuntime.stage;
 	}
 
 	/**
@@ -945,15 +981,15 @@ export class StagedDeploymentServer {
 					}
 
 					if (
-						this.persistedRuntime.kind !== 'release' ||
-						this.persistedRuntime.artifact.buildVersion !==
+						this.#persistedRuntime.kind !== 'release' ||
+						this.#persistedRuntime.artifact.buildVersion !==
 							artifact.buildVersion
 					) {
 						throw new RuntimeVersionMismatchError(
 							'tenant',
 							artifact.buildVersion,
-							this.persistedRuntime.kind === 'release'
-								? this.persistedRuntime.artifact.buildVersion
+							this.#persistedRuntime.kind === 'release'
+								? this.#persistedRuntime.artifact.buildVersion
 								: 'the predecessor fixture'
 						);
 					}
@@ -1007,7 +1043,7 @@ export class StagedDeploymentServer {
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					owner: {
-						issuer: this.issuer.issuer,
+						issuer: this.#issuer.issuer,
 						subject: operatorSubject,
 						audience: operatorAudience
 					}
@@ -1131,9 +1167,9 @@ export class StagedDeploymentServer {
 	}
 
 	async restart(): Promise<void> {
-		await this.miniflare.dispose();
-		this.miniflare = new Miniflare(
-			runtimeOptions(this.paths, this.persistedRuntime, this.bindingsScript)
+		await this.#miniflare.dispose();
+		this.#miniflare = new Miniflare(
+			runtimeOptions(this.paths, this.#persistedRuntime, this.#bindingsScript)
 		);
 	}
 
@@ -1206,7 +1242,7 @@ export class StagedDeploymentServer {
 	against this harness.
 	*/
 	get issuerUrl(): string {
-		return this.issuer.issuer;
+		return this.#issuer.issuer;
 	}
 
 	/**
@@ -1259,7 +1295,7 @@ export class StagedDeploymentServer {
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
 			body: new URLSearchParams({
 				grant_type: tokenExchangeGrantType,
-				subject_token: this.issuer.sign(claims),
+				subject_token: this.#issuer.sign(claims),
 				subject_token_type: subjectTokenTypeIdToken,
 				authorization_details: JSON.stringify(authorizationDetails)
 			}).toString()
@@ -1326,7 +1362,7 @@ export class StagedDeploymentServer {
 	}
 
 	async stop(): Promise<void> {
-		await Promise.all([this.miniflare.dispose(), this.issuer.stop()]);
+		await Promise.all([this.#miniflare.dispose(), this.#issuer.stop()]);
 		await rm(this.paths.root, { recursive: true, force: true });
 	}
 }

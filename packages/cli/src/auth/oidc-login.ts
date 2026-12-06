@@ -77,12 +77,14 @@ export abstract class AuthorizationDeclinedError extends OidcLoginError {
 			}
 		}
 	}
+	public readonly providerError: string;
 
-	protected constructor(public readonly providerError: string) {
+	protected constructor(providerError: string) {
 		super(`Authorization failed: ${providerError}`, {
 			kind: 'authorization-declined',
 			providerError
 		});
+		this.providerError = providerError;
 	}
 }
 
@@ -128,10 +130,12 @@ export type PastedRedirectProblem =
 	CallbackProblem | 'not-a-url' | 'other-sign-in';
 
 export class PastedRedirectRefusedError extends OidcLoginError {
-	constructor(public readonly problem: PastedRedirectProblem) {
+	public readonly problem: PastedRedirectProblem;
+	constructor(problem: PastedRedirectProblem) {
 		super(`The pasted URL is not the redirect for this sign-in (${problem})`, {
 			kind: 'pasted-redirect-refused'
 		});
+		this.problem = problem;
 		this.name = 'PastedRedirectRefusedError';
 	}
 }
@@ -149,14 +153,13 @@ export type PastedRedirectReader = (
 ) => Promise<string | undefined>;
 
 export class LoopbackBindError extends OidcLoginError {
-	constructor(
-		public readonly ports: readonly number[],
-		options?: { readonly cause: unknown }
-	) {
+	public readonly ports: readonly number[];
+	constructor(ports: readonly number[], options?: { readonly cause: unknown }) {
 		super(`Could not bind the loopback server on port(s) ${ports.join(', ')}`, {
 			...options,
 			kind: 'loopback-bind'
 		});
+		this.ports = ports;
 		this.name = 'LoopbackBindError';
 	}
 }

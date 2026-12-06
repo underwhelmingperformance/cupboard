@@ -137,24 +137,30 @@ export const releaseAssetNames: readonly string[] = [
 ];
 
 export class MissingInputError extends UsageError {
-	constructor(public readonly input: string) {
+	public readonly input: string;
+	constructor(input: string) {
 		super(`${input} is required`);
+		this.input = input;
 		this.name = 'MissingInputError';
 	}
 }
 
 export class NonCanonicalVersionError extends UsageError {
-	constructor(public readonly version: string) {
+	public readonly version: string;
+	constructor(version: string) {
 		super(
 			`version must be canonical (v<major>.<minor>.<patch>), got '${version}'`
 		);
+		this.version = version;
 		this.name = 'NonCanonicalVersionError';
 	}
 }
 
 class MalformedRepositoryError extends UsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`repository must be <owner>/<name>, got '${value}'`);
+		this.value = value;
 		this.name = 'MalformedRepositoryError';
 	}
 }
@@ -171,27 +177,32 @@ class MalformedCacheUrlError extends UsageError {
 }
 
 class UnknownCommandError extends UsageError {
-	constructor(public readonly command: string) {
+	public readonly command: string;
+	constructor(command: string) {
 		super(`expected 'checksums' or 'publish', got '${command}'`);
+		this.command = command;
 		this.name = 'UnknownCommandError';
 	}
 }
 
 class PublishedReleaseExistsError extends CodedError {
-	constructor(public readonly version: string) {
+	public readonly version: string;
+	constructor(version: string) {
 		super(`a published release for ${version} already exists`);
+		this.version = version;
 		this.name = 'PublishedReleaseExistsError';
 	}
 }
 
 export class ReleaseAssetMismatchError extends CodedError {
-	constructor(
-		public readonly unexpected: readonly string[],
-		public readonly missing: readonly string[]
-	) {
+	public readonly unexpected: readonly string[];
+	public readonly missing: readonly string[];
+	constructor(unexpected: readonly string[], missing: readonly string[]) {
 		super(
 			`release assets differ from the expected files (unexpected: ${describeNames(unexpected)}; missing: ${describeNames(missing)})`
 		);
+		this.unexpected = unexpected;
+		this.missing = missing;
 		this.name = 'ReleaseAssetMismatchError';
 	}
 }
@@ -201,11 +212,12 @@ function describeNames(names: readonly string[]): string {
 }
 
 export class PublicKeyFetchError extends CodedError {
-	constructor(
-		public readonly url: string,
-		public readonly status: number
-	) {
+	public readonly url: string;
+	public readonly status: number;
+	constructor(url: string, status: number) {
 		super(`fetching ${url} failed with status ${String(status)}`);
+		this.url = url;
+		this.status = status;
 		this.name = 'PublicKeyFetchError';
 	}
 }

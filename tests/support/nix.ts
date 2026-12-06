@@ -49,19 +49,26 @@ export class NixStore {
 			await isolatedEnvironment(home)
 		);
 	}
+	readonly #fsRoot: string;
+	readonly #storeArguments: readonly string[];
+	readonly #environment: NodeJS.ProcessEnv;
 
 	private constructor(
-		private readonly fsRoot: string,
-		private readonly storeArguments: readonly string[],
-		private readonly environment: NodeJS.ProcessEnv
-	) {}
+		fsRoot: string,
+		storeArguments: readonly string[],
+		environment: NodeJS.ProcessEnv
+	) {
+		this.#fsRoot = fsRoot;
+		this.#storeArguments = storeArguments;
+		this.#environment = environment;
+	}
 
 	private run(
 		command: string,
 		arguments_: readonly string[]
 	): ReturnType<typeof runCommand> {
-		return runCommand(command, [...this.storeArguments, ...arguments_], {
-			env: this.environment
+		return runCommand(command, [...this.#storeArguments, ...arguments_], {
+			env: this.#environment
 		});
 	}
 
@@ -114,7 +121,7 @@ export class NixStore {
 	}
 
 	physicalPath(storePath: string): string {
-		return path.join(this.fsRoot, storePath);
+		return path.join(this.#fsRoot, storePath);
 	}
 
 	/**
@@ -188,25 +195,27 @@ export class DivertedNixDaemon {
 
 		return new DivertedNixDaemon(child, options.socketPath);
 	}
+	readonly #child: ChildProcess;
+	public readonly socketPath: string;
 
-	private constructor(
-		private readonly child: ChildProcess,
-		public readonly socketPath: string
-	) {}
+	private constructor(child: ChildProcess, socketPath: string) {
+		this.#child = child;
+		this.socketPath = socketPath;
+	}
 
 	async stop(): Promise<void> {
-		if (this.child.stderr?.closed === true) {
+		if (this.#child.stderr?.closed === true) {
 			return;
 		}
 
 		const closed = new Promise<void>((resolve) => {
-			this.child.once('close', () => {
+			this.#child.once('close', () => {
 				resolve();
 			});
 		});
 
-		if (this.child.exitCode === null && this.child.signalCode === null) {
-			this.child.kill();
+		if (this.#child.exitCode === null && this.#child.signalCode === null) {
+			this.#child.kill();
 		}
 
 		await closed;
@@ -267,11 +276,12 @@ export async function waitForDaemonSocket(
 }
 
 export class NixDaemonStartError extends Error {
-	constructor(
-		public readonly socketPath: string,
-		public readonly daemonStderr: string
-	) {
+	public readonly socketPath: string;
+	public readonly daemonStderr: string;
+	constructor(socketPath: string, daemonStderr: string) {
 		super(`nix-daemon did not open its socket at ${socketPath}`);
+		this.socketPath = socketPath;
+		this.daemonStderr = daemonStderr;
 		this.name = 'NixDaemonStartError';
 	}
 }
@@ -370,18 +380,21 @@ function sriToHash(value: string): NixSha256Hash {
 }
 
 export class InvalidNixPathInfoError extends Error {
-	constructor(
-		public readonly storePath: string,
-		public readonly source: string
-	) {
+	public readonly storePath: string;
+	public readonly source: string;
+	constructor(storePath: string, source: string) {
 		super(`Invalid nix path-info output for ${storePath}`);
+		this.storePath = storePath;
+		this.source = source;
 		this.name = 'InvalidNixPathInfoError';
 	}
 }
 
 export class InvalidNixSRIHashError extends Error {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid Nix SRI hash: ${value}`);
+		this.value = value;
 		this.name = 'InvalidNixSRIHashError';
 	}
 }

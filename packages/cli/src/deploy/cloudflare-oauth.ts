@@ -23,16 +23,17 @@ export abstract class CloudflareLoginError extends CliError {}
 
 export class CloudflareTokenRequestError extends CloudflareLoginError {
 	readonly providerError: string | undefined;
+	public readonly status: number;
+	public readonly oauthError: OAuthErrorResponse | undefined;
 
-	constructor(
-		public readonly status: number,
-		public readonly oauthError: OAuthErrorResponse | undefined
-	) {
+	constructor(status: number, oauthError: OAuthErrorResponse | undefined) {
 		const detail = oauthError === undefined ? '' : `: ${oauthError.error}`;
 
 		super(
 			`Cloudflare token request failed with HTTP ${String(status)}${detail}`
 		);
+		this.status = status;
+		this.oauthError = oauthError;
 		this.name = 'CloudflareTokenRequestError';
 		this.providerError = oauthError?.error;
 	}

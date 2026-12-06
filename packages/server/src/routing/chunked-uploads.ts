@@ -130,8 +130,10 @@ function pagesBySize(
 }
 
 class UploadPageRefused extends Error {
-	constructor(readonly response: Response) {
+	public readonly response: Response;
+	constructor(response: Response) {
 		super('An upload page was refused');
+		this.response = response;
 	}
 }
 

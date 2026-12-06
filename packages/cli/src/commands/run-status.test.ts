@@ -51,8 +51,6 @@ it.each([
 		const child = spawn(
 			process.execPath,
 			[
-				'--experimental-transform-types',
-				'--disable-warning=ExperimentalWarning',
 				path.resolve(import.meta.dirname, '../main.ts'),
 				'--output-mode',
 				'json',
@@ -193,8 +191,6 @@ it.each([
 			const child = spawn(
 				process.execPath,
 				[
-					'--experimental-transform-types',
-					'--disable-warning=ExperimentalWarning',
 					path.resolve(import.meta.dirname, '../main.ts'),
 					'--output-mode',
 					'json',
@@ -344,8 +340,6 @@ it.each([
 			const child = spawn(
 				process.execPath,
 				[
-					'--experimental-transform-types',
-					'--disable-warning=ExperimentalWarning',
 					path.resolve(import.meta.dirname, '../main.ts'),
 					'--output-mode',
 					'json',

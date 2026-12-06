@@ -118,9 +118,8 @@ function capturingClient(
 } {
 	let captured: CapturedRequest | undefined;
 
-	const client = new CupboardClient(
-		new URL('https://cupboard.test'),
-		(input, init) => {
+	const client = new CupboardClient(new URL('https://cupboard.test'), {
+		fetcher: (input, init) => {
 			const headers = new Headers(init?.headers);
 			captured = {
 				url: requestUrl(input),
@@ -132,12 +131,9 @@ function capturingClient(
 
 			return Promise.resolve(Response.json(response));
 		},
-		cache,
-		undefined,
-		undefined,
-		undefined,
-		manualRefreshTiming(new ManualClock())
-	);
+		cache: cache,
+		refreshTiming: manualRefreshTiming(new ManualClock())
+	});
 
 	return { client, captured: () => captured };
 }
@@ -263,16 +259,15 @@ describe('CupboardClient.tokenExchange', () => {
 			expires_in: 900,
 			issued_token_type: 'urn:ietf:params:oauth:token-type:access_token'
 		};
-		const client = new CupboardClient(
-			new URL('https://cupboard.test'),
-			(_input, init) => {
+		const client = new CupboardClient(new URL('https://cupboard.test'), {
+			fetcher: (_input, init) => {
 				signal = init?.signal;
 
 				return Promise.resolve(Response.json(response));
 			},
-			{ kind: 'default' },
-			controller.signal
-		);
+			cache: { kind: 'default' },
+			signal: controller.signal
+		});
 
 		await client.tokenExchange(
 			'subject.jwt',
@@ -296,9 +291,8 @@ function scriptedClient(attempts: (() => Response | Promise<Response>)[]): {
 } {
 	let attempted = 0;
 
-	const client = new CupboardClient(
-		new URL('https://cupboard.test'),
-		() => {
+	const client = new CupboardClient(new URL('https://cupboard.test'), {
+		fetcher: () => {
 			const next = attempts[attempted];
 			attempted += 1;
 
@@ -308,12 +302,10 @@ function scriptedClient(attempts: (() => Response | Promise<Response>)[]): {
 
 			return Promise.resolve(next());
 		},
-		{ kind: 'default' },
-		undefined,
-		undefined,
-		() => 0,
-		manualRefreshTiming(new ManualClock())
-	);
+		cache: { kind: 'default' },
+		random: () => 0,
+		refreshTiming: manualRefreshTiming(new ManualClock())
+	});
 
 	return { client, attempted: () => attempted };
 }
@@ -563,9 +555,8 @@ function refreshClient(
 } {
 	const attempts: RefreshAttempt[] = [];
 	const delays: number[] = [];
-	const client = new CupboardClient(
-		new URL('https://cupboard.test'),
-		async (_input, init) => {
+	const client = new CupboardClient(new URL('https://cupboard.test'), {
+		fetcher: async (_input, init) => {
 			const script = scripts[attempts.length];
 			const signal = init?.signal ?? undefined;
 			attempts.push({ startedAtMs: clock.now(), body: init?.body, signal });
@@ -576,12 +567,11 @@ function refreshClient(
 
 			return script(signal);
 		},
-		{ kind: 'default' },
-		signal,
-		undefined,
-		() => 0,
-		manualRefreshTiming(clock, delays)
-	);
+		cache: { kind: 'default' },
+		signal: signal,
+		random: () => 0,
+		refreshTiming: manualRefreshTiming(clock, delays)
+	});
 
 	return { client, attempts, delays };
 }
@@ -1271,12 +1261,12 @@ describe('CupboardClient.tokenRefresh over loopback connections', () => {
 		const clock = new ManualClock();
 		const client = new CupboardClient(
 			new URL(`${protocol}://127.0.0.1:${String(port)}`),
-			fetch,
-			{ kind: 'default' },
-			undefined,
-			undefined,
-			() => 0,
-			manualRefreshTiming(clock)
+			{
+				fetcher: fetch,
+				cache: { kind: 'default' },
+				random: () => 0,
+				refreshTiming: manualRefreshTiming(clock)
+			}
 		);
 		const { window, forgotten } = observedWindow();
 
@@ -1319,12 +1309,12 @@ describe('CupboardClient.tokenRefresh over loopback connections', () => {
 		const port = await listenOnLoopback(server);
 		const client = new CupboardClient(
 			new URL(`https://127.0.0.1:${String(port)}`),
-			fetch,
-			{ kind: 'default' },
-			undefined,
-			undefined,
-			() => 0,
-			manualRefreshTiming(new ManualClock())
+			{
+				fetcher: fetch,
+				cache: { kind: 'default' },
+				random: () => 0,
+				refreshTiming: manualRefreshTiming(new ManualClock())
+			}
 		);
 		const { window, forgotten } = observedWindow();
 
@@ -1360,12 +1350,13 @@ describe('CupboardClient.tokenRefresh over loopback connections', () => {
 		const reason = new Error('stop renewing');
 		const client = new CupboardClient(
 			new URL(`https://127.0.0.1:${String(port)}`),
-			fetch,
-			{ kind: 'default' },
-			controller.signal,
-			undefined,
-			() => 0,
-			manualRefreshTiming(new ManualClock())
+			{
+				fetcher: fetch,
+				cache: { kind: 'default' },
+				signal: controller.signal,
+				random: () => 0,
+				refreshTiming: manualRefreshTiming(new ManualClock())
+			}
 		);
 		const { window, forgotten } = observedWindow();
 
@@ -1462,14 +1453,13 @@ describe('CupboardClient.signup', () => {
 	});
 
 	it('throws a CupboardHttpError when the gate declines the claim', async () => {
-		const client = new CupboardClient(
-			new URL('https://cupboard.test'),
-			() =>
+		const client = new CupboardClient(new URL('https://cupboard.test'), {
+			fetcher: () =>
 				Promise.resolve(
 					new Response('claimed by another principal', { status: 409 })
 				),
-			{ kind: 'default' }
-		);
+			cache: { kind: 'default' }
+		});
 		const error = await rejectedBy(() =>
 			client.signup({ subject_token: 'subject.jwt' })
 		);
@@ -1494,17 +1484,16 @@ describe('CupboardClient.signup', () => {
 			code: 'ECONNREFUSED',
 			syscall: 'connect'
 		});
-		const client = new CupboardClient(
-			new URL('https://cupboard.test'),
-			() => {
+		const client = new CupboardClient(new URL('https://cupboard.test'), {
+			fetcher: () => {
 				attempts += 1;
 
 				return Promise.reject(
 					new TypeError('fetch failed', { cause: refused })
 				);
 			},
-			{ kind: 'default' }
-		);
+			cache: { kind: 'default' }
+		});
 
 		vi.useFakeTimers();
 		try {
@@ -1524,16 +1513,15 @@ describe('CupboardClient.signup', () => {
 	});
 
 	it('rejects an oversized signup response before parsing it', async () => {
-		const client = new CupboardClient(
-			new URL('https://cupboard.test'),
-			() =>
+		const client = new CupboardClient(new URL('https://cupboard.test'), {
+			fetcher: () =>
 				Promise.resolve(
 					Response.json(response, {
 						headers: { 'content-length': String(16 * 1024 * 1024 + 1) }
 					})
 				),
-			{ kind: 'default' }
-		);
+			cache: { kind: 'default' }
+		});
 
 		await expect(
 			client.signup({ subject_token: 'subject.jwt' })
@@ -1581,15 +1569,11 @@ describe('CupboardClient token endpoint redirects', () => {
 			const origin = await RedirectingOrigin.start([path]);
 
 			try {
-				const client = new CupboardClient(
-					new URL(origin.origin),
-					fetch,
-					{ kind: 'default' },
-					undefined,
-					undefined,
-					undefined,
-					manualRefreshTiming(new ManualClock())
-				);
+				const client = new CupboardClient(new URL(origin.origin), {
+					fetcher: fetch,
+					cache: { kind: 'default' },
+					refreshTiming: manualRefreshTiming(new ManualClock())
+				});
 				const error = await rejectedBy(() => request(client));
 
 				expectCupboardHttpError(error);
@@ -1630,12 +1614,10 @@ function commitClient(
 } {
 	const connections: CapturedConnection[] = [];
 
-	const client = new CupboardClient(
-		new URL('https://cupboard.test'),
-		fetch,
-		cache,
-		undefined,
-		(url, headers) => {
+	const client = new CupboardClient(new URL('https://cupboard.test'), {
+		fetcher: fetch,
+		cache: cache,
+		connectSocket: (url, headers) => {
 			const script = scripts[connections.length];
 			connections.push({
 				url: url.href,
@@ -1653,7 +1635,7 @@ function commitClient(
 
 			return socket;
 		}
-	);
+	});
 
 	return { client, connections: () => connections };
 }
@@ -1765,7 +1747,7 @@ describe('CupboardClient.commit', () => {
 		const { client, connections } = commitClient(
 			[
 				(socket) => {
-					const refusal = new FakeUpgradeFailure(401);
+					const refusal = new FakeUpgradeFailure({ statusCode: 401 });
 					socket.emit('unexpected-response', {}, refusal);
 					refusal.emit('end');
 				},
@@ -1878,12 +1860,14 @@ describe('CupboardClient cache prefix', () => {
 		let requested: string | undefined;
 		const client = new CupboardClient(
 			new URL('https://cupboard.test/t/acme///'),
-			(input) => {
-				requested = requestUrl(input);
+			{
+				fetcher: (input) => {
+					requested = requestUrl(input);
 
-				return Promise.resolve(new Response(`${publishedPublicKey}\n`));
-			},
-			{ kind: 'default' }
+					return Promise.resolve(new Response(`${publishedPublicKey}\n`));
+				},
+				cache: { kind: 'default' }
+			}
 		);
 
 		await client.publicKey();
@@ -1893,15 +1877,14 @@ describe('CupboardClient cache prefix', () => {
 
 	it('does not prefix a deployment-wide route', async () => {
 		let requested: string | undefined;
-		const client = new CupboardClient(
-			new URL('https://cupboard.test'),
-			(input) => {
+		const client = new CupboardClient(new URL('https://cupboard.test'), {
+			fetcher: (input) => {
 				requested = requestUrl(input);
 
 				return Promise.resolve(new Response(`${publishedPublicKey}\n`));
 			},
-			{ kind: 'named', name: cacheNameSchema.parse('builds') }
-		);
+			cache: { kind: 'named', name: cacheNameSchema.parse('builds') }
+		});
 
 		await client.publicKey();
 
@@ -1944,11 +1927,11 @@ describe('CupboardClient response validation', () => {
 	});
 
 	it('rejects a 200 response whose body is not valid JSON', async () => {
-		const client = new CupboardClient(
-			new URL('https://cupboard.test'),
-			() => Promise.resolve(new Response('{ not json', { status: 200 })),
-			{ kind: 'default' }
-		);
+		const client = new CupboardClient(new URL('https://cupboard.test'), {
+			fetcher: () =>
+				Promise.resolve(new Response('{ not json', { status: 200 })),
+			cache: { kind: 'default' }
+		});
 
 		const error = await rejectedBy(() =>
 			client.tokenExchange(

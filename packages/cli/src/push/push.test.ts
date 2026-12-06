@@ -7954,8 +7954,11 @@ async function* narBytes(): AsyncIterable<Uint8Array> {
 
 class FakeNarArchive implements NarSource {
 	iterations = 0;
+	public readonly digestValue: NarDigest;
 
-	constructor(readonly digestValue: NarDigest) {}
+	constructor(digestValue: NarDigest) {
+		this.digestValue = digestValue;
+	}
 
 	async *open(offset: number): AsyncIterable<Uint8Array> {
 		this.iterations += 1;

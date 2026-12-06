@@ -17,6 +17,23 @@ export interface FakePathInfo {
 export class FakeDaemonTransport implements NixDaemonTransport {
 	private readonly pendingBytes: Buffer[] = [];
 	private writeCount = 0;
+	readonly #paths: Readonly<Record<string, FakePathInfo>>;
+	readonly #options: {
+		readonly protocolMinor?: number;
+		readonly trust?: number;
+		readonly expectSetOptions?: boolean;
+		readonly expectedSetOptions?: FakeSetOptionsFields;
+		readonly expectedOverrides?: Readonly<Record<string, string>>;
+		readonly substitutable?: FakeSubstitutable;
+		readonly substitutablePathInfos?: FakeSubstitutablePathInfos;
+		readonly derivationOutputs?: FakeDerivationOutputs;
+		readonly missing?: FakeMissing;
+		readonly features?: readonly string[];
+		readonly expectedPathInfoBatch?: readonly string[];
+		readonly nar?: FakeNar;
+		readonly builds?: FakeBuilds;
+		readonly beforeOperation?: (request: Buffer) => Promise<void>;
+	};
 
 	closed = false;
 
@@ -28,8 +45,8 @@ export class FakeDaemonTransport implements NixDaemonTransport {
 	readonly substitutablePathInfoRequests: (readonly string[])[] = [];
 
 	constructor(
-		private readonly paths: Readonly<Record<string, FakePathInfo>>,
-		private readonly options: {
+		paths: Readonly<Record<string, FakePathInfo>>,
+		options: {
 			readonly protocolMinor?: number;
 			readonly trust?: number;
 			readonly expectSetOptions?: boolean;
@@ -45,14 +62,17 @@ export class FakeDaemonTransport implements NixDaemonTransport {
 			readonly builds?: FakeBuilds;
 			readonly beforeOperation?: (request: Buffer) => Promise<void>;
 		} = {}
-	) {}
+	) {
+		this.#paths = paths;
+		this.#options = options;
+	}
 
 	async write(bytes: Uint8Array): Promise<void> {
 		this.writeCount += 1;
 
 		if (this.writeCount === 1) {
 			this.pendingBytes.push(
-				handshakeResponse(this.options.protocolMinor ?? 38)
+				handshakeResponse(this.#options.protocolMinor ?? 38)
 			);
 			return;
 		}
@@ -61,20 +81,20 @@ export class FakeDaemonTransport implements NixDaemonTransport {
 			expect(readStringList(Buffer.from(bytes), 0)).toStrictEqual([
 				'queryPathInfos'
 			]);
-			this.pendingBytes.push(stringSetResponse(this.options.features ?? []));
+			this.pendingBytes.push(stringSetResponse(this.#options.features ?? []));
 			return;
 		}
 
 		if (this.writeCount === 3) {
-			this.pendingBytes.push(postHandshakeResponse(this.options.trust ?? 0));
+			this.pendingBytes.push(postHandshakeResponse(this.#options.trust ?? 0));
 			return;
 		}
 
-		if (this.writeCount === 4 && this.options.expectSetOptions !== false) {
+		if (this.writeCount === 4 && this.#options.expectSetOptions !== false) {
 			const request = readSetOptionsRequest(Buffer.from(bytes));
 
 			expect(request.overrides).toStrictEqual(
-				this.options.expectedOverrides ?? {}
+				this.#options.expectedOverrides ?? {}
 			);
 			expect(request.overrideNames).toStrictEqual(
 				[...request.overrideNames].toSorted((left, right) =>
@@ -82,9 +102,9 @@ export class FakeDaemonTransport implements NixDaemonTransport {
 				)
 			);
 
-			if (this.options.expectedSetOptions !== undefined) {
+			if (this.#options.expectedSetOptions !== undefined) {
 				expect(request.setOptions).toStrictEqual(
-					this.options.expectedSetOptions
+					this.#options.expectedSetOptions
 				);
 			}
 
@@ -93,11 +113,11 @@ export class FakeDaemonTransport implements NixDaemonTransport {
 		}
 
 		const request = Buffer.from(bytes);
-		await this.options.beforeOperation?.(request);
+		await this.#options.beforeOperation?.(request);
 		const response = daemonOperationResponse(
 			request,
-			this.paths,
-			this.options,
+			this.#paths,
+			this.#options,
 			{
 				temporaryRoots: this.temporaryRoots,
 				substitutablePathInfoRequests: this.substitutablePathInfoRequests
@@ -172,8 +192,10 @@ export class FakeDaemonTransport implements NixDaemonTransport {
 }
 
 export class FakeDaemonReadUnderflowError extends Error {
-	constructor(public readonly byteLength: number) {
+	public readonly byteLength: number;
+	constructor(byteLength: number) {
 		super(`Fake daemon read underflow: ${String(byteLength)}`);
+		this.byteLength = byteLength;
 		this.name = 'FakeDaemonReadUnderflowError';
 	}
 }

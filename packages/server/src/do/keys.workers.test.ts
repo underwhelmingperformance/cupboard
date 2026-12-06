@@ -494,10 +494,12 @@ interface ScheduledRun {
 // the same instant. The alarm would then run the pass for ever, so
 // `runAsScheduled` fails the test instead of running until the hang limit.
 class ScheduledPassRepeatsError extends Error {
-	constructor(readonly at: number) {
+	public readonly at: number;
+	constructor(at: number) {
 		super(
 			`The backfill pass changed nothing and is due again at ${String(at)}`
 		);
+		this.at = at;
 		this.name = 'ScheduledPassRepeatsError';
 	}
 }

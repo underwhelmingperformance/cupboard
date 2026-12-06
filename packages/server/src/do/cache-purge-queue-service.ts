@@ -58,11 +58,13 @@ Persists cache-tag purges so failed requests can be retried.
 */
 export class CachePurgeQueueService {
 	private readonly backoff: CachePurgeBackoff;
+	readonly #context: ServerContext;
 
 	constructor(
-		private readonly context: ServerContext,
+		context: ServerContext,
 		retryPolicy: CachePurgeRetryPolicy = new CachePurgeRetryPolicy()
 	) {
+		this.#context = context;
 		this.backoff = new CachePurgeBackoff(
 			context.ctx.storage,
 			context.db,
@@ -87,7 +89,7 @@ export class CachePurgeQueueService {
 		const createdAt = isoTimestamp(new Date());
 		const expiresAt = isoTimestamp(new Date(Date.now() + ttlSeconds * 1000));
 
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			for (const batch of chunk(tags, tagsPerPurgeRequest)) {
 				tx.insert(schema.cachePurgeContinuations)
 					.values({
@@ -102,11 +104,11 @@ export class CachePurgeQueueService {
 			}
 		});
 
-		await this.context.ctx.storage.setAlarm(Date.now());
+		await this.#context.ctx.storage.setAlarm(Date.now());
 	}
 
 	private head(): CachePurgeContinuation | undefined {
-		return this.context.db
+		return this.#context.db
 			.select()
 			.from(schema.cachePurgeContinuations)
 			.where(eq(schema.cachePurgeContinuations.kind, 'mutation'))
@@ -140,7 +142,7 @@ export class CachePurgeQueueService {
 		}
 
 		const table = schema.cachePurgeContinuations;
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({ id: table.id, entriesJson: table.entriesJson })
 			.from(table)
 			.where(
@@ -176,7 +178,7 @@ export class CachePurgeQueueService {
 	// to the next row. Otherwise each expiry during a run of failures would send
 	// the next row's purge at once.
 	private removeExpired(continuation: CachePurgeContinuation): void {
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.delete(schema.cachePurgeContinuations)
 				.where(eq(schema.cachePurgeContinuations.id, continuation.id))
 				.run();
@@ -207,14 +209,14 @@ export class CachePurgeQueueService {
 	}
 
 	private async continueWithNext(): Promise<void> {
-		const more = this.context.db
+		const more = this.#context.db
 			.select({ id: schema.cachePurgeContinuations.id })
 			.from(schema.cachePurgeContinuations)
 			.where(eq(schema.cachePurgeContinuations.kind, 'mutation'))
 			.get();
 
 		if (more !== undefined) {
-			await this.context.ctx.storage.setAlarm(Date.now());
+			await this.#context.ctx.storage.setAlarm(Date.now());
 		}
 	}
 
@@ -227,7 +229,7 @@ export class CachePurgeQueueService {
 	public response.
 	*/
 	purgeableCache(cache: ResolvedCache): PurgeableCache | undefined {
-		const stored = this.context.cacheRepository.resolvedForId(cache.id);
+		const stored = this.#context.cacheRepository.resolvedForId(cache.id);
 
 		return stored.access === 'private'
 			? undefined
@@ -254,7 +256,7 @@ export class CachePurgeQueueService {
 			return;
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const { scope } = purgeable.cache;
 
 		await this.enqueueTags(
@@ -287,7 +289,7 @@ export class CachePurgeQueueService {
 			return;
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const { scope } = purgeable.cache;
 
 		await this.enqueueTags(
@@ -331,7 +333,7 @@ export class CachePurgeQueueService {
 
 		if (dueAt > now) {
 			await armAlarmNoLaterThan(
-				this.context.ctx.storage,
+				this.#context.ctx.storage,
 				Math.min(dueAt, expiresAt)
 			);
 
@@ -341,7 +343,7 @@ export class CachePurgeQueueService {
 		const request = this.nextRequest(continuation);
 
 		try {
-			await this.context.purgeCacheTags(request.tags);
+			await this.#context.purgeCacheTags(request.tags);
 		} catch (error) {
 			const failedAt = Date.now();
 			const retry = await this.backoff.recordFailure(
@@ -351,7 +353,7 @@ export class CachePurgeQueueService {
 			);
 			const message = error instanceof Error ? error.message : String(error);
 
-			this.context.db
+			this.#context.db
 				.update(schema.cachePurgeContinuations)
 				.set({
 					lastAttemptAt: isoTimestamp(new Date(failedAt)),
@@ -361,7 +363,7 @@ export class CachePurgeQueueService {
 				.where(eq(schema.cachePurgeContinuations.id, continuation.id))
 				.run();
 			await armAlarmNoLaterThan(
-				this.context.ctx.storage,
+				this.#context.ctx.storage,
 				Math.min(await this.backoff.dueAt(retry, failedAt), expiresAt)
 			);
 
@@ -369,7 +371,7 @@ export class CachePurgeQueueService {
 		}
 
 		await this.backoff.recordSuccess();
-		this.context.db
+		this.#context.db
 			.delete(schema.cachePurgeContinuations)
 			.where(
 				inArray(schema.cachePurgeContinuations.id, jsonValueList(request.ids))
@@ -389,10 +391,10 @@ read the access again. The constructor requires a value private to this
 module, so no other code can create one.
 */
 export class PurgeableCache {
-	constructor(
-		_token: typeof purgeableCacheToken,
-		readonly cache: ResolvedCache
-	) {}
+	public readonly cache: ResolvedCache;
+	constructor(_token: typeof purgeableCacheToken, cache: ResolvedCache) {
+		this.cache = cache;
+	}
 }
 
 // One purge request: the distinct tags of the queued rows, and the IDs of

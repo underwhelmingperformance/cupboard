@@ -584,7 +584,7 @@ describe('runCommitSession', () => {
 			const socket = new FakeCommitSocket();
 			const session = openSession(socket);
 			const settled = session.commit(target);
-			const refusal = new FakeUpgradeFailure(status);
+			const refusal = new FakeUpgradeFailure({ statusCode: status });
 
 			socket.emit('unexpected-response', {}, refusal);
 			refusal.emit('data', Buffer.from(body));
@@ -630,7 +630,7 @@ describe('runCommitSession', () => {
 			first.emit('close', 1006, '');
 			await vi.advanceTimersByTimeAsync(maxBackoffMs);
 
-			const refusal = new FakeUpgradeFailure(status);
+			const refusal = new FakeUpgradeFailure({ statusCode: status });
 			refused.emit('unexpected-response', {}, refusal);
 			refusal.emit('data', Buffer.from('Commit sessions are busy'));
 			refusal.emit('end');
@@ -666,7 +666,7 @@ describe('runCommitSession', () => {
 		first.emit('close', 1006, '');
 		await vi.advanceTimersByTimeAsync(maxBackoffMs);
 
-		const refusal = new FakeUpgradeFailure(503);
+		const refusal = new FakeUpgradeFailure({ statusCode: 503 });
 		refused.emit('unexpected-response', {}, refusal);
 		refusal.emit('data', Buffer.from('Commit sessions are busy'));
 		refusal.emit('end');
@@ -2385,7 +2385,7 @@ describe('credit-paced commits', () => {
 		const expired = rejectedBy(commit, CommitCapacityTimeoutError);
 
 		for (const socket of sockets) {
-			const refusal = new FakeUpgradeFailure(500);
+			const refusal = new FakeUpgradeFailure({ statusCode: 500 });
 			socket.emit('unexpected-response', {}, refusal);
 			refusal.emit('data', Buffer.from('commit credit budget is not a number'));
 			refusal.emit('end');
@@ -2421,7 +2421,7 @@ describe('credit-paced commits', () => {
 		const first = session.commit(target);
 		const firstExpired = rejectedBy(first, CommitCapacityTimeoutError);
 
-		const refusal = new FakeUpgradeFailure(503);
+		const refusal = new FakeUpgradeFailure({ statusCode: 503 });
 		refused.emit('unexpected-response', {}, refusal);
 		refusal.emit('data', Buffer.from('Commit sessions are busy'));
 		refusal.emit('end');
@@ -2503,7 +2503,7 @@ describe('credit-paced commits', () => {
 			isRejected = true;
 		});
 
-		const refusal = new FakeUpgradeFailure(503);
+		const refusal = new FakeUpgradeFailure({ statusCode: 503 });
 		refused.emit('unexpected-response', {}, refusal);
 		refusal.emit('data', Buffer.from('Commit sessions are busy'));
 		refusal.emit('end');
@@ -2549,7 +2549,7 @@ describe('credit-paced commits', () => {
 			isRejected = true;
 		});
 
-		const refusal = new FakeUpgradeFailure(503);
+		const refusal = new FakeUpgradeFailure({ statusCode: 503 });
 		refused.emit('unexpected-response', {}, refusal);
 		refusal.emit('data', Buffer.from('Commit sessions are busy'));
 		refusal.emit('end');
@@ -2594,7 +2594,7 @@ describe('credit-paced commits', () => {
 			return;
 		});
 
-		const refusal = new FakeUpgradeFailure(503);
+		const refusal = new FakeUpgradeFailure({ statusCode: 503 });
 		refused.emit('unexpected-response', {}, refusal);
 		refusal.emit('data', Buffer.from('Commit sessions are busy'));
 		refusal.emit('end');
@@ -3659,10 +3659,10 @@ describe('credit-paced commits', () => {
 				return;
 			});
 
-			const refusal = new FakeUpgradeFailure(
-				503,
-				asked === undefined ? {} : { 'retry-after': asked() }
-			);
+			const refusal = new FakeUpgradeFailure({
+				statusCode: 503,
+				headers: asked === undefined ? {} : { 'retry-after': asked() }
+			});
 			refused.emit('unexpected-response', {}, refusal);
 			refusal.emit('data', Buffer.from('Commit sessions are busy'));
 			refusal.emit('end');
@@ -3686,7 +3686,7 @@ describe('credit-paced commits', () => {
 		const commit = session.commit(target);
 
 		for (const socket of refused) {
-			const refusal = new FakeUpgradeFailure(503);
+			const refusal = new FakeUpgradeFailure({ statusCode: 503 });
 			socket.emit('unexpected-response', {}, refusal);
 			refusal.emit('data', Buffer.from('Commit sessions are busy'));
 			refusal.emit('end');
@@ -3720,7 +3720,7 @@ describe('credit-paced commits', () => {
 		const abandoned = session.commit(target);
 		const expired = rejectedBy(abandoned, CommitCapacityTimeoutError);
 
-		const refusal = new FakeUpgradeFailure(403);
+		const refusal = new FakeUpgradeFailure({ statusCode: 403 });
 		refused.emit('unexpected-response', {}, refusal);
 		await vi.advanceTimersByTimeAsync(3000);
 		await expired;
@@ -3756,7 +3756,10 @@ describe('credit-paced commits', () => {
 			connectedAt
 		});
 
-		const refusal = new FakeUpgradeFailure(503, { 'retry-after': '12' });
+		const refusal = new FakeUpgradeFailure({
+			statusCode: 503,
+			headers: { 'retry-after': '12' }
+		});
 		refused.emit('unexpected-response', {}, refusal);
 		refusal.emit('data', Buffer.from('Commit sessions are busy'));
 		refusal.emit('end');
@@ -3793,7 +3796,10 @@ describe('credit-paced commits', () => {
 		const commit = session.commit(target);
 		const expired = rejectedBy(commit, CommitCapacityTimeoutError);
 
-		const refusal = new FakeUpgradeFailure(503, { 'retry-after': '5' });
+		const refusal = new FakeUpgradeFailure({
+			statusCode: 503,
+			headers: { 'retry-after': '5' }
+		});
 		refused.emit('unexpected-response', {}, refusal);
 		refusal.emit('data', Buffer.from('Commit sessions are busy'));
 		refusal.emit('end');
@@ -3838,7 +3844,10 @@ describe('credit-paced commits', () => {
 		});
 		const commit = session.commit(target);
 
-		const refusal = new FakeUpgradeFailure(503, { 'retry-after': '12' });
+		const refusal = new FakeUpgradeFailure({
+			statusCode: 503,
+			headers: { 'retry-after': '12' }
+		});
 		refused.emit('unexpected-response', {}, refusal);
 
 		if (body !== undefined) {
@@ -4375,7 +4384,7 @@ describe('publication operations', () => {
 		const socket = new FakeCommitSocket();
 		const onFailure = vi.fn();
 		const session = openSession(socket, { onFailure });
-		const response = new FakeUpgradeFailure(404);
+		const response = new FakeUpgradeFailure({ statusCode: 404 });
 		socket.emit('unexpected-response', undefined, response);
 		response.emit('end');
 		expect(onFailure).toHaveBeenCalledExactlyOnceWith(

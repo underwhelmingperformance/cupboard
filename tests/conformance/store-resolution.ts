@@ -38,11 +38,12 @@ const storeInfoArguments = [
 const storeInfoSchema = z.object({ url: z.string() });
 
 export class StoreNotResolvedError extends Error {
-	constructor(
-		public readonly stdout: string,
-		public readonly stderr: string
-	) {
+	public readonly stdout: string;
+	public readonly stderr: string;
+	constructor(stdout: string, stderr: string) {
 		super('nix store info did not report a store');
+		this.stdout = stdout;
+		this.stderr = stderr;
 		this.name = 'StoreNotResolvedError';
 	}
 }

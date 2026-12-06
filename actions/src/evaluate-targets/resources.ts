@@ -68,10 +68,15 @@ async function optionalResource<T>(
 Collects best-effort resource diagnostics during debug evaluation.
 */
 export class EvaluationResourceMonitor {
+	readonly #environment: Environment;
+	readonly #host: ResourceMonitorHost;
 	constructor(
-		private readonly environment: Environment,
-		private readonly host: ResourceMonitorHost = defaultHost
-	) {}
+		environment: Environment,
+		host: ResourceMonitorHost = defaultHost
+	) {
+		this.#environment = environment;
+		this.#host = host;
+	}
 
 	private write(
 		label: string,
@@ -80,13 +85,13 @@ export class EvaluationResourceMonitor {
 	): void {
 		signal.throwIfAborted();
 		if (value !== undefined && value !== '') {
-			this.host.write(`${label}\n${value}`);
+			this.#host.write(`${label}\n${value}`);
 		}
 	}
 
 	private async file(file: string, signal: AbortSignal): Promise<void> {
 		const value = await optionalResource(
-			() => this.host.readFile(file, signal),
+			() => this.#host.readFile(file, signal),
 			signal
 		);
 		this.write(file, value, signal);
@@ -94,7 +99,7 @@ export class EvaluationResourceMonitor {
 
 	private async linuxResources(signal: AbortSignal): Promise<void> {
 		const memory = await optionalResource(
-			() => this.host.readFile('/proc/meminfo', signal),
+			() => this.#host.readFile('/proc/meminfo', signal),
 			signal
 		);
 		if (memory !== undefined) {
@@ -113,7 +118,8 @@ export class EvaluationResourceMonitor {
 			await this.file(`/proc/pressure/${resource}`, signal);
 		}
 		const groups = await optionalResource(
-			() => this.host.readFile(`/proc/${String(this.host.pid)}/cgroup`, signal),
+			() =>
+				this.#host.readFile(`/proc/${String(this.#host.pid)}/cgroup`, signal),
 			signal
 		);
 		const group = groups
@@ -139,10 +145,10 @@ export class EvaluationResourceMonitor {
 	private processes(signal: AbortSignal): Promise<string | undefined> {
 		return optionalResource(
 			() =>
-				this.host.capture({
+				this.#host.capture({
 					executable: 'ps',
 					arguments: ['-axo', 'pid=,ppid=,rss=,pcpu=,comm='],
-					environment: this.environment,
+					environment: this.#environment,
 					signal,
 					maximumOutputBytes: 1024 * 1024
 				}),
@@ -151,19 +157,19 @@ export class EvaluationResourceMonitor {
 	}
 
 	async sample(signal: AbortSignal): Promise<void> {
-		if (this.environment.RUNNER_DEBUG !== '1') {
+		if (this.#environment.RUNNER_DEBUG !== '1') {
 			return;
 		}
 		signal.throwIfAborted();
-		this.host.write(
-			`\n[evaluation resource-sample] ${this.host.now().toISOString()}\n`
+		this.#host.write(
+			`\n[evaluation resource-sample] ${this.#host.now().toISOString()}\n`
 		);
-		if (this.host.platform === 'linux') {
+		if (this.#host.platform === 'linux') {
 			await this.linuxResources(signal);
 		}
 		for (const directory of ['/', '/nix']) {
 			const space = await optionalResource(
-				() => this.host.diskSpace(directory),
+				() => this.#host.diskSpace(directory),
 				signal
 			);
 			this.write(`disk ${directory}`, space, signal);

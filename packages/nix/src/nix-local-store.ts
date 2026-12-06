@@ -67,14 +67,16 @@ const defaultReadStoreFile: ReadStoreFile = async (filePath) => {
 };
 
 export class StoreFileTooLargeError extends NixStoreError {
-	constructor(
-		public readonly filePath: string,
-		public readonly byteLength: number,
-		public readonly maxByteLength: number
-	) {
+	public readonly filePath: string;
+	public readonly byteLength: number;
+	public readonly maxByteLength: number;
+	constructor(filePath: string, byteLength: number, maxByteLength: number) {
 		super(
 			`${filePath} is ${String(byteLength)} bytes, more than the ${String(maxByteLength)}-byte limit for reading a derivation`
 		);
+		this.filePath = filePath;
+		this.byteLength = byteLength;
+		this.maxByteLength = maxByteLength;
 		this.name = 'StoreFileTooLargeError';
 	}
 }
@@ -138,11 +140,13 @@ export class NixLocalStoreClient implements NixStoreClient {
 		readonly substitute: boolean;
 		readonly alwaysAllowSubstitutes: boolean;
 	};
+	readonly #open: () => NixStoreDatabase;
 
 	constructor(
-		private readonly open: () => NixStoreDatabase,
+		open: () => NixStoreDatabase,
 		options: NixLocalStoreOptions = {}
 	) {
+		this.#open = open;
 		this.storeDirectory = options.storeDirectory ?? defaultStoreDirectory;
 		this.realStoreDirectory = options.realStoreDirectory ?? this.storeDirectory;
 		this.readStoreFile = options.readStoreFile ?? defaultReadStoreFile;
@@ -157,7 +161,7 @@ export class NixLocalStoreClient implements NixStoreClient {
 	private async withDatabase<T>(
 		use: (database: NixStoreDatabase) => T
 	): Promise<Awaited<T>> {
-		const database = this.open();
+		const database = this.#open();
 
 		return withCleanup(
 			() => Promise.resolve(use(database)),
