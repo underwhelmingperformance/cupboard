@@ -181,9 +181,8 @@ runs:
         URL: ${{ inputs.url }}
         CACHE: ${{ inputs.cache }}
       run: |
-        node --experimental-transform-types \
-          --disable-warning=ExperimentalWarning \
-          "$GITHUB_ACTION_PATH/../src/main.ts" attest \
+        node \
+                    "$GITHUB_ACTION_PATH/../src/main.ts" attest \
           --receipt-file "$RECEIPT_FILE" \
           --checksums-file "$CHECKSUMS_FILE" \
           --built-checksums-file "$BUILT_CHECKSUMS_FILE" \
@@ -213,9 +212,8 @@ runs:
         source "$GITHUB_ACTION_PATH/../read-session.sh"
         run_with_read_session \
           "$CUPBOARD_PATH" "$READ_SESSION_TARGET" "$READ_SESSION_VIEW" -- \
-          node --experimental-transform-types \
-            --disable-warning=ExperimentalWarning \
-            "$GITHUB_ACTION_PATH/../src/main.ts" attest-check \
+          node \
+                        "$GITHUB_ACTION_PATH/../src/main.ts" attest-check \
             --receipt-file "$RECEIPT_FILE" \
             --checksums-file "$BUILT_CHECKSUMS_FILE" \
             --verified-checksums-file "$verified_directory/verified-subjects.txt" \
@@ -248,9 +246,8 @@ runs:
           verified_checksums_file="$output_directory/verified-subjects.txt"
           : > "$verified_checksums_file"
         fi
-        node --experimental-transform-types \
-          --disable-warning=ExperimentalWarning \
-          "$GITHUB_ACTION_PATH/../src/main.ts" attest-sign \
+        node \
+                    "$GITHUB_ACTION_PATH/../src/main.ts" attest-sign \
           --checksums-file "$CHECKSUMS_FILE" \
           --built-checksums-file "$BUILT_CHECKSUMS_FILE" \
           --verified-checksums-file "$verified_checksums_file" \

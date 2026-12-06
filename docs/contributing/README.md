@@ -17,7 +17,7 @@ You need these to install dependencies and run the unit tests:
   `engines.node` field in [`package.json`][package-manifest] specifies the
   minimum supported version. `.npmrc` sets `engine-strict=true`, so pnpm won't
   install anything on an older Node. There's no build step for the CLI. Node
-  runs its TypeScript directly, using `--experimental-transform-types`.
+  runs its TypeScript directly, using its built-in type stripping.
 - pnpm, using the version pinned in the `packageManager` field in
   [`package.json`][package-manifest]. If you run `corepack enable`, Corepack
   installs the pinned version on first use.

@@ -54,9 +54,9 @@
 	"scripts": {
 		"bench": "vitest bench --run",
 		"check:types": "tsc --noEmit",
-		"cli": "node --experimental-transform-types --disable-warning=ExperimentalWarning src/main.ts",
+		"cli": "node src/main.ts",
 		"test": "vitest run --passWithNoTests",
-		"update:cli-reference": "node --experimental-transform-types --disable-warning=ExperimentalWarning src/reference/update-cli-reference.ts"
+		"update:cli-reference": "node src/reference/update-cli-reference.ts"
 	},
 	"type": "module"
 }

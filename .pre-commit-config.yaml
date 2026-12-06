@@ -47,8 +47,7 @@ repos:
       - id: wrapscallion
         name: wrapscallion
         entry: >-
-          node --experimental-transform-types
-          --disable-warning=ExperimentalWarning scripts/wrapscallion-hook.ts
+          node scripts/wrapscallion-hook.ts
         language: system
         stages:
           - commit-msg

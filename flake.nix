@@ -246,9 +246,8 @@
               }
               ''
                 mkdir -p "$out"
-                node --experimental-transform-types \
-                  --disable-warning=ExperimentalWarning \
-                  ${./scripts/conformance-oracle-probe.ts} \
+                node \
+                                    ${./scripts/conformance-oracle-probe.ts} \
                   ${conformanceNix}/bin/nix ${system} > "$out/oracle.json"
               '';
         }

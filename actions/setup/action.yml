@@ -286,6 +286,5 @@ runs:
           --trusted-public-key "$TRUSTED_PUBLIC_KEY"
           --nix-config-file "$NIX_CONFIG_FILE"
           --checkout-dir "$CHECKOUT_DIR")
-        node --experimental-transform-types \
-          --disable-warning=ExperimentalWarning \
-          "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"
+        node \
+                    "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"

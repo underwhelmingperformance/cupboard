@@ -130,8 +130,7 @@ jobs:
         env:
           INPUT_DIRECTORY: dist/assets
         run: >
-          node --experimental-transform-types
-          --disable-warning=ExperimentalWarning scripts/release.ts checksums
+          node scripts/release.ts checksums
 
       - name: Generate checksums attestation
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -145,5 +144,4 @@ jobs:
           INPUT_COMMITISH: ${{ github.sha }}
           INPUT_GITHUB_TOKEN: ${{ github.token }}
         run: >
-          node --experimental-transform-types
-          --disable-warning=ExperimentalWarning scripts/release.ts publish
+          node scripts/release.ts publish

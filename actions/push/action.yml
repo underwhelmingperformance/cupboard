@@ -311,6 +311,5 @@ runs:
         source "$GITHUB_ACTION_PATH/../read-session.sh"
         run_with_read_session \
           "$CUPBOARD_PATH" "$READ_SESSION_TARGET" "$READ_SESSION_VIEW" -- \
-          node --experimental-transform-types \
-            --disable-warning=ExperimentalWarning \
-            "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"
+          node \
+                        "$GITHUB_ACTION_PATH/../src/main.ts" "${args[@]}"
