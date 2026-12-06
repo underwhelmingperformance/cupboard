@@ -18,13 +18,14 @@ The release configuration uses one default name for two resources of one kind.
 with the same default name would both get the same live name.
 */
 export class DuplicateDefaultResourceNameError extends CliError {
-	constructor(
-		public readonly kind: EditableResourceKind,
-		public readonly resourceName: string
-	) {
+	public readonly kind: EditableResourceKind;
+	public readonly resourceName: string;
+	constructor(kind: EditableResourceKind, resourceName: string) {
 		super(
 			`The release configuration uses the ${kind} name ${resourceName} more than once, so the deploy cannot tell which existing ${kind} each reference should use. This is a fault in the release; please report it.`
 		);
+		this.kind = kind;
+		this.resourceName = resourceName;
 		this.name = 'DuplicateDefaultResourceNameError';
 	}
 }
@@ -38,10 +39,12 @@ that live name and keeps the default dead-letter queue name, so both names are
 the same.
 */
 export class DeadLetterQueueLoopError extends CliError {
-	constructor(public readonly queue: string) {
+	public readonly queue: string;
+	constructor(queue: string) {
 		super(
 			`The plan built from the existing deployment would make queue ${queue} its own dead-letter queue. Set a dead-letter queue on the control Worker's consumer of ${queue} in Cloudflare, then deploy again.`
 		);
+		this.queue = queue;
 		this.name = 'DeadLetterQueueLoopError';
 	}
 }

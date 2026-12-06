@@ -179,11 +179,14 @@ export class CommitCreditService {
 	// The binding is stable for the lifetime of this object, and release calls are
 	// frequent enough to justify parsing it once.
 	private budgetValue: number | undefined;
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {}
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private budget(): number {
-		this.budgetValue ??= commitEntryCreditBudget(this.context.env);
+		this.budgetValue ??= commitEntryCreditBudget(this.#context.env);
 
 		return this.budgetValue;
 	}
@@ -218,7 +221,7 @@ export class CommitCreditService {
 				break;
 			}
 
-			const socket = this.context.ctx.getWebSockets(sessionId)[0];
+			const socket = this.#context.ctx.getWebSockets(sessionId)[0];
 			const attachment =
 				socket === undefined ? undefined : readCommitSessionAttachment(socket);
 			const credit = countedCredit(attachment);
@@ -278,7 +281,7 @@ export class CommitCreditService {
 		let granted = 0;
 		this.rotation = [];
 
-		for (const socket of this.context.ctx.getWebSockets()) {
+		for (const socket of this.#context.ctx.getWebSockets()) {
 			const attachment = readCommitSessionAttachment(socket);
 			const credit = countedCredit(attachment);
 
@@ -312,7 +315,7 @@ export class CommitCreditService {
 	// peer completes the handshake. Later accounting and alarm passes must exclude
 	// its reclaimed balance and must not repeat the close if the peer never replies.
 	private markSessionClosing(sessionId: SessionId): void {
-		const socket = this.context.ctx.getWebSockets(sessionId)[0];
+		const socket = this.#context.ctx.getWebSockets(sessionId)[0];
 		const attachment =
 			socket === undefined ? undefined : readCommitSessionAttachment(socket);
 
@@ -418,7 +421,7 @@ export class CommitCreditService {
 			// session. Apply the legacy session limit here or a client could escape
 			// entry accounting on every socket up to the general socket ceiling.
 			if (
-				unpacedSessions(this.context.ctx.getWebSockets()) >=
+				unpacedSessions(this.#context.ctx.getWebSockets()) >=
 				maxUncreditedCommitSessions
 			) {
 				return 'refused';
@@ -570,7 +573,7 @@ export class CommitCreditService {
 	nextAuthenticationExpiry(): number | undefined {
 		let earliest: number | undefined;
 
-		for (const socket of this.context.ctx.getWebSockets()) {
+		for (const socket of this.#context.ctx.getWebSockets()) {
 			const attachment = readCommitSessionAttachment(socket);
 			const expiresAt = attachment?.authenticatedUntil;
 
@@ -611,7 +614,7 @@ export class CommitCreditService {
 	}
 
 	closeExpiredSessions(now: number): void {
-		for (const socket of this.context.ctx.getWebSockets()) {
+		for (const socket of this.#context.ctx.getWebSockets()) {
 			const attachment = readCommitSessionAttachment(socket);
 
 			if (attachment !== undefined && !isSessionClosing(attachment)) {
@@ -649,7 +652,7 @@ export class CommitCreditService {
 		// Rebuild the rotation before deciding whether unused credit has a waiter.
 		this.granted();
 
-		for (const socket of this.context.ctx.getWebSockets()) {
+		for (const socket of this.#context.ctx.getWebSockets()) {
 			const attachment = readCommitSessionAttachment(socket);
 
 			// The marker exists because a socket can remain listed after reclamation.

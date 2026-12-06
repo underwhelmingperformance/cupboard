@@ -39,8 +39,10 @@ sweep does not visit it.
 */
 export class GarbageCollectionInputs {
 	private readonly listingProjection: CacheListingProjection;
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {
+	constructor(context: ServerContext) {
+		this.#context = context;
 		this.listingProjection = new CacheListingProjection(context);
 	}
 
@@ -53,7 +55,7 @@ export class GarbageCollectionInputs {
 			>
 		>
 	): void {
-		this.context.db
+		this.#context.db
 			.insert(schema.garbageCollectionInputs)
 			.values({ cacheId: cache.id, ...set })
 			.onConflictDoUpdate({
@@ -72,7 +74,7 @@ export class GarbageCollectionInputs {
 	// reads that many and none does. A wrong answer only makes the cache scan
 	// once the interval allows.
 	private hasPassedDeadline(cache: ResolvedCache, now: IsoTimestamp): boolean {
-		const root = this.context.db
+		const root = this.#context.db
 			.select({ name: schema.retentionRoots.name })
 			.from(schema.retentionRoots)
 			.where(
@@ -89,7 +91,7 @@ export class GarbageCollectionInputs {
 		}
 
 		if (!this.listingProjection.isReady()) {
-			const passed = this.context.db.all<{ cacheId: number }>(sql`
+			const passed = this.#context.db.all<{ cacheId: number }>(sql`
 				SELECT cache_id AS cacheId
 				FROM retention_grace INDEXED BY retention_grace_retain_until_idx
 				WHERE retain_until <= ${now}
@@ -105,7 +107,7 @@ export class GarbageCollectionInputs {
 		const grace = schema.retentionGraceByDeadline;
 
 		return (
-			this.context.db
+			this.#context.db
 				.select({ storePathHash: grace.storePathHash })
 				.from(grace)
 				.where(and(eq(grace.cacheId, cache.id), lte(grace.retainUntil, now)))
@@ -118,7 +120,7 @@ export class GarbageCollectionInputs {
 	// Each lookup seeks the global index on the deadline.
 	private earliestDeadline():
 		{ readonly at: IsoTimestamp; readonly cacheId: CacheId } | undefined {
-		const root = this.context.db
+		const root = this.#context.db
 			.select({
 				at: schema.retentionRoots.expiresAt,
 				cacheId: schema.retentionRoots.cacheId
@@ -128,7 +130,7 @@ export class GarbageCollectionInputs {
 			.orderBy(asc(schema.retentionRoots.expiresAt))
 			.limit(1)
 			.get();
-		const grace = this.context.db
+		const grace = this.#context.db
 			.select({
 				at: schema.retentionGrace.retainUntil,
 				cacheId: schema.retentionGrace.cacheId
@@ -152,11 +154,11 @@ export class GarbageCollectionInputs {
 	private allowedAt(scanCompletedAt: IsoTimestamp | null | undefined): number {
 		return scanCompletedAt === null || scanCompletedAt === undefined
 			? 0
-			: Date.parse(scanCompletedAt) + minScanIntervalMs(this.context.env);
+			: Date.parse(scanCompletedAt) + minScanIntervalMs(this.#context.env);
 	}
 
 	state(cache: ResolvedCache): CollectionInputState | undefined {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({
 				inputsChanged: schema.garbageCollectionInputs.inputsChanged,
 				scanCompletedAt: schema.garbageCollectionInputs.scanCompletedAt
@@ -179,7 +181,7 @@ export class GarbageCollectionInputs {
 	nothing when the inputs are already marked.
 	*/
 	recordChange(cache: ResolvedCache): void {
-		this.context.db
+		this.#context.db
 			.insert(schema.garbageCollectionInputs)
 			.values({ cacheId: cache.id, inputsChanged: true })
 			.onConflictDoUpdate({
@@ -204,7 +206,7 @@ export class GarbageCollectionInputs {
 	progress. When `cacheId` is omitted, marks every cache.
 	*/
 	requestScan(cacheId?: CacheId): void {
-		this.context.db
+		this.#context.db
 			.update(schema.garbageCollectionInputs)
 			.set({ inputsChanged: true, scanCompletedAt: sql`null` })
 			.where(
@@ -245,7 +247,7 @@ export class GarbageCollectionInputs {
 	receives a write, or becomes live again, is visited again.
 	*/
 	forgetIfDeleted(cache: ResolvedCache): void {
-		const deleted = this.context.db
+		const deleted = this.#context.db
 			.select({ deletedAt: schema.cacheIdentities.deletedAt })
 			.from(schema.cacheIdentities)
 			.where(
@@ -260,7 +262,7 @@ export class GarbageCollectionInputs {
 			return;
 		}
 
-		this.context.db.run(sql`
+		this.#context.db.run(sql`
 			DELETE FROM garbage_collection_input
 			WHERE cache_id = ${cache.id}
 				AND NOT inputs_changed
@@ -294,7 +296,7 @@ export class GarbageCollectionInputs {
 	The cost does not depend on the number of caches.
 	*/
 	nextScanAt(): IsoTimestamp | undefined {
-		const changed = this.context.db
+		const changed = this.#context.db
 			.select({
 				scanCompletedAt: schema.garbageCollectionInputs.scanCompletedAt
 			})
@@ -307,7 +309,7 @@ export class GarbageCollectionInputs {
 		const owner =
 			deadline === undefined
 				? undefined
-				: this.context.db
+				: this.#context.db
 						.select({
 							scanCompletedAt: schema.garbageCollectionInputs.scanCompletedAt
 						})

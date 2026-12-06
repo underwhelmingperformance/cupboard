@@ -131,19 +131,23 @@ export interface BundleVerifyOptions extends VerifierOptions {
 }
 
 export class CertificateIdentityModeError extends UsageError {
-	constructor(public readonly identityModes: readonly string[]) {
+	public readonly identityModes: readonly string[];
+	constructor(identityModes: readonly string[]) {
 		super(
 			'Pass exactly one of --certificate-identity or --certificate-identity-regex'
 		);
+		this.identityModes = identityModes;
 		this.name = 'CertificateIdentityModeError';
 	}
 }
 
 export class CertificateIssuerModeError extends UsageError {
-	constructor(public readonly issuerModes: readonly string[]) {
+	public readonly issuerModes: readonly string[];
+	constructor(issuerModes: readonly string[]) {
 		super(
 			'Pass exactly one of --certificate-oidc-issuer or --certificate-oidc-issuer-regex'
 		);
+		this.issuerModes = issuerModes;
 		this.name = 'CertificateIssuerModeError';
 	}
 }
@@ -152,32 +156,41 @@ type CertificateRegexOption =
 	'--certificate-identity-regex' | '--certificate-oidc-issuer-regex';
 
 export class CertificatePatternError extends UsageError {
+	public readonly option: CertificateRegexOption;
+	public readonly pattern: string;
 	constructor(
-		public readonly option: CertificateRegexOption,
-		public readonly pattern: string,
+		option: CertificateRegexOption,
+		pattern: string,
 		cause: SyntaxError
 	) {
 		super(`Invalid ${option} regular expression: ${pattern}`, { cause });
+		this.option = option;
+		this.pattern = pattern;
 		this.name = 'CertificatePatternError';
 	}
 }
 
 export class AttestationSubjectMismatchError extends Error {
+	public readonly expectedSubjectDigest: string;
+	public readonly subjectDigests: readonly string[];
 	constructor(
-		public readonly expectedSubjectDigest: string,
-		public readonly subjectDigests: readonly string[]
+		expectedSubjectDigest: string,
+		subjectDigests: readonly string[]
 	) {
 		super('Verified attestation subject does not match the expected digest');
+		this.expectedSubjectDigest = expectedSubjectDigest;
+		this.subjectDigests = subjectDigests;
 		this.name = 'AttestationSubjectMismatchError';
 	}
 }
 
 export class AttestationPredicateTypeMismatchError extends Error {
-	constructor(
-		public readonly expectedPredicateType: string,
-		public readonly actualPredicateType: string
-	) {
+	public readonly expectedPredicateType: string;
+	public readonly actualPredicateType: string;
+	constructor(expectedPredicateType: string, actualPredicateType: string) {
 		super('Verified attestation predicate type does not match policy');
+		this.expectedPredicateType = expectedPredicateType;
+		this.actualPredicateType = actualPredicateType;
 		this.name = 'AttestationPredicateTypeMismatchError';
 	}
 }
@@ -198,15 +211,15 @@ prints). This error is also thrown when a root in the file contains a
 certificate or key that the verifier cannot load.
 */
 export class TrustedRootFormatError extends UsageError {
-	constructor(
-		public readonly file: string,
-		public readonly reason: TrustedRootFormatReason,
-		detail?: string
-	) {
+	public readonly file: string;
+	public readonly reason: TrustedRootFormatReason;
+	constructor(file: string, reason: TrustedRootFormatReason, detail?: string) {
 		super(
 			`Trusted-root file ${file} ${trustedRootFormatProblem(reason)}` +
 				(detail === undefined ? '' : `: ${detail}`)
 		);
+		this.file = file;
+		this.reason = reason;
 		this.name = 'TrustedRootFormatError';
 	}
 }
@@ -244,12 +257,14 @@ such log, so it would have no effect. `trustedRoot` is the trusted-root file,
 or undefined for the public-good Sigstore root.
 */
 export class IneffectiveCtlogThresholdError extends UsageError {
-	constructor(public readonly trustedRoot: string | undefined) {
+	public readonly trustedRoot: string | undefined;
+	constructor(trustedRoot: string | undefined) {
 		super(
 			trustedRoot === undefined
 				? '--ctlog-threshold 0 has no effect without --trusted-root: the public-good Sigstore root lists a certificate-transparency log, so it still requires a signed certificate timestamp'
 				: `--ctlog-threshold 0 has no effect: every trusted root in ${trustedRoot} lists a certificate-transparency log, so each one still requires a signed certificate timestamp`
 		);
+		this.trustedRoot = trustedRoot;
 		this.name = 'IneffectiveCtlogThresholdError';
 	}
 }
@@ -260,12 +275,14 @@ lists the failure for each root in file order, and the first failure is the
 error's `cause`.
 */
 export class TrustedRootsRejectedError extends Error {
-	constructor(public readonly failures: NonEmptyList<unknown>) {
+	public readonly failures: NonEmptyList<unknown>;
+	constructor(failures: NonEmptyList<unknown>) {
 		super(
 			`None of the ${String(failures.length)} trusted roots verified the bundle. ` +
 				`Their errors, in order: ${failures.map((failure) => failureMessage(failure)).join('; ')}`,
 			{ cause: failures[0] }
 		);
+		this.failures = failures;
 		this.name = 'TrustedRootsRejectedError';
 	}
 }
@@ -275,8 +292,10 @@ function failureMessage(failure: unknown): string {
 }
 
 export class AttestationBundleShapeError extends Error {
-	constructor(public readonly detail: string) {
+	public readonly detail: string;
+	constructor(detail: string) {
 		super(`Attestation bundle ${detail}`);
+		this.detail = detail;
 		this.name = 'AttestationBundleShapeError';
 	}
 }

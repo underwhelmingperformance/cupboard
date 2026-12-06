@@ -12,13 +12,14 @@ with this error. A timer that the code under test arms another way, such as
 with `setTimeout`, does not reach the class.
 */
 export class UnexpectedDeadlineError extends Error {
-	constructor(
-		public readonly milliseconds: number,
-		public readonly expectedMilliseconds: number
-	) {
+	public readonly milliseconds: number;
+	public readonly expectedMilliseconds: number;
+	constructor(milliseconds: number, expectedMilliseconds: number) {
 		super(
 			`The code armed a deadline of ${String(milliseconds)} ms, but the test expects ${String(expectedMilliseconds)} ms.`
 		);
+		this.milliseconds = milliseconds;
+		this.expectedMilliseconds = expectedMilliseconds;
 		this.name = 'UnexpectedDeadlineError';
 	}
 }
@@ -28,13 +29,14 @@ Identifies an attempt to expire a deadline when the number of matching armed
 deadlines is not one.
 */
 export class DeadlineSelectionError extends Error {
-	constructor(
-		public readonly matching: number,
-		public readonly armed: number
-	) {
+	public readonly matching: number;
+	public readonly armed: number;
+	constructor(matching: number, armed: number) {
 		super(
 			`Expected one armed deadline to expire, found ${String(matching)} of ${String(armed)} armed deadlines.`
 		);
+		this.matching = matching;
+		this.armed = armed;
 		this.name = 'DeadlineSelectionError';
 	}
 }
@@ -65,8 +67,11 @@ export class ManualDeadlineTimer {
 			this.#armed.delete(deadline);
 		};
 	};
+	public readonly expectedMilliseconds: number;
 
-	constructor(readonly expectedMilliseconds: number) {}
+	constructor(expectedMilliseconds: number) {
+		this.expectedMilliseconds = expectedMilliseconds;
+	}
 
 	#expireOne(matching: readonly ArmedDeadline[]): void {
 		const [deadline] = matching;

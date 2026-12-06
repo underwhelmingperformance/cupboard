@@ -23,16 +23,22 @@ export class ReferenceManifestInvalidError extends CliUsageError {
 }
 
 export class ReferenceSnapshotDivergedError extends CliError {
+	public readonly storePath: StorePathString;
+	public readonly expectedNarHash: string;
+	public readonly cacheNarHash: string;
 	constructor(
-		public readonly storePath: StorePathString,
-		public readonly expectedNarHash: string,
-		public readonly cacheNarHash: string
+		storePath: StorePathString,
+		expectedNarHash: string,
+		cacheNarHash: string
 	) {
 		super(
 			`The destination cache serves ${storePath} with NAR hash ` +
 				`${cacheNarHash}, but the reference manifest specifies ${expectedNarHash}. ` +
 				'Refresh the reference manifest before publishing the runtime closure.'
 		);
+		this.storePath = storePath;
+		this.expectedNarHash = expectedNarHash;
+		this.cacheNarHash = cacheNarHash;
 		this.name = 'ReferenceSnapshotDivergedError';
 	}
 }

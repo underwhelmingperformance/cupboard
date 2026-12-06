@@ -359,8 +359,10 @@ async function driveDrainDuringCommit(
 type ParkedEnding = 'finish' | 'fail' | 'abort';
 
 class ParkedVerdictFailure extends Error {
-	constructor(public readonly uploadId: UploadId) {
+	public readonly uploadId: UploadId;
+	constructor(uploadId: UploadId) {
 		super(`The parked application of upload ${uploadId} failed.`);
+		this.uploadId = uploadId;
 		this.name = 'ParkedVerdictFailure';
 	}
 }

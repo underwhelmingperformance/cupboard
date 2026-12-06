@@ -1223,7 +1223,6 @@ describe('tenantRpc', () => {
 								source === 'declared'
 									? '{}'
 									: `${'a'.repeat(4 * 1024)}\n[response body truncated]`,
-								undefined,
 								{ cause }
 							),
 				exitCode: expected

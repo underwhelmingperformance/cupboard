@@ -81,14 +81,16 @@ interface VerifyOptions {
 }
 
 export class InvalidVerifierThresholdError extends CliUsageError {
-	constructor(
-		public readonly option: string,
-		public readonly value: string,
-		public readonly minimum: number
-	) {
+	public readonly option: string;
+	public readonly value: string;
+	public readonly minimum: number;
+	constructor(option: string, value: string, minimum: number) {
 		super(
 			`Invalid ${option} (expected an integer of at least ${String(minimum)}): ${value}`
 		);
+		this.option = option;
+		this.value = value;
+		this.minimum = minimum;
 		this.name = 'InvalidVerifierThresholdError';
 	}
 }

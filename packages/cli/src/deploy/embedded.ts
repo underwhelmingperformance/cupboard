@@ -32,8 +32,10 @@ const payloadSchema = z.object({
 });
 
 export class EmbeddedArtifactError extends Error {
-	constructor(public readonly detail: string) {
+	public readonly detail: string;
+	constructor(detail: string) {
 		super(`Could not load the embedded Workers: ${detail}`);
+		this.detail = detail;
 		this.name = 'EmbeddedArtifactError';
 	}
 }

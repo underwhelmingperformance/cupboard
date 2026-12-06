@@ -110,14 +110,13 @@ export abstract class CliUsageError extends CliError {
 }
 
 export class UploadRequestLimitExceededError extends CliUsageError {
-	constructor(
-		readonly maxPaths: number,
-		options?: ErrorOptions
-	) {
+	public readonly maxPaths: number;
+	constructor(maxPaths: number, options?: ErrorOptions) {
 		super(
 			`The upload request is too large. Send at most ${String(maxPaths)} paths per request.`,
 			options
 		);
+		this.maxPaths = maxPaths;
 		this.name = 'UploadRequestLimitExceededError';
 	}
 }
@@ -127,12 +126,12 @@ The server refused a new access key because it would exceed a limit. The
 message says what to do for each limit.
 */
 export class AccessKeyLimitExceededError extends CliError {
-	constructor(
-		readonly limit: AccessKeyLimit,
-		readonly maximum: number,
-		options?: ErrorOptions
-	) {
+	public readonly limit: AccessKeyLimit;
+	public readonly maximum: number;
+	constructor(limit: AccessKeyLimit, maximum: number, options?: ErrorOptions) {
 		super(accessKeyLimitAdvice(limit, maximum), options);
+		this.limit = limit;
+		this.maximum = maximum;
 		this.name = 'AccessKeyLimitExceededError';
 	}
 }
@@ -156,11 +155,10 @@ The server refused to create or act on an access key. The message says why
 and what to do.
 */
 export class AccessKeyRefusedError extends CliError {
-	constructor(
-		readonly problem: AccessKeyRefusalProblem,
-		options?: ErrorOptions
-	) {
+	public readonly problem: AccessKeyRefusalProblem;
+	constructor(problem: AccessKeyRefusalProblem, options?: ErrorOptions) {
 		super(accessKeyRefusalAdvice(problem), options);
+		this.problem = problem;
 		this.name = 'AccessKeyRefusedError';
 	}
 }
@@ -190,8 +188,10 @@ export class CliAbortError extends CliError {
 }
 
 export class SigningKeyNotFoundError extends CliError {
-	constructor(public readonly id: string) {
+	public readonly id: string;
+	constructor(id: string) {
 		super(`Signing key '${id}' was not found.`);
+		this.id = id;
 		this.name = 'SigningKeyNotFoundError';
 	}
 }
@@ -203,10 +203,9 @@ listed under the wrong one, is detected here before the deploy changes
 anything.
 */
 export class MisclassifiedD1MigrationsError extends CliError {
-	constructor(
-		public readonly expected: readonly string[],
-		public readonly found: readonly string[]
-	) {
+	public readonly expected: readonly string[];
+	public readonly found: readonly string[];
+	constructor(expected: readonly string[], found: readonly string[]) {
 		const position = expected.findIndex((name, index) => name !== found[index]);
 		const first = position === -1 ? expected.length : position;
 		const listed = new Set(expected);
@@ -217,6 +216,8 @@ export class MisclassifiedD1MigrationsError extends CliError {
 		super(
 			`The D1 migrations do not match the schema transitions. They first differ at position ${String(first + 1)}, where the transitions list ${expected[first] ?? '(nothing)'} and the artifact contains ${found[first] ?? '(nothing)'}. Missing from the artifact: ${missing.join(', ') || '(none)'}. Listed by no transition: ${unlisted.join(', ') || '(none)'}. Add each new migration to a new transition at the end of schemaTransitions (@cupboard/protocol/deployment), in name order; a released transition's migrations must not change.`
 		);
+		this.expected = expected;
+		this.found = found;
 		this.name = 'MisclassifiedD1MigrationsError';
 	}
 }
@@ -250,14 +251,20 @@ it at the deployed release, because `completedBy` can be older than the
 deployed release, and deploying it would then be a downgrade.
 */
 export class TransitionIncompleteError extends CliError {
+	public readonly transition: string;
+	public readonly dependent: string;
+	public readonly completedBy: string | undefined;
 	constructor(
-		public readonly transition: string,
-		public readonly dependent: string,
-		public readonly completedBy: string | undefined
+		transition: string,
+		dependent: string,
+		completedBy: string | undefined
 	) {
 		super(
 			`The '${dependent}' schema transition can expand only after '${transition}' is complete, and D1 does not record '${transition}' as complete. First complete '${transition}' by running cupboard deploy with ${completingReleases(transition, completedBy, dependent)}. If the deployed release is one of these, rerun its cupboard deploy to complete '${transition}'. Then deploy this build.`
 		);
+		this.transition = transition;
+		this.dependent = dependent;
+		this.completedBy = completedBy;
 		this.name = 'TransitionIncompleteError';
 	}
 }
@@ -271,13 +278,14 @@ anything. Either a migration was added to a released transition, or the
 records disagree with the migrations that ran.
 */
 export class TransitionMigrationsMissingError extends CliError {
-	constructor(
-		public readonly transition: string,
-		public readonly migrations: readonly string[]
-	) {
+	public readonly transition: string;
+	public readonly migrations: readonly string[];
+	constructor(transition: string, migrations: readonly string[]) {
 		super(
 			`The deployment records the '${transition}' schema transition as complete, in deployment_transition or through the deployment_phase row, but these D1 migrations of the transition have not been applied: ${migrations.join(', ')}. If this build added them to a released transition, move each to a new transition in @cupboard/protocol/deployment. Otherwise the records disagree with d1_migrations; check which migrations ran before you change either.`
 		);
+		this.transition = transition;
+		this.migrations = migrations;
 		this.name = 'TransitionMigrationsMissingError';
 	}
 }
@@ -289,10 +297,12 @@ error, so this happens only when `prepareTransitions` did not run. Running
 the whole deploy again applies the expand migrations before the upload.
 */
 export class TransitionNotExpandedError extends CliError {
-	constructor(public readonly transition: string) {
+	public readonly transition: string;
+	constructor(transition: string) {
 		super(
 			`The '${transition}' schema transition has not expanded, so the deploy cannot apply its contract migrations. Re-run cupboard deploy, which applies expand migrations before it uploads the Workers.`
 		);
+		this.transition = transition;
 		this.name = 'TransitionNotExpandedError';
 	}
 }
@@ -308,15 +318,16 @@ The deploy has already uploaded the Workers when it throws this. Running the
 deploy again once the rollout has finished applies the contract migrations.
 */
 export class WorkersNotServingBuildError extends CliError {
-	constructor(
-		public readonly scripts: readonly string[],
-		public readonly buildVersion: string
-	) {
+	public readonly scripts: readonly string[];
+	public readonly buildVersion: string;
+	constructor(scripts: readonly string[], buildVersion: string) {
 		const verb = scripts.length === 1 ? 'is' : 'are';
 
 		super(
 			`${scripts.join(' and ')} ${verb} not serving ${buildVersion} from a single version, so the deploy stopped before applying contract migrations or waking tenants. Re-run the deploy once the rollout has finished.`
 		);
+		this.scripts = scripts;
+		this.buildVersion = buildVersion;
 		this.name = 'WorkersNotServingBuildError';
 	}
 }
@@ -358,14 +369,15 @@ export class LocalStepUnreachedError extends CliError {
 	The pending tenants that the error lists.
 	*/
 	readonly stragglers: readonly string[];
+	public readonly shortfall: LocalStepShortfall;
+	public readonly url?: URL;
 
-	constructor(
-		readonly shortfall: LocalStepShortfall,
-		readonly url?: URL
-	) {
+	constructor(shortfall: LocalStepShortfall, url?: URL) {
 		const reading = readShortfall(shortfall);
 
 		super(reading.message);
+		this.shortfall = shortfall;
+		this.url = url;
 		this.name = 'LocalStepUnreachedError';
 		this.pending = reading.pending;
 		this.requiredStep = reading.requiredStep;
@@ -436,28 +448,34 @@ function namedTenants(stragglers: readonly string[], pending: number): string {
 }
 
 export class TrustRuleFileConflictError extends CliUsageError {
-	constructor(public readonly options: readonly string[]) {
+	public readonly options: readonly string[];
+	constructor(options: readonly string[]) {
 		super(
 			`--from-file contains the whole rule, so it can't be combined with ${options.join(', ')}.`
 		);
+		this.options = options;
 		this.name = 'TrustRuleFileConflictError';
 	}
 }
 
 export class TrustRuleOptionsRequiredError extends CliUsageError {
-	constructor(public readonly options: readonly string[]) {
+	public readonly options: readonly string[];
+	constructor(options: readonly string[]) {
 		super(
 			`A trust rule needs ${options.join(' and ')}. Pass them, or pass the whole rule with --from-file.`
 		);
+		this.options = options;
 		this.name = 'TrustRuleOptionsRequiredError';
 	}
 }
 
 export class TrustGrantsFileConflictError extends CliUsageError {
-	constructor(public readonly options: readonly string[]) {
+	public readonly options: readonly string[];
+	constructor(options: readonly string[]) {
 		super(
 			`--from-file contains the grants to add, so it can't be combined with ${options.join(', ')}.`
 		);
+		this.options = options;
 		this.name = 'TrustGrantsFileConflictError';
 	}
 }
@@ -477,10 +495,13 @@ for every token that it accepts. `grants` lists those requested grants, and
 `descriptions` describes each of them as the extension plan does.
 */
 export class TrustRuleGrantsPermittedError extends CliUsageError {
+	public readonly id: TrustRuleId;
+	public readonly grants: readonly PermittedGrant[];
+	public readonly descriptions: readonly string[];
 	constructor(
-		public readonly id: TrustRuleId,
-		public readonly grants: readonly PermittedGrant[],
-		public readonly descriptions: readonly string[]
+		id: TrustRuleId,
+		grants: readonly PermittedGrant[],
+		descriptions: readonly string[]
 	) {
 		super(
 			[
@@ -488,6 +509,9 @@ export class TrustRuleGrantsPermittedError extends CliUsageError {
 				...descriptions.map((description) => `- ${description}`)
 			].join('\n')
 		);
+		this.id = id;
+		this.grants = grants;
+		this.descriptions = descriptions;
 		this.name = 'TrustRuleGrantsPermittedError';
 	}
 }
@@ -498,28 +522,34 @@ The trust rule accepts GitHub Actions tokens without an exact
 grants to such a rule.
 */
 export class TrustRuleRepositoryPinRequiredError extends CliUsageError {
-	constructor(public readonly id: TrustRuleId) {
+	public readonly id: TrustRuleId;
+	constructor(id: TrustRuleId) {
 		super(
 			`Trust rule ${id} accepts GitHub Actions tokens without an exact repository_id or repository_owner_id claim, so grants cannot be added to it. Add a rule that pins the repository and has all the grants that you need, then remove this rule.`
 		);
+		this.id = id;
 		this.name = 'TrustRuleRepositoryPinRequiredError';
 	}
 }
 
 export class TrustRuleDisabledError extends CliUsageError {
-	constructor(public readonly id: TrustRuleId) {
+	public readonly id: TrustRuleId;
+	constructor(id: TrustRuleId) {
 		super(
 			`Trust rule ${id} is disabled, and a disabled rule cannot be extended. Add a new rule with the grants that you need.`
 		);
+		this.id = id;
 		this.name = 'TrustRuleDisabledError';
 	}
 }
 
 export class OwnerTrustRuleImmutableError extends CliUsageError {
-	constructor(public readonly id: TrustRuleId) {
+	public readonly id: TrustRuleId;
+	constructor(id: TrustRuleId) {
 		super(
 			`Trust rule ${id} is the tenant's owner rule, which cannot be changed. Add a separate rule with the grants that you need.`
 		);
+		this.id = id;
 		this.name = 'OwnerTrustRuleImmutableError';
 	}
 }
@@ -531,45 +561,46 @@ a rule that was disabled in the meantime.
 */
 export class TrustRuleChangedError extends CliError {
 	override readonly humanMessage: string;
+	public readonly id: TrustRuleId;
 
-	constructor(
-		public readonly id: TrustRuleId,
-		options?: ErrorOptions
-	) {
+	constructor(id: TrustRuleId, options?: ErrorOptions) {
 		super(
 			`Trust rule ${id} changed or was disabled after this command read it. Review the rule and run the command again.`,
 			options
 		);
+		this.id = id;
 		this.name = 'TrustRuleChangedError';
 		this.humanMessage = this.message;
 	}
 }
 
 export class InvalidCacheNameError extends CliUsageError {
-	constructor(public readonly cache: string) {
+	public readonly cache: string;
+	constructor(cache: string) {
 		super(`Invalid cache name: ${cache}`);
+		this.cache = cache;
 		this.name = 'InvalidCacheNameError';
 	}
 }
 
 export class InvalidCacheTargetUrlError extends CliUsageError {
-	constructor(
-		public readonly value: string,
-		options?: { readonly cause: unknown }
-	) {
+	public readonly value: string;
+	constructor(value: string, options?: { readonly cause: unknown }) {
 		super(`Invalid cache URL: ${value}`, options);
+		this.value = value;
 		this.name = 'InvalidCacheTargetUrlError';
 	}
 }
 
 export class CacheTargetConflictError extends CliUsageError {
-	constructor(
-		public readonly tenantUrl: string,
-		public readonly cache: string
-	) {
+	public readonly tenantUrl: string;
+	public readonly cache: string;
+	constructor(tenantUrl: string, cache: string) {
 		super(
 			`The URL already selects cache '${cache}', so do not supply another cache name.`
 		);
+		this.tenantUrl = tenantUrl;
+		this.cache = cache;
 		this.name = 'CacheTargetConflictError';
 	}
 }
@@ -584,13 +615,19 @@ export class CacheDefaultsTenantUrlRequiredError extends CliUsageError {
 }
 
 export class CacheTargetPayloadRequiredError extends CliUsageError {
+	public readonly target: {
+		readonly tenantUrl: URL;
+		readonly cache: { readonly kind: 'named'; readonly name: string };
+	};
+	public readonly payloadDescription: string;
+	public readonly cacheUrl: URL;
 	constructor(
-		public readonly target: {
+		target: {
 			readonly tenantUrl: URL;
 			readonly cache: { readonly kind: 'named'; readonly name: string };
 		},
-		public readonly payloadDescription: string,
-		public readonly cacheUrl: URL
+		payloadDescription: string,
+		cacheUrl: URL
 	) {
 		const name = target.cache.name;
 
@@ -598,26 +635,33 @@ export class CacheTargetPayloadRequiredError extends CliUsageError {
 			`Cache '${name}' exists, so Cupboard treated '${name}' as the cache target, but the command still requires ${payloadDescription}. ` +
 				`Use './${name}' to pass a local path to the default cache, or select the cache explicitly with ${cacheUrl.href}.`
 		);
+		this.target = target;
+		this.payloadDescription = payloadDescription;
+		this.cacheUrl = cacheUrl;
 		this.name = 'CacheTargetPayloadRequiredError';
 	}
 }
 
 export class CacheTargetPayloadCountError extends CliUsageError {
-	constructor(
-		public readonly actual: number,
-		public readonly maximum: number,
-		public readonly payloadDescription: string
-	) {
+	public readonly actual: number;
+	public readonly maximum: number;
+	public readonly payloadDescription: string;
+	constructor(actual: number, maximum: number, payloadDescription: string) {
 		super(
 			`Too many positional arguments: expected at most ${String(maximum)} for ${payloadDescription}, received ${String(actual)}.`
 		);
+		this.actual = actual;
+		this.maximum = maximum;
+		this.payloadDescription = payloadDescription;
 		this.name = 'CacheTargetPayloadCountError';
 	}
 }
 
 export class CommandPayloadRequiredError extends CliUsageError {
-	constructor(public readonly payloadDescription: string) {
+	public readonly payloadDescription: string;
+	constructor(payloadDescription: string) {
 		super(`The command requires ${payloadDescription}.`);
+		this.payloadDescription = payloadDescription;
 		this.name = 'CommandPayloadRequiredError';
 	}
 }
@@ -632,132 +676,150 @@ export class NamedCacheTargetRequiredError extends CliUsageError {
 }
 
 export class InvalidCachePriorityError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid cache priority (expected a non-negative integer): ${value}`);
+		this.value = value;
 		this.name = 'InvalidCachePriorityError';
 	}
 }
 
 export class InvalidCacheRetirementChoiceError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid retirement choice (expected true or false): ${value}`);
+		this.value = value;
 		this.name = 'InvalidCacheRetirementChoiceError';
 	}
 }
 
 export class InvalidCacheAccessModeError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid cache access mode (expected public or private): ${value}`);
+		this.value = value;
 		this.name = 'InvalidCacheAccessModeError';
 	}
 }
 
 export class InvalidRootNameError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid root name: ${value}`);
+		this.value = value;
 		this.name = 'InvalidRootNameError';
 	}
 }
 
 export class InvalidAudienceError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid --audience (expected a non-empty string): ${value}`);
+		this.value = value;
 		this.name = 'InvalidAudienceError';
 	}
 }
 
 export class InvalidStoreUriError extends CliUsageError {
-	constructor(
-		public readonly value: string,
-		options?: { readonly cause: unknown }
-	) {
+	public readonly value: string;
+	constructor(value: string, options?: { readonly cause: unknown }) {
 		super(
 			`Invalid --store (expected an ssh-ng:// URI with an SSH destination): ${value}`,
 			options
 		);
+		this.value = value;
 		this.name = 'InvalidStoreUriError';
 	}
 }
 
 export class InvalidClaimError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid --claim (expected key=value): ${value}`);
+		this.value = value;
 		this.name = 'InvalidClaimError';
 	}
 }
 
 export class InvalidUploadConcurrencyError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`Invalid --upload-concurrency (expected a positive integer): ${value}`
 		);
+		this.value = value;
 		this.name = 'InvalidUploadConcurrencyError';
 	}
 }
 
 export class InvalidCohortTargetsFileError extends CliUsageError {
-	constructor(
-		public readonly path: string,
-		detail: string
-	) {
+	public readonly path: string;
+	constructor(path: string, detail: string) {
 		super(`Invalid cohort targets file ${path}: ${detail}`);
+		this.path = path;
 		this.name = 'InvalidCohortTargetsFileError';
 	}
 }
 
 export class InvalidMeasureTargetsFileError extends CliUsageError {
-	constructor(
-		public readonly path: string,
-		detail: string
-	) {
+	public readonly path: string;
+	constructor(path: string, detail: string) {
 		super(`Invalid measure targets file ${path}: ${detail}`);
+		this.path = path;
 		this.name = 'InvalidMeasureTargetsFileError';
 	}
 }
 
 export class InvalidDurationError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`Invalid duration (expected a value like "7d", "12h" or "30m", units s, m, h, d, w): ${value}`
 		);
+		this.value = value;
 		this.name = 'InvalidDurationError';
 	}
 }
 
 export class InvalidTtlError extends CliUsageError {
-	constructor(
-		public readonly value: string,
-		public readonly minSeconds: number,
-		public readonly maxSeconds: number
-	) {
+	public readonly value: string;
+	public readonly minSeconds: number;
+	public readonly maxSeconds: number;
+	constructor(value: string, minSeconds: number, maxSeconds: number) {
 		super(
 			`TTL must be between ${String(minSeconds)} and ${String(maxSeconds)} seconds: ${value}`
 		);
+		this.value = value;
+		this.minSeconds = minSeconds;
+		this.maxSeconds = maxSeconds;
 		this.name = 'InvalidTtlError';
 	}
 }
 
 export class InvalidIdleCloseError extends CliUsageError {
-	constructor(
-		public readonly value: string,
-		public readonly minSeconds: number,
-		public readonly maxSeconds: number
-	) {
+	public readonly value: string;
+	public readonly minSeconds: number;
+	public readonly maxSeconds: number;
+	constructor(value: string, minSeconds: number, maxSeconds: number) {
 		super(
 			`Idle lifetime must be between ${String(minSeconds)} and ${String(maxSeconds)} seconds: ${value}`
 		);
+		this.value = value;
+		this.minSeconds = minSeconds;
+		this.maxSeconds = maxSeconds;
 		this.name = 'InvalidIdleCloseError';
 	}
 }
 
 export class InvalidGraceError extends CliUsageError {
-	constructor(
-		public readonly value: string,
-		public readonly maxSeconds: number
-	) {
+	public readonly value: string;
+	public readonly maxSeconds: number;
+	constructor(value: string, maxSeconds: number) {
 		super(
 			`Grace must be between 0 and ${String(maxSeconds)} seconds: ${value}`
 		);
+		this.value = value;
+		this.maxSeconds = maxSeconds;
 		this.name = 'InvalidGraceError';
 	}
 }
@@ -770,30 +832,35 @@ export class RootRetentionOptionError extends CliUsageError {
 }
 
 export class RootRetentionOptionConflictError extends CliUsageError {
-	constructor(
-		public readonly left = '--ttl',
-		public readonly right = '--permanent'
-	) {
+	public readonly left: string;
+	public readonly right: string;
+	constructor(left = '--ttl', right = '--permanent') {
 		super(`${left} and ${right} cannot be used together.`);
+		this.left = left;
+		this.right = right;
 		this.name = 'RootRetentionOptionConflictError';
 	}
 }
 
 export class InvalidWaitTimeoutError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`--wait-timeout must be at least 1 second; use --no-wait to skip waiting: ${value}`
 		);
+		this.value = value;
 		this.name = 'InvalidWaitTimeoutError';
 	}
 }
 
 export class InvalidWorkerUrlError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`Invalid Worker URL: ${value}. ` +
 				'Expected a URL like https://cupboard.example.workers.dev.'
 		);
+		this.value = value;
 		this.name = 'InvalidWorkerUrlError';
 	}
 }
@@ -819,23 +886,24 @@ Requests to a cupboard URL can contain tokens and access keys, which an
 on-path observer could read over plain HTTP.
 */
 export class InsecureWorkerUrlError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`Worker URL must use https://. http:// is allowed only for localhost, 127.0.0.1 and [::1]: ${value}`
 		);
+		this.value = value;
 		this.name = 'InsecureWorkerUrlError';
 	}
 }
 
 export class UnreachableHostError extends CliError {
-	constructor(
-		public readonly host: string,
-		cause: Error
-	) {
+	public readonly host: string;
+	constructor(host: string, cause: Error) {
 		const underlying = cause.cause;
 		const detail = (underlying instanceof Error ? underlying : cause).message;
 
 		super(`Could not reach ${host}: ${detail}`);
+		this.host = host;
 		this.name = 'UnreachableHostError';
 		this.cause = cause;
 	}
@@ -890,6 +958,9 @@ may already have replaced the refresh token. A later renewal with it inside
 the window can still return the replacement.
 */
 export class SessionRenewalUnconfirmedError extends CliError {
+	public readonly host: string;
+	public readonly attempts: number;
+	public readonly windowMs: number;
 	/**
 	@param host The host of the session's server.
 	@param attempts The number of refresh requests in this renewal.
@@ -897,16 +968,14 @@ export class SessionRenewalUnconfirmedError extends CliError {
 	attempt.
 	@param cause The failure of the last attempt.
 	*/
-	constructor(
-		public readonly host: string,
-		public readonly attempts: number,
-		public readonly windowMs: number,
-		cause: Error
-	) {
+	constructor(host: string, attempts: number, windowMs: number, cause: Error) {
 		super(
 			`The CLI could not confirm the session renewal with ${host}. It can repeat the renewal until ${windowSeconds(windowMs)} seconds after the first attempt, so run the command again now. If it reports that it can no longer renew the session, run \`cupboard login\`.`,
 			{ cause }
 		);
+		this.host = host;
+		this.attempts = attempts;
+		this.windowMs = windowMs;
 		this.name = 'SessionRenewalUnconfirmedError';
 	}
 
@@ -924,21 +993,21 @@ CLI does not send the token again. Code that handles a missing session
 handles this error too.
 */
 export class SessionRenewalExpiredError extends OwnerLoginRequiredError {
+	public readonly host: string;
+	public readonly windowMs: number;
 	/**
 	@param host The host of the session's server.
 	@param windowMs The length of the window, from the start of the first
 	attempt.
 	@param cause The failure of the last attempt, if this renewal made one.
 	*/
-	constructor(
-		public readonly host: string,
-		public readonly windowMs: number,
-		cause?: Error
-	) {
+	constructor(host: string, windowMs: number, cause?: Error) {
 		super({
 			message: `The CLI could not confirm the session renewal with ${host} within ${windowSeconds(windowMs)} seconds of its first attempt, so it can no longer renew the session. Run \`cupboard login\`.`,
 			cause
 		});
+		this.host = host;
+		this.windowMs = windowMs;
 		this.name = 'SessionRenewalExpiredError';
 	}
 }
@@ -986,10 +1055,12 @@ export class AdminApiTransientError extends CliError {
 	refusal stated a delay.
 	*/
 	public readonly retryAfterSeconds: number | undefined;
+	public readonly status: AdminApiTransientStatus;
+	public readonly code: string;
 
 	constructor(
-		public readonly status: AdminApiTransientStatus,
-		public readonly code: string,
+		status: AdminApiTransientStatus,
+		code: string,
 		options?: ErrorOptions & { readonly retryAfterSeconds?: number }
 	) {
 		super(
@@ -1000,6 +1071,8 @@ export class AdminApiTransientError extends CliError {
 			}`,
 			options
 		);
+		this.status = status;
+		this.code = code;
 		this.name = 'AdminApiTransientError';
 		this.retryAfterSeconds = options?.retryAfterSeconds;
 	}
@@ -1019,11 +1092,10 @@ export const overQuotaAdvice =
 	'let garbage collection delete the paths that they kept.';
 
 export class QuotaExceededError extends CliError {
-	constructor(
-		public readonly detail: string,
-		options?: ErrorOptions
-	) {
+	public readonly detail: string;
+	constructor(detail: string, options?: ErrorOptions) {
 		super(`${quotaExplanation(detail)} ${overQuotaAdvice}`, options);
+		this.detail = detail;
 		this.name = 'QuotaExceededError';
 	}
 }
@@ -1044,13 +1116,15 @@ removal has begun. Removal runs to completion, so the tenant's next status
 can only be `offboarded`.
 */
 export class TenantOffboardingError extends CliError {
-	constructor(public readonly tenant: TenantId) {
+	public readonly tenant: TenantId;
+	constructor(tenant: TenantId) {
 		super(
 			`Tenant ${tenant} is being removed, so its status and quota can no ` +
 				'longer be changed. Removal cannot be undone. `cupboard tenant list` ' +
 				'shows the tenant as `offboarding` until removal finishes, then ' +
 				'`offboarded`.'
 		);
+		this.tenant = tenant;
 		this.name = 'TenantOffboardingError';
 	}
 }
@@ -1062,10 +1136,12 @@ after `retryAfterSeconds` publishes it.
 */
 export class TenantMembershipUnpublishedError extends CliError {
 	override readonly humanMessage: string;
+	public readonly tenant: TenantId;
+	public readonly retryAfterSeconds: number;
 
 	constructor(
-		public readonly tenant: TenantId,
-		public readonly retryAfterSeconds: number,
+		tenant: TenantId,
+		retryAfterSeconds: number,
 		options?: ErrorOptions
 	) {
 		super(
@@ -1074,6 +1150,8 @@ export class TenantMembershipUnpublishedError extends CliError {
 				'again to publish it.',
 			options
 		);
+		this.tenant = tenant;
+		this.retryAfterSeconds = retryAfterSeconds;
 		this.name = 'TenantMembershipUnpublishedError';
 		this.humanMessage = this.message;
 	}
@@ -1090,12 +1168,10 @@ failed in another way, which is then the cause. The tenant exists.
 */
 export class TenantCreateIncompleteError extends CliError {
 	override readonly humanMessage: string;
+	public readonly tenant: TenantId;
+	public readonly attempts: number;
 
-	constructor(
-		public readonly tenant: TenantId,
-		public readonly attempts: number,
-		options?: ErrorOptions
-	) {
+	constructor(tenant: TenantId, attempts: number, options?: ErrorOptions) {
 		super(
 			`Tenant ${tenant} exists, but the deployment could not publish its ` +
 				`membership after ${String(attempts)} attempts, so requests to it ` +
@@ -1103,6 +1179,8 @@ export class TenantCreateIncompleteError extends CliError {
 				'membership of every tenant.',
 			options
 		);
+		this.tenant = tenant;
+		this.attempts = attempts;
 		this.name = 'TenantCreateIncompleteError';
 		this.humanMessage = this.message;
 	}
@@ -1112,39 +1190,54 @@ export class TenantCreateIncompleteError extends CliError {
 The operator asked for a quota below what the tenant already stores.
 */
 export class QuotaBelowUsageError extends CliError {
-	constructor(
-		public readonly tenant: TenantId,
-		public readonly usedBytes: number
-	) {
+	public readonly tenant: TenantId;
+	public readonly usedBytes: number;
+	constructor(tenant: TenantId, usedBytes: number) {
 		super(
 			`Tenant ${tenant} already stores ${formatBytes(usedBytes)} ` +
 				`(${String(usedBytes)} bytes), which is more than the requested ` +
 				"quota. Choose a larger quota, or ask the tenant's administrators to " +
 				'free some space first.'
 		);
+		this.tenant = tenant;
+		this.usedBytes = usedBytes;
 		this.name = 'QuotaBelowUsageError';
 	}
 }
 
+export type CupboardHttpErrorOptions = ErrorOptions & {
+	// Cloudflare's per-request ray id from the response, when present. It
+	// identifies the matching server-side log entry.
+	readonly ray?: string;
+};
+
 export class CupboardHttpError extends CliError {
 	readonly oauthError: OAuthErrorResponse | undefined;
+	public readonly method: string;
+	public readonly path: string;
+	public readonly status: number;
+	public readonly body: string;
+	public readonly ray?: string;
 
 	constructor(
-		public readonly method: string,
-		public readonly path: string,
-		public readonly status: number,
-		public readonly body: string,
-		// Cloudflare's per-request ray id from the response, when present. It
-		// identifies the matching server-side log entry.
-		public readonly ray?: string,
-		options?: ErrorOptions
+		method: string,
+		path: string,
+		status: number,
+		body: string,
+		options?: CupboardHttpErrorOptions
 	) {
-		const rayNote = ray === undefined ? '' : ` (Cloudflare ray ${ray})`;
+		const rayNote =
+			options?.ray === undefined ? '' : ` (Cloudflare ray ${options.ray})`;
 
 		super(
 			`${method} ${path} failed with ${String(status)}: ${body}${rayNote}`,
 			options
 		);
+		this.method = method;
+		this.path = path;
+		this.status = status;
+		this.body = body;
+		this.ray = options?.ray;
 		this.name = 'CupboardHttpError';
 		this.oauthError = parseOAuthErrorBody(body);
 	}
@@ -1192,75 +1285,85 @@ export class CupboardHttpError extends CliError {
 }
 
 export class PushNarMetadataMismatchError extends CliError {
+	public readonly storePath: string;
+	public readonly expectedNarHash: string;
+	public readonly actualNarHash: string;
+	public readonly expectedNarSize: number;
+	public readonly actualNarSize: number;
 	constructor(
-		public readonly storePath: string,
-		public readonly expectedNarHash: string,
-		public readonly actualNarHash: string,
-		public readonly expectedNarSize: number,
-		public readonly actualNarSize: number
+		storePath: string,
+		expectedNarHash: string,
+		actualNarHash: string,
+		expectedNarSize: number,
+		actualNarSize: number
 	) {
 		super(
 			`Computed NAR metadata does not match local Nix metadata: ${storePath}`
 		);
+		this.storePath = storePath;
+		this.expectedNarHash = expectedNarHash;
+		this.actualNarHash = actualNarHash;
+		this.expectedNarSize = expectedNarSize;
+		this.actualNarSize = actualNarSize;
 		this.name = 'PushNarMetadataMismatchError';
 	}
 }
 
 export class BuildOutputDivergedError extends CliError {
-	constructor(
-		public readonly storePath: string,
-		public readonly localNarHash: string,
-		public readonly cacheNarHash: string
-	) {
+	public readonly storePath: string;
+	public readonly localNarHash: string;
+	public readonly cacheNarHash: string;
+	constructor(storePath: string, localNarHash: string, cacheNarHash: string) {
 		super(
 			`The build store holds ${storePath} with NAR hash ${localNarHash}, but ` +
 				`the destination cache serves ${cacheNarHash}. The same store path was ` +
 				'realised with different bytes.'
 		);
+		this.storePath = storePath;
+		this.localNarHash = localNarHash;
+		this.cacheNarHash = cacheNarHash;
 		this.name = 'BuildOutputDivergedError';
 	}
 }
 
 export abstract class CupboardResponseError extends CliError {
-	protected constructor(
-		public readonly path: string,
-		message: string
-	) {
+	public readonly path: string;
+	protected constructor(path: string, message: string) {
 		super(message);
+		this.path = path;
 	}
 }
 
 export class MalformedResponseError extends CupboardResponseError {
-	constructor(
-		path: string,
-		public override readonly cause: SyntaxError
-	) {
+	public readonly cause: SyntaxError;
+	constructor(path: string, cause: SyntaxError) {
 		super(path, `Response from ${path} was not valid JSON`);
+		this.cause = cause;
 		this.name = 'MalformedResponseError';
 	}
 }
 
 export class ResponseSchemaMismatchError extends CupboardResponseError {
-	constructor(
-		path: string,
-		public override readonly cause: z.ZodError
-	) {
+	public readonly cause: z.ZodError;
+	constructor(path: string, cause: z.ZodError) {
 		super(
 			path,
 			`Response from ${path} did not match the expected schema:\n${z.prettifyError(cause)}`
 		);
+		this.cause = cause;
 		this.name = 'ResponseSchemaMismatchError';
 	}
 }
 
 export class UnexpectedUploadDecisionError extends CliError {
-	constructor(
-		public readonly storePathHash: string,
-		public readonly narHash: string
-	) {
+	public readonly storePathHash: string;
+	public readonly narHash: string;
+	constructor(storePathHash: string, narHash: string) {
 		super(
 			`Upload decision did not match a prepared path: ${storePathHash} ${narHash}`
 		);
+		this.storePathHash = storePathHash;
+		this.narHash = narHash;
 		this.name = 'UnexpectedUploadDecisionError';
 	}
 }
@@ -1271,14 +1374,20 @@ export type UploadNegotiationMismatch = 'missing' | 'duplicate' | 'unexpected';
 A negotiate or preview response that does not match its request.
 */
 export class UploadNegotiationMismatchError extends CliError {
+	public readonly mismatch: UploadNegotiationMismatch;
+	public readonly storePathHash: string;
+	public readonly narHash: string;
 	constructor(
-		public readonly mismatch: UploadNegotiationMismatch,
-		public readonly storePathHash: string,
-		public readonly narHash: string
+		mismatch: UploadNegotiationMismatch,
+		storePathHash: string,
+		narHash: string
 	) {
 		super(
 			`Upload negotiation response mismatch (${mismatch} decision): ${storePathHash} ${narHash}`
 		);
+		this.mismatch = mismatch;
+		this.storePathHash = storePathHash;
+		this.narHash = narHash;
 		this.name = 'UploadNegotiationMismatchError';
 	}
 }
@@ -1289,13 +1398,14 @@ path of its request. `storePath` is the first store path, or store-path hash,
 that the response did not answer as requested.
 */
 export class PathResponseMismatchError extends CliError {
-	constructor(
-		public readonly procedure: string,
-		public readonly storePath: string
-	) {
+	public readonly procedure: string;
+	public readonly storePath: string;
+	constructor(procedure: string, storePath: string) {
 		super(
 			`The ${procedure} response does not match its request at ${storePath}`
 		);
+		this.procedure = procedure;
+		this.storePath = storePath;
 		this.name = 'PathResponseMismatchError';
 	}
 }
@@ -1306,8 +1416,10 @@ The server refuses such entries in one request, and the results of entries in
 different requests could not be told apart.
 */
 export class DuplicateBuildInputsEntryError extends CliError {
-	constructor(public readonly storePath: string) {
+	public readonly storePath: string;
+	constructor(storePath: string) {
 		super(`The build inputs to record list ${storePath} more than once`);
+		this.storePath = storePath;
 		this.name = 'DuplicateBuildInputsEntryError';
 	}
 }
@@ -1315,11 +1427,12 @@ export class DuplicateBuildInputsEntryError extends CliError {
 export type UploadVerificationStatus = 'mismatch' | 'over-quota' | 'absent';
 
 export class UploadVerificationFailedError extends CliError {
-	constructor(
-		public readonly uploadId: string,
-		public readonly status: UploadVerificationStatus
-	) {
+	public readonly uploadId: string;
+	public readonly status: UploadVerificationStatus;
+	constructor(uploadId: string, status: UploadVerificationStatus) {
 		super(uploadVerificationMessage(status));
+		this.uploadId = uploadId;
+		this.status = status;
 		this.name = 'UploadVerificationFailedError';
 	}
 
@@ -1334,10 +1447,12 @@ the rest of the push, and the push stops without negotiating its remaining
 paths.
 */
 export class CacheRemovedError extends CliError {
-	constructor(public readonly cacheName: string) {
+	public readonly cacheName: string;
+	constructor(cacheName: string) {
 		super(
 			`The cache ${cacheName} was removed while this push was running, so the push stopped. Pushing again creates a new, empty cache ${cacheName} with default settings.`
 		);
+		this.cacheName = cacheName;
 		this.name = 'CacheRemovedError';
 	}
 }
@@ -1359,12 +1474,14 @@ function uploadVerificationMessage(status: UploadVerificationStatus): string {
 }
 
 export class UploadGraceFactsUnsupportedError extends CliError {
-	constructor(public override readonly cause: Error) {
+	public readonly cause: Error;
+	constructor(cause: Error) {
 		super(
 			'This operation requires upload grace facts, but the server did not ' +
 				'acknowledge that capability. Upgrade the server before publishing ' +
 				'without retention or using this preview.'
 		);
+		this.cause = cause;
 		this.name = 'UploadGraceFactsUnsupportedError';
 	}
 }
@@ -1434,9 +1551,11 @@ Some paths of a push failed. The error's exit status comes from
 */
 export class PushIncompleteError extends CliError {
 	readonly failedPaths: readonly string[];
+	public readonly push: IncompletePush;
 
-	constructor(public readonly push: IncompletePush) {
+	constructor(push: IncompletePush) {
 		super(`${incompletePushOutcome(push)} ${pushRetryAdvice(push)}`);
+		this.push = push;
 		this.name = 'PushIncompleteError';
 		this.failedPaths = push.failures.map((failure) => failure.path);
 	}
@@ -1521,11 +1640,13 @@ function pushRetryAdvice({
 }
 
 export class PathsNotConfirmedError extends CliError {
-	constructor(public readonly storePaths: readonly string[]) {
+	public readonly storePaths: readonly string[];
+	constructor(storePaths: readonly string[]) {
 		super(
 			`${String(storePaths.length)} path(s) were not confirmed (not present ` +
 				`in the cache): ${storePaths.join(', ')}`
 		);
+		this.storePaths = storePaths;
 		this.name = 'PathsNotConfirmedError';
 	}
 }
@@ -1537,26 +1658,29 @@ A confirm request failed after the server had checked some of the paths.
 extended retention deadline.
 */
 export class ConfirmIncompleteError extends CliCausedError {
-	constructor(
-		public readonly checkedPaths: number,
-		public readonly totalPaths: number,
-		public override readonly cause: unknown
-	) {
+	public readonly checkedPaths: number;
+	public readonly totalPaths: number;
+	public readonly cause: unknown;
+	constructor(checkedPaths: number, totalPaths: number, cause: unknown) {
 		super(
 			`${String(checkedPaths)} of ${String(totalPaths)} paths were checked ` +
 				`before a confirm request failed; paths reported confirmed are ` +
 				`already extended`
 		);
+		this.checkedPaths = checkedPaths;
+		this.totalPaths = totalPaths;
+		this.cause = cause;
 		this.name = 'ConfirmIncompleteError';
 	}
 }
 
 export class CommitSocketProtocolError extends CliError {
-	constructor(
-		public readonly path: string,
-		public readonly detail: string
-	) {
+	public readonly path: string;
+	public readonly detail: string;
+	constructor(path: string, detail: string) {
 		super(`Commit over ${path} broke protocol: ${detail}`);
+		this.path = path;
+		this.detail = detail;
 		this.name = 'CommitSocketProtocolError';
 	}
 }
@@ -1567,13 +1691,14 @@ handshake does not. The client chose its protocol from the credential
 response, so it cannot continue on this socket.
 */
 export class CommitSocketCapabilityMismatchError extends CliError {
-	constructor(
-		public readonly path: string,
-		public readonly capability: string
-	) {
+	public readonly path: string;
+	public readonly capability: string;
+	constructor(path: string, capability: string) {
 		super(
 			`The upload credential advertised ${capability}, but the commit socket at ${path} did not. A proxy between the CLI and the deployment may remove the x-cupboard-commit-capabilities header from the WebSocket handshake, or the deployment may have changed during the push. Check that the header reaches the CLI, then run the push again.`
 		);
+		this.path = path;
+		this.capability = capability;
 		this.name = 'CommitSocketCapabilityMismatchError';
 	}
 }
@@ -1595,16 +1720,15 @@ export class TokenProviderError extends CliError {
 // as the nested cause. A successful connection that grants no credit has no
 // nested cause.
 export class CommitCapacityQueuedError extends CliError {
-	constructor(
-		public readonly ahead?: number,
-		options?: { readonly cause?: Error }
-	) {
+	public readonly ahead?: number;
+	constructor(options?: { readonly ahead?: number; readonly cause?: Error }) {
 		super(
-			ahead === undefined
+			options?.ahead === undefined
 				? 'The server did not grant commit capacity'
-				: `The server last reported ${String(ahead)} session(s) ahead`,
+				: `The server last reported ${String(options.ahead)} session(s) ahead`,
 			options
 		);
+		this.ahead = options?.ahead;
 		this.name = 'CommitCapacityQueuedError';
 	}
 }
@@ -1614,15 +1738,23 @@ export class CommitCapacityQueuedError extends CliError {
 // error. `totalWaitedSeconds` sums all such periods for diagnostics. Only queued
 // paths fail; paths already committing are unaffected.
 export class CommitCapacityTimeoutError extends CliError {
+	public readonly timeoutSeconds: number;
+	public readonly waitedSeconds: number;
+	public readonly cause: CommitCapacityQueuedError;
+	public readonly totalWaitedSeconds?: number;
 	constructor(
-		public readonly timeoutSeconds: number,
-		public readonly waitedSeconds: number,
-		public override readonly cause: CommitCapacityQueuedError,
-		public readonly totalWaitedSeconds?: number
+		timeoutSeconds: number,
+		waitedSeconds: number,
+		cause: CommitCapacityQueuedError,
+		totalWaitedSeconds?: number
 	) {
 		super(
 			`Timed out after ${String(waitedSeconds)}s of a ${String(timeoutSeconds)}s budget waiting to commit`
 		);
+		this.timeoutSeconds = timeoutSeconds;
+		this.waitedSeconds = waitedSeconds;
+		this.cause = cause;
+		this.totalWaitedSeconds = totalWaitedSeconds;
 		this.name = 'CommitCapacityTimeoutError';
 	}
 
@@ -1632,13 +1764,14 @@ export class CommitCapacityTimeoutError extends CliError {
 }
 
 export class UploadWaitTimeoutError extends CliError {
-	constructor(
-		public readonly pending: number,
-		public readonly timeoutSeconds: number
-	) {
+	public readonly pending: number;
+	public readonly timeoutSeconds: number;
+	constructor(pending: number, timeoutSeconds: number) {
 		super(
 			`Timed out after ${String(timeoutSeconds)}s waiting for ${String(pending)} upload(s) to become servable. Verification may still finish; retry the push later, and contact the cache operator if the delay persists.`
 		);
+		this.pending = pending;
+		this.timeoutSeconds = timeoutSeconds;
 		this.name = 'UploadWaitTimeoutError';
 	}
 
@@ -1648,46 +1781,53 @@ export class UploadWaitTimeoutError extends CliError {
 }
 
 export class AttestationBundleInvalidError extends CliError {
+	public readonly path: string;
 	constructor(
-		public readonly path: string,
+		path: string,
 		detail = 'expected a Sigstore bundle containing a DSSE envelope with an in-toto statement'
 	) {
 		super(`Invalid attestation bundle ${path}: ${detail}`);
+		this.path = path;
 		this.name = 'AttestationBundleInvalidError';
 	}
 }
 
 export class AttestationSubjectNotPushedError extends CliError {
-	constructor(
-		public readonly path: string,
-		public readonly subjectDigests: readonly string[]
-	) {
+	public readonly path: string;
+	public readonly subjectDigests: readonly string[];
+	constructor(path: string, subjectDigests: readonly string[]) {
 		super(
 			`Attestation bundle ${path} has subjects outside the selected paths: ${subjectDigests.join(', ')}`
 		);
+		this.path = path;
+		this.subjectDigests = subjectDigests;
 		this.name = 'AttestationSubjectNotPushedError';
 	}
 }
 
 export class AttestationDivergedPathError extends CliError {
-	constructor(
-		public readonly storePath: string,
-		public readonly localNarHash: string,
-		public readonly cacheNarHash: string
-	) {
+	public readonly storePath: string;
+	public readonly localNarHash: string;
+	public readonly cacheNarHash: string;
+	constructor(storePath: string, localNarHash: string, cacheNarHash: string) {
 		super(
 			`Attestation describes ${storePath} as ${localNarHash}, but the cache ` +
 				`holds ${cacheNarHash} for it: the same store path was realised with ` +
 				`different bytes, so the attestation cannot attach. Delete the cached ` +
 				`path and push again, or drop the attestation.`
 		);
+		this.storePath = storePath;
+		this.localNarHash = localNarHash;
+		this.cacheNarHash = cacheNarHash;
 		this.name = 'AttestationDivergedPathError';
 	}
 }
 
 export class AttestationUploadUnavailableError extends CliError {
-	constructor(public readonly method: string) {
+	public readonly method: string;
+	constructor(method: string) {
 		super(`Push client does not support attestation uploads: ${method}`);
+		this.method = method;
 		this.name = 'AttestationUploadUnavailableError';
 	}
 }
@@ -1703,10 +1843,13 @@ export class AttestationBundleTransportUnavailableError extends CliError {
 }
 
 export class AttestationBundleResponseMismatchError extends CliError {
+	public readonly operation: 'negotiation' | 'attachment';
+	public readonly mismatch: 'missing' | 'duplicate' | 'unexpected';
+	public readonly identity: string;
 	constructor(
-		public readonly operation: 'negotiation' | 'attachment',
-		public readonly mismatch: 'missing' | 'duplicate' | 'unexpected',
-		public readonly identity: string
+		operation: 'negotiation' | 'attachment',
+		mismatch: 'missing' | 'duplicate' | 'unexpected',
+		identity: string
 	) {
 		const detail = {
 			missing: 'omitted the requested result for',
@@ -1714,27 +1857,33 @@ export class AttestationBundleResponseMismatchError extends CliError {
 			unexpected: 'returned an unrequested result for'
 		}[mismatch];
 		super(`Attestation ${operation} ${detail} ${identity}`);
+		this.operation = operation;
+		this.mismatch = mismatch;
+		this.identity = identity;
 		this.name = 'AttestationBundleResponseMismatchError';
 	}
 }
 
 export class AttestationPathUnservableError extends CliError {
-	constructor(public readonly storePathHash: string) {
+	public readonly storePathHash: string;
+	constructor(storePathHash: string) {
 		super(
 			`The cache no longer serves ${storePathHash}; attachment was not recorded`
 		);
+		this.storePathHash = storePathHash;
 		this.name = 'AttestationPathUnservableError';
 	}
 }
 
 export class UnexpectedAttestationDecisionError extends CliError {
-	constructor(
-		public readonly storePathHash: string,
-		public readonly digest: string
-	) {
+	public readonly storePathHash: string;
+	public readonly digest: string;
+	constructor(storePathHash: string, digest: string) {
 		super(
 			`No prepared attestation bundle matches the server decision: ${storePathHash} ${digest}`
 		);
+		this.storePathHash = storePathHash;
+		this.digest = digest;
 		this.name = 'UnexpectedAttestationDecisionError';
 	}
 }
@@ -1743,14 +1892,20 @@ export type AttestationNegotiationMismatch =
 	'missing' | 'duplicate' | 'unexpected';
 
 export class AttestationNegotiationMismatchError extends CliError {
+	public readonly mismatch: AttestationNegotiationMismatch;
+	public readonly storePathHash: string;
+	public readonly digest: string;
 	constructor(
-		public readonly mismatch: AttestationNegotiationMismatch,
-		public readonly storePathHash: string,
-		public readonly digest: string
+		mismatch: AttestationNegotiationMismatch,
+		storePathHash: string,
+		digest: string
 	) {
 		super(
 			attestationNegotiationMismatchMessage(mismatch, storePathHash, digest)
 		);
+		this.mismatch = mismatch;
+		this.storePathHash = storePathHash;
+		this.digest = digest;
 		this.name = 'AttestationNegotiationMismatchError';
 	}
 }
@@ -1778,17 +1933,25 @@ function attestationNegotiationMismatchMessage(
 }
 
 export class AttestationAttachResponseMismatchError extends CliError {
+	public readonly expectedStorePathHash: string;
+	public readonly expectedDigest: string;
+	public readonly actualStorePathHash: string;
+	public readonly actualDigest: string;
 	constructor(
-		public readonly expectedStorePathHash: string,
-		public readonly expectedDigest: string,
-		public readonly actualStorePathHash: string,
-		public readonly actualDigest: string
+		expectedStorePathHash: string,
+		expectedDigest: string,
+		actualStorePathHash: string,
+		actualDigest: string
 	) {
 		super(
 			'Attestation attach response did not match its negotiated bundle: ' +
 				`expected ${expectedStorePathHash} ${expectedDigest}, ` +
 				`received ${actualStorePathHash} ${actualDigest}`
 		);
+		this.expectedStorePathHash = expectedStorePathHash;
+		this.expectedDigest = expectedDigest;
+		this.actualStorePathHash = actualStorePathHash;
+		this.actualDigest = actualDigest;
 		this.name = 'AttestationAttachResponseMismatchError';
 	}
 }
@@ -1810,10 +1973,10 @@ export class AttestAttachBundleRequiredError extends CliUsageError {
 }
 
 export class NoRetainConflictError extends CliUsageError {
-	constructor(
-		public readonly flag: '--root' | '--roots-file' | '--ttl' | '--permanent'
-	) {
+	public readonly flag: '--root' | '--roots-file' | '--ttl' | '--permanent';
+	constructor(flag: '--root' | '--roots-file' | '--ttl' | '--permanent') {
 		super(`--no-retain cannot be combined with ${flag}`);
+		this.flag = flag;
 		this.name = 'NoRetainConflictError';
 	}
 }
@@ -1826,8 +1989,10 @@ export class RunRootTtlWithoutRunRootError extends CliUsageError {
 }
 
 export class RunRootRetentionWithoutRunRootError extends CliUsageError {
-	constructor(public readonly option: '--run-root-permanent') {
+	public readonly option: '--run-root-permanent';
+	constructor(option: '--run-root-permanent') {
 		super(`${option} requires --run-root`);
+		this.option = option;
 		this.name = 'RunRootRetentionWithoutRunRootError';
 	}
 }
@@ -1858,17 +2023,21 @@ export class OidcRetentionChoiceRequiredError extends CliUsageError {
 }
 
 export class InvalidReuseViewPriorityError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid priority (expected a non-negative integer): ${value}`);
+		this.value = value;
 		this.name = 'InvalidReuseViewPriorityError';
 	}
 }
 
 export class InvalidReuseViewSelectorError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`Invalid reuse-view selector (expected default, all, all-named, cache:<name> or prefix:<prefix>): ${value}`
 		);
+		this.value = value;
 		this.name = 'InvalidReuseViewSelectorError';
 	}
 }
@@ -1881,18 +2050,21 @@ export class ReuseViewSelectorRequiredError extends CliUsageError {
 }
 
 export class CacheInfoUnavailableError extends CliError {
-	constructor(
-		public readonly target: URL,
-		public readonly status: number
-	) {
+	public readonly target: URL;
+	public readonly status: number;
+	constructor(target: URL, status: number) {
 		super(`${target} answered HTTP ${String(status)}`);
+		this.target = target;
+		this.status = status;
 		this.name = 'CacheInfoUnavailableError';
 	}
 }
 
 export class CacheInfoRateLimitedError extends CliError {
-	constructor(public readonly target: URL) {
+	public readonly target: URL;
+	constructor(target: URL) {
 		super(`${target} rate limited the nix-cache-info request`);
+		this.target = target;
 		this.name = 'CacheInfoRateLimitedError';
 	}
 
@@ -1902,13 +2074,14 @@ export class CacheInfoRateLimitedError extends CliError {
 }
 
 export class CacheInfoServerError extends CliError {
-	constructor(
-		public readonly target: URL,
-		public readonly status: number
-	) {
+	public readonly target: URL;
+	public readonly status: number;
+	constructor(target: URL, status: number) {
 		super(
 			`${target} answered HTTP ${String(status)} while serving nix-cache-info`
 		);
+		this.target = target;
+		this.status = status;
 		this.name = 'CacheInfoServerError';
 	}
 
@@ -1918,15 +2091,19 @@ export class CacheInfoServerError extends CliError {
 }
 
 export class CacheInfoTimeoutError extends CliError {
+	public readonly target: URL;
+	public readonly timeoutMs: number;
 	constructor(
-		public readonly target: URL,
-		public readonly timeoutMs: number,
+		target: URL,
+		timeoutMs: number,
 		options: { readonly cause: unknown }
 	) {
 		super(
 			`${target} did not answer nix-cache-info within ${String(timeoutMs)}ms`,
 			{ cause: options.cause }
 		);
+		this.target = target;
+		this.timeoutMs = timeoutMs;
 		this.name = 'CacheInfoTimeoutError';
 	}
 
@@ -1936,13 +2113,12 @@ export class CacheInfoTimeoutError extends CliError {
 }
 
 export class CacheInfoUnparsableError extends CliError {
-	constructor(
-		public readonly target: URL,
-		options: { readonly cause: unknown }
-	) {
+	public readonly target: URL;
+	constructor(target: URL, options: { readonly cause: unknown }) {
 		super(`${target} did not answer with a parsable nix-cache-info body`, {
 			cause: options.cause
 		});
+		this.target = target;
 		this.name = 'CacheInfoUnparsableError';
 	}
 }
@@ -1953,13 +2129,15 @@ never replaces stored state, so the drifted steps are reported and left in
 place, and the non-zero exit makes the divergence visible to scripts and CI.
 */
 export class GithubSetupDriftError extends CliError {
-	constructor(public readonly steps: readonly string[]) {
+	public readonly steps: readonly string[];
+	constructor(steps: readonly string[]) {
 		super(
 			`Stored tenant state differs from what github setup would write: ${steps.join(', ')}. ` +
 				'Each drift row above lists the diverging fields. Setup never replaces ' +
 				'stored state, so resolve each drift row (for a trust rule, remove ' +
 				'it with `cupboard oidc-trust remove`) and re-run setup.'
 		);
+		this.steps = steps;
 		this.name = 'GithubSetupDriftError';
 	}
 }
@@ -1983,11 +2161,13 @@ Publication by reference never reads the NAR from a local store, so there are
 no bytes to send. The tenant was expected to hold the blob already.
 */
 export class ReferenceUploadRequiredError extends CliError {
-	constructor(public readonly storePath: string) {
+	public readonly storePath: string;
+	constructor(storePath: string) {
 		super(
 			`${storePath} is published by reference, but the destination demanded ` +
 				'an upload; the tenant was expected to hold the blob'
 		);
+		this.storePath = storePath;
 		this.name = 'ReferenceUploadRequiredError';
 	}
 }
@@ -1998,10 +2178,8 @@ private reference sources. The refusal does not say which grant failed, so
 the push reports the read grants as the likely cause.
 */
 export class ReferenceSourceReadRefusedError extends CliError {
-	constructor(
-		public readonly sources: readonly URL[],
-		options?: ErrorOptions
-	) {
+	public readonly sources: readonly URL[];
+	constructor(sources: readonly URL[], options?: ErrorOptions) {
 		super(
 			`The trust rule refused this push's token request, which includes ` +
 				`read access to ${sources.map((source) => source.href).join(', ')}. ` +
@@ -2010,6 +2188,7 @@ export class ReferenceSourceReadRefusedError extends CliError {
 				'`cupboard github check` to find and repair the missing grant.',
 			options
 		);
+		this.sources = sources;
 		this.name = 'ReferenceSourceReadRefusedError';
 	}
 
@@ -2022,14 +2201,15 @@ export class ReferenceSourceReadRefusedError extends CliError {
 The reference source served metadata for a different store path.
 */
 export class ReferencePathMismatchError extends CliError {
-	constructor(
-		public readonly requestedStorePath: string,
-		public readonly servedStorePath: string
-	) {
+	public readonly requestedStorePath: string;
+	public readonly servedStorePath: string;
+	constructor(requestedStorePath: string, servedStorePath: string) {
 		super(
 			`the reference source served metadata for ${servedStorePath} when ` +
 				`${requestedStorePath} was requested`
 		);
+		this.requestedStorePath = requestedStorePath;
+		this.servedStorePath = servedStorePath;
 		this.name = 'ReferencePathMismatchError';
 	}
 }
@@ -2038,11 +2218,12 @@ export class ReferencePathMismatchError extends CliError {
 The reference source did not serve the requested narinfo.
 */
 export class NarInfoUnavailableError extends CliError {
-	constructor(
-		public readonly target: URL,
-		public readonly status: number
-	) {
+	public readonly target: URL;
+	public readonly status: number;
+	constructor(target: URL, status: number) {
 		super(`${target} answered HTTP ${String(status)} for the narinfo`);
+		this.target = target;
+		this.status = status;
 		this.name = 'NarInfoUnavailableError';
 	}
 }
@@ -2051,13 +2232,12 @@ export class NarInfoUnavailableError extends CliError {
 The reference source served a body that does not parse as a narinfo.
 */
 export class NarInfoUnparsableError extends CliError {
-	constructor(
-		public readonly target: URL,
-		options: { readonly cause: unknown }
-	) {
+	public readonly target: URL;
+	constructor(target: URL, options: { readonly cause: unknown }) {
 		super(`${target} did not answer with a parsable narinfo body`, {
 			cause: options.cause
 		});
+		this.target = target;
 		this.name = 'NarInfoUnparsableError';
 	}
 }
@@ -2069,19 +2249,23 @@ publishing authority granted by the rule. The github commands therefore
 require the exact claim, including its ref.
 */
 export class WorkflowReferenceUnpinnedError extends CliUsageError {
-	constructor(public readonly reference: string) {
+	public readonly reference: string;
+	constructor(reference: string) {
 		super(
 			`--workflow-ref must be the exact job_workflow_ref claim including its '@<ref>'; got '${reference}'`
 		);
+		this.reference = reference;
 		this.name = 'WorkflowReferenceUnpinnedError';
 	}
 }
 
 export class WorkflowReferenceMalformedError extends CliUsageError {
-	constructor(public readonly reference: string) {
+	public readonly reference: string;
+	constructor(reference: string) {
 		super(
 			`--workflow-ref must name a direct .github/workflows/*.yml or *.yaml file; got '${reference}'`
 		);
+		this.reference = reference;
 		this.name = 'WorkflowReferenceMalformedError';
 	}
 }
@@ -2092,13 +2276,14 @@ that pins a mutable ref also trusts every future edit to the workflow. The
 GitHub mutations require explicit opt-in for a branch workflow reference.
 */
 export class WorkflowReferenceMutableError extends CliUsageError {
-	constructor(
-		public readonly reference: string,
-		public readonly pin: string
-	) {
+	public readonly reference: string;
+	public readonly pin: string;
+	constructor(reference: string, pin: string) {
 		super(
 			`--workflow-ref must pin a full commit id or an immutable release tag; an exact refs/heads/<branch> reference requires --allow-branch-workflow and accepts future workflow edits; got '${pin}' in '${reference}'`
 		);
+		this.reference = reference;
+		this.pin = pin;
 		this.name = 'WorkflowReferenceMutableError';
 	}
 }
@@ -2110,13 +2295,14 @@ Anywhere else the wildcard cannot match any ref, so the reference is refused
 rather than stored as a rule that no token can satisfy.
 */
 export class WorkflowReferenceTagPatternError extends CliUsageError {
-	constructor(
-		public readonly reference: string,
-		public readonly pin: string
-	) {
+	public readonly reference: string;
+	public readonly pin: string;
+	constructor(reference: string, pin: string) {
 		super(
 			`--workflow-ref with '*' must pin a tag pattern 'refs/tags/<glob>'; got '${pin}' in '${reference}'`
 		);
+		this.reference = reference;
+		this.pin = pin;
 		this.name = 'WorkflowReferenceTagPatternError';
 	}
 }
@@ -2127,19 +2313,23 @@ actually run. Tag patterns describe a wider setup policy and cannot identify
 that release.
 */
 export class WorkflowReferenceExactRequiredError extends CliUsageError {
-	constructor(public readonly reference: string) {
+	public readonly reference: string;
+	constructor(reference: string) {
 		super(
 			`github check --workflow-ref must name the exact release tag or full commit id currently used by the caller; got tag pattern '${reference}'`
 		);
+		this.reference = reference;
 		this.name = 'WorkflowReferenceExactRequiredError';
 	}
 }
 
 export class WorkflowReferenceNotFoundError extends CliUsageError {
-	constructor(public readonly reference: string) {
+	public readonly reference: string;
+	constructor(reference: string) {
 		super(
 			`--workflow-ref does not resolve to a workflow file or published release on GitHub: '${reference}'`
 		);
+		this.reference = reference;
 		this.name = 'WorkflowReferenceNotFoundError';
 	}
 }
@@ -2157,10 +2347,8 @@ pages have their markers. The hourly refresh writes the markers that are
 missing, but it does not rewrite a marker that exists.
 */
 export class MembershipRebuildError extends CliCausedError {
-	constructor(
-		public readonly rebuiltTenants: number,
-		options: { readonly cause: unknown }
-	) {
+	public readonly rebuiltTenants: number;
+	constructor(rebuiltTenants: number, options: { readonly cause: unknown }) {
 		super(
 			`The tenant membership rebuild failed after ${String(rebuiltTenants)} ` +
 				'tenants. The hourly membership refresh writes markers that are ' +
@@ -2170,6 +2358,7 @@ export class MembershipRebuildError extends CliCausedError {
 				'deploy` again to retry the rebuild.',
 			{ cause: options.cause }
 		);
+		this.rebuiltTenants = rebuiltTenants;
 		this.name = 'MembershipRebuildError';
 	}
 }
@@ -2180,15 +2369,16 @@ returned a cursor that does not come after `after`. Following it would request
 the same page again.
 */
 export class MembershipRebuildStalledError extends CliError {
-	constructor(
-		public readonly after: string,
-		public readonly cursor: string
-	) {
+	public readonly after: string;
+	public readonly cursor: string;
+	constructor(after: string, cursor: string) {
 		super(
 			`The tenant membership rebuild returned the cursor ${cursor} after ` +
 				`${after}, which does not advance. The rebuild stopped. Report ` +
 				'this as a server defect.'
 		);
+		this.after = after;
+		this.cursor = cursor;
 		this.name = 'MembershipRebuildStalledError';
 	}
 }
@@ -2199,8 +2389,9 @@ applied. The result report names each rule that stayed behind; the non-zero
 exit tells scripts the cleanup is incomplete.
 */
 export class GithubSetupRemovalError extends CliCausedError {
+	public readonly ruleIds: readonly string[];
 	constructor(
-		public readonly ruleIds: readonly string[],
+		ruleIds: readonly string[],
 		options: { readonly cause: unknown }
 	) {
 		super(
@@ -2210,6 +2401,7 @@ export class GithubSetupRemovalError extends CliCausedError {
 				'Remove each with `cupboard oidc-trust remove` or re-run setup.',
 			{ cause: options.cause }
 		);
+		this.ruleIds = ruleIds;
 		this.name = 'GithubSetupRemovalError';
 	}
 }
@@ -2237,10 +2429,13 @@ hooks. GitHub answers 404 for a token that cannot see the hooks and 403 for
 a token without the permission.
 */
 export class GithubWebhookPermissionError extends CliError {
+	public readonly repository: string;
+	public readonly access: GithubWebhookAccess;
+	public readonly isTokenSet: boolean;
 	constructor(
-		public readonly repository: string,
-		public readonly access: GithubWebhookAccess,
-		public readonly isTokenSet: boolean,
+		repository: string,
+		access: GithubWebhookAccess,
+		isTokenSet: boolean,
 		options?: ErrorOptions
 	) {
 		super(
@@ -2249,6 +2444,9 @@ export class GithubWebhookPermissionError extends CliError {
 				: `No GitHub token is set. Set GH_TOKEN or GITHUB_TOKEN to a token with the repository permission "Webhooks: ${access}" for ${repository}.`,
 			options
 		);
+		this.repository = repository;
+		this.access = access;
+		this.isTokenSet = isTokenSet;
 		this.name = 'GithubWebhookPermissionError';
 	}
 
@@ -2263,15 +2461,15 @@ the repository's hooks first, and a token without access to the repository
 fails there, so a later 404 means that the hook no longer exists.
 */
 export class GithubHookNotFoundError extends CliError {
-	constructor(
-		public readonly repository: string,
-		public readonly hookId: number,
-		options?: ErrorOptions
-	) {
+	public readonly repository: string;
+	public readonly hookId: number;
+	constructor(repository: string, hookId: number, options?: ErrorOptions) {
 		super(
 			`Hook ${String(hookId)} of ${repository} no longer exists on GitHub. Run \`cupboard github setup\` to create the hook again.`,
 			options
 		);
+		this.repository = repository;
+		this.hookId = hookId;
 		this.name = 'GithubHookNotFoundError';
 	}
 }
@@ -2308,14 +2506,15 @@ export class WebhookKeyResponseError extends CliError {
 GitHub recorded a non-2xx status for the ping that setup sent to the hook.
 */
 export class GithubWebhookPingFailedError extends CliError {
-	constructor(
-		public readonly hookId: number,
-		public readonly status: number
-	) {
+	public readonly hookId: number;
+	public readonly status: number;
+	constructor(hookId: number, status: number) {
 		super(
 			`GitHub's ping to hook ${String(hookId)} received HTTP ${String(status)}. ` +
 				'Run `cupboard github check` to see the hook and its deliveries.'
 		);
+		this.hookId = hookId;
+		this.status = status;
 		this.name = 'GithubWebhookPingFailedError';
 	}
 }
@@ -2325,10 +2524,12 @@ An access-key option or variable has a value that is not an access key. These
 options accept only access keys; an access token is refused.
 */
 export class InvalidAccessKeyError extends CliUsageError {
-	constructor(public readonly source: string) {
+	public readonly source: string;
+	constructor(source: string) {
 		super(
 			`${source} must be an access key, as \`cupboard access-key create\` prints it (cupboard_ak_...)`
 		);
+		this.source = source;
 		this.name = 'InvalidAccessKeyError';
 	}
 }
@@ -2356,8 +2557,10 @@ export class InvalidCacheAccessKeysError extends CliUsageError {
 Each access key must match a cache selected for the Nix configuration.
 */
 export class UnknownCacheAccessKeyError extends CliUsageError {
-	constructor(public readonly cache: string) {
+	public readonly cache: string;
+	constructor(cache: string) {
 		super(`Select ${cache} in the command or remove its access key.`);
+		this.cache = cache;
 		this.name = 'UnknownCacheAccessKeyError';
 	}
 }
@@ -2367,12 +2570,14 @@ export class UnknownCacheAccessKeyError extends CliUsageError {
 wrong. The report lists each path.
 */
 export class CheckDiscrepanciesError extends CliError {
-	constructor(public readonly count: number) {
+	public readonly count: number;
+	constructor(count: number) {
 		super(
 			count === 1
 				? 'The check found 1 discrepancy.'
 				: `The check found ${String(count)} discrepancies.`
 		);
+		this.count = count;
 		this.name = 'CheckDiscrepanciesError';
 	}
 }
@@ -2382,15 +2587,16 @@ Some checks failed. `unverified` lists the checks that could not be verified
 as well.
 */
 export class GithubCheckFailedError extends CliError {
-	constructor(
-		public readonly checks: readonly string[],
-		public readonly unverified: readonly string[] = []
-	) {
+	public readonly checks: readonly string[];
+	public readonly unverified: readonly string[];
+	constructor(checks: readonly string[], unverified: readonly string[] = []) {
 		super(
 			unverified.length === 0
 				? `Configuration checks failed: ${checks.join(', ')}`
 				: `Configuration checks failed: ${checks.join(', ')}. Could not verify: ${unverified.join(', ')}`
 		);
+		this.checks = checks;
+		this.unverified = unverified;
 		this.name = 'GithubCheckFailedError';
 	}
 }
@@ -2401,8 +2607,10 @@ evaluated manifest). No check failed, but the configuration was not proven
 correct either, so the exit code is EX_UNAVAILABLE and not success.
 */
 export class GithubCheckIncompleteError extends CliError {
-	constructor(public readonly checks: readonly string[]) {
+	public readonly checks: readonly string[];
+	constructor(checks: readonly string[]) {
 		super(`Could not verify: ${checks.join(', ')}`);
+		this.checks = checks;
 		this.name = 'GithubCheckIncompleteError';
 	}
 
@@ -2418,14 +2626,15 @@ The run is refused before the build starts, and the error states which
 operation and root are missing.
 */
 export class MissingGrantError extends CliError {
-	constructor(
-		public readonly operation: string,
-		public readonly root: string
-	) {
+	public readonly operation: string;
+	public readonly root: string;
+	constructor(operation: string, root: string) {
 		super(
 			`The access token does not grant ${operation} on root ${root}; ` +
 				`request it in the token exchange's authorization_details.`
 		);
+		this.operation = operation;
+		this.root = root;
 		this.name = 'MissingGrantError';
 	}
 
@@ -2440,13 +2649,21 @@ own status, or 128 plus the number of the signal that killed it, so a build
 failure is never re-labelled as a cache failure.
 */
 export class BuildCommandFailedError extends CliError {
+	private readonly code: number;
+	public readonly status: number | undefined;
+	public readonly signal: string | undefined;
+	public readonly failedDerivations: readonly string[];
 	constructor(
-		public readonly status: number | undefined,
-		public readonly signal: string | undefined,
-		private readonly code: number,
-		public readonly failedDerivations: readonly string[] = []
+		status: number | undefined,
+		signal: string | undefined,
+		code: number,
+		failedDerivations: readonly string[] = []
 	) {
 		super(buildCommandFailure(status ?? code, signal, failedDerivations));
+		this.status = status;
+		this.signal = signal;
+		this.code = code;
+		this.failedDerivations = failedDerivations;
 		this.name = 'BuildCommandFailedError';
 	}
 
@@ -2517,10 +2734,12 @@ export class CohortsFileInvalidError extends CliUsageError {
 A provenance-required build did not claim every selected final output.
 */
 export class BuildProvenanceIncompleteError extends Error {
-	constructor(public readonly missingPaths: readonly string[]) {
+	public readonly missingPaths: readonly string[];
+	constructor(missingPaths: readonly string[]) {
 		super(
 			`The build did not produce current-run provenance for: ${missingPaths.join(', ')}`
 		);
+		this.missingPaths = missingPaths;
 		this.name = 'BuildProvenanceIncompleteError';
 	}
 }
@@ -2529,10 +2748,12 @@ export class BuildProvenanceIncompleteError extends Error {
 The rebuild completed without observed execution of each selected derivation.
 */
 export class BuildObservationMissingError extends CliError {
-	constructor(public readonly installables: readonly string[]) {
+	public readonly installables: readonly string[];
+	constructor(installables: readonly string[]) {
 		super(
 			`The rebuild did not observe a build for ${installables.join(', ')}; check the selected Nix store and its build logs.`
 		);
+		this.installables = installables;
 		this.name = 'BuildObservationMissingError';
 	}
 }
@@ -2556,9 +2777,11 @@ publication failure from a build failure. The receipt records each affected
 path.
 */
 export class BuildPublicationFailedError extends CliError {
+	private readonly code: RankedExitStatus | typeof publicationExitCode;
+	public readonly failedPaths: readonly string[];
 	constructor(
-		public readonly failedPaths: readonly string[],
-		private readonly code: RankedExitStatus | typeof publicationExitCode,
+		failedPaths: readonly string[],
+		code: RankedExitStatus | typeof publicationExitCode,
 		options: { readonly cause?: unknown } = {}
 	) {
 		super(
@@ -2569,6 +2792,8 @@ export class BuildPublicationFailedError extends CliError {
 					: `${String(failedPaths.length)} paths were not published or retained.`,
 			options
 		);
+		this.failedPaths = failedPaths;
+		this.code = code;
 		this.name = 'BuildPublicationFailedError';
 	}
 
@@ -2578,10 +2803,12 @@ export class BuildPublicationFailedError extends CliError {
 }
 
 export class PublicationUploadRequiredError extends CliError {
-	constructor(readonly uploadId: string) {
+	public readonly uploadId: string;
+	constructor(uploadId: string) {
 		super(
 			'Publication bytes are required. Upload the NAR and resubmit this operation.'
 		);
+		this.uploadId = uploadId;
 		this.name = 'PublicationUploadRequiredError';
 	}
 
@@ -2590,12 +2817,12 @@ export class PublicationUploadRequiredError extends CliError {
 	}
 }
 export class PublicationRefusedError extends CliError {
-	constructor(
-		readonly reason: string,
-		readonly status: number,
-		message: string
-	) {
+	public readonly reason: string;
+	public readonly status: number;
+	constructor(reason: string, status: number, message: string) {
 		super(message);
+		this.reason = reason;
+		this.status = status;
 		this.name = 'PublicationRefusedError';
 	}
 

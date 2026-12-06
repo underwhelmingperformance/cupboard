@@ -39,36 +39,41 @@ const configShowSchema = z.record(
 );
 
 export class UnparsableConfigShowError extends Error {
-	constructor(
-		public readonly output: string,
-		options: { cause: unknown }
-	) {
+	public readonly output: string;
+	constructor(output: string, options: { cause: unknown }) {
 		super('nix config show did not print JSON', options);
+		this.output = output;
 		this.name = 'UnparsableConfigShowError';
 	}
 }
 
 export class InvalidConfigShowError extends Error {
-	constructor(public readonly issues: readonly z.core.$ZodIssue[]) {
+	public readonly issues: readonly z.core.$ZodIssue[];
+	constructor(issues: readonly z.core.$ZodIssue[]) {
 		super('nix config show did not print a settings object');
+		this.issues = issues;
 		this.name = 'InvalidConfigShowError';
 	}
 }
 
 export class MissingSettingError extends Error {
-	constructor(public readonly setting: string) {
+	public readonly setting: string;
+	constructor(setting: string) {
 		super(`nix config show did not report the ${setting} setting`);
+		this.setting = setting;
 		this.name = 'MissingSettingError';
 	}
 }
 
 export class UnexpectedSettingShapeError extends Error {
-	constructor(
-		public readonly setting: string,
-		public readonly expected: string,
-		public readonly value: unknown
-	) {
+	public readonly setting: string;
+	public readonly expected: string;
+	public readonly value: unknown;
+	constructor(setting: string, expected: string, value: unknown) {
 		super(`the ${setting} setting is not ${expected}`);
+		this.setting = setting;
+		this.expected = expected;
+		this.value = value;
 		this.name = 'UnexpectedSettingShapeError';
 	}
 }
@@ -108,15 +113,18 @@ export class OracleSettings {
 			)
 		);
 	}
+	readonly #values: ReadonlyMap<string, unknown>;
 
-	private constructor(private readonly values: ReadonlyMap<string, unknown>) {}
+	private constructor(values: ReadonlyMap<string, unknown>) {
+		this.#values = values;
+	}
 
 	private read<T>(setting: string, expected: string, schema: z.ZodType<T>): T {
-		if (!this.values.has(setting)) {
+		if (!this.#values.has(setting)) {
 			throw new MissingSettingError(setting);
 		}
 
-		const value = this.values.get(setting);
+		const value = this.#values.get(setting);
 		const result = schema.safeParse(value);
 
 		if (!result.success) {
@@ -127,7 +135,7 @@ export class OracleSettings {
 	}
 
 	has(setting: string): boolean {
-		return this.values.has(setting);
+		return this.#values.has(setting);
 	}
 
 	boolean(setting: string): boolean {
@@ -373,8 +381,10 @@ export function settingsMissingFromOracle(
 const maxMachineFileDepth = 16;
 
 export class BuildersTooDeeplyNestedError extends Error {
-	constructor(public readonly builders: string) {
+	public readonly builders: string;
+	constructor(builders: string) {
 		super('the builders setting exceeds the supported machines-file depth');
+		this.builders = builders;
 		this.name = 'BuildersTooDeeplyNestedError';
 	}
 }
@@ -570,11 +580,15 @@ function clientOutcome(
 }
 
 export class FixtureRejectedError extends Error {
+	public readonly resolved: ResolvedFixture;
+	public readonly rejectedBy: 'the oracle' | 'our client' | 'both sides';
 	constructor(
-		public readonly resolved: ResolvedFixture,
-		public readonly rejectedBy: 'the oracle' | 'our client' | 'both sides'
+		resolved: ResolvedFixture,
+		rejectedBy: 'the oracle' | 'our client' | 'both sides'
 	) {
 		super(`the fixture was rejected by ${rejectedBy}`);
+		this.resolved = resolved;
+		this.rejectedBy = rejectedBy;
 		this.name = 'FixtureRejectedError';
 	}
 }

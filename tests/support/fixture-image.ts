@@ -51,12 +51,14 @@ export interface FixtureImageRuntime {
 }
 
 class FixtureImageBuildError extends Error {
+	public readonly missingImage: string | undefined;
 	constructor(
 		message: string,
-		readonly missingImage: string | undefined,
+		missingImage: string | undefined,
 		options?: ErrorOptions
 	) {
 		super(message, options);
+		this.missingImage = missingImage;
 		this.name = 'FixtureImageBuildError';
 	}
 }
@@ -110,18 +112,20 @@ class BuildOutput {
 }
 
 export class FixtureImageBuilder {
-	constructor(
-		private readonly runtime: FixtureImageRuntime,
-		private readonly progress: StepProgress
-	) {}
+	readonly #runtime: FixtureImageRuntime;
+	readonly #progress: StepProgress;
+	constructor(runtime: FixtureImageRuntime, progress: StepProgress) {
+		this.#runtime = runtime;
+		this.#progress = progress;
+	}
 
 	private async attempt(
 		image: string,
 		shouldSkipCache: boolean
 	): Promise<void> {
 		const suffix = shouldSkipCache ? ' without cache' : '';
-		const stream = await this.runtime.build(image, shouldSkipCache);
-		const output = await this.progress.step(
+		const stream = await this.#runtime.build(image, shouldSkipCache);
+		const output = await this.#progress.step(
 			`image build output${suffix}`,
 			async () => {
 				const lines = createInterface({
@@ -147,8 +151,8 @@ export class FixtureImageBuilder {
 		output.validate(image);
 
 		try {
-			await this.progress.step(`built image inspection${suffix}`, async () =>
-				this.runtime.inspect(image)
+			await this.#progress.step(`built image inspection${suffix}`, async () =>
+				this.#runtime.inspect(image)
 			);
 		} catch (error) {
 			if (!isMissingImage(error)) {
@@ -173,9 +177,9 @@ export class FixtureImageBuilder {
 
 		const { missingImage } = error;
 
-		return this.progress.step('missing image inspection', async () => {
+		return this.#progress.step('missing image inspection', async () => {
 			try {
-				await this.runtime.inspect(missingImage);
+				await this.#runtime.inspect(missingImage);
 
 				return false;
 			} catch (inspectionError) {

@@ -28,8 +28,10 @@ interface GraceTransition {
 
 export class RetentionService {
 	private readonly rules: RetentionRuleService;
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {
+	constructor(context: ServerContext) {
+		this.#context = context;
 		this.rules = new RetentionRuleService(context);
 	}
 
@@ -125,7 +127,7 @@ export class RetentionService {
 
 		return (name) => {
 			settings ??= {
-				ttlSeconds: this.context.db
+				ttlSeconds: this.#context.db
 					.select({
 						ttlSeconds: schema.cacheIdentities.defaultRootTtlSeconds
 					})
@@ -157,7 +159,7 @@ export class RetentionService {
 
 	resolveGraceSeconds(cache: ResolvedCache): GraceSeconds | undefined {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ graceSeconds: schema.cacheIdentities.graceSeconds })
 				.from(schema.cacheIdentities)
 				.where(eq(schema.cacheIdentities.id, cache.id))
@@ -173,7 +175,7 @@ export class RetentionService {
 		cache: ResolvedCache,
 		storePathHashes: readonly StorePathHash[],
 		retainUntil: IsoTimestamp,
-		writer: SchemaWriter = this.context.db
+		writer: SchemaWriter = this.#context.db
 	): void {
 		this.extendGraceDeadlineEntries(
 			cache,
@@ -189,7 +191,7 @@ export class RetentionService {
 		cache: ResolvedCache,
 		storePathHashes: readonly StorePathHash[],
 		grace: ClosedRootGrace,
-		writer: SchemaWriter = this.context.db
+		writer: SchemaWriter = this.#context.db
 	): void {
 		this.extendGraceDeadlines(
 			cache,
@@ -232,7 +234,7 @@ export class RetentionService {
 
 	markCacheGraceManaged(
 		cache: ResolvedCache,
-		writer: SchemaWriter = this.context.db
+		writer: SchemaWriter = this.#context.db
 	): void {
 		writer
 			.update(schema.cacheIdentities)
@@ -250,7 +252,7 @@ export class RetentionService {
 		cache: ResolvedCache,
 		storePathHashes: readonly StorePathHash[],
 		anchorIso: IsoTimestamp,
-		writer: SchemaWriter = this.context.db
+		writer: SchemaWriter = this.#context.db
 	): void {
 		this.applyGraceTransitions(
 			cache,
@@ -266,7 +268,7 @@ export class RetentionService {
 	applyGraceTransitions(
 		cache: ResolvedCache,
 		transitions: readonly GraceTransition[],
-		writer: SchemaWriter = this.context.db
+		writer: SchemaWriter = this.#context.db
 	): void {
 		if (transitions.length === 0) {
 			return;

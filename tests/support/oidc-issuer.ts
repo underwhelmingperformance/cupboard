@@ -36,12 +36,15 @@ export class StubOidcIssuer {
 
 		return new StubOidcIssuer(url, server, privateKey);
 	}
+	readonly #server: Server;
+	readonly #privateKey: KeyObject;
+	public readonly issuer: string;
 
-	private constructor(
-		readonly issuer: string,
-		private readonly server: Server,
-		private readonly privateKey: KeyObject
-	) {}
+	private constructor(issuer: string, server: Server, privateKey: KeyObject) {
+		this.issuer = issuer;
+		this.#server = server;
+		this.#privateKey = privateKey;
+	}
 
 	/**
 	Signs an RS256 JWT from this issuer; `iss` and timestamps are filled in.
@@ -60,14 +63,14 @@ export class StubOidcIssuer {
 		const signingInput = `${header}.${payload}`;
 		const signature = createSign('RSA-SHA256')
 			.update(signingInput)
-			.sign(this.privateKey)
+			.sign(this.#privateKey)
 			.toString('base64url');
 
 		return `${signingInput}.${signature}`;
 	}
 
 	async stop(): Promise<void> {
-		await closeServer(this.server);
+		await closeServer(this.#server);
 	}
 }
 

@@ -39,14 +39,20 @@ import {
 import type { RealisationPlanner, ResolvedDerivation } from './measurement.ts';
 
 export class NixCommandError extends CodedError {
+	public readonly command: string;
+	public readonly commandArguments: readonly string[];
+	public readonly cause: unknown;
 	constructor(
-		readonly command: string,
-		readonly commandArguments: readonly string[],
-		override readonly cause: unknown
+		command: string,
+		commandArguments: readonly string[],
+		cause: unknown
 	) {
 		super(
 			`${command} ${commandArguments.join(' ')} failed\n${reportedOutput(cause)}`
 		);
+		this.command = command;
+		this.commandArguments = commandArguments;
+		this.cause = cause;
 		this.name = 'NixCommandError';
 	}
 }
@@ -62,11 +68,12 @@ function reportedOutput(cause: unknown): string {
 }
 
 export class DerivationNotResolvedError extends CodedError {
-	constructor(
-		readonly attribute: string,
-		readonly output: string
-	) {
+	public readonly attribute: string;
+	public readonly output: string;
+	constructor(attribute: string, output: string) {
 		super(`nix reported no derivation for ${attribute}: ${output}`);
+		this.attribute = attribute;
+		this.output = output;
 		this.name = 'DerivationNotResolvedError';
 	}
 }

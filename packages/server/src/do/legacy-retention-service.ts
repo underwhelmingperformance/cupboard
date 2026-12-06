@@ -13,11 +13,14 @@ import { StoredRetentionPolicyInvalidError } from '../errors.ts';
 import type { ServerContext } from './context.ts';
 
 export class LegacyRetentionService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private isComplete(): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ status: schema.retentionMigrationState.status })
 				.from(schema.retentionMigrationState)
 				.where(eq(schema.retentionMigrationState.id, 1))
@@ -31,12 +34,12 @@ export class LegacyRetentionService {
 			| typeof schema.legacyRetentionPolicies
 			| typeof schema.legacyRetentionGracePolicies
 	): Promise<RetentionPolicyRemoveResponse> {
-		return this.context.criticalSection(() => {
+		return this.#context.criticalSection(() => {
 			if (this.isComplete()) {
 				return Promise.resolve({ id, removed: false });
 			}
 			return Promise.resolve(
-				this.context.db.transaction((tx) => {
+				this.#context.db.transaction((tx) => {
 					const isRemoved =
 						tx
 							.delete(table)
@@ -59,7 +62,7 @@ export class LegacyRetentionService {
 			return { policies: [] };
 		}
 
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({
 				id: schema.legacyRetentionPolicies.id,
 				kind: schema.legacyRetentionPolicies.kind,
@@ -86,7 +89,7 @@ export class LegacyRetentionService {
 					return {
 						id: row.id,
 						scope: 'cache',
-						cache: this.context.cacheRepository.scopeForId(row.cacheId),
+						cache: this.#context.cacheRepository.scopeForId(row.cacheId),
 						ttlSeconds: row.ttlSeconds
 					};
 				}
@@ -102,7 +105,7 @@ export class LegacyRetentionService {
 		}
 
 		return {
-			policies: this.context.db
+			policies: this.#context.db
 				.select()
 				.from(schema.legacyRetentionGracePolicies)
 				.orderBy(asc(schema.legacyRetentionGracePolicies.cachePrefix))

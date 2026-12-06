@@ -52,15 +52,15 @@ export class GithubOidcUnavailableError extends CliError {
 }
 
 export class GithubOidcRequestError extends CliError {
-	constructor(
-		public readonly status: number,
-		public readonly body: string,
-		options?: ErrorOptions
-	) {
+	public readonly status: number;
+	public readonly body: string;
+	constructor(status: number, body: string, options?: ErrorOptions) {
 		super(
 			`GitHub Actions OIDC token request failed with ${String(status)}: ${body}`,
 			options
 		);
+		this.status = status;
+		this.body = body;
 		this.name = 'GithubOidcRequestError';
 	}
 
@@ -78,15 +78,17 @@ export class GithubOidcRequestError extends CliError {
 // A 200 response without a token `value`. Keep this distinct from a failed
 // request so it is not reported as "failed with 200".
 export class GithubOidcResponseError extends CliError {
+	public readonly kind:
+		'missing-token' | 'non-json' | 'too-large' | 'unreadable';
 	constructor(
-		public readonly kind:
-			'missing-token' | 'non-json' | 'too-large' | 'unreadable',
+		kind: 'missing-token' | 'non-json' | 'too-large' | 'unreadable',
 		options?: ErrorOptions
 	) {
 		super(
 			'GitHub Actions OIDC token response did not contain a token value',
 			options
 		);
+		this.kind = kind;
 		this.name = 'GithubOidcResponseError';
 	}
 
@@ -102,10 +104,12 @@ only when the token's audience is the server's own URL.
 */
 export class GithubOidcAudienceRefusedError extends CliError {
 	override readonly humanMessage: string;
+	public readonly target: string;
+	public readonly audience: string;
 
 	constructor(
-		public readonly target: string,
-		public readonly audience: string,
+		target: string,
+		audience: string,
 		options: { readonly cause: unknown }
 	) {
 		super(
@@ -116,6 +120,8 @@ export class GithubOidcAudienceRefusedError extends CliError {
 				'audience in the trust rule.',
 			options
 		);
+		this.target = target;
+		this.audience = audience;
 		this.name = 'GithubOidcAudienceRefusedError';
 		this.humanMessage = this.message;
 	}

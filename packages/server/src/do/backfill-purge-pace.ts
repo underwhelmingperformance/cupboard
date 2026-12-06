@@ -48,13 +48,18 @@ explicit deletions and read revocations keep their priority and their share of
 the bucket.
 */
 export class BackfillPurgePace {
+	readonly #context: ServerContext;
+	readonly #intervalMs: number;
 	constructor(
-		private readonly context: ServerContext,
-		private readonly intervalMs: number = defaultBackfillPurgeIntervalMs
-	) {}
+		context: ServerContext,
+		intervalMs: number = defaultBackfillPurgeIntervalMs
+	) {
+		this.#context = context;
+		this.#intervalMs = intervalMs;
+	}
 
 	private async remember(nextAt: number): Promise<void> {
-		await this.context.ctx.storage.put(backfillPurgePaceKey, { nextAt });
+		await this.#context.ctx.storage.put(backfillPurgePaceKey, { nextAt });
 	}
 
 	/**
@@ -65,7 +70,7 @@ export class BackfillPurgePace {
 	with a read of this object's storage and no D1 call.
 	*/
 	async knownNextAt(): Promise<number | undefined> {
-		const stored = await this.context.ctx.storage.get(backfillPurgePaceKey);
+		const stored = await this.#context.ctx.storage.get(backfillPurgePaceKey);
 
 		return stored === undefined
 			? undefined
@@ -83,10 +88,10 @@ export class BackfillPurgePace {
 	*/
 	async claim(now: number): Promise<BackfillPurgeClaim> {
 		const table = d1Schema.backfillPurgePace;
-		const claimedAt = now + this.intervalMs;
+		const claimedAt = now + this.#intervalMs;
 		const dueRow = and(eq(table.id, paceRowId), lte(table.nextAt, now));
-		const [claimed, current] = await this.context.d1.batch([
-			this.context.d1
+		const [claimed, current] = await this.#context.d1.batch([
+			this.#context.d1
 				.insert(table)
 				.values({ id: paceRowId, nextAt: claimedAt })
 				.onConflictDoUpdate({
@@ -95,7 +100,7 @@ export class BackfillPurgePace {
 					setWhere: dueRow
 				})
 				.returning({ nextAt: table.nextAt }),
-			this.context.d1
+			this.#context.d1
 				.select({ nextAt: table.nextAt })
 				.from(table)
 				.where(eq(table.id, paceRowId))

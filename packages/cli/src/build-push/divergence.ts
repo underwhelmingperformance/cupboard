@@ -50,6 +50,8 @@ are interchangeable.
 */
 export class BuildOutputDivergences {
 	private readonly recorded = new Map<StorePathString, NarDivergence>();
+	readonly #isBuilt: (info: NixValidPathInfo) => boolean;
+	public readonly policy: DivergencePolicy;
 
 	/**
 	`isBuilt` selects the paths that this run built. The `fail` policy applies
@@ -57,9 +59,12 @@ export class BuildOutputDivergences {
 	cache's copy.
 	*/
 	constructor(
-		readonly policy: DivergencePolicy = 'concede',
-		private readonly isBuilt: (info: NixValidPathInfo) => boolean = () => true
-	) {}
+		policy: DivergencePolicy = 'concede',
+		isBuilt: (info: NixValidPathInfo) => boolean = () => true
+	) {
+		this.policy = policy;
+		this.#isBuilt = isBuilt;
+	}
 
 	/**
 	Compares the local NAR hash of a path with the cache's NAR hash for the same
@@ -79,7 +84,7 @@ export class BuildOutputDivergences {
 			return;
 		}
 
-		if (this.policy === 'fail' && this.isBuilt(info)) {
+		if (this.policy === 'fail' && this.#isBuilt(info)) {
 			throw new BuildOutputDivergedError(
 				divergence.storePath,
 				divergence.localNarHash,
@@ -96,7 +101,7 @@ export class BuildOutputDivergences {
 	refuses(info: NixValidPathInfo, cacheNarHash: string): boolean {
 		return (
 			this.policy === 'fail' &&
-			this.isBuilt(info) &&
+			this.#isBuilt(info) &&
 			narDivergence(info.storePath, info.narHash.toString(), cacheNarHash) !==
 				undefined
 		);

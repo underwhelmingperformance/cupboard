@@ -159,20 +159,26 @@ function consumerProofUri(
 
 export class SubstituterUnreachableError extends NixStoreError {
 	readonly retryAfterMs?: number;
+	public readonly substituter: string;
+	public readonly status?: number;
 
 	constructor(
-		public readonly substituter: string,
-		public readonly status?: number,
-		options?: SubstituterErrorOptions & { readonly retryAfterMs?: number }
+		substituter: string,
+		options?: SubstituterErrorOptions & {
+			readonly status?: number;
+			readonly retryAfterMs?: number;
+		}
 	) {
 		const shown = consumerProofUri(substituter, options);
 		super(
-			(status === undefined
+			(options?.status === undefined
 				? `Could not query substituter: ${shown}`
-				: `Substituter returned HTTP status ${String(status)}: ${shown}`) +
+				: `Substituter returned HTTP status ${String(options.status)}: ${shown}`) +
 				consumerProofAdvice(options),
 			options
 		);
+		this.substituter = substituter;
+		this.status = options?.status;
 		this.name = 'SubstituterUnreachableError';
 		this.substituter = shown;
 
@@ -183,16 +189,15 @@ export class SubstituterUnreachableError extends NixStoreError {
 }
 
 export class SubstituterAnswerUnreadableError extends NixStoreError {
-	constructor(
-		public readonly substituter: string,
-		options?: SubstituterErrorOptions
-	) {
+	public readonly substituter: string;
+	constructor(substituter: string, options?: SubstituterErrorOptions) {
 		const shown = consumerProofUri(substituter, options);
 		super(
 			`Could not read substituter metadata: ${shown}` +
 				consumerProofAdvice(options),
 			options
 		);
+		this.substituter = substituter;
 		this.name = 'SubstituterAnswerUnreadableError';
 		this.substituter = shown;
 	}
@@ -391,14 +396,16 @@ path that has disappeared or publish one that is already available.
 */
 export class SubstituterClient {
 	private opening?: Promise<OpenedSubstituters>;
+	readonly #source: SubstituterSource;
+	readonly #options: SubstituterClientOptions;
 
-	constructor(
-		private readonly source: SubstituterSource,
-		private readonly options: SubstituterClientOptions
-	) {}
+	constructor(source: SubstituterSource, options: SubstituterClientOptions) {
+		this.#source = source;
+		this.#options = options;
+	}
 
 	private open(): Promise<OpenedSubstituters> {
-		const source = this.source;
+		const source = this.#source;
 
 		if (typeof source !== 'function') {
 			return Promise.resolve({ substituters: source, unreachable: [] });
@@ -429,7 +436,7 @@ export class SubstituterClient {
 				continue;
 			}
 
-			if (!this.options.requirePublicNar) {
+			if (!this.#options.requirePublicNar) {
 				failure = undefined;
 			}
 
@@ -452,14 +459,14 @@ export class SubstituterClient {
 	private raiseIfLastFailed(failure: SubstituterFailure | undefined): void {
 		if (
 			failure !== undefined &&
-			(!this.options.fallback || this.options.requirePublicNar)
+			(!this.#options.fallback || this.#options.requirePublicNar)
 		) {
 			throw failure;
 		}
 	}
 
 	private serves(substituter: Substituter): boolean {
-		return substituter.storeDirectory === this.options.storeDirectory;
+		return substituter.storeDirectory === this.#options.storeDirectory;
 	}
 
 	private async offerFor(
@@ -478,7 +485,7 @@ export class SubstituterClient {
 			substituter.location,
 			substituter.uri,
 			`${StorePath.hash(storePath)}.narinfo`,
-			this.options
+			this.#options
 		);
 
 		if (asked.kind !== 'answered') {
@@ -489,9 +496,9 @@ export class SubstituterClient {
 			const substitution = readNarInfoSubstitution(
 				asked.document,
 				storePath,
-				this.options.storeDirectory
+				this.#options.storeDirectory
 			);
-			if (this.options.requirePublicNar) {
+			if (this.#options.requirePublicNar) {
 				if (substituter.location.kind !== 'http') {
 					throw new PublicNarAccessError();
 				}
@@ -502,12 +509,12 @@ export class SubstituterClient {
 					),
 					substitution.offer.downloadSize,
 					{
-						...(this.options.fetch !== undefined && {
-							fetch: this.options.fetch
+						...(this.#options.fetch !== undefined && {
+							fetch: this.#options.fetch
 						}),
 						signal: requestSignal(
-							transferSettings(this.options).stalledTransferTimeoutMs,
-							this.options.signal
+							transferSettings(this.#options).stalledTransferTimeoutMs,
+							this.#options.signal
 						)
 					}
 				);
@@ -524,11 +531,11 @@ export class SubstituterClient {
 			if (error instanceof PublicNarAccessError) {
 				return {
 					kind: 'failed',
-					error: new SubstituterUnreachableError(
-						substituter.uri,
-						error.status,
-						{ cause: error, isConsumerProof: true }
-					)
+					error: new SubstituterUnreachableError(substituter.uri, {
+						status: error.status,
+						cause: error,
+						isConsumerProof: true
+					})
 				};
 			}
 
@@ -540,7 +547,7 @@ export class SubstituterClient {
 			return {
 				kind: 'failed',
 				error: new SubstituterAnswerUnreadableError(substituter.uri, {
-					isConsumerProof: this.options.requirePublicNar,
+					isConsumerProof: this.#options.requirePublicNar,
 					cause: error
 				})
 			};
@@ -557,7 +564,7 @@ export class SubstituterClient {
 		directories: LocalStoreDirectories,
 		storePath: StorePathString
 	): SubstituterOutcome {
-		const open = this.options.openStore ?? openLocalStoreDatabase;
+		const open = this.#options.openStore ?? openLocalStoreDatabase;
 		let database: NixStoreDatabase;
 
 		try {
@@ -567,7 +574,7 @@ export class SubstituterClient {
 
 			return {
 				kind: 'failed',
-				error: new SubstituterUnreachableError(substituter.uri, undefined, {
+				error: new SubstituterUnreachableError(substituter.uri, {
 					cause: error
 				})
 			};
@@ -615,7 +622,7 @@ export class SubstituterClient {
 	// Preserve the caller's abort reason instead of replacing it with a
 	// substituter failure.
 	private raiseIfAbandoned(): void {
-		this.options.signal?.throwIfAborted();
+		this.#options.signal?.throwIfAborted();
 	}
 
 	/**
@@ -643,7 +650,7 @@ export class SubstituterClient {
 	async querySubstitutablePaths(
 		storePaths: readonly StorePathString[]
 	): Promise<readonly StorePathString[]> {
-		if (!this.options.substitute) {
+		if (!this.#options.substitute) {
 			return [];
 		}
 
@@ -662,7 +669,7 @@ export class SubstituterClient {
 
 			const answers = await mapWithConcurrency(
 				remaining,
-				requestConcurrency(this.options),
+				requestConcurrency(this.#options),
 				(storePath) => this.offerFor(substituter, storePath)
 			);
 
@@ -693,13 +700,13 @@ export class SubstituterClient {
 	async querySubstitutablePathInfos(
 		storePaths: readonly StorePathString[]
 	): Promise<readonly NixSubstituterOffer[]> {
-		if (!this.options.substitute) {
+		if (!this.#options.substitute) {
 			return [];
 		}
 
 		const offers = await mapWithConcurrency(
 			[...new Set(storePaths)],
-			requestConcurrency(this.options),
+			requestConcurrency(this.#options),
 			(storePath) => this.firstOffer(storePath)
 		);
 
@@ -783,7 +790,7 @@ async function fetchDocument(
 					});
 		} catch (error) {
 			dependencies.signal?.throwIfAborted();
-			failure = new SubstituterUnreachableError(uri, undefined, {
+			failure = new SubstituterUnreachableError(uri, {
 				isConsumerProof: dependencies.requirePublicNar,
 				cause: error
 			});
@@ -822,7 +829,7 @@ async function fetchDocument(
 					};
 				}
 
-				failure = new SubstituterUnreachableError(uri, undefined, {
+				failure = new SubstituterUnreachableError(uri, {
 					isConsumerProof: dependencies.requirePublicNar,
 					cause: error
 				});
@@ -831,7 +838,8 @@ async function fetchDocument(
 		}
 
 		await discard(response);
-		failure = new SubstituterUnreachableError(uri, response.status, {
+		failure = new SubstituterUnreachableError(uri, {
+			status: response.status,
 			isConsumerProof: dependencies.requirePublicNar,
 			retryAfterMs: retryAfterMilliseconds(response)
 		});
@@ -845,7 +853,7 @@ async function fetchDocument(
 		kind: 'failed',
 		error:
 			failure ??
-			new SubstituterUnreachableError(uri, undefined, {
+			new SubstituterUnreachableError(uri, {
 				isConsumerProof: dependencies.requirePublicNar
 			})
 	};
@@ -1030,10 +1038,12 @@ async function discard(response: Response): Promise<void> {
 }
 
 class OversizedSubstituterDocumentError extends NixStoreError {
-	constructor(public readonly maxByteLength: number) {
+	public readonly maxByteLength: number;
+	constructor(maxByteLength: number) {
 		super(
 			`Substituter response exceeded the ${String(maxByteLength)}-byte limit`
 		);
+		this.maxByteLength = maxByteLength;
 		this.name = 'OversizedSubstituterDocumentError';
 	}
 }
@@ -1309,7 +1319,7 @@ async function readDocument(
 			? { kind: 'absent' }
 			: {
 					kind: 'failed',
-					error: new SubstituterUnreachableError(uri, undefined, {
+					error: new SubstituterUnreachableError(uri, {
 						cause: error
 					})
 				};

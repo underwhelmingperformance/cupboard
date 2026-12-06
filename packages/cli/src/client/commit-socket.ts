@@ -902,7 +902,10 @@ export function runCommitSession(
 		const error = new CommitCapacityTimeoutError(
 			options.timeoutSeconds,
 			Math.round(waited / 1000),
-			new CommitCapacityQueuedError(lastAhead, { cause: lastRefusal }),
+			new CommitCapacityQueuedError({
+				ahead: lastAhead,
+				cause: lastRefusal
+			}),
 			Math.round(totalWaitedMs / 1000)
 		);
 
@@ -2195,9 +2198,11 @@ export function runCommitSession(
 					options.path,
 					status,
 					body.text(),
-					Array.isArray(response.headers['cf-ray'])
-						? response.headers['cf-ray'][0]
-						: response.headers['cf-ray']
+					{
+						ray: Array.isArray(response.headers['cf-ray'])
+							? response.headers['cf-ray'][0]
+							: response.headers['cf-ray']
+					}
 				);
 
 				if (isRetryableRefusal(status)) {

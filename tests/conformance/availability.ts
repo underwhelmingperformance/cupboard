@@ -49,19 +49,23 @@ export interface AvailabilityFixture {
 }
 
 export class FixtureCommandFailedError extends Error {
-	constructor(
-		public readonly command: string,
-		public readonly status: number | null,
-		public readonly stderr: string
-	) {
+	public readonly command: string;
+	public readonly status: number | null;
+	public readonly stderr: string;
+	constructor(command: string, status: number | null, stderr: string) {
 		super(`preparing the availability fixture failed: ${command}`);
+		this.command = command;
+		this.status = status;
+		this.stderr = stderr;
 		this.name = 'FixtureCommandFailedError';
 	}
 }
 
 export class BuiltClosurePathMissingError extends Error {
-	constructor(public readonly pathSuffix: string) {
+	public readonly pathSuffix: string;
+	constructor(pathSuffix: string) {
 		super(`the built closure does not contain a path ending in ${pathSuffix}`);
+		this.pathSuffix = pathSuffix;
 		this.name = 'BuiltClosurePathMissingError';
 	}
 }
@@ -466,8 +470,10 @@ function sorted(values: readonly string[]): readonly string[] {
 const pathInfoSchema = z.record(z.string(), z.unknown().nullable().optional());
 
 export class UnreadablePathInfoError extends Error {
-	constructor(public readonly output: string) {
+	public readonly output: string;
+	constructor(output: string) {
 		super('nix path-info did not print an entry per path');
+		this.output = output;
 		this.name = 'UnreadablePathInfoError';
 	}
 }

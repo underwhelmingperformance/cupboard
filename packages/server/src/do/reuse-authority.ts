@@ -77,10 +77,13 @@ the destination, a public cache, a cache that the grants cover for
 `view:content-read`.
 */
 export class ReuseAuthority {
-	constructor(private readonly input: ReuseAuthorityInput) {}
+	readonly #input: ReuseAuthorityInput;
+	constructor(input: ReuseAuthorityInput) {
+		this.#input = input;
+	}
 
 	private isReadableDirectly(reference: ReferencingCache): boolean {
-		const { destination, grants } = this.input;
+		const { destination, grants } = this.#input;
 
 		return (
 			isSameCacheScope(reference.cache, destination) ||
@@ -90,11 +93,11 @@ export class ReuseAuthority {
 	}
 
 	private isViewGranted(view: ReuseViewName): boolean {
-		return isCoveredByToken(this.input.grants, 'view:content-read', { view });
+		return isCoveredByToken(this.#input.grants, 'view:content-read', { view });
 	}
 
 	private isReadableThroughView(reference: ReferencingCache): boolean {
-		return this.input.views.some(
+		return this.#input.views.some(
 			(membership) =>
 				membership.access === reference.access &&
 				this.isViewGranted(membership.view) &&

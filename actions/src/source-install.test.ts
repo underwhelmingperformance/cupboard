@@ -41,6 +41,7 @@ interface CommandInvocation {
 }
 
 class RecordingCommandRunner {
+	readonly #results: readonly CommandResult[];
 	readonly invocations: CommandInvocation[] = [];
 
 	readonly run: SourceCommandRunner = (command, arguments_, signal) => {
@@ -49,7 +50,7 @@ class RecordingCommandRunner {
 			arguments_,
 			...(signal !== undefined && { signal })
 		});
-		const result = this.results[this.invocations.length - 1];
+		const result = this.#results[this.invocations.length - 1];
 
 		if (result === undefined) {
 			return Promise.reject(
@@ -60,7 +61,9 @@ class RecordingCommandRunner {
 		return Promise.resolve(result);
 	};
 
-	constructor(private readonly results: readonly CommandResult[]) {}
+	constructor(results: readonly CommandResult[]) {
+		this.#results = results;
+	}
 }
 
 const directories: string[] = [];

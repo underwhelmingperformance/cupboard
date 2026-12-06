@@ -26,10 +26,13 @@ export interface TenantIdentity {
 }
 
 export class TenantIdentityService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	current(
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): TenantIdentity | undefined {
 		const row = database
 			.select()
@@ -57,7 +60,7 @@ export class TenantIdentityService {
 	// whether to reseed the reserved owner rule.
 	configure(
 		identity: TenantIdentity,
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): boolean {
 		const existing = this.current(database);
 

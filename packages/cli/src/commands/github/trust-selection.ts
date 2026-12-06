@@ -53,12 +53,12 @@ export class RepositoryTrustRuleMissingFinding extends FailedCheckFinding {
 }
 
 export class TrustRuleIssuerMismatchFinding extends FailedCheckFinding {
-	constructor(
-		check: string,
-		public readonly rule: OidcTrustRule,
-		public readonly presentedIssuer: unknown
-	) {
+	public readonly rule: OidcTrustRule;
+	public readonly presentedIssuer: unknown;
+	constructor(check: string, rule: OidcTrustRule, presentedIssuer: unknown) {
 		super(check);
+		this.rule = rule;
+		this.presentedIssuer = presentedIssuer;
 	}
 
 	detail(): string {
@@ -67,12 +67,12 @@ export class TrustRuleIssuerMismatchFinding extends FailedCheckFinding {
 }
 
 export class TrustRuleAudienceMismatchFinding extends FailedCheckFinding {
-	constructor(
-		check: string,
-		public readonly rule: OidcTrustRule,
-		public readonly presentedAudience: unknown
-	) {
+	public readonly rule: OidcTrustRule;
+	public readonly presentedAudience: unknown;
+	constructor(check: string, rule: OidcTrustRule, presentedAudience: unknown) {
 		super(check);
+		this.rule = rule;
+		this.presentedAudience = presentedAudience;
 	}
 
 	detail(): string {
@@ -81,12 +81,12 @@ export class TrustRuleAudienceMismatchFinding extends FailedCheckFinding {
 }
 
 export class TrustRuleClaimMismatchFinding extends FailedCheckFinding {
-	constructor(
-		check: string,
-		public readonly rule: OidcTrustRule,
-		public readonly mismatch: ClaimMismatch
-	) {
+	public readonly rule: OidcTrustRule;
+	public readonly mismatch: ClaimMismatch;
+	constructor(check: string, rule: OidcTrustRule, mismatch: ClaimMismatch) {
 		super(check);
+		this.rule = rule;
+		this.mismatch = mismatch;
 	}
 
 	detail(): string {
@@ -100,12 +100,16 @@ export class TrustRuleClaimMismatchFinding extends FailedCheckFinding {
 }
 
 export class AmbiguousTrustRulesFinding extends FailedCheckFinding {
+	public readonly rules: readonly OidcTrustRule[];
+	public readonly request: AuthorizationDetails;
 	constructor(
 		check: string,
-		public readonly rules: readonly OidcTrustRule[],
-		public readonly request: AuthorizationDetails
+		rules: readonly OidcTrustRule[],
+		request: AuthorizationDetails
 	) {
 		super(check);
+		this.rules = rules;
+		this.request = request;
 	}
 
 	override humanDetail(): string {
@@ -119,12 +123,16 @@ export class AmbiguousTrustRulesFinding extends FailedCheckFinding {
 }
 
 export class TrustRuleGrantMissingFinding extends FailedCheckFinding {
+	public readonly rules: readonly [OidcTrustRule, ...OidcTrustRule[]];
+	public readonly refused: AuthorizationDetail;
 	constructor(
 		check: string,
-		public readonly rules: readonly [OidcTrustRule, ...OidcTrustRule[]],
-		public readonly refused: AuthorizationDetail
+		rules: readonly [OidcTrustRule, ...OidcTrustRule[]],
+		refused: AuthorizationDetail
 	) {
 		super(check);
+		this.rules = rules;
+		this.refused = refused;
 	}
 
 	override humanDetail(): string {
@@ -154,11 +162,10 @@ export class TrustRuleGrantMissingFinding extends FailedCheckFinding {
 }
 
 export class InteractiveTrustRuleFinding extends FailedCheckFinding {
-	constructor(
-		check: string,
-		public readonly rule: OidcTrustRule
-	) {
+	public readonly rule: OidcTrustRule;
+	constructor(check: string, rule: OidcTrustRule) {
 		super(check);
+		this.rule = rule;
 	}
 
 	override humanDetail(): string {

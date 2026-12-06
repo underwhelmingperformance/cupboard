@@ -404,8 +404,11 @@ async function textBodyMetadata(body: string): Promise<TextBodyMetadata> {
 
 export class TextBody {
 	private metadataPromise: Promise<TextBodyMetadata> | undefined;
+	public readonly value: string;
 
-	constructor(public readonly value: string) {}
+	constructor(value: string) {
+		this.value = value;
+	}
 
 	metadata(): Promise<TextBodyMetadata> {
 		this.metadataPromise ??= textBodyMetadata(this.value);

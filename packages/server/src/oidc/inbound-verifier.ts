@@ -37,9 +37,10 @@ is a `SubjectTokenVerificationFailedError`. Any other error propagates unchanged
 and becomes a 500.
 */
 export class InboundTokenVerifier {
-	constructor(
-		private readonly discovery: Pick<OidcDiscoveryStore, 'resolve'>
-	) {}
+	readonly #discovery: Pick<OidcDiscoveryStore, 'resolve'>;
+	constructor(discovery: Pick<OidcDiscoveryStore, 'resolve'>) {
+		this.#discovery = discovery;
+	}
 
 	private async verifyOnce(
 		target: OidcTrustVerificationTarget,
@@ -50,7 +51,7 @@ export class InboundTokenVerifier {
 		let issuer;
 
 		try {
-			issuer = await this.discovery.resolve(target.issuer);
+			issuer = await this.#discovery.resolve(target.issuer);
 		} catch (error: unknown) {
 			if (error instanceof OidcDiscoveryError) {
 				throw new IssuerUnavailableError(target.issuer, { cause: error });

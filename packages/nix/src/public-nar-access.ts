@@ -6,11 +6,10 @@ import { NixStoreError } from './nix-store.ts';
 import { isReachableElsewhere } from './substituter-reach.ts';
 
 export class PublicNarAccessError extends NixStoreError {
-	constructor(
-		readonly status?: number,
-		options?: ErrorOptions
-	) {
+	public readonly status?: number;
+	constructor(options?: { readonly status?: number } & ErrorOptions) {
 		super('Could not verify anonymous access to the advertised NAR', options);
+		this.status = options?.status;
 		this.name = 'PublicNarAccessError';
 	}
 }
@@ -46,7 +45,7 @@ export async function fetchPublicObject(
 		await discardResponseBody(response);
 		const location = response.headers.get('location');
 		if (location === null) {
-			throw new PublicNarAccessError(response.status);
+			throw new PublicNarAccessError({ status: response.status });
 		}
 		url = new URL(location, url);
 	}
@@ -134,7 +133,7 @@ async function probePublicNarAccess(
 		async () => {
 			options.signal.throwIfAborted();
 			if (response.status !== 200 && response.status !== 206) {
-				throw new PublicNarAccessError(response.status);
+				throw new PublicNarAccessError({ status: response.status });
 			}
 			const contentType = response.headers
 				.get('content-type')
@@ -148,7 +147,7 @@ async function probePublicNarAccess(
 				contentType?.endsWith('+json') ||
 				contentType?.endsWith('+xml')
 			) {
-				throw new PublicNarAccessError(response.status);
+				throw new PublicNarAccessError({ status: response.status });
 			}
 			if (response.status === 206) {
 				const range = /^bytes 0-0\/(\d+)$/.exec(
@@ -160,7 +159,7 @@ async function probePublicNarAccess(
 					Number(range[1]) < 1 ||
 					(downloadSize > 0 && Number(range[1]) !== downloadSize)
 				) {
-					throw new PublicNarAccessError(response.status);
+					throw new PublicNarAccessError({ status: response.status });
 				}
 			}
 			const contentLength = response.headers.get('content-length');
@@ -173,12 +172,12 @@ async function probePublicNarAccess(
 					length < 1 ||
 					(length !== expectedLength && expectedLength > 0)
 				) {
-					throw new PublicNarAccessError(response.status);
+					throw new PublicNarAccessError({ status: response.status });
 				}
 			}
 			const body = response.body;
 			if (body === null) {
-				throw new PublicNarAccessError(response.status);
+				throw new PublicNarAccessError({ status: response.status });
 			}
 			const reader = body.getReader({ mode: 'byob' });
 			await withCleanup(
@@ -190,7 +189,7 @@ async function probePublicNarAccess(
 						!(first.value instanceof Uint8Array) ||
 						first.value.byteLength === 0
 					) {
-						throw new PublicNarAccessError(response.status);
+						throw new PublicNarAccessError({ status: response.status });
 					}
 					if (response.status !== 206) {
 						return;
@@ -198,7 +197,7 @@ async function probePublicNarAccess(
 					const end = await reader.read(new Uint8Array(1));
 					options.signal.throwIfAborted();
 					if (!end.done) {
-						throw new PublicNarAccessError(response.status);
+						throw new PublicNarAccessError({ status: response.status });
 					}
 				},
 				async () => {
@@ -226,6 +225,6 @@ export async function verifyPublicNarAccess(
 		if (error instanceof PublicNarAccessError) {
 			throw error;
 		}
-		throw new PublicNarAccessError(undefined, { cause: error });
+		throw new PublicNarAccessError({ cause: error });
 	}
 }

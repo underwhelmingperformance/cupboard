@@ -142,17 +142,22 @@ export interface CacheCloseOutcome {
 
 export class CacheAdminService {
 	private readonly retentionRules: RetentionRuleService;
+	readonly #context: ServerContext;
+	readonly #registration: CacheRegistrationService;
+	readonly #deletionQueue: DeletionQueueService;
+	readonly #reconcileQueue: Pick<ReconcileQueueService, 'hasPendingForCache'>;
 	readonly idleClose: IdleCloseService;
 
 	constructor(
-		private readonly context: ServerContext,
-		private readonly registration: CacheRegistrationService,
-		private readonly deletionQueue: DeletionQueueService,
-		private readonly reconcileQueue: Pick<
-			ReconcileQueueService,
-			'hasPendingForCache'
-		>
+		context: ServerContext,
+		registration: CacheRegistrationService,
+		deletionQueue: DeletionQueueService,
+		reconcileQueue: Pick<ReconcileQueueService, 'hasPendingForCache'>
 	) {
+		this.#context = context;
+		this.#registration = registration;
+		this.#deletionQueue = deletionQueue;
+		this.#reconcileQueue = reconcileQueue;
 		this.retentionRules = new RetentionRuleService(context);
 		this.idleClose = new IdleCloseService(context);
 	}
@@ -164,7 +169,7 @@ export class CacheAdminService {
 	private async teardownEntryAfter(
 		cursor: string | undefined
 	): Promise<[string, unknown] | undefined> {
-		const entries = await this.context.ctx.storage.list({
+		const entries = await this.#context.ctx.storage.list({
 			prefix: teardownEntryPrefix,
 			limit: 1,
 			...(cursor !== undefined && { startAfter: cursor })
@@ -173,7 +178,7 @@ export class CacheAdminService {
 	}
 
 	private hasQueuedDeletions(cache: ResolvedCache): boolean {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ cacheId: schema.narInfoDeletions.cacheId })
 			.from(schema.narInfoDeletions)
 			.where(eq(schema.narInfoDeletions.cacheId, cache.id))
@@ -185,7 +190,7 @@ export class CacheAdminService {
 
 	private hasStagingCleanup(cache: ResolvedCache): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ cacheId: schema.stagingCleanup.cacheId })
 				.from(schema.stagingCleanup)
 				.where(eq(schema.stagingCleanup.cacheId, cache.id))
@@ -195,7 +200,7 @@ export class CacheAdminService {
 	}
 
 	private durableTeardownCacheId(): CacheId | undefined {
-		return this.context.db
+		return this.#context.db
 			.select({ cacheId: schema.cacheTeardowns.cacheId })
 			.from(schema.cacheTeardowns)
 			.orderBy(schema.cacheTeardowns.cacheId)
@@ -211,9 +216,9 @@ export class CacheAdminService {
 			return undefined;
 		}
 
-		const cache = this.context.cacheRepository.resolvedForId(cacheId);
-		await this.context.ctx.storage.put(this.teardownKey(cache), {});
-		await this.context.ctx.storage.put(
+		const cache = this.#context.cacheRepository.resolvedForId(cacheId);
+		await this.#context.ctx.storage.put(this.teardownKey(cache), {});
+		await this.#context.ctx.storage.put(
 			teardownCursorKey,
 			this.teardownKey(cache)
 		);
@@ -222,10 +227,10 @@ export class CacheAdminService {
 
 	private drainStagingCleanup(cache: ResolvedCache): Promise<number> {
 		return drainObjectDeletionPages(
-			this.context.env.BLOBS,
+			this.#context.env.BLOBS,
 			{
 				read: (limit) =>
-					this.context.db
+					this.#context.db
 						.select({ r2Key: schema.stagingCleanup.r2Key })
 						.from(schema.stagingCleanup)
 						.where(eq(schema.stagingCleanup.cacheId, cache.id))
@@ -235,7 +240,7 @@ export class CacheAdminService {
 						.map((entry) => entry.r2Key),
 				acknowledge: (keys) => {
 					for (const list of jsonValueLists(keys)) {
-						this.context.db
+						this.#context.db
 							.delete(schema.stagingCleanup)
 							.where(
 								and(
@@ -258,7 +263,7 @@ export class CacheAdminService {
 	private async managedRetirementEntryAfter(
 		cursor: string | undefined
 	): Promise<[string, unknown] | undefined> {
-		const entries = await this.context.ctx.storage.list({
+		const entries = await this.#context.ctx.storage.list({
 			prefix: managedRetirementEntryPrefix,
 			limit: 1,
 			...(cursor !== undefined && { startAfter: cursor })
@@ -270,7 +275,7 @@ export class CacheAdminService {
 	private async claimManagedRetirementEntry(): Promise<
 		[string, unknown] | undefined
 	> {
-		let cursor = await this.context.ctx.storage.get<string>(
+		let cursor = await this.#context.ctx.storage.get<string>(
 			managedRetirementCursorKey
 		);
 		let isWrapped = false;
@@ -278,7 +283,7 @@ export class CacheAdminService {
 		for (;;) {
 			const entry = await this.managedRetirementEntryAfter(cursor);
 			if (entry !== undefined) {
-				await this.context.ctx.storage.put(
+				await this.#context.ctx.storage.put(
 					managedRetirementCursorKey,
 					entry[0]
 				);
@@ -291,7 +296,7 @@ export class CacheAdminService {
 				continue;
 			}
 
-			await this.context.ctx.storage.delete(managedRetirementCursorKey);
+			await this.#context.ctx.storage.delete(managedRetirementCursorKey);
 			return undefined;
 		}
 	}
@@ -300,7 +305,7 @@ export class CacheAdminService {
 		cache: ResolvedCache,
 		now: IsoTimestamp
 	): Promise<boolean> {
-		const row = this.context.db
+		const row = this.#context.db
 			.all<{ id: number }>(
 				sql`
 				SELECT identity.id
@@ -334,7 +339,7 @@ export class CacheAdminService {
 			return false;
 		}
 
-		return !(await this.reconcileQueue.hasPendingForCache(cache.id));
+		return !(await this.#reconcileQueue.hasPendingForCache(cache.id));
 	}
 
 	// The caller holds the input gate. The retirement service applies the
@@ -358,7 +363,7 @@ export class CacheAdminService {
 		limit: number,
 		canQueueRevokedEdges: boolean
 	): Promise<boolean> {
-		const queued = this.context.db
+		const queued = this.#context.db
 			.select({
 				storePathHash: schema.narInfoDeletions.storePathHash,
 				generation: schema.narInfoDeletions.generation,
@@ -372,7 +377,7 @@ export class CacheAdminService {
 
 		// The cache is going away, so no new generation of its paths needs the
 		// queued edges for inheritance.
-		await this.deletionQueue.retireTornDownNarInfos(
+		await this.#deletionQueue.retireTornDownNarInfos(
 			cache,
 			queued,
 			origin,
@@ -387,7 +392,7 @@ export class CacheAdminService {
 			return false;
 		}
 
-		await this.deletionQueue.queueRevokedCacheEdges(cache, limit);
+		await this.#deletionQueue.queueRevokedCacheEdges(cache, limit);
 		return true;
 	}
 
@@ -396,7 +401,7 @@ export class CacheAdminService {
 		cache: ResolvedCache
 	): IsoTimestamp | undefined {
 		const now = isoTimestamp(new Date());
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ earliest: min(schema.retentionGrace.retainUntil) })
 			.from(schema.retentionGrace)
 			.where(
@@ -431,10 +436,10 @@ export class CacheAdminService {
 		const cache =
 			scope === undefined
 				? undefined
-				: this.context.cacheRepository.lastDeleted(scope);
-		await this.context.ctx.storage.delete(key);
+				: this.#context.cacheRepository.lastDeleted(scope);
+		await this.#context.ctx.storage.delete(key);
 		if (cache !== undefined) {
-			await this.context.ctx.storage.put(this.teardownKey(cache), origin);
+			await this.#context.ctx.storage.put(this.teardownKey(cache), origin);
 		}
 		return cache;
 	}
@@ -443,17 +448,17 @@ export class CacheAdminService {
 		cache: ResolvedCache,
 		origin?: RequestOrigin
 	): Promise<void> {
-		if (this.context.cacheRepository.resolve(cache.scope)?.id !== cache.id) {
+		if (this.#context.cacheRepository.resolve(cache.scope)?.id !== cache.id) {
 			throw new CacheNotFoundError(cache.scope);
 		}
 
-		await this.deletionQueue.revokeCacheGeneration(cache);
+		await this.#deletionQueue.revokeCacheGeneration(cache);
 
 		// Each statement changes at most one row, so the removal costs the same
 		// for every cache. The cache's narinfo, root, grace and upload rows stay
 		// until `CacheTeardownDrain` deletes them, and code that reaches them
 		// through the cache's id treats them as absent.
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.insert(schema.cacheTeardowns)
 				.values({ cacheId: cache.id })
 				.onConflictDoNothing()
@@ -479,13 +484,13 @@ export class CacheAdminService {
 				.run();
 		});
 
-		await this.context.ctx.storage.put(this.teardownKey(cache), origin ?? {});
-		await this.context.ctx.storage.setAlarm(Date.now());
+		await this.#context.ctx.storage.put(this.teardownKey(cache), origin ?? {});
+		await this.#context.ctx.storage.setAlarm(Date.now());
 	}
 
 	cacheInfoBody(scope: CacheScope): string {
-		const cache = this.context.cacheRepository.require(scope);
-		const row = this.context.db
+		const cache = this.#context.cacheRepository.require(scope);
+		const row = this.#context.db
 			.select({ priority: schema.cacheIdentities.priority })
 			.from(schema.cacheIdentities)
 			.where(eq(schema.cacheIdentities.id, cache.id))
@@ -505,7 +510,7 @@ export class CacheAdminService {
 	}
 
 	listCaches(input: CacheListInput = {}): CacheListResponse {
-		const projection = this.context.db
+		const projection = this.#context.db
 			.select({
 				narinfoComplete: schema.cacheListingProjectionMigration.narinfoComplete,
 				graceComplete: schema.cacheListingProjectionMigration.graceComplete
@@ -537,7 +542,7 @@ export class CacheAdminService {
 							? undefined
 							: sql`${schema.cacheIdentities.name} > ${afterName}`
 					);
-		const registeredRows = this.context.db
+		const registeredRows = this.#context.db
 			.select()
 			.from(schema.cacheIdentities)
 			.where(
@@ -568,7 +573,7 @@ export class CacheAdminService {
 		const counts = new Map(
 			jsonValueLists(cacheIds)
 				.flatMap((listedIds) =>
-					this.context.db
+					this.#context.db
 						.select({
 							cacheId: schema.cacheNarInfoCounts.cacheId,
 							count: schema.cacheNarInfoCounts.count
@@ -582,7 +587,7 @@ export class CacheAdminService {
 		const managed = new Map(
 			jsonValueLists(cacheIds)
 				.flatMap((listedIds) =>
-					this.context.db
+					this.#context.db
 						.select({
 							cacheId: schema.managedCacheRetirements.cacheId,
 							retirementStartedAt:
@@ -607,7 +612,7 @@ export class CacheAdminService {
 				limit 1
 			)`;
 
-			return this.context.db
+			return this.#context.db
 				.select({ cacheId: schema.cacheIdentities.id, earliest })
 				.from(schema.cacheIdentities)
 				.where(inArray(schema.cacheIdentities.id, listedIds))
@@ -676,13 +681,13 @@ export class CacheAdminService {
 	// A caller that reads a cache's settings does not wait for the count
 	// migration. Until it completes, the summary counts the cache's rows.
 	getCache(scope: CacheScope): CacheSummary {
-		const cache = this.context.cacheRepository.require(scope);
+		const cache = this.#context.cacheRepository.require(scope);
 
-		if (hasNarInfoCounts(this.context.db)) {
+		if (hasNarInfoCounts(this.#context.db)) {
 			return this.cacheSummary(cache);
 		}
 
-		const counted = this.context.db
+		const counted = this.#context.db
 			.select({ count: count() })
 			.from(schema.narInfos)
 			.where(eq(schema.narInfos.cacheId, cache.id))
@@ -695,16 +700,16 @@ export class CacheAdminService {
 		scope: CacheScope,
 		configuration: CachePutBody
 	): Promise<CacheSummary> {
-		return this.context.criticalSection(async () => {
+		return this.#context.criticalSection(async () => {
 			const grace = configuration.grace ?? this.creationDefaults().grace;
 			if (
 				configuration.defaultRootRetention.kind === 'duration' ||
 				grace.kind === 'duration'
 			) {
-				assertRetentionMigrationSettled(this.context.db);
+				assertRetentionMigrationSettled(this.#context.db);
 			}
 
-			if (this.context.cacheRepository.resolve(scope) !== undefined) {
+			if (this.#context.cacheRepository.resolve(scope) !== undefined) {
 				throw new CacheAlreadyExistsError(scope);
 			}
 
@@ -714,7 +719,7 @@ export class CacheAdminService {
 
 			const idleClose = configuration.idleClose;
 			let dueAt: IsoTimestamp | undefined;
-			const cache = await this.registration.createInSection(
+			const cache = await this.#registration.createInSection(
 				scope,
 				{
 					access: configuration.access,
@@ -744,32 +749,32 @@ export class CacheAdminService {
 	}
 
 	creationDefaults(): CacheCreationDefaults {
-		return new CacheCreationDefaultsService(this.context).get();
+		return new CacheCreationDefaultsService(this.#context).get();
 	}
 
 	setCreationDefaults(
 		configuration: CacheCreationDefaults
 	): Promise<CacheCreationDefaults> {
-		return new CacheCreationDefaultsService(this.context).set(configuration);
+		return new CacheCreationDefaultsService(this.#context).set(configuration);
 	}
 
 	async updateCache(
 		scope: CacheScope,
 		update: CacheUpdateBody
 	): Promise<CacheSummary> {
-		requireNarInfoCounts(this.context.db);
-		const cache = this.context.cacheRepository.require(scope);
+		requireNarInfoCounts(this.#context.db);
+		const cache = this.#context.cacheRepository.require(scope);
 
 		if (update.kind !== 'priority' && update.kind !== 'access') {
-			new CacheClosureService(this.context).assertWritable(cache);
+			new CacheClosureService(this.#context).assertWritable(cache);
 		}
 
 		if (update.kind !== 'priority' && update.kind !== 'access') {
-			assertRetentionMigrationSettled(this.context.db);
+			assertRetentionMigrationSettled(this.#context.db);
 		}
 
 		if (update.kind === 'priority') {
-			this.context.db
+			this.#context.db
 				.update(schema.cacheIdentities)
 				.set({ priority: update.priority })
 				.where(eq(schema.cacheIdentities.id, cache.id))
@@ -779,10 +784,10 @@ export class CacheAdminService {
 		}
 
 		if (update.kind === 'set-default-root-ttl') {
-			return this.context.criticalSection(() => {
-				const current = this.context.cacheRepository.require(scope);
-				new CacheClosureService(this.context).assertWritable(current);
-				this.context.db.transaction((tx) => {
+			return this.#context.criticalSection(() => {
+				const current = this.#context.cacheRepository.require(scope);
+				new CacheClosureService(this.#context).assertWritable(current);
+				this.#context.db.transaction((tx) => {
 					tx.update(schema.cacheIdentities)
 						.set({
 							defaultRootTtlSeconds:
@@ -803,9 +808,9 @@ export class CacheAdminService {
 		}
 
 		if (update.kind === 'set-root-ttl-override') {
-			await this.context.criticalSection(() => {
-				const current = this.context.cacheRepository.require(scope);
-				new CacheClosureService(this.context).assertWritable(current);
+			await this.#context.criticalSection(() => {
+				const current = this.#context.cacheRepository.require(scope);
+				new CacheClosureService(this.#context).assertWritable(current);
 				return this.retentionRules.setRule(
 					current,
 					update.rootPrefix,
@@ -817,9 +822,9 @@ export class CacheAdminService {
 		}
 
 		if (update.kind === 'clear-root-ttl-override') {
-			await this.context.criticalSection(() => {
-				const current = this.context.cacheRepository.require(scope);
-				new CacheClosureService(this.context).assertWritable(current);
+			await this.#context.criticalSection(() => {
+				const current = this.#context.cacheRepository.require(scope);
+				new CacheClosureService(this.#context).assertWritable(current);
 				return this.retentionRules.removeRule(current, update.rootPrefix);
 			});
 
@@ -827,7 +832,7 @@ export class CacheAdminService {
 		}
 
 		if (update.kind === 'set-grace') {
-			this.context.db
+			this.#context.db
 				.update(schema.cacheIdentities)
 				.set({ graceSeconds: update.graceSeconds })
 				.where(eq(schema.cacheIdentities.id, cache.id))
@@ -837,7 +842,7 @@ export class CacheAdminService {
 		}
 
 		if (update.kind === 'clear-grace') {
-			this.context.db
+			this.#context.db
 				.update(schema.cacheIdentities)
 				.set({ graceSeconds: sql`NULL` })
 				.where(eq(schema.cacheIdentities.id, cache.id))
@@ -854,9 +859,9 @@ export class CacheAdminService {
 				throw new CacheIdleCloseNamedOnlyError();
 			}
 
-			return this.context.criticalSection(async () => {
-				const current = this.context.cacheRepository.require(scope);
-				new CacheClosureService(this.context).assertWritable(current);
+			return this.#context.criticalSection(async () => {
+				const current = this.#context.cacheRepository.require(scope);
+				new CacheClosureService(this.#context).assertWritable(current);
 
 				if (update.kind === 'set-idle-close') {
 					await this.idleClose.set(current.id, update.seconds);
@@ -868,12 +873,12 @@ export class CacheAdminService {
 			});
 		}
 
-		return this.context.criticalSection(async () => {
-			await this.context.transitions.refresh();
-			const existing = this.context.cacheRepository.require(scope);
+		return this.#context.criticalSection(async () => {
+			await this.#context.transitions.refresh();
+			const existing = this.#context.cacheRepository.require(scope);
 			if (
 				existing.access !== update.access &&
-				!(await this.context.transitions.hasReached(
+				!(await this.#context.transitions.hasReached(
 					'cache-identity',
 					'complete'
 				))
@@ -885,23 +890,23 @@ export class CacheAdminService {
 			let version: CacheLifecycleVersion;
 
 			if (update.access === 'private') {
-				version = await this.registration.recordLifecycle({
+				version = await this.#registration.recordLifecycle({
 					scope,
 					access: update.access
 				});
-				updated = this.context.cacheRepository.setAccess(
+				updated = this.#context.cacheRepository.setAccess(
 					existing,
 					update.access
 				);
 			} else {
-				updated = this.context.cacheRepository.setAccess(
+				updated = this.#context.cacheRepository.setAccess(
 					existing,
 					update.access
 				);
-				version = await this.registration.recordLifecycle(updated);
+				version = await this.#registration.recordLifecycle(updated);
 			}
 
-			const cache = this.context.cacheRepository.stampGeneration(
+			const cache = this.#context.cacheRepository.stampGeneration(
 				updated,
 				version.generation
 			);
@@ -913,12 +918,12 @@ export class CacheAdminService {
 	async closeCache(
 		scope: Extract<CacheScope, { kind: 'named' }>
 	): Promise<CacheCloseResponse> {
-		return this.context.criticalSection<CacheCloseResponse>(() => {
-			const cache = this.context.cacheRepository.resolve(scope);
+		return this.#context.criticalSection<CacheCloseResponse>(() => {
+			const cache = this.#context.cacheRepository.resolve(scope);
 			if (cache === undefined) {
 				return Promise.resolve({ scope, closed: false });
 			}
-			const { retirementStartedAt } = this.context.db.transaction((tx) =>
+			const { retirementStartedAt } = this.#context.db.transaction((tx) =>
 				this.closeInSection(cache, new Date(), tx)
 			);
 			return Promise.resolve({ scope, closed: true, retirementStartedAt });
@@ -935,7 +940,7 @@ export class CacheAdminService {
 		now: Date,
 		database: SchemaWriter
 	): CacheCloseOutcome {
-		assertRetentionMigrationSettled(this.context.db);
+		assertRetentionMigrationSettled(this.#context.db);
 		const current = database
 			.select()
 			.from(schema.managedCacheRetirements)
@@ -1011,14 +1016,14 @@ export class CacheAdminService {
 		const due = this.idleClose.dueCaches(now, idleClosesPerRun);
 
 		for (const cacheId of due) {
-			const cache = this.context.cacheRepository.resolvedForId(cacheId);
+			const cache = this.#context.cacheRepository.resolvedForId(cacheId);
 
-			if (this.context.cacheRepository.isRemoved(cacheId)) {
+			if (this.#context.cacheRepository.isRemoved(cacheId)) {
 				this.idleClose.clear(cacheId);
 				continue;
 			}
 
-			this.context.db.transaction((tx) => this.closeInSection(cache, now, tx));
+			this.#context.db.transaction((tx) => this.closeInSection(cache, now, tx));
 		}
 
 		return due.length;
@@ -1027,10 +1032,10 @@ export class CacheAdminService {
 	async reopenCache(
 		scope: Extract<CacheScope, { kind: 'named' }>
 	): Promise<CacheSummary> {
-		return this.context.criticalSection(async () => {
-			requireNarInfoCounts(this.context.db);
-			const cache = this.context.cacheRepository.require(scope);
-			const reopened = this.context.db
+		return this.#context.criticalSection(async () => {
+			requireNarInfoCounts(this.#context.db);
+			const cache = this.#context.cacheRepository.require(scope);
+			const reopened = this.#context.db
 				.delete(schema.managedCacheRetirements)
 				.where(
 					and(
@@ -1042,7 +1047,7 @@ export class CacheAdminService {
 				.all();
 			if (reopened.length > 0) {
 				const now = new Date();
-				this.context.db
+				this.#context.db
 					.update(schema.cacheIdentities)
 					.set({ reopenedAt: isoTimestamp(now) })
 					.where(eq(schema.cacheIdentities.id, cache.id))
@@ -1057,13 +1062,13 @@ export class CacheAdminService {
 		scope: Extract<CacheScope, { kind: 'named' }>,
 		shouldRetireWhenEmpty: boolean
 	): Promise<CacheSummary> {
-		return this.context.criticalSection(() => {
-			requireNarInfoCounts(this.context.db);
-			const cache = this.context.cacheRepository.require(scope);
-			new CacheClosureService(this.context).assertWritable(cache);
+		return this.#context.criticalSection(() => {
+			requireNarInfoCounts(this.#context.db);
+			const cache = this.#context.cacheRepository.require(scope);
+			new CacheClosureService(this.#context).assertWritable(cache);
 
 			if (shouldRetireWhenEmpty) {
-				const configuration = this.context.db
+				const configuration = this.#context.db
 					.select({
 						defaultRootTtlSeconds: schema.cacheIdentities.defaultRootTtlSeconds
 					})
@@ -1078,7 +1083,7 @@ export class CacheAdminService {
 				const eligibleAfter = isoTimestamp(
 					new Date(Date.now() + ttlSeconds * 1000)
 				);
-				this.context.db
+				this.#context.db
 					.insert(schema.managedCacheRetirements)
 					.values({
 						cacheId: cache.id,
@@ -1096,7 +1101,7 @@ export class CacheAdminService {
 					})
 					.run();
 			} else {
-				this.context.db
+				this.#context.db
 					.delete(schema.managedCacheRetirements)
 					.where(eq(schema.managedCacheRetirements.cacheId, cache.id))
 					.run();
@@ -1110,7 +1115,7 @@ export class CacheAdminService {
 		cache: ResolvedCache,
 		origin?: RequestOrigin
 	): Promise<void> {
-		const live = this.context.cacheRepository.resolve(cache.scope);
+		const live = this.#context.cacheRepository.resolve(cache.scope);
 		if (
 			live?.id !== cache.id ||
 			live.generation !== cache.generation ||
@@ -1120,7 +1125,7 @@ export class CacheAdminService {
 		}
 
 		const now = isoTimestamp(new Date());
-		const due = this.context.db
+		const due = this.#context.db
 			.select({ cacheId: schema.managedCacheRetirements.cacheId })
 			.from(schema.managedCacheRetirements)
 			.where(
@@ -1136,7 +1141,7 @@ export class CacheAdminService {
 
 		const key = this.managedRetirementKey(cache.id);
 		const existing = managedRetirementClaimSchema.safeParse(
-			await this.context.ctx.storage.get(key)
+			await this.#context.ctx.storage.get(key)
 		);
 		const hasCurrentClaim =
 			existing.success &&
@@ -1150,14 +1155,14 @@ export class CacheAdminService {
 				generation: cache.generation,
 				...(origin !== undefined && { origin })
 			};
-			await this.context.ctx.storage.put(key, claim);
+			await this.#context.ctx.storage.put(key, claim);
 		}
 
-		await this.context.ctx.storage.setAlarm(Date.now());
+		await this.#context.ctx.storage.setAlarm(Date.now());
 	}
 
 	async hasPendingManagedRetirement(): Promise<boolean> {
-		const entries = await this.context.ctx.storage.list({
+		const entries = await this.#context.ctx.storage.list({
 			prefix: managedRetirementEntryPrefix,
 			limit: 1
 		});
@@ -1165,7 +1170,7 @@ export class CacheAdminService {
 			return true;
 		}
 
-		await this.context.ctx.storage.delete(managedRetirementCursorKey);
+		await this.#context.ctx.storage.delete(managedRetirementCursorKey);
 		return false;
 	}
 
@@ -1181,13 +1186,13 @@ export class CacheAdminService {
 			!parsed.success ||
 			key !== this.managedRetirementKey(parsed.data.cacheId)
 		) {
-			await this.context.ctx.storage.delete(key);
+			await this.#context.ctx.storage.delete(key);
 			return;
 		}
 
-		await this.context.criticalSection(async () => {
+		await this.#context.criticalSection(async () => {
 			const claim = parsed.data;
-			const identity = this.context.db
+			const identity = this.#context.db
 				.select({
 					id: schema.cacheIdentities.id,
 					generation: schema.cacheIdentities.generation,
@@ -1197,39 +1202,39 @@ export class CacheAdminService {
 				.where(eq(schema.cacheIdentities.id, claim.cacheId))
 				.get();
 			if (identity?.generation !== claim.generation) {
-				await this.context.ctx.storage.delete(key);
+				await this.#context.ctx.storage.delete(key);
 				return;
 			}
 
-			const cache = this.context.cacheRepository.resolvedForId(identity.id);
+			const cache = this.#context.cacheRepository.resolvedForId(identity.id);
 			if (!isSameCacheScope(cache.scope, claim.scope)) {
-				await this.context.ctx.storage.delete(key);
+				await this.#context.ctx.storage.delete(key);
 				return;
 			}
 
 			if (identity.deletedAt !== null) {
-				await this.context.ctx.storage.put(
+				await this.#context.ctx.storage.put(
 					this.teardownKey(cache),
 					claim.origin ?? {}
 				);
-				await this.context.ctx.storage.setAlarm(Date.now());
-				await this.context.ctx.storage.delete(key);
+				await this.#context.ctx.storage.setAlarm(Date.now());
+				await this.#context.ctx.storage.delete(key);
 				return;
 			}
 
-			const live = this.context.cacheRepository.resolve(claim.scope);
+			const live = this.#context.cacheRepository.resolve(claim.scope);
 			if (live?.id !== claim.cacheId || live.generation !== claim.generation) {
-				await this.context.ctx.storage.delete(key);
+				await this.#context.ctx.storage.delete(key);
 				return;
 			}
 
 			const lifecycle =
 				claim.revocationStarted === true
-					? await this.context.d1
+					? await this.#context.d1
 							.select({ deletedAt: d1Schema.cacheLifecycle.deletedAt })
 							.from(d1Schema.cacheLifecycle)
 							.where(
-								cacheLifecycleFilter(this.context.requireTenant(), claim.scope)
+								cacheLifecycleFilter(this.#context.requireTenant(), claim.scope)
 							)
 							.get()
 					: undefined;
@@ -1240,19 +1245,19 @@ export class CacheAdminService {
 					isoTimestamp(new Date())
 				))
 			) {
-				await this.context.ctx.storage.delete(key);
+				await this.#context.ctx.storage.delete(key);
 				return;
 			}
 
 			if (claim.revocationStarted !== true) {
-				await this.context.ctx.storage.put(key, {
+				await this.#context.ctx.storage.put(key, {
 					...claim,
 					revocationStarted: true
 				} satisfies ManagedRetirementClaim);
 			}
 
 			await this.tearDownCacheInSection(live, claim.origin);
-			await this.context.ctx.storage.delete(key);
+			await this.#context.ctx.storage.delete(key);
 		});
 	}
 
@@ -1262,8 +1267,8 @@ export class CacheAdminService {
 		origin: RequestOrigin
 	): Promise<CacheRemoveResponse> {
 		const scope: CacheScope = { kind: 'named', name };
-		return this.context.criticalSection(async () => {
-			const cache = this.context.cacheRepository.resolve(scope);
+		return this.#context.criticalSection(async () => {
+			const cache = this.#context.cacheRepository.resolve(scope);
 			const committedCount =
 				cache === undefined ? 0 : this.cacheStorePathCount(cache);
 
@@ -1284,14 +1289,14 @@ export class CacheAdminService {
 	}
 
 	cacheStorePathCount(cache: ResolvedCache): number {
-		return projectedStorePathCount(this.context.db, cache);
+		return projectedStorePathCount(this.#context.db, cache);
 	}
 
 	cacheSummary(
 		cache: ResolvedCache,
 		storePaths = this.cacheStorePathCount(cache)
 	): CacheSummary {
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.cacheIdentities)
 			.where(eq(schema.cacheIdentities.id, cache.id))
@@ -1306,7 +1311,7 @@ export class CacheAdminService {
 		];
 		const earliest = this.earliestLiveGraceDeadline(cache);
 		const idleClose = this.idleClose.summary(cache.id);
-		const retirement = this.context.db
+		const retirement = this.#context.db
 			.select({
 				eligibleAfter: schema.managedCacheRetirements.eligibleAfter,
 				retirementStartedAt: schema.managedCacheRetirements.retirementStartedAt
@@ -1343,11 +1348,11 @@ export class CacheAdminService {
 	}
 
 	resolveCache(scope: CacheScope): ResolvedCache | undefined {
-		return this.context.cacheRepository.resolve(scope);
+		return this.#context.cacheRepository.resolve(scope);
 	}
 
 	requireCache(scope: CacheScope): ResolvedCache {
-		return this.context.cacheRepository.require(scope);
+		return this.#context.cacheRepository.require(scope);
 	}
 
 	// Claim one cache marker per alarm so several large teardowns make progress
@@ -1355,7 +1360,7 @@ export class CacheAdminService {
 	async claimTeardown(): Promise<
 		{ cache: ResolvedCache; origin: RequestOrigin | undefined } | undefined
 	> {
-		let cursor = await this.context.ctx.storage.get<string>(teardownCursorKey);
+		let cursor = await this.#context.ctx.storage.get<string>(teardownCursorKey);
 		let isWrapped = false;
 		for (;;) {
 			const entry = await this.teardownEntryAfter(cursor);
@@ -1366,14 +1371,14 @@ export class CacheAdminService {
 					isWrapped = true;
 					continue;
 				}
-				await this.context.ctx.storage.delete(teardownCursorKey);
+				await this.#context.ctx.storage.delete(teardownCursorKey);
 				return this.recoverTeardownMarker();
 			}
 
 			const [key, storedMarker] = entry;
 			const marker = teardownMarkerSchema.safeParse(storedMarker);
 			if (!marker.success) {
-				await this.context.ctx.storage.delete(key);
+				await this.#context.ctx.storage.delete(key);
 				cursor = key;
 				continue;
 			}
@@ -1382,20 +1387,20 @@ export class CacheAdminService {
 			const suffix = key.slice(teardownEntryPrefix.length);
 			const cacheId = cacheIdSchema.safeParse(Number(suffix));
 			if (cacheId.success) {
-				const cache = this.context.cacheRepository.resolvedForId(cacheId.data);
-				await this.context.ctx.storage.put(teardownCursorKey, key);
+				const cache = this.#context.cacheRepository.resolvedForId(cacheId.data);
+				await this.#context.ctx.storage.put(teardownCursorKey, key);
 				return { cache, origin };
 			}
 
 			if (origin === undefined) {
-				await this.context.ctx.storage.delete(key);
+				await this.#context.ctx.storage.delete(key);
 				cursor = key;
 				continue;
 			}
 
 			const cache = await this.adoptLegacyTeardownMarker(key, suffix, origin);
 			if (cache !== undefined) {
-				await this.context.ctx.storage.put(
+				await this.#context.ctx.storage.put(
 					teardownCursorKey,
 					this.teardownKey(cache)
 				);
@@ -1406,7 +1411,7 @@ export class CacheAdminService {
 	}
 
 	async hasPendingTeardown(): Promise<boolean> {
-		const remaining = await this.context.ctx.storage.list({
+		const remaining = await this.#context.ctx.storage.list({
 			prefix: teardownEntryPrefix,
 			limit: 1
 		});
@@ -1434,7 +1439,7 @@ export class CacheAdminService {
 	unreferenced canonical objects.
 	*/
 	tearDownCache(cache: ResolvedCache, origin: RequestOrigin): Promise<void> {
-		return this.context.criticalSection(() =>
+		return this.#context.criticalSection(() =>
 			this.tearDownCacheInSection(cache, origin)
 		);
 	}
@@ -1445,14 +1450,14 @@ export class CacheAdminService {
 		cache: ResolvedCache,
 		origin: RequestOrigin | undefined,
 		limit: number = maxPathsTornDownPerRun(
-			this.context.subrequestsPerInvocation,
+			this.#context.subrequestsPerInvocation,
 			this.hasStagingCleanup(cache)
 		)
 	): Promise<void> {
-		await this.context.criticalSection(async () => {
+		await this.#context.criticalSection(async () => {
 			const drained = await new CacheTeardownDrain(
-				this.context,
-				this.deletionQueue
+				this.#context,
+				this.#deletionQueue
 			).drain(cache);
 
 			// `limit` assumes the pass's whole subrequest allowance, and a
@@ -1474,10 +1479,9 @@ export class CacheAdminService {
 			// leaves it empty only once the sweep has also found no revoked edge to
 			// queue. A concurrent repeated deletion can safely enqueue the same
 			// generation again.
-			const hasMoreHistory = new CacheClosureService(this.context).cleanHistory(
-				cache,
-				limit
-			);
+			const hasMoreHistory = new CacheClosureService(
+				this.#context
+			).cleanHistory(cache, limit);
 			if (
 				!hasSweptEdges ||
 				hasMoreHistory ||
@@ -1488,11 +1492,11 @@ export class CacheAdminService {
 				return;
 			}
 
-			await this.context.ctx.storage.delete([
+			await this.#context.ctx.storage.delete([
 				this.teardownKey(cache),
 				this.managedRetirementKey(cache.id)
 			]);
-			this.context.db
+			this.#context.db
 				.delete(schema.cacheTeardowns)
 				.where(eq(schema.cacheTeardowns.cacheId, cache.id))
 				.run();

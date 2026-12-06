@@ -99,10 +99,13 @@ export type AbsentPublication =
 	'keep-publication-accepted' | 'fail-publication';
 
 export class UploadStateService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private setPendingNarRefresh(uploadId: UploadId): boolean {
-		const rows = this.context.db
+		const rows = this.#context.db
 			.update(schema.pendingUploads)
 			.set({ narRefreshPending: true })
 			.where(eq(schema.pendingUploads.id, uploadId))
@@ -138,13 +141,13 @@ export class UploadStateService {
 				// A D1 batch returns each row as an object keyed by column name, so a
 				// name that both joined tables use, such as `nar_hash`, appears once
 				// and shifts the remaining columns. Select only `blob_state` columns.
-				return this.context.d1.batch([
-					this.context.d1
+				return this.#context.d1.batch([
+					this.#context.d1
 						.select(getTableColumns(d1Schema.blobState))
 						.from(d1Schema.tenantBlob)
 						.innerJoin(d1Schema.blobState, joinOn)
 						.where(filter),
-					readableReferenceSelect(this.context.d1, tenant, list)
+					readableReferenceSelect(this.#context.d1, tenant, list)
 				]);
 			}
 		);
@@ -168,7 +171,7 @@ export class UploadStateService {
 			jsonValueLists(narHashes),
 			maxOutgoingConnections,
 			(list) =>
-				this.context.d1
+				this.#context.d1
 					.select()
 					.from(d1Schema.blobState)
 					.where(inArray(d1Schema.blobState.narHash, list))
@@ -183,7 +186,7 @@ export class UploadStateService {
 	// expired records, so records for NARs that are never negotiated again do not
 	// stay in storage.
 	private async deleteExpiredMissingRecords(now: number): Promise<void> {
-		const records = await this.context.ctx.storage.list({
+		const records = await this.#context.ctx.storage.list({
 			prefix: missingCanonicalNarPrefix,
 			limit: maxStorageKeysPerGet
 		});
@@ -198,7 +201,7 @@ export class UploadStateService {
 			.toArray();
 
 		if (expired.length > 0) {
-			await this.context.ctx.storage.delete(expired);
+			await this.#context.ctx.storage.delete(expired);
 		}
 	}
 
@@ -211,7 +214,7 @@ export class UploadStateService {
 		if (cleared === undefined) {
 			return undefined;
 		}
-		await this.context.ctx.storage.delete(
+		await this.#context.ctx.storage.delete(
 			`${pendingNarRefreshPrefix}${uploadId}`
 		);
 		return cleared;
@@ -231,7 +234,7 @@ export class UploadStateService {
 			jsonValueLists(narHashes),
 			maxOutgoingConnections,
 			(list) =>
-				this.context.d1
+				this.#context.d1
 					.update(d1Schema.blobState)
 					.set({ deleteAfter: sql`null` })
 					.where(
@@ -251,7 +254,7 @@ export class UploadStateService {
 	async markCanonicalNarMissing(narHash: NixSha256HashString): Promise<void> {
 		const now = Date.now();
 
-		await this.context.ctx.storage.put(
+		await this.#context.ctx.storage.put(
 			missingCanonicalNarKey(narHash),
 			now + missingCanonicalNarTtlMs
 		);
@@ -263,7 +266,7 @@ export class UploadStateService {
 	a live object.
 	*/
 	async clearCanonicalNarMissing(narHash: NixSha256HashString): Promise<void> {
-		await this.context.ctx.storage.delete(missingCanonicalNarKey(narHash));
+		await this.#context.ctx.storage.delete(missingCanonicalNarKey(narHash));
 	}
 
 	async markPendingNarRefresh(uploadId: UploadId): Promise<void> {
@@ -271,7 +274,7 @@ export class UploadStateService {
 			return;
 		}
 		// Older builds read this key after canonical activation.
-		await this.context.ctx.storage.put(
+		await this.#context.ctx.storage.put(
 			`${pendingNarRefreshPrefix}${uploadId}`,
 			true
 		);
@@ -279,7 +282,7 @@ export class UploadStateService {
 
 	hasPendingNarRefresh(uploadId: UploadId): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ pending: schema.pendingUploads.narRefreshPending })
 				.from(schema.pendingUploads)
 				.where(eq(schema.pendingUploads.id, uploadId))
@@ -288,7 +291,7 @@ export class UploadStateService {
 	}
 
 	clearPendingNarRefresh(uploadId: UploadId): void {
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({ narRefreshPending: false })
 			.where(eq(schema.pendingUploads.id, uploadId))
@@ -296,7 +299,7 @@ export class UploadStateService {
 	}
 
 	async clearDeliveredNarRefresh(uploadId: UploadId): Promise<void> {
-		await this.context.ctx.storage.delete(
+		await this.#context.ctx.storage.delete(
 			`${pendingNarRefreshPrefix}${uploadId}`
 		);
 		this.clearPendingNarRefresh(uploadId);
@@ -306,18 +309,18 @@ export class UploadStateService {
 		const key = `${pendingNarRefreshPrefix}${uploadId ?? ''}`;
 		const cursor =
 			uploadId === undefined
-				? await this.context.ctx.storage.get<string>(
+				? await this.#context.ctx.storage.get<string>(
 						pendingNarRefreshMigrationCursorKey
 					)
 				: undefined;
 		const records =
 			uploadId === undefined
-				? await this.context.ctx.storage.list({
+				? await this.#context.ctx.storage.list({
 						prefix: pendingNarRefreshPrefix,
 						limit: maxStorageKeysPerGet,
 						...(cursor !== undefined && { startAfter: cursor })
 					})
-				: await this.context.ctx.storage.get([key]);
+				: await this.#context.ctx.storage.get([key]);
 		const obsolete: string[] = [];
 		for (const [key, pending] of records) {
 			const parsedUploadId = uploadIdSchema.safeParse(
@@ -333,21 +336,21 @@ export class UploadStateService {
 			obsolete.push(key);
 		}
 		if (obsolete.length > 0) {
-			await this.context.ctx.storage.delete(obsolete);
+			await this.#context.ctx.storage.delete(obsolete);
 		}
 		if (uploadId !== undefined) {
 			return;
 		}
 		const last = records.keys().toArray().at(-1);
 		if (last !== undefined && records.size === maxStorageKeysPerGet) {
-			await this.context.ctx.storage.put(
+			await this.#context.ctx.storage.put(
 				pendingNarRefreshMigrationCursorKey,
 				last
 			);
-			await armAlarmNoLaterThan(this.context.ctx.storage, Date.now());
+			await armAlarmNoLaterThan(this.#context.ctx.storage, Date.now());
 			return;
 		}
-		await this.context.ctx.storage.delete(pendingNarRefreshMigrationCursorKey);
+		await this.#context.ctx.storage.delete(pendingNarRefreshMigrationCursorKey);
 	}
 
 	/**
@@ -366,7 +369,7 @@ export class UploadStateService {
 			reusable.keys().toArray(),
 			maxStorageKeysPerGet
 		)) {
-			const records = await this.context.ctx.storage.get(
+			const records = await this.#context.ctx.storage.get(
 				narHashes.map((narHash) => missingCanonicalNarKey(narHash))
 			);
 
@@ -388,7 +391,7 @@ export class UploadStateService {
 		}
 
 		if (shouldCleanup && expired.length > 0) {
-			await this.context.ctx.storage.delete(expired);
+			await this.#context.ctx.storage.delete(expired);
 		}
 
 		if (missing.size === 0) {
@@ -435,7 +438,10 @@ export class UploadStateService {
 		);
 		const states = await this.blobStatesByNarHash(unique);
 
-		return presentNarObjects(this.context.env.BLOBS, states.values().toArray());
+		return presentNarObjects(
+			this.#context.env.BLOBS,
+			states.values().toArray()
+		);
 	}
 
 	/**
@@ -480,8 +486,8 @@ export class UploadStateService {
 		owner?: string,
 		absentPublication: AbsentPublication = 'keep-publication-accepted'
 	): PendingUploadRow | undefined {
-		return this.context.db.transaction(() => {
-			const [deleted] = this.context.db
+		return this.#context.db.transaction(() => {
+			const [deleted] = this.#context.db
 				.delete(schema.pendingUploads)
 				.where(
 					and(
@@ -498,7 +504,7 @@ export class UploadStateService {
 				return;
 			}
 
-			const operations = new PublicationStore(this.context);
+			const operations = new PublicationStore(this.#context);
 			if (conclusion.outcome === 'servable') {
 				operations.complete(deleted);
 			} else if (
@@ -520,7 +526,7 @@ export class UploadStateService {
 	): Promise<void> {
 		// A terminal row concluded its promotion when it became terminal.
 		if (deleted.verdict === 'pending' || deleted.verdict === 'committing') {
-			await concludePromotion(this.context.d1, deleted, conclusion);
+			await concludePromotion(this.#context.d1, deleted, conclusion);
 		}
 	}
 
@@ -537,7 +543,7 @@ export class UploadStateService {
 			eq(schema.pendingUploads.id, uploadId),
 			eq(schema.pendingUploads.claimOwner, owner)
 		);
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ promotionJson: schema.pendingUploads.promotionJson })
 			.from(schema.pendingUploads)
 			.where(owned)
@@ -548,7 +554,7 @@ export class UploadStateService {
 		}
 
 		const next = update(parsePromotionRecord(row.promotionJson));
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({ promotionJson: JSON.stringify(next) })
 			.where(owned)
@@ -571,7 +577,7 @@ export class UploadStateService {
 		if (r2Key === narObjectKey(narHash)) {
 			return this.clearPendingUploadAndRefresh(uploadId, conclusion, owner);
 		}
-		return this.context.stagingDeletes.around(r2Key, async () => {
+		return this.#context.stagingDeletes.around(r2Key, async () => {
 			const cleared = await this.clearPendingUploadAndRefresh(
 				uploadId,
 				conclusion,
@@ -580,7 +586,7 @@ export class UploadStateService {
 			if (cleared === undefined) {
 				return;
 			}
-			await this.context.stagingDeletes.delete(this.context.env.BLOBS, r2Key);
+			await this.#context.stagingDeletes.delete(this.#context.env.BLOBS, r2Key);
 			return cleared;
 		});
 	}
@@ -588,7 +594,7 @@ export class UploadStateService {
 	// A new verification drive supersedes the claim lease. The retry deadline
 	// and failure budget remain unchanged.
 	markUploadPending(uploadId: UploadId): void {
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({
 				verdict: 'pending',
@@ -610,7 +616,7 @@ export class UploadStateService {
 		uploadId: UploadId,
 		sessionId: SessionId
 	): void {
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({ sessionId })
 			.where(
@@ -631,7 +637,7 @@ export class UploadStateService {
 			eq(schema.pendingUploads.verdict, 'pending'),
 			eq(schema.pendingUploads.verdict, 'committing')
 		);
-		const rows = this.context.db
+		const rows = this.#context.db
 			.selectDistinct({ sessionId: schema.pendingUploads.sessionId })
 			.from(schema.pendingUploads)
 			.where(and(isNotNull(schema.pendingUploads.sessionId), liveVerdict))
@@ -651,7 +657,7 @@ export class UploadStateService {
 		cache: ResolvedCache,
 		metadata: Pick<UploadPathNegotiation, 'storePathHash' | 'narHash'>
 	): boolean {
-		const others = this.context.db.all<{ id: UploadId }>(
+		const others = this.#context.db.all<{ id: UploadId }>(
 			sql`SELECT id FROM pending_upload INDEXED BY pending_upload_unreleased_commit_idx
 			    WHERE cache_id = ${cache.id}
 			      AND json_extract(metadata_json, '$.storePathHash') = ${metadata.storePathHash}
@@ -676,7 +682,7 @@ export class UploadStateService {
 	pending row, which counts.
 	*/
 	releaseStartedCommit(uploadId: UploadId): void {
-		this.context.db
+		this.#context.db
 			.update(schema.pendingUploads)
 			.set({ commitReleased: true })
 			.where(eq(schema.pendingUploads.id, uploadId))
@@ -690,7 +696,7 @@ export class UploadStateService {
 			excluded.length === 0
 				? undefined
 				: notInArray(schema.pendingUploads.id, jsonValueList(excluded));
-		const first = this.context.db
+		const first = this.#context.db
 			.select({ id: schema.pendingUploads.id })
 			.from(schema.pendingUploads)
 			.where(and(eq(schema.pendingUploads.verdict, 'committing'), notExcluded))
@@ -703,7 +709,7 @@ export class UploadStateService {
 	// re-drives `committing`; a null verdict still means that commit work has not
 	// begun.
 	markUploadCommitting(uploadId: UploadId): void {
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.update(schema.pendingUploads)
 				.set({
 					verdict: 'committing',
@@ -739,8 +745,8 @@ export class UploadStateService {
 				? isNull(schema.pendingUploads.claimOwner)
 				: eq(schema.pendingUploads.claimOwner, owner);
 
-		const settled = this.context.db.transaction(() => {
-			const updated = this.context.db
+		const settled = this.#context.db.transaction(() => {
+			const updated = this.#context.db
 				.update(schema.pendingUploads)
 				.set({
 					verdict,
@@ -763,9 +769,9 @@ export class UploadStateService {
 			}
 
 			if (verdict === 'servable') {
-				new PublicationStore(this.context).complete(settled);
+				new PublicationStore(this.#context).complete(settled);
 			} else {
-				new PublicationStore(this.context).fail(uploadId, verdict);
+				new PublicationStore(this.#context).fail(uploadId, verdict);
 			}
 			return settled;
 		});
@@ -773,7 +779,7 @@ export class UploadStateService {
 			return false;
 		}
 
-		await concludePromotion(this.context.d1, settled, {
+		await concludePromotion(this.#context.d1, settled, {
 			logger,
 			outcome: verdict
 		});
@@ -789,11 +795,11 @@ export class UploadStateService {
 		narHashes: readonly NixSha256HashString[]
 	): Promise<ReusableReference[]> {
 		const unique = [...new Set(narHashes)];
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const pages = await batchNonEmpty(
-			this.context.d1,
+			this.#context.d1,
 			jsonValueLists(unique).map((list) =>
-				readableReferenceSelect(this.context.d1, tenant, list)
+				readableReferenceSelect(this.#context.d1, tenant, list)
 			)
 		);
 
@@ -812,7 +818,7 @@ export class UploadStateService {
 			return new Map();
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 
 		return this.reusableBlobStates(tenant, unique, authority);
 	}
@@ -852,8 +858,8 @@ export class UploadStateService {
 		isStillOwned: () => boolean
 	): Promise<StagedBlobPromotion | undefined> {
 		return stagePromotedBlob(
-			this.context.d1,
-			this.context.env.BLOBS,
+			this.#context.d1,
+			this.#context.env.BLOBS,
 			stagingKey,
 			{ narHash: metadata.narHash, narSize: metadata.narSize },
 			blob,
@@ -867,7 +873,7 @@ export class UploadStateService {
 		reservationOwner: string
 	): Promise<CanonicalIncarnation> {
 		return reserveCanonicalIncarnation(
-			this.context.d1,
+			this.#context.d1,
 			narHash,
 			reservationOwner
 		);
@@ -882,8 +888,8 @@ export class UploadStateService {
 		isStillOwned: () => boolean
 	): Promise<StagedBlobPromotion | undefined> {
 		return stageWrittenBlob(
-			this.context.d1,
-			this.context.env.BLOBS,
+			this.#context.d1,
+			this.#context.env.BLOBS,
 			{ narHash: metadata.narHash, narSize: metadata.narSize },
 			incarnation,
 			reservationOwner,
@@ -897,7 +903,7 @@ export class UploadStateService {
 		reservationOwner: string
 	): Promise<void> {
 		return abandonWrittenBlob(
-			this.context.d1,
+			this.#context.d1,
 			narHash,
 			incarnation,
 			reservationOwner
@@ -908,6 +914,6 @@ export class UploadStateService {
 		staged: StagedBlobPromotion,
 		isStillOwned: () => boolean = () => true
 	): Promise<'live' | 'retired'> {
-		return commitStagedBlobPromotion(this.context.d1, staged, isStillOwned);
+		return commitStagedBlobPromotion(this.#context.d1, staged, isStillOwned);
 	}
 }

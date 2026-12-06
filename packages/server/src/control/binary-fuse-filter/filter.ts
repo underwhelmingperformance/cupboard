@@ -432,29 +432,40 @@ export class BinaryFuse8 {
 	private readonly keyScratch: Word64Scratch = { high: 0, low: 0 };
 	private readonly hashHighScratch: Uint32Array = new Uint32Array(1);
 	private readonly hashLowScratch: Uint32Array = new Uint32Array(1);
+	readonly #seedHigh: number;
+	readonly #seedLow: number;
+	readonly #geometry: Geometry;
+	readonly #fingerprints: Uint8Array;
+	readonly #keyCount: number;
 
 	private constructor(
-		private readonly seedHigh: number,
-		private readonly seedLow: number,
-		private readonly geometry: Geometry,
-		private readonly fingerprints: Uint8Array,
-		private readonly keyCount: number
-	) {}
+		seedHigh: number,
+		seedLow: number,
+		geometry: Geometry,
+		fingerprints: Uint8Array,
+		keyCount: number
+	) {
+		this.#seedHigh = seedHigh;
+		this.#seedLow = seedLow;
+		this.#geometry = geometry;
+		this.#fingerprints = fingerprints;
+		this.#keyCount = keyCount;
+	}
 
 	/**
 	Returns whether a value is probably in the built set.
 	*/
 	has(value: string): boolean {
-		if (this.keyCount === 0) {
+		if (this.#keyCount === 0) {
 			return false;
 		}
 
 		return hasValue(
 			value,
-			this.seedHigh,
-			this.seedLow,
-			this.geometry,
-			this.fingerprints,
+			this.#seedHigh,
+			this.#seedLow,
+			this.#geometry,
+			this.#fingerprints,
 			this.keyScratch,
 			this.hashHighScratch,
 			this.hashLowScratch
@@ -465,19 +476,19 @@ export class BinaryFuse8 {
 	Encodes the filter into the local checked binary format.
 	*/
 	serialise(): Uint8Array {
-		const buffer = new Uint8Array(headerBytes + this.fingerprints.length);
+		const buffer = new Uint8Array(headerBytes + this.#fingerprints.length);
 		const view = new DataView(buffer.buffer);
 		view.setUint32(4, magic, true);
 		view.setUint32(8, version, true);
-		view.setUint32(12, this.seedLow, true);
-		view.setUint32(16, this.seedHigh, true);
-		view.setUint32(20, this.keyCount, true);
-		view.setUint32(24, this.geometry.segmentLength, true);
-		view.setUint32(28, this.geometry.segmentLengthMask, true);
-		view.setUint32(32, this.geometry.segmentCount, true);
-		view.setUint32(36, this.geometry.segmentCountLength, true);
-		view.setUint32(40, this.geometry.arrayLength, true);
-		buffer.set(this.fingerprints, headerBytes);
+		view.setUint32(12, this.#seedLow, true);
+		view.setUint32(16, this.#seedHigh, true);
+		view.setUint32(20, this.#keyCount, true);
+		view.setUint32(24, this.#geometry.segmentLength, true);
+		view.setUint32(28, this.#geometry.segmentLengthMask, true);
+		view.setUint32(32, this.#geometry.segmentCount, true);
+		view.setUint32(36, this.#geometry.segmentCountLength, true);
+		view.setUint32(40, this.#geometry.arrayLength, true);
+		buffer.set(this.#fingerprints, headerBytes);
 		view.setUint32(0, bodyChecksum(buffer), true);
 
 		return buffer;

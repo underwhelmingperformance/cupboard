@@ -369,8 +369,11 @@ interface OrphanStagingScan {
 class StagingKeyOwnership {
 	private issuer: PushCredentialIssuer | undefined;
 	private readonly owned = new Map<PushId, Promise<boolean>>();
+	readonly #resolveIssuer: () => PushCredentialIssuer;
 
-	constructor(private readonly resolveIssuer: () => PushCredentialIssuer) {}
+	constructor(resolveIssuer: () => PushCredentialIssuer) {
+		this.#resolveIssuer = resolveIssuer;
+	}
 
 	isOwn(key: string): Promise<boolean> {
 		const segment = stagingKeyPushSegment(key);
@@ -387,7 +390,7 @@ class StagingKeyOwnership {
 			return known;
 		}
 
-		this.issuer ??= this.resolveIssuer();
+		this.issuer ??= this.#resolveIssuer();
 		const owned = this.issuer.isIssuedToTenant(pushId);
 		this.owned.set(pushId, owned);
 
@@ -400,16 +403,19 @@ import { CacheClosureService } from './cache-closure-service.ts';
 export class GarbageCollectionService {
 	private readonly inputs: GarbageCollectionInputs;
 	private readonly releases: RootReleaseService;
+	readonly #context: ServerContext;
+	readonly #deletionQueue: DeletionQueueService;
+	readonly #cacheAdmin: Pick<CacheAdminService, 'scheduleManagedRetirement'>;
 
 	constructor(
-		private readonly context: ServerContext,
-		private readonly deletionQueue: DeletionQueueService,
+		context: ServerContext,
+		deletionQueue: DeletionQueueService,
 		retention: RetentionService,
-		private readonly cacheAdmin: Pick<
-			CacheAdminService,
-			'scheduleManagedRetirement'
-		>
+		cacheAdmin: Pick<CacheAdminService, 'scheduleManagedRetirement'>
 	) {
+		this.#context = context;
+		this.#deletionQueue = deletionQueue;
+		this.#cacheAdmin = cacheAdmin;
 		this.inputs = new GarbageCollectionInputs(context);
 		this.releases = new RootReleaseService(context, retention);
 	}
@@ -451,7 +457,7 @@ export class GarbageCollectionService {
 			| typeof schema.garbageCollectionFrontier,
 		cache: ResolvedCache
 	): boolean {
-		const last = this.context.db
+		const last = this.#context.db
 			.select({ storePathHash: table.storePathHash })
 			.from(table)
 			.where(eq(table.cacheId, cache.id))
@@ -460,7 +466,7 @@ export class GarbageCollectionService {
 			.offset(phaseStepSize - 1)
 			.get();
 
-		this.context.db
+		this.#context.db
 			.delete(table)
 			.where(
 				and(
@@ -476,7 +482,7 @@ export class GarbageCollectionService {
 	}
 
 	private startScan(cache: ResolvedCache): void {
-		this.context.db
+		this.#context.db
 			.insert(schema.garbageCollectionScans)
 			.values({
 				cacheId: cache.id,
@@ -490,7 +496,7 @@ export class GarbageCollectionService {
 
 	private isBeingTornDown(cache: ResolvedCache): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ cacheId: schema.cacheTeardowns.cacheId })
 				.from(schema.cacheTeardowns)
 				.where(eq(schema.cacheTeardowns.cacheId, cache.id))
@@ -501,7 +507,7 @@ export class GarbageCollectionService {
 	private scanRow(
 		cache: ResolvedCache
 	): typeof schema.garbageCollectionScans.$inferSelect | undefined {
-		return this.context.db
+		return this.#context.db
 			.select()
 			.from(schema.garbageCollectionScans)
 			.where(eq(schema.garbageCollectionScans.cacheId, cache.id))
@@ -542,7 +548,7 @@ export class GarbageCollectionService {
 			readonly markStorePathHash?: StorePathHash | SQL;
 		}
 	): void {
-		this.context.db
+		this.#context.db
 			.update(schema.garbageCollectionScans)
 			.set(set)
 			.where(eq(schema.garbageCollectionScans.cacheId, cache.id))
@@ -558,12 +564,12 @@ export class GarbageCollectionService {
 		hasMoreExpiredRoots: boolean;
 	} {
 		const rootPage = maxRootsExpiredPerRun;
-		const closure = new CacheClosureService(this.context);
+		const closure = new CacheClosureService(this.#context);
 		const hasMoreClosedRoots = closure.materialiseRoots(cache, rootPage);
 
 		// Expire roots even when no unreachable path is collected. Permanent roots
 		// have a null expiry and cannot match this query.
-		const expiredRootCandidates = this.context.db
+		const expiredRootCandidates = this.#context.db
 			.select({
 				name: schema.retentionRoots.name,
 				expiresAt: schema.retentionRoots.expiresAt,
@@ -592,7 +598,7 @@ export class GarbageCollectionService {
 		// root that a close expired, and otherwise the grace period from the
 		// recorded expiry, so a late collection does not extend retention. The
 		// drain grants it to the paths whose narinfo rows exist now.
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			const gracePeriodFrom = this.releases.gracePeriods(cache, tx);
 
 			for (const root of expiredRoots) {
@@ -657,7 +663,7 @@ export class GarbageCollectionService {
 		storePathHashes: readonly StorePathHash[]
 	): void {
 		for (const hashes of jsonValueLists(storePathHashes)) {
-			this.context.db
+			this.#context.db
 				.insert(schema.garbageCollectionFrontier)
 				.select(hashes.insertSource([sql`${cache.id}`, hashes.element()]))
 				.onConflictDoNothing()
@@ -680,7 +686,7 @@ export class GarbageCollectionService {
 		storePathHashes: readonly StorePathHash[]
 	): void {
 		for (const hashes of jsonValueLists(storePathHashes)) {
-			const present = this.context.db
+			const present = this.#context.db
 				.select({
 					cacheId: schema.narInfos.cacheId,
 					storePathHash: schema.narInfos.storePathHash
@@ -693,7 +699,7 @@ export class GarbageCollectionService {
 					)
 				);
 
-			this.context.db
+			this.#context.db
 				.insert(schema.garbageCollectionFrontier)
 				.select(present)
 				.onConflictDoNothing()
@@ -711,7 +717,7 @@ export class GarbageCollectionService {
 		storePathHashes: readonly StorePathHash[]
 	): StorePathHash | undefined {
 		for (const hashes of jsonValueLists(storePathHashes)) {
-			const present = this.context.db
+			const present = this.#context.db
 				.select({ storePathHash: schema.narInfos.storePathHash })
 				.from(schema.narInfos)
 				.where(
@@ -745,7 +751,7 @@ export class GarbageCollectionService {
 		}
 
 		return (
-			this.context.db
+			this.#context.db
 				.select({ one: sql`1` })
 				.from(schema.narInfos)
 				.where(
@@ -764,7 +770,7 @@ export class GarbageCollectionService {
 		scan: typeof schema.garbageCollectionScans.$inferSelect
 	): void {
 		const rows = seedPageSelect(
-			this.context.db,
+			this.#context.db,
 			source,
 			cache.id,
 			scan.cursor
@@ -803,7 +809,7 @@ export class GarbageCollectionService {
 		const marks = new Set<StorePathHash>();
 
 		for (const hashes of jsonValueLists(storePathHashes)) {
-			const rows = this.context.db
+			const rows = this.#context.db
 				.select({ storePathHash: schema.garbageCollectionMarks.storePathHash })
 				.from(schema.garbageCollectionMarks)
 				.where(
@@ -860,7 +866,7 @@ export class GarbageCollectionService {
 			return [];
 		}
 
-		const rows = this.context.db.all<{ entry: unknown }>(sql`
+		const rows = this.#context.db.all<{ entry: unknown }>(sql`
 			SELECT CASE json_extract(step.value, '$.column')
 			         WHEN 'build-inputs'
 			         THEN json_extract(
@@ -901,7 +907,7 @@ export class GarbageCollectionService {
 		cache: ResolvedCache,
 		storePathHash: StorePathHash
 	): EdgeCounts {
-		const shape = this.context.db
+		const shape = this.#context.db
 			.select({
 				referencesValid: sql<number>`json_valid(${schema.narInfos.referencesJson})`,
 				referencesType: sql<string | null>`CASE
@@ -989,7 +995,7 @@ export class GarbageCollectionService {
 		let run: MarkRun;
 
 		try {
-			run = this.context.db.transaction((): MarkRun => {
+			run = this.#context.db.transaction((): MarkRun => {
 				let stop: MarkWalkStop;
 
 				try {
@@ -1061,7 +1067,7 @@ export class GarbageCollectionService {
 			let storePathHash: StorePathHash;
 
 			if (position.markStorePathHash === undefined) {
-				const frontier = this.context.db
+				const frontier = this.#context.db
 					.select({
 						storePathHash: schema.garbageCollectionFrontier.storePathHash
 					})
@@ -1075,7 +1081,7 @@ export class GarbageCollectionService {
 					return 'frontier-empty';
 				}
 
-				const row = this.context.db
+				const row = this.#context.db
 					.select({ storePathHash: schema.narInfos.storePathHash })
 					.from(schema.narInfos)
 					.where(
@@ -1086,7 +1092,7 @@ export class GarbageCollectionService {
 					)
 					.get();
 
-				this.context.db.transaction((tx) => {
+				this.#context.db.transaction((tx) => {
 					tx.delete(schema.garbageCollectionFrontier)
 						.where(
 							and(
@@ -1216,7 +1222,7 @@ export class GarbageCollectionService {
 
 	private hasQueuedPaths(cache: ResolvedCache): boolean {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ one: sql`1` })
 				.from(schema.garbageCollectionFrontier)
 				.where(eq(schema.garbageCollectionFrontier.cacheId, cache.id))
@@ -1227,7 +1233,7 @@ export class GarbageCollectionService {
 
 	// A mark for the narinfo row considered by the outer query.
 	private markedPath(cache: ResolvedCache) {
-		return this.context.db
+		return this.#context.db
 			.select({ one: sql`1` })
 			.from(schema.garbageCollectionMarks)
 			.where(
@@ -1257,7 +1263,7 @@ export class GarbageCollectionService {
 		readonly complete: boolean;
 	} {
 		const page = phaseStepSize;
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({
 				storePathHash: schema.narInfos.storePathHash,
 				narHash: schema.narInfos.narHash,
@@ -1279,12 +1285,12 @@ export class GarbageCollectionService {
 		for (const paths of jsonRowLists(batch)) {
 			const unmarked = notExists(this.markedPath(cache));
 			const settled = notExists(
-				inFlightUploadSelect(this.context.db, cache.id)
+				inFlightUploadSelect(this.#context.db, cache.id)
 			);
 			// Unprocessed frontier rows can reference a candidate for deletion.
 			// Keep this condition even if the caller changes the phase order.
 			const markIsCurrent = notExists(
-				this.context.db
+				this.#context.db
 					.select({ one: sql`1` })
 					.from(schema.garbageCollectionFrontier)
 					.where(eq(schema.garbageCollectionFrontier.cacheId, cache.id))
@@ -1292,7 +1298,7 @@ export class GarbageCollectionService {
 
 			// Queue exactly the paths the delete removed, so a path kept by the mark
 			// or by an upload in flight is never queued for deletion.
-			this.context.db.transaction((tx) => {
+			this.#context.db.transaction((tx) => {
 				const collected = tx
 					.delete(schema.narInfos)
 					.where(
@@ -1314,7 +1320,7 @@ export class GarbageCollectionService {
 					})
 					.all();
 
-				this.deletionQueue.enqueueNarInfoDeletions(tx, cache, collected, now);
+				this.#deletionQueue.enqueueNarInfoDeletions(tx, cache, collected, now);
 				pathsCollected += collected.length;
 			});
 		}
@@ -1337,7 +1343,7 @@ export class GarbageCollectionService {
 		now: IsoTimestamp
 	): { readonly hasMoreDeadlines: boolean } {
 		const page = phaseStepSize;
-		const due = this.context.db
+		const due = this.#context.db
 			.select({ storePathHash: schema.retentionGrace.storePathHash })
 			.from(schema.retentionGrace)
 			.where(
@@ -1348,7 +1354,7 @@ export class GarbageCollectionService {
 			)
 			.orderBy(asc(schema.retentionGrace.storePathHash))
 			.limit(page);
-		const expired = this.context.db
+		const expired = this.#context.db
 			.delete(schema.retentionGrace)
 			.where(
 				and(
@@ -1363,7 +1369,7 @@ export class GarbageCollectionService {
 			return { hasMoreDeadlines: false };
 		}
 
-		const remaining = this.context.db
+		const remaining = this.#context.db
 			.select({ one: sql`1` })
 			.from(schema.retentionGrace)
 			.where(
@@ -1385,7 +1391,7 @@ export class GarbageCollectionService {
 	*/
 	private assertTriggersPresent(): void {
 		const present = new Set(
-			this.context.db
+			this.#context.db
 				.all<{ name: string }>(
 					sql`SELECT name FROM sqlite_master
 					    WHERE type = 'trigger'
@@ -1425,7 +1431,7 @@ export class GarbageCollectionService {
 		// from the first one, or it misses an event that a removed root needed.
 		if (isStartingScan) {
 			this.inputs.clearChanged(cache);
-			new CacheClosureService(this.context).restartHistory(cache);
+			new CacheClosureService(this.#context).restartHistory(cache);
 		}
 
 		const isClearOnEntry =
@@ -1472,7 +1478,7 @@ export class GarbageCollectionService {
 		while (scan !== undefined) {
 			if (scan.phase === 'clear') {
 				if (this.deleteScanStateStep(cache)) {
-					this.context.db
+					this.#context.db
 						.delete(schema.garbageCollectionScans)
 						.where(eq(schema.garbageCollectionScans.cacheId, cache.id))
 						.run();
@@ -1598,7 +1604,7 @@ export class GarbageCollectionService {
 	}
 
 	private cacheGraceManaged(cache: ResolvedCache): boolean {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ graceManaged: schema.cacheIdentities.graceManaged })
 			.from(schema.cacheIdentities)
 			.where(eq(schema.cacheIdentities.id, cache.id))
@@ -1616,7 +1622,7 @@ export class GarbageCollectionService {
 		);
 
 		for (const keys of jsonValueLists(uniqueKeys)) {
-			const uploadMatches = this.context.db
+			const uploadMatches = this.#context.db
 				.select({ r2Key: schema.pendingUploads.r2Key })
 				.from(schema.pendingUploads)
 				.where(
@@ -1626,7 +1632,7 @@ export class GarbageCollectionService {
 					)
 				)
 				.all();
-			const attestationMatches = this.context.db
+			const attestationMatches = this.#context.db
 				.select({ r2Key: schema.pendingAttestations.r2Key })
 				.from(schema.pendingAttestations)
 				.where(inArray(schema.pendingAttestations.r2Key, keys))
@@ -1647,7 +1653,7 @@ export class GarbageCollectionService {
 			return parsed.success ? parsed.data : [];
 		});
 		for (const page of jsonValueLists(operationIds)) {
-			const operations = this.context.db
+			const operations = this.#context.db
 				.select()
 				.from(schema.publicationOperations)
 				.where(
@@ -1660,7 +1666,7 @@ export class GarbageCollectionService {
 				.all();
 			for (const operation of operations) {
 				const key = publicationStagingKey(
-					this.context.requireTenant(),
+					this.#context.requireTenant(),
 					pushIdSchema.parse(operation.pushId),
 					operation.id
 				);
@@ -1686,7 +1692,7 @@ export class GarbageCollectionService {
 	private async orphanStagingResumeKey(
 		prefix: string
 	): Promise<string | undefined> {
-		const stored = await this.context.ctx.storage.get(
+		const stored = await this.#context.ctx.storage.get(
 			prefix === stagingPrefix
 				? orphanStagingResumeStorageKey
 				: `${orphanStagingResumeStorageKey}:v2`
@@ -1700,7 +1706,7 @@ export class GarbageCollectionService {
 		prefix: string
 	): Promise<void> {
 		if (resumeAfter === undefined) {
-			await this.context.ctx.storage.delete(
+			await this.#context.ctx.storage.delete(
 				prefix === stagingPrefix
 					? orphanStagingResumeStorageKey
 					: `${orphanStagingResumeStorageKey}:v2`
@@ -1708,7 +1714,7 @@ export class GarbageCollectionService {
 			return;
 		}
 
-		await this.context.ctx.storage.put(
+		await this.#context.ctx.storage.put(
 			prefix === stagingPrefix
 				? orphanStagingResumeStorageKey
 				: `${orphanStagingResumeStorageKey}:v2`,
@@ -1727,14 +1733,14 @@ export class GarbageCollectionService {
 	): Promise<OrphanStagingScan> {
 		const keys: R2ObjectKey[] = [];
 		const ownership = new StagingKeyOwnership(() =>
-			this.context.pushCredentials()
+			this.#context.pushCredentials()
 		);
 		const startAfter = await this.orphanStagingResumeKey(prefix);
 		let resumeAfter = startAfter;
 		let cursor: string | undefined;
 
 		do {
-			const listed = await this.context.env.BLOBS.list({
+			const listed = await this.#context.env.BLOBS.list({
 				prefix,
 				limit: orphanListPageSize,
 				...(cursor === undefined ? { startAfter } : { cursor })
@@ -1779,7 +1785,7 @@ export class GarbageCollectionService {
 		}
 		const push = wellFormedPushId(segment);
 		return (
-			push !== undefined && (await this.context.pushCredentials().verify(push))
+			push !== undefined && (await this.#context.pushCredentials().verify(push))
 		);
 	}
 
@@ -1799,7 +1805,7 @@ export class GarbageCollectionService {
 			scan = await this.collectOrphanStagingKeys(
 				orphanBefore,
 				prefix === publicationStagingPrefix
-					? `${prefix}${this.context.requireTenant()}/`
+					? `${prefix}${this.#context.requireTenant()}/`
 					: prefix,
 				budget
 			);
@@ -1833,11 +1839,11 @@ export class GarbageCollectionService {
 		//   recovery deadline, and admission refuses a resend after that
 		//   deadline inside the gate.
 		for (const batch of chunk(keys, maxR2DeleteKeys)) {
-			const untracked = await this.context.criticalSection(() => {
+			const untracked = await this.#context.criticalSection(() => {
 				const tracked = this.trackedStagingKeys(batch);
 				return Promise.resolve(batch.filter((key) => !tracked.has(key)));
 			});
-			await deleteObjects(this.context.env.BLOBS, untracked);
+			await deleteObjects(this.#context.env.BLOBS, untracked);
 		}
 		await this.saveOrphanStagingResumeKey(resumeAfter, prefix);
 
@@ -1851,19 +1857,19 @@ export class GarbageCollectionService {
 	}
 
 	private tenantCollectionCache(): ResolvedCache | undefined {
-		const current = this.context.db
+		const current = this.#context.db
 			.select({ cache: schema.garbageCollectionTenantRuns.cacheId })
 			.from(schema.garbageCollectionTenantRuns)
 			.where(eq(schema.garbageCollectionTenantRuns.id, 1))
 			.get();
 
 		if (current !== undefined) {
-			return this.context.cacheRepository.resolvedForId(current.cache);
+			return this.#context.cacheRepository.resolvedForId(current.cache);
 		}
 
 		// nextCacheIdentity visits only larger identities. Start in the
 		// same order so no cache is skipped.
-		const first = this.context.db
+		const first = this.#context.db
 			.select({ cache: schema.garbageCollectionInputs.cacheId })
 			.from(schema.garbageCollectionInputs)
 			.orderBy(asc(schema.garbageCollectionInputs.cacheId))
@@ -1874,9 +1880,9 @@ export class GarbageCollectionService {
 			return undefined;
 		}
 
-		const cache = this.context.cacheRepository.resolvedForId(first.cache);
+		const cache = this.#context.cacheRepository.resolvedForId(first.cache);
 
-		this.context.db
+		this.#context.db
 			.insert(schema.garbageCollectionTenantRuns)
 			.values({
 				id: 1,
@@ -1888,7 +1894,7 @@ export class GarbageCollectionService {
 	}
 
 	private nextCacheIdentity(after: ResolvedCache): ResolvedCache | undefined {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ cache: schema.garbageCollectionInputs.cacheId })
 			.from(schema.garbageCollectionInputs)
 			.where(gt(schema.garbageCollectionInputs.cacheId, after.id))
@@ -1898,19 +1904,19 @@ export class GarbageCollectionService {
 
 		return row === undefined
 			? undefined
-			: this.context.cacheRepository.resolvedForId(row.cache);
+			: this.#context.cacheRepository.resolvedForId(row.cache);
 	}
 
 	private saveTenantCollection(next: ResolvedCache | undefined): void {
 		if (next === undefined) {
-			this.context.db
+			this.#context.db
 				.delete(schema.garbageCollectionTenantRuns)
 				.where(eq(schema.garbageCollectionTenantRuns.id, 1))
 				.run();
 			return;
 		}
 
-		this.context.db
+		this.#context.db
 			.update(schema.garbageCollectionTenantRuns)
 			.set({ cacheId: next.id })
 			.where(eq(schema.garbageCollectionTenantRuns.id, 1))
@@ -1923,39 +1929,39 @@ export class GarbageCollectionService {
 			schema.legacyRefreshTokenFamilies,
 			schema.legacyRefreshTokens
 		]) {
-			this.context.db.run(
+			this.#context.db.run(
 				sql`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} ORDER BY id LIMIT ${phaseStepSize})`
 			);
 		}
-		this.context.db
+		this.#context.db
 			.run(sql`UPDATE refresh_session_member SET successor_envelope = NULL, successor_expires_at = NULL
 			WHERE id IN (SELECT id FROM refresh_session_member INDEXED BY refresh_session_member_successor_expiry_idx
 			WHERE successor_expires_at IS NOT NULL AND successor_expires_at < ${now}
 			ORDER BY successor_expires_at, id LIMIT ${phaseStepSize})`);
 		return (
-			this.context.db.all<{ present: number }>(
+			this.#context.db.all<{ present: number }>(
 				sql`SELECT 1 AS present FROM refresh_token_member LIMIT 1`
 			).length > 0 ||
-			this.context.db.all<{ present: number }>(
+			this.#context.db.all<{ present: number }>(
 				sql`SELECT 1 AS present FROM refresh_token_family LIMIT 1`
 			).length > 0 ||
-			this.context.db.all<{ present: number }>(
+			this.#context.db.all<{ present: number }>(
 				sql`SELECT 1 AS present FROM refresh_token LIMIT 1`
 			).length > 0 ||
-			this.context.db.all<{ present: number }>(
+			this.#context.db.all<{ present: number }>(
 				sql`SELECT 1 AS present FROM refresh_session_member INDEXED BY refresh_session_member_successor_expiry_idx WHERE successor_expires_at IS NOT NULL AND successor_expires_at < ${now} LIMIT 1`
 			).length > 0
 		);
 	}
 
 	private collectExpiredSubjectNonces(now: IsoTimestamp): boolean {
-		const expired = this.context.db
+		const expired = this.#context.db
 			.select({ nonce: schema.consumedSubjectNonces.nonce })
 			.from(schema.consumedSubjectNonces)
 			.where(lte(schema.consumedSubjectNonces.expiresAt, now))
 			.orderBy(asc(schema.consumedSubjectNonces.expiresAt))
 			.limit(phaseStepSize);
-		const deleted = this.context.db
+		const deleted = this.#context.db
 			.delete(schema.consumedSubjectNonces)
 			.where(inArray(schema.consumedSubjectNonces.nonce, expired))
 			.returning({ nonce: schema.consumedSubjectNonces.nonce })
@@ -1999,7 +2005,7 @@ export class GarbageCollectionService {
 	): ExpiredRefreshFamilyCollection {
 		const page = phaseStepSize;
 
-		return this.context.db.transaction((transaction) => {
+		return this.#context.db.transaction((transaction) => {
 			const family = transaction
 				.select({ id: schema.refreshTokenFamilies.id })
 				.from(schema.refreshTokenFamilies)
@@ -2084,13 +2090,13 @@ export class GarbageCollectionService {
 		const hasMoreRefreshCredentialMaintenance =
 			this.collectRefreshCredentialMaintenance(now);
 		const hasMoreReplacementCleanups =
-			this.deletionQueue.queueDueReplacementCleanups(now);
+			this.#deletionQueue.queueDueReplacementCleanups(now);
 		const expiredRefreshFamilies = this.collectExpiredRefreshFamilies(now);
-		const hasMoreExpiredArchives = this.context.planArchives.deleteExpired(
+		const hasMoreExpiredArchives = this.#context.planArchives.deleteExpired(
 			now,
 			phaseStepSize
 		);
-		const hasMoreExpiredAccessKeys = this.context.accessKeys.deleteExpired(
+		const hasMoreExpiredAccessKeys = this.#context.accessKeys.deleteExpired(
 			now,
 			phaseStepSize
 		);
@@ -2109,7 +2115,7 @@ export class GarbageCollectionService {
 		// `pending` and `committing` are live commit states, even after expiry;
 		// verification may still resume them. Reap only uploads without a verdict
 		// and terminal `servable`, `mismatch`, or `over-quota` uploads.
-		const expiredUploads = this.context.db.all<
+		const expiredUploads = this.#context.db.all<
 			Pick<
 				typeof schema.pendingUploads.$inferSelect,
 				'id' | 'narHash' | 'r2Key'
@@ -2125,13 +2131,13 @@ export class GarbageCollectionService {
 			    )
 			    RETURNING id, nar_hash AS narHash, r2_key AS r2Key`
 		);
-		const dueAttestations = this.context.db
+		const dueAttestations = this.#context.db
 			.select({ id: schema.pendingAttestations.id })
 			.from(schema.pendingAttestations)
 			.where(lt(schema.pendingAttestations.expiresAt, now))
 			.orderBy(asc(schema.pendingAttestations.expiresAt))
 			.limit(maxPendingRowsDeletedPerRun);
-		const expiredAttestations = this.context.db
+		const expiredAttestations = this.#context.db
 			.delete(schema.pendingAttestations)
 			.where(inArray(schema.pendingAttestations.id, dueAttestations))
 			.returning({ r2Key: schema.pendingAttestations.r2Key })
@@ -2209,7 +2215,7 @@ export class GarbageCollectionService {
 		const isDue = decision === 'due';
 		const hasMoreHistory =
 			!isDue &&
-			new CacheClosureService(this.context).cleanHistory(
+			new CacheClosureService(this.#context).cleanHistory(
 				cache,
 				maxRootsExpiredPerRun
 			);
@@ -2221,7 +2227,7 @@ export class GarbageCollectionService {
 					hasMoreExpiredRoots: false,
 					hasMoreWork: false
 				};
-		const retirementRecheck = this.context.db
+		const retirementRecheck = this.#context.db
 			.select({
 				incarnation: schema.managedCacheRetirements.incarnation,
 				revision: schema.managedCacheRetirements.revision
@@ -2318,9 +2324,9 @@ export class GarbageCollectionService {
 		purgeOrigin: RequestOrigin | undefined,
 		afterFlush: () => Promise<void> = () => Promise.resolve()
 	): Promise<number> {
-		return this.context.criticalSection(async () => {
+		return this.#context.criticalSection(async () => {
 			const deleted =
-				await this.deletionQueue.flushQueuedNarInfoDeletions(purgeOrigin);
+				await this.#deletionQueue.flushQueuedNarInfoDeletions(purgeOrigin);
 
 			await afterFlush();
 
@@ -2337,7 +2343,7 @@ export class GarbageCollectionService {
 		stagingKeys: readonly R2ObjectKey[]
 	): Promise<void> {
 		try {
-			await deleteObjects(this.context.env.BLOBS, stagingKeys);
+			await deleteObjects(this.#context.env.BLOBS, stagingKeys);
 		} catch (error) {
 			log.warn(
 				'staging object deletion failed; orphan reconciliation will retry it',
@@ -2399,7 +2405,7 @@ export class GarbageCollectionService {
 			async () => {
 				for (const visit of visited) {
 					if (!visit.hasMoreScanWork) {
-						await this.cacheAdmin.scheduleManagedRetirement(
+						await this.#cacheAdmin.scheduleManagedRetirement(
 							visit.cache,
 							purgeOrigin
 						);
@@ -2416,7 +2422,7 @@ export class GarbageCollectionService {
 		};
 		const rotationKey = 'maintenance:orphan-staging-next-namespace';
 		const hasV2First =
-			(await this.context.ctx.storage.get(rotationKey)) === true;
+			(await this.#context.ctx.storage.get(rotationKey)) === true;
 		const prefixes = hasV2First
 			? [publicationStagingPrefix, stagingPrefix]
 			: [stagingPrefix, publicationStagingPrefix];
@@ -2429,7 +2435,7 @@ export class GarbageCollectionService {
 				budget
 			);
 		}
-		await this.context.ctx.storage.put(rotationKey, !hasV2First);
+		await this.#context.ctx.storage.put(rotationKey, !hasV2First);
 
 		return {
 			retirementRechecks: visited.flatMap(
@@ -2466,7 +2472,7 @@ export class GarbageCollectionService {
 	*/
 	requestScan(target: GarbageCollectionTarget): void {
 		if (target.scope === 'cache') {
-			this.context.db
+			this.#context.db
 				.delete(schema.garbageCollectionScans)
 				.where(eq(schema.garbageCollectionScans.cacheId, target.cache.id))
 				.run();
@@ -2474,7 +2480,7 @@ export class GarbageCollectionService {
 			return;
 		}
 
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.delete(schema.garbageCollectionScans).run();
 			tx.delete(schema.garbageCollectionTenantRuns).run();
 		});

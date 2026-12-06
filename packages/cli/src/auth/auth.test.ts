@@ -56,9 +56,8 @@ function requestUrl(input: string | URL | Request): string {
 function federatingClient(): CupboardClient {
 	let issued = 0;
 
-	return new CupboardClient(
-		new URL('https://cupboard.test'),
-		(input) => {
+	return new CupboardClient(new URL('https://cupboard.test'), {
+		fetcher: (input) => {
 			const url = new URL(requestUrl(input));
 
 			if (url.origin === 'https://actions.example.com') {
@@ -78,8 +77,8 @@ function federatingClient(): CupboardClient {
 				} satisfies TokenResponseInput)
 			);
 		},
-		{ kind: 'default' }
-	);
+		cache: { kind: 'default' }
+	});
 }
 
 function renewingClient(): {
@@ -89,9 +88,8 @@ function renewingClient(): {
 	let issued = 0;
 	const subjects: string[] = [];
 
-	const client = new CupboardClient(
-		new URL('https://cupboard.test'),
-		(input, init) => {
+	const client = new CupboardClient(new URL('https://cupboard.test'), {
+		fetcher: (input, init) => {
 			const url = new URL(requestUrl(input));
 
 			if (url.origin === 'https://actions.example.com') {
@@ -116,8 +114,8 @@ function renewingClient(): {
 				} satisfies TokenResponseInput)
 			);
 		},
-		{ kind: 'default' }
-	);
+		cache: { kind: 'default' }
+	});
 
 	return { client, exchanged: () => subjects };
 }
@@ -128,9 +126,8 @@ function refusingClient(problem: string): {
 } {
 	let exchanges = 0;
 
-	const client = new CupboardClient(
-		new URL('https://cupboard.test'),
-		(input) => {
+	const client = new CupboardClient(new URL('https://cupboard.test'), {
+		fetcher: (input) => {
 			const url = new URL(requestUrl(input));
 
 			if (url.origin === 'https://actions.example.com') {
@@ -146,8 +143,8 @@ function refusingClient(problem: string): {
 				)
 			);
 		},
-		{ kind: 'default' }
-	);
+		cache: { kind: 'default' }
+	});
 
 	return { client, exchanges: () => exchanges };
 }
@@ -184,9 +181,8 @@ function jwt(claims: Record<string, unknown>): string {
 describe('authenticateGithubOidc', () => {
 	it('recovers a transient GitHub token response through the client transport', async () => {
 		const requests: string[] = [];
-		const client = new CupboardClient(
-			new URL('https://cupboard.test'),
-			(input) => {
+		const client = new CupboardClient(new URL('https://cupboard.test'), {
+			fetcher: (input) => {
 				const url = requestUrl(input);
 				requests.push(url);
 
@@ -209,8 +205,8 @@ describe('authenticateGithubOidc', () => {
 					} satisfies TokenResponseInput)
 				);
 			},
-			{ kind: 'default' }
-		);
+			cache: { kind: 'default' }
+		});
 		const provider = await authenticateGithubOidc(client, audience, {
 			environment: githubEnvironment
 		});
@@ -920,19 +916,15 @@ describe('cachedOwnerProvider', () => {
 			...staleSessionInRenewal,
 			refreshStartedAtMs: renewalStartedAtMs - sinceFirstAttemptMs
 		});
-		const client = new CupboardClient(
-			target,
-			(input) => {
+		const client = new CupboardClient(target, {
+			fetcher: (input) => {
 				requests.push(requestUrl(input));
 
 				return Promise.resolve(Response.json(tokenResponse('rotated')));
 			},
-			{ kind: 'default' },
-			undefined,
-			undefined,
-			undefined,
-			manualRefreshTiming(new ManualClock(), delays)
-		);
+			cache: { kind: 'default' },
+			refreshTiming: manualRefreshTiming(new ManualClock(), delays)
+		});
 
 		const outcome = await outcomeOf(
 			cachedOwnerProvider(target, { ...harness, client }).get()
@@ -1027,15 +1019,13 @@ describe('cachedOwnerProvider', () => {
 			return script();
 		};
 		const clientFor = (signal?: AbortSignal): CupboardClient =>
-			new CupboardClient(
-				target,
-				async () => fetcher(),
-				{ kind: 'default' },
-				signal,
-				undefined,
-				() => 0,
-				manualRefreshTiming(new ManualClock())
-			);
+			new CupboardClient(target, {
+				fetcher: async () => fetcher(),
+				cache: { kind: 'default' },
+				signal: signal,
+				random: () => 0,
+				refreshTiming: manualRefreshTiming(new ManualClock())
+			});
 		const { harness } = sessionHarness({
 			accessToken: accessToken('stale', past - 60),
 			refreshToken: 'refresh-stale'
@@ -1101,15 +1091,13 @@ describe('cachedOwnerProvider', () => {
 		const lockSignal = AbortSignal.any([caller.signal, compromise.signal]);
 		const lock = { isLost: false };
 		const { harness, sessions } = sessionHarness(staleSession);
-		const client = new CupboardClient(
-			target,
-			() => Promise.reject(new Error('fetch script exhausted')),
-			{ kind: 'default' },
-			lockSignal,
-			undefined,
-			() => 0,
-			manualRefreshTiming(new ManualClock())
-		);
+		const client = new CupboardClient(target, {
+			fetcher: () => Promise.reject(new Error('fetch script exhausted')),
+			cache: { kind: 'default' },
+			signal: lockSignal,
+			random: () => 0,
+			refreshTiming: manualRefreshTiming(new ManualClock())
+		});
 
 		const outcome = await outcomeOf(
 			cachedOwnerProvider(target, {
@@ -1147,19 +1135,16 @@ describe('cachedOwnerProvider', () => {
 			...staleSessionInRenewal,
 			refreshStartedAtMs: renewalStartedAtMs - 5000
 		});
-		const client = new CupboardClient(
-			target,
-			() => {
+		const client = new CupboardClient(target, {
+			fetcher: () => {
 				sent += 1;
 
 				return connectionRefused();
 			},
-			{ kind: 'default' },
-			undefined,
-			undefined,
-			() => 0,
-			manualRefreshTiming(new ManualClock())
-		);
+			cache: { kind: 'default' },
+			random: () => 0,
+			refreshTiming: manualRefreshTiming(new ManualClock())
+		});
 
 		const outcome = await outcomeOf(
 			cachedOwnerProvider(target, { ...harness, client }).get()
@@ -1216,15 +1201,11 @@ describe('cachedOwnerProvider', () => {
 
 			try {
 				const timing = manualRefreshTiming(new ManualClock());
-				const client = new CupboardClient(
-					target,
-					recordingFetch,
-					{ kind: 'default' },
-					undefined,
-					undefined,
-					undefined,
-					timing
-				);
+				const client = new CupboardClient(target, {
+					fetcher: recordingFetch,
+					cache: { kind: 'default' },
+					refreshTiming: timing
+				});
 				const provider = cachedOwnerProvider(target, { ...harness, client });
 				const outcome = await outcomeOf(provider.refresh());
 

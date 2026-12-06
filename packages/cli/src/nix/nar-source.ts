@@ -19,12 +19,15 @@ reached over `ssh-ng`. Opening it at an offset requests the whole NAR again
 and discards the bytes before the offset.
 */
 export class SequentialNarSource implements NarSource {
-	constructor(private readonly request: () => ByteSource) {}
+	readonly #request: () => ByteSource;
+	constructor(request: () => ByteSource) {
+		this.#request = request;
+	}
 
 	async *open(offset: number): AsyncIterable<Uint8Array> {
 		let position = 0;
 
-		for await (const chunk of this.request()) {
+		for await (const chunk of this.#request()) {
 			const end = position + chunk.byteLength;
 
 			if (end > offset) {

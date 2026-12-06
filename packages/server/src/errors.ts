@@ -73,23 +73,31 @@ export abstract class InvalidRequestBodyError extends ServerHttpError {
 
 export class PublicationConflictError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly reason:
+		| 'generation-conflict'
+		| 'declaration-changed'
+		| 'parameters-changed'
+		| 'invalid-publication';
 	constructor(
 		message: string,
-		readonly reason:
+		reason:
 			| 'generation-conflict'
 			| 'declaration-changed'
 			| 'parameters-changed'
 			| 'invalid-publication' = 'invalid-publication'
 	) {
 		super(message);
+		this.reason = reason;
 		this.name = 'PublicationConflictError';
 	}
 }
 
 export class CommitSessionGrantsUnavailableError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
-	constructor(public override readonly cause: unknown) {
+	public readonly cause: unknown;
+	constructor(cause: unknown) {
 		super('The commit session could not read its grants. Retry the entry.');
+		this.cause = cause;
 		this.name = 'CommitSessionGrantsUnavailableError';
 	}
 }
@@ -112,10 +120,12 @@ export class PublicationRecoveryExpiredError extends ExpectedRefusalError {
 
 export class PublicationExpiryPendingError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
-	constructor(public override readonly cause?: unknown) {
+	public readonly cause?: unknown;
+	constructor(cause?: unknown) {
 		super(
 			"The server could not finish this publication's expiry yet. Retry the entry."
 		);
+		this.cause = cause;
 		this.name = 'PublicationExpiryPendingError';
 	}
 }
@@ -167,13 +177,19 @@ type AttestationInfoErrorCode =
 
 export class AttestationInfoHttpError extends ServerHttpError {
 	readonly status: number;
+	public readonly code: AttestationInfoErrorCode;
+	public readonly storePathHash?: StorePathHash;
+	public readonly cause?: unknown;
 	constructor(
-		readonly code: AttestationInfoErrorCode,
+		code: AttestationInfoErrorCode,
 		message: string,
-		readonly storePathHash?: StorePathHash,
-		override readonly cause?: unknown
+		storePathHash?: StorePathHash,
+		cause?: unknown
 	) {
 		super(message);
+		this.code = code;
+		this.storePathHash = storePathHash;
+		this.cause = cause;
 		this.name = 'AttestationInfoHttpError';
 		this.status =
 			code === readScopeChangedErrorCode
@@ -190,12 +206,12 @@ Worker and passes on to its client, with the same status and `Retry-After`.
 The refusal's body is the message.
 */
 export class RelayedReadRefusal extends ServerHttpError {
-	constructor(
-		readonly status: number,
-		message: string,
-		override readonly retryAfterSeconds?: number
-	) {
+	public readonly status: number;
+	public readonly retryAfterSeconds?: number;
+	constructor(status: number, message: string, retryAfterSeconds?: number) {
 		super(message);
+		this.status = status;
+		this.retryAfterSeconds = retryAfterSeconds;
 		this.name = 'RelayedReadRefusal';
 	}
 }
@@ -212,13 +228,12 @@ export abstract class MetadataHttpError extends ServerHttpError {
 export class MetadataNarInfoTooLargeError extends MetadataHttpError {
 	readonly code = narInfoTooLargeErrorCode;
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
-	constructor(
-		public override readonly storePath: StorePathString,
-		maximumBytes: number
-	) {
+	public readonly storePath: StorePathString;
+	constructor(storePath: StorePathString, maximumBytes: number) {
 		super(
 			`The metadata for ${storePath} exceeds ${String(maximumBytes)} bytes and cannot fit in one metadata page.`
 		);
+		this.storePath = storePath;
 		this.name = 'MetadataNarInfoTooLargeError';
 	}
 }
@@ -226,15 +241,16 @@ export class MetadataNarInfoTooLargeError extends MetadataHttpError {
 export class MetadataNarInfoInvalidError extends MetadataHttpError {
 	readonly code = narInfoInvalidErrorCode;
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
-	constructor(
-		public override readonly storePath: StorePathString | undefined,
-		public override readonly cause: unknown
-	) {
+	public readonly storePath: StorePathString | undefined;
+	public readonly cause: unknown;
+	constructor(storePath: StorePathString | undefined, cause: unknown) {
 		super(
 			storePath === undefined
 				? 'The cache returned invalid narinfo metadata.'
 				: `The cache returned invalid narinfo metadata for ${storePath}.`
 		);
+		this.storePath = storePath;
+		this.cause = cause;
 		this.name = 'MetadataNarInfoInvalidError';
 	}
 }
@@ -276,23 +292,27 @@ export class UploadPageSplitRequiredError extends ServerHttpError {
 
 export class UploadRequestLimitExceededError extends ServerHttpError {
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
+	public readonly maxPaths: number;
 
 	constructor(
-		readonly maxPaths: number,
+		maxPaths: number,
 		message = `The upload request exceeds this invocation's subrequest budget. Send at most ${String(maxPaths)} paths per request.`
 	) {
 		super(message);
+		this.maxPaths = maxPaths;
 		this.name = 'UploadRequestLimitExceededError';
 	}
 }
 
 export class UploadRequestTooLargeError extends ServerHttpError {
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
+	public readonly maxBytes: number;
 
-	constructor(readonly maxBytes: number) {
+	constructor(maxBytes: number) {
 		super(
 			`The upload request body is larger than ${String(maxBytes)} bytes. Send fewer paths per request.`
 		);
+		this.maxBytes = maxBytes;
 		this.name = 'UploadRequestTooLargeError';
 	}
 }
@@ -321,25 +341,28 @@ export class DependencySourcesRequiredError extends ServerHttpError {
 
 export class RootBatchLimitExceededError extends ServerHttpError {
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
+	public readonly capacity: number;
 
-	constructor(readonly capacity: number) {
+	constructor(capacity: number) {
 		super(
 			`The batch exceeds the capacity of one request. Each entry uses one unit per target, or one unit without targets. Send at most ${String(capacity)} units per batch.`
 		);
+		this.capacity = capacity;
 		this.name = 'RootBatchLimitExceededError';
 	}
 }
 
 export class BuildInputsPageLimitExceededError extends ServerHttpError {
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
+	public readonly maxEntries: number;
+	public readonly maxBuildInputs: number;
 
-	constructor(
-		readonly maxEntries: number,
-		readonly maxBuildInputs: number
-	) {
+	constructor(maxEntries: number, maxBuildInputs: number) {
 		super(
 			`The request exceeds the limits of one page. Send at most ${String(maxEntries)} entries and ${String(maxBuildInputs)} build inputs per request.`
 		);
+		this.maxEntries = maxEntries;
+		this.maxBuildInputs = maxBuildInputs;
 		this.name = 'BuildInputsPageLimitExceededError';
 	}
 }
@@ -352,11 +375,13 @@ fresh invocation, so clients retry the 503.
 export class UploadConfirmSubrequestsExhaustedError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 1;
+	public readonly available: number;
 
-	constructor(readonly available: number) {
+	constructor(available: number) {
 		super(
 			`Only ${String(available)} subrequests remain, which is too few to confirm a path. Retry the request.`
 		);
+		this.available = available;
 		this.name = 'UploadConfirmSubrequestsExhaustedError';
 	}
 }
@@ -390,26 +415,32 @@ export class ObjectIncarnationReservationContendedError extends ExpectedRefusalE
 }
 
 export class MalformedRequestBodyError extends InvalidRequestBodyError {
-	constructor(public override readonly cause: SyntaxError) {
+	public readonly cause: SyntaxError;
+	constructor(cause: SyntaxError) {
 		super('Malformed JSON request body');
+		this.cause = cause;
 		this.name = 'MalformedRequestBodyError';
 	}
 }
 
 export class RequestBodySchemaMismatchError extends InvalidRequestBodyError {
-	constructor(public override readonly cause: z.ZodError) {
+	public readonly cause: z.ZodError;
+	constructor(cause: z.ZodError) {
 		super(z.prettifyError(cause));
+		this.cause = cause;
 		this.name = 'RequestBodySchemaMismatchError';
 	}
 }
 
 export class RequestBodyTooLargeError extends ServerHttpError {
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
+	public readonly maximumBytes: number;
 
-	constructor(readonly maximumBytes: number) {
+	constructor(maximumBytes: number) {
 		super(
 			`Request body exceeds the ${String(maximumBytes)}-byte limit, or Content-Length declares a larger size`
 		);
+		this.maximumBytes = maximumBytes;
 		this.name = 'RequestBodyTooLargeError';
 	}
 }
@@ -442,15 +473,17 @@ export class LocalSchemaMigrationPendingError extends ServerHttpError {
 	override readonly retryAfterSeconds = 1;
 	readonly migration: string;
 	readonly stage: string;
+	public readonly pending: LocalMigrationPending;
 
 	/**
 	@param pending The migration that stopped, and whether the initialisation
 	committed any migration work before it stopped.
 	*/
-	constructor(readonly pending: LocalMigrationPending) {
+	constructor(pending: LocalMigrationPending) {
 		super(
 			`Durable Object migration ${pending.migration} is still running stage ${pending.stage}; retry shortly`
 		);
+		this.pending = pending;
 		this.name = 'LocalSchemaMigrationPendingError';
 		this.migration = pending.migration;
 		this.stage = pending.stage;
@@ -480,22 +513,27 @@ export class CacheAccessMigrationPendingError extends ServerHttpError {
 export class PathReadAuthorityMigrationPendingError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 1;
+	public readonly cause?: unknown;
 
-	constructor(public override readonly cause?: unknown) {
+	constructor(cause?: unknown) {
 		super(
 			'Reference changes are unavailable until both Workers use path read revocation. Complete cupboard deploy, then retry the request.'
 		);
+		this.cause = cause;
 		this.name = 'PathReadAuthorityMigrationPendingError';
 	}
 }
 
 export class CacheCatalogueMigrationError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly tenant: TenantId;
+	public readonly problem: CacheCatalogueMigrationProblem;
+	public readonly cause?: Error;
 
 	constructor(
-		public readonly tenant: TenantId,
-		public readonly problem: CacheCatalogueMigrationProblem,
-		public override readonly cause?: Error
+		tenant: TenantId,
+		problem: CacheCatalogueMigrationProblem,
+		cause?: Error
 	) {
 		super(
 			problem === 'tenant-missing'
@@ -504,53 +542,66 @@ export class CacheCatalogueMigrationError extends ServerHttpError {
 					? 'A cache lifecycle is incomplete during cache catalogue migration'
 					: 'A cache lifecycle is invalid during cache catalogue migration'
 		);
+		this.tenant = tenant;
+		this.problem = problem;
+		this.cause = cause;
 		this.name = 'CacheCatalogueMigrationError';
 	}
 }
 
 export class CommitCreditBudgetInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly value: string;
 
-	constructor(public readonly value: string) {
+	constructor(value: string) {
 		super('CUPBOARD_COMMIT_ENTRY_CREDIT_BUDGET is not a valid credit budget');
+		this.value = value;
 		this.name = 'CommitCreditBudgetInvalidError';
 	}
 }
 
 export class MinScanIntervalInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly value: string;
 
-	constructor(public readonly value: string) {
+	constructor(value: string) {
 		super(
 			'CUPBOARD_GC_MIN_SCAN_INTERVAL_SECONDS is not a valid number of seconds'
 		);
+		this.value = value;
 		this.name = 'MinScanIntervalInvalidError';
 	}
 }
 
 export class CommitSocketCeilingInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly value: string;
 
-	constructor(public readonly value: string) {
+	constructor(value: string) {
 		super('CUPBOARD_COMMIT_SOCKET_CEILING is not a valid socket ceiling');
+		this.value = value;
 		this.name = 'CommitSocketCeilingInvalidError';
 	}
 }
 
 export class OwnerConfigurationInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly issuer: OidcIssuer;
 
-	constructor(public readonly issuer: OidcIssuer) {
+	constructor(issuer: OidcIssuer) {
 		super('The configured owner issuer is not a valid HTTPS issuer URL');
+		this.issuer = issuer;
 		this.name = 'OwnerConfigurationInvalidError';
 	}
 }
 
 export class OidcIssuerTransportRequiredError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
+	public readonly issuer: OidcIssuer;
 
-	constructor(public readonly issuer: OidcIssuer) {
+	constructor(issuer: OidcIssuer) {
 		super('OIDC issuers must use HTTPS');
+		this.issuer = issuer;
 		this.name = 'OidcIssuerTransportRequiredError';
 	}
 }
@@ -579,11 +630,13 @@ the rule can be neither removed nor changed.
 */
 export class TenantOwnerIssuerUnsupportedError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
+	public readonly issuer: OidcIssuer;
 
-	constructor(public readonly issuer: OidcIssuer) {
+	constructor(issuer: OidcIssuer) {
 		super(
 			"A tenant's owner must be a person who signs in with the CLI, not a GitHub Actions workflow"
 		);
+		this.issuer = issuer;
 		this.name = 'TenantOwnerIssuerUnsupportedError';
 	}
 }
@@ -610,18 +663,22 @@ export class CommitUpgradeRequiredError extends ServerHttpError {
 export class CommitSessionLimitError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly limit: number;
 
-	constructor(public readonly limit: number) {
+	constructor(limit: number) {
 		super('Too many concurrent commit sessions');
+		this.limit = limit;
 		this.name = 'CommitSessionLimitError';
 	}
 }
 
 export class CacheNotEmptyError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly cache: CacheScope;
 
-	constructor(public readonly cache: CacheScope) {
+	constructor(cache: CacheScope) {
 		super('The cache contains store paths. Set force to true to delete it.');
+		this.cache = cache;
 		this.name = 'CacheNotEmptyError';
 	}
 }
@@ -651,9 +708,11 @@ export class GithubWebhookKeyNotFoundError extends ServerHttpError {
 // delivery log, and the response has no `Retry-After`.
 export class GithubWebhookQueueUnavailableError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
+	public readonly cause: unknown;
 
-	constructor(public override readonly cause: unknown) {
+	constructor(cause: unknown) {
 		super('The delivery could not be queued. Redeliver it later.');
+		this.cause = cause;
 		this.name = 'GithubWebhookQueueUnavailableError';
 	}
 }
@@ -682,29 +741,35 @@ export class CacheIdleCloseNamedOnlyError extends ServerHttpError {
 
 export class CacheRetentionRuleLimitExceededError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly limit: number;
 
-	constructor(readonly limit: number) {
+	constructor(limit: number) {
 		super(
 			`A cache supports at most ${String(limit)} root retention overrides. Remove an override before adding another.`
 		);
+		this.limit = limit;
 		this.name = 'CacheRetentionRuleLimitExceededError';
 	}
 }
 
 export class CacheAlreadyExistsError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly cache: CacheScope;
 
-	constructor(public readonly cache: CacheScope) {
+	constructor(cache: CacheScope) {
 		super('The requested cache already exists');
+		this.cache = cache;
 		this.name = 'CacheAlreadyExistsError';
 	}
 }
 
 export class CacheNotFoundError extends ServerHttpError {
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly cache: CacheScope;
 
-	constructor(public readonly cache: CacheScope) {
+	constructor(cache: CacheScope) {
 		super('The requested cache does not exist');
+		this.cache = cache;
 		this.name = 'CacheNotFoundError';
 	}
 }
@@ -716,24 +781,28 @@ tenant did not ask for.
 */
 export class CacheRemovedDuringPushError extends ServerHttpError {
 	readonly status = StatusCodes.GONE;
+	public readonly cache: CacheScope;
 
-	constructor(public readonly cache: CacheScope) {
+	constructor(cache: CacheScope) {
 		super(
 			'The cache was removed after this push started. Start a new push to create the cache again.'
 		);
+		this.cache = cache;
 		this.name = 'CacheRemovedDuringPushError';
 	}
 }
 
 export class CacheIdentityMissingError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly identity: CacheScope | { readonly id?: number };
 
 	constructor(
 		// A row whose `cache_id` is still unset refers to no cache at all, so it
 		// reports a missing identity with no id.
-		public readonly identity: CacheScope | { readonly id?: number }
+		identity: CacheScope | { readonly id?: number }
 	) {
 		super('The cache identity is missing from the cache registry');
+		this.identity = identity;
 		this.name = 'CacheIdentityMissingError';
 	}
 }
@@ -749,9 +818,11 @@ branch deletes.
 */
 export class StoredObjectKeyInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly key: string;
 
-	constructor(public readonly key: string) {
+	constructor(key: string) {
 		super('A stored object key does not name a cache and a store path');
+		this.key = key;
 		this.name = 'StoredObjectKeyInvalidError';
 	}
 }
@@ -769,36 +840,44 @@ export class CacheRetentionMigrationPendingError extends ServerHttpError {
 
 export class StoredRetentionPolicyInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly id: string;
 
-	constructor(public readonly id: string) {
+	constructor(id: string) {
 		super('The stored retention policy has no valid selector');
+		this.id = id;
 		this.name = 'StoredRetentionPolicyInvalidError';
 	}
 }
 
 export class LastSigningKeyError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly id: SigningKeyId;
 
-	constructor(public readonly id: SigningKeyId) {
+	constructor(id: SigningKeyId) {
 		super('Cannot retire the last signing key');
+		this.id = id;
 		this.name = 'LastSigningKeyError';
 	}
 }
 
 export class SigningKeyRotationInProgressError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly id: SigningKeyId;
 
-	constructor(public readonly id: SigningKeyId) {
+	constructor(id: SigningKeyId) {
 		super('A signing key backfill is already in progress');
+		this.id = id;
 		this.name = 'SigningKeyRotationInProgressError';
 	}
 }
 
 export class SigningKeyBackfillIncompleteError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly id: SigningKeyId;
 
-	constructor(public readonly id: SigningKeyId) {
+	constructor(id: SigningKeyId) {
 		super('The signing key cannot be retired until backfill is complete');
+		this.id = id;
 		this.name = 'SigningKeyBackfillIncompleteError';
 	}
 }
@@ -823,18 +902,22 @@ export class SigningKeyInstanceMissingError extends ServerHttpError {
 
 export class SigningKeyVanishedError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly id: SigningKeyId;
 
-	constructor(public readonly id: SigningKeyId) {
+	constructor(id: SigningKeyId) {
 		super('The signing key vanished immediately after it was stored');
+		this.id = id;
 		this.name = 'SigningKeyVanishedError';
 	}
 }
 
 export class SigningKeyRotationAbortNotAllowedError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly id: SigningKeyId;
 
-	constructor(public readonly id: SigningKeyId) {
+	constructor(id: SigningKeyId) {
 		super('Only an incomplete incoming signing key can be aborted');
+		this.id = id;
 		this.name = 'SigningKeyRotationAbortNotAllowedError';
 	}
 }
@@ -872,25 +955,27 @@ from these two fields only, so the backfill can record it as the failure that
 `cupboard key status --debug` shows.
 */
 export class BackfillEntryInvalidError extends Error {
-	constructor(
-		public readonly storePathHash: StorePathHash,
-		public readonly defect: BackfillEntryDefect
-	) {
+	public readonly storePathHash: StorePathHash;
+	public readonly defect: BackfillEntryDefect;
+	constructor(storePathHash: StorePathHash, defect: BackfillEntryDefect) {
 		super(
 			`The narinfo of ${storePathHash} cannot be published: ${backfillEntryDefectText[defect]}`
 		);
+		this.storePathHash = storePathHash;
+		this.defect = defect;
 		this.name = 'BackfillEntryInvalidError';
 	}
 }
 
 export class StoredControlTrustInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly id: string;
+	public readonly cause: Error;
 
-	constructor(
-		public readonly id: string,
-		public override readonly cause: Error
-	) {
+	constructor(id: string, cause: Error) {
 		super('Stored control trust rule is invalid');
+		this.id = id;
+		this.cause = cause;
 		this.name = 'StoredControlTrustInvalidError';
 	}
 }
@@ -917,9 +1002,11 @@ export class ControlNotConfiguredError extends ServerHttpError {
 
 export class LastControlKeyError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly kid: AuthKeyId;
 
-	constructor(public readonly kid: AuthKeyId) {
+	constructor(kid: AuthKeyId) {
 		super('Cannot retire the last control signing key');
+		this.kid = kid;
 		this.name = 'LastControlKeyError';
 	}
 }
@@ -957,18 +1044,22 @@ export class InstanceAlreadyInitialisedError extends ServerHttpError {
 
 export class TenantAlreadyExistsError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly id: string;
 
-	constructor(public readonly id: string) {
+	constructor(id: string) {
 		super('A tenant with this id already exists');
+		this.id = id;
 		this.name = 'TenantAlreadyExistsError';
 	}
 }
 
 export class TenantNotFoundError extends ServerHttpError {
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly id: string;
 
-	constructor(public readonly id: string) {
+	constructor(id: string) {
 		super('The requested tenant does not exist.');
+		this.id = id;
 		this.name = 'TenantNotFoundError';
 	}
 }
@@ -991,16 +1082,20 @@ export class TenantNotConfiguredError extends ServerHttpError {
 // stop takes effect without waiting for the read-path manifest entry to expire.
 export class TenantWritesStoppedError extends ServerHttpError {
 	readonly status = StatusCodes.FORBIDDEN;
+	public readonly tenant: TenantId;
+	public readonly tenantStatus: TenantStatus | undefined;
 
 	constructor(
-		public readonly tenant: TenantId,
+		tenant: TenantId,
 		// The status the write was gated on. Undefined when the registry row is
 		// gone, which the gate treats as not active and refuses just the same.
-		public readonly tenantStatus: TenantStatus | undefined
+		tenantStatus: TenantStatus | undefined
 	) {
 		super(
 			`Writes for this tenant are stopped (${tenantStatus ?? 'unregistered'})`
 		);
+		this.tenant = tenant;
+		this.tenantStatus = tenantStatus;
 		this.name = 'TenantWritesStoppedError';
 	}
 }
@@ -1010,9 +1105,11 @@ export class TenantWritesStoppedError extends ServerHttpError {
 // 410 Gone.
 export class TenantRetiredError extends ServerHttpError {
 	readonly status = StatusCodes.GONE;
+	public readonly tenant: TenantId;
 
-	constructor(public readonly tenant: TenantId) {
+	constructor(tenant: TenantId) {
 		super(`Tenant '${tenant}' is offboarded and its slug is retired`);
+		this.tenant = tenant;
 		this.name = 'TenantRetiredError';
 	}
 }
@@ -1020,11 +1117,13 @@ export class TenantRetiredError extends ServerHttpError {
 // The tenant is `offboarding`, so its status and quota cannot be changed.
 export class TenantOffboardingError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly tenant: TenantId;
 
-	constructor(public readonly tenant: TenantId) {
+	constructor(tenant: TenantId) {
 		super(
 			`Tenant '${tenant}' is being removed; its status and quota can no longer be changed`
 		);
+		this.tenant = tenant;
 		this.name = 'TenantOffboardingError';
 	}
 }
@@ -1034,9 +1133,11 @@ export class TenantOffboardingError extends ServerHttpError {
 // `TenantRetiredError` for an `offboarded` one.
 export class TenantNotSuspendedError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly tenant: TenantId;
 
-	constructor(public readonly tenant: TenantId) {
+	constructor(tenant: TenantId) {
 		super(`Tenant '${tenant}' is not suspended`);
+		this.tenant = tenant;
 		this.name = 'TenantNotSuspendedError';
 	}
 }
@@ -1047,9 +1148,11 @@ export class TenantNotSuspendedError extends ServerHttpError {
 // limit.
 export class QuotaExceededError extends ExpectedRefusalError {
 	readonly status = StatusCodes.INSUFFICIENT_STORAGE;
+	public readonly tenant: TenantId;
 
-	constructor(public readonly tenant: TenantId) {
+	constructor(tenant: TenantId) {
 		super("This upload would exceed the tenant's storage quota");
+		this.tenant = tenant;
 		this.name = 'QuotaExceededError';
 	}
 }
@@ -1059,14 +1162,15 @@ export class QuotaExceededError extends ExpectedRefusalError {
 // the contract error's data.
 export class TenantQuotaBelowUsageError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly id: TenantId;
+	public readonly usedBytes: number;
 
-	constructor(
-		public readonly id: TenantId,
-		public readonly usedBytes: number
-	) {
+	constructor(id: TenantId, usedBytes: number) {
 		super(
 			`Tenant '${id}' already stores ${String(usedBytes)} bytes, which is more than the requested quota`
 		);
+		this.id = id;
+		this.usedBytes = usedBytes;
 		this.name = 'TenantQuotaBelowUsageError';
 	}
 }
@@ -1075,20 +1179,24 @@ export class TenantQuotaBelowUsageError extends ServerHttpError {
 // the quota live in that row, so nothing can charge the tenant.
 export class TenantUsageMissingError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly tenant: TenantId;
 
-	constructor(public readonly tenant: TenantId) {
+	constructor(tenant: TenantId) {
 		super(`Tenant '${tenant}' has no usage row and cannot be charged`);
+		this.tenant = tenant;
 		this.name = 'TenantUsageMissingError';
 	}
 }
 
 export class TenantUsageRepairRequiredError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly tenant: TenantId;
 
-	constructor(public readonly tenant: TenantId) {
+	constructor(tenant: TenantId) {
 		super(
 			`Tenant '${tenant}' has no usage row and cannot be initialised safely. Reconcile its accounting before retrying creation.`
 		);
+		this.tenant = tenant;
 		this.name = 'TenantUsageRepairRequiredError';
 	}
 }
@@ -1128,9 +1236,11 @@ export class ControlDatabaseInvalidError extends ServerHttpError {
 
 export class ControlWrappingKeyInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly byteLength: number;
 
-	constructor(public readonly byteLength: number) {
+	constructor(byteLength: number) {
 		super('Control key-wrapping secret is not a 32-byte base64 key');
+		this.byteLength = byteLength;
 		this.name = 'ControlWrappingKeyInvalidError';
 	}
 }
@@ -1146,49 +1256,59 @@ export class ControlWrappedKeyMalformedError extends ServerHttpError {
 
 export class LastAuthKeyError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly kid: AuthKeyId;
 
-	constructor(public readonly kid: AuthKeyId) {
+	constructor(kid: AuthKeyId) {
 		super('Cannot retire the last auth key');
+		this.kid = kid;
 		this.name = 'LastAuthKeyError';
 	}
 }
 
 export class OwnerRuleImmutableError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly id: string;
 
-	constructor(public readonly id: string) {
+	constructor(id: string) {
 		super(
 			'The owner rule is configured at deployment. Update the deployment configuration to change it.'
 		);
+		this.id = id;
 		this.name = 'OwnerRuleImmutableError';
 	}
 }
 
 export class OidcTrustRuleChangedError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly id: string;
 
-	constructor(public readonly id: string) {
+	constructor(id: string) {
 		super(
 			'The OIDC trust rule changed. Read the current rule before retrying.'
 		);
+		this.id = id;
 		this.name = 'OidcTrustRuleChangedError';
 	}
 }
 
 export class OidcTrustRuleNotFoundError extends ServerHttpError {
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly id: string;
 
-	constructor(public readonly id: string) {
+	constructor(id: string) {
 		super('No such OIDC trust rule');
+		this.id = id;
 		this.name = 'OidcTrustRuleNotFoundError';
 	}
 }
 
 export class AccessKeyRefusedError extends ServerHttpError {
 	readonly status = StatusCodes.FORBIDDEN;
+	public readonly problem: AccessKeyRefusalProblem;
 
-	constructor(readonly problem: AccessKeyRefusalProblem) {
+	constructor(problem: AccessKeyRefusalProblem) {
 		super(`The caller may not create this access key: ${problem}`);
+		this.problem = problem;
 		this.name = 'AccessKeyRefusedError';
 	}
 }
@@ -1209,12 +1329,13 @@ function accessKeyLimitMessage(limit: AccessKeyLimit, maximum: number): string {
 
 export class AccessKeyLimitError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly limit: AccessKeyLimit;
+	public readonly maximum: number;
 
-	constructor(
-		readonly limit: AccessKeyLimit,
-		readonly maximum: number
-	) {
+	constructor(limit: AccessKeyLimit, maximum: number) {
 		super(accessKeyLimitMessage(limit, maximum));
+		this.limit = limit;
+		this.maximum = maximum;
 		this.name = 'AccessKeyLimitError';
 	}
 }
@@ -1295,23 +1416,26 @@ export class AmbiguousAuthorizationError extends ServerHttpError {
 
 export class RootNotPermittedError extends ServerHttpError {
 	readonly status = StatusCodes.FORBIDDEN;
+	public readonly rootName: RootName;
 
-	constructor(public readonly rootName: RootName) {
+	constructor(rootName: RootName) {
 		super('Token is not permitted to set this root');
+		this.rootName = rootName;
 		this.name = 'RootNotPermittedError';
 	}
 }
 
 export class RootTargetsUnavailableError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly rootName: RootName;
+	public readonly targets: readonly StorePathString[];
 
-	constructor(
-		public readonly rootName: RootName,
-		public readonly targets: readonly StorePathString[]
-	) {
+	constructor(rootName: RootName, targets: readonly StorePathString[]) {
 		super(
 			`The cache does not serve ${String(targets.length)} ${targets.length === 1 ? 'target' : 'targets'}, so the root cannot be set.`
 		);
+		this.rootName = rootName;
+		this.targets = targets;
 		this.name = 'RootTargetsUnavailableError';
 	}
 }
@@ -1322,15 +1446,21 @@ export class RootTargetsUnavailableError extends ServerHttpError {
 // root routes reject such paths before processing them.
 export class StorePathNotServedError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
+	public readonly storePath: StorePathString;
+	public readonly storeDirectory: string;
+	public readonly servedStoreDirectory: StoreDirectory;
 
 	constructor(
-		public readonly storePath: StorePathString,
-		public readonly storeDirectory: string,
-		public readonly servedStoreDirectory: StoreDirectory
+		storePath: StorePathString,
+		storeDirectory: string,
+		servedStoreDirectory: StoreDirectory
 	) {
 		super(
 			`Store path is in '${storeDirectory}', but this cache serves '${servedStoreDirectory}'`
 		);
+		this.storePath = storePath;
+		this.storeDirectory = storeDirectory;
+		this.servedStoreDirectory = servedStoreDirectory;
 		this.name = 'StorePathNotServedError';
 	}
 }
@@ -1398,9 +1528,11 @@ export class SubjectTokenRequiredError extends InvalidRequestError {
 
 export class UnsupportedSubjectTokenTypeError extends InvalidRequestError {
 	readonly problem = 'unsupported-subject-token-type';
+	public readonly subjectTokenType: string;
 
-	constructor(public readonly subjectTokenType: string) {
+	constructor(subjectTokenType: string) {
 		super(`Unsupported subject_token_type: ${subjectTokenType}`);
+		this.subjectTokenType = subjectTokenType;
 		this.name = 'UnsupportedSubjectTokenTypeError';
 	}
 }
@@ -1425,9 +1557,11 @@ export class RefreshTokenRequiredError extends InvalidRequestError {
 
 export class TokenRequestBodyInvalidError extends InvalidRequestError {
 	readonly problem = 'schema-mismatch';
+	public readonly cause: z.ZodError;
 
-	constructor(public override readonly cause: z.ZodError) {
+	constructor(cause: z.ZodError) {
 		super(z.prettifyError(cause));
+		this.cause = cause;
 		this.name = 'TokenRequestBodyInvalidError';
 	}
 }
@@ -1717,9 +1851,11 @@ export class ControlSubjectTokenUntrustedError extends SubjectTokenUntrustedErro
 export class UnsupportedGrantTypeError extends OAuthError {
 	readonly status = StatusCodes.BAD_REQUEST;
 	readonly error = 'unsupported_grant_type';
+	public readonly grantType: string;
 
-	constructor(public readonly grantType: string) {
+	constructor(grantType: string) {
 		super(`Unsupported grant type: ${grantType}`);
+		this.grantType = grantType;
 		this.name = 'UnsupportedGrantTypeError';
 	}
 }
@@ -1740,48 +1876,51 @@ export class UnsupportedTokenTypeError extends OAuthError {
 export class IssuerUnavailableError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly issuer: OidcIssuer;
 
-	constructor(
-		public readonly issuer: OidcIssuer,
-		options: { readonly cause: unknown }
-	) {
+	constructor(issuer: OidcIssuer, options: { readonly cause: unknown }) {
 		super(
 			`Could not retrieve metadata or signing keys for issuer ${issuer}`,
 			options
 		);
+		this.issuer = issuer;
 		this.name = 'IssuerUnavailableError';
 	}
 }
 
 export class StoredUploadMetadataInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly uploadId: UploadId;
+	public readonly cause: Error;
 
-	constructor(
-		public readonly uploadId: UploadId,
-		public override readonly cause: Error
-	) {
+	constructor(uploadId: UploadId, cause: Error) {
 		super('Stored upload metadata is invalid');
+		this.uploadId = uploadId;
+		this.cause = cause;
 		this.name = 'StoredUploadMetadataInvalidError';
 	}
 }
 
 export class StoredOidcTrustInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly id: string;
+	public readonly cause: Error;
 
-	constructor(
-		public readonly id: string,
-		public override readonly cause: Error
-	) {
+	constructor(id: string, cause: Error) {
 		super('Stored OIDC trust rule is invalid');
+		this.id = id;
+		this.cause = cause;
 		this.name = 'StoredOidcTrustInvalidError';
 	}
 }
 
 export class StoredReuseViewSelectorInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly view: string;
 
-	constructor(public readonly view: string) {
+	constructor(view: string) {
 		super('Stored reuse-view selector is invalid');
+		this.view = view;
 		this.name = 'StoredReuseViewSelectorInvalidError';
 	}
 }
@@ -1791,105 +1930,122 @@ A collection scan cannot run because a write-barrier trigger is missing.
 */
 export class GarbageCollectionBarrierMissingError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly missingTriggers: readonly string[];
 
-	constructor(public readonly missingTriggers: readonly string[]) {
+	constructor(missingTriggers: readonly string[]) {
 		super('The garbage-collection write barrier is incomplete');
+		this.missingTriggers = missingTriggers;
 		this.name = 'GarbageCollectionBarrierMissingError';
 	}
 }
 
 export class MarkEdgesIncompleteError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly storePathHash: StorePathHash;
+	public readonly expected: number;
+	public readonly read: number;
 
-	constructor(
-		public readonly storePathHash: StorePathHash,
-		public readonly expected: number,
-		public readonly read: number
-	) {
+	constructor(storePathHash: StorePathHash, expected: number, read: number) {
 		super(
 			'Garbage collection read a different number of narinfo edges than it requested'
 		);
+		this.storePathHash = storePathHash;
+		this.expected = expected;
+		this.read = read;
 		this.name = 'MarkEdgesIncompleteError';
 	}
 }
 
 export class StoredReferencesInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly storePathHash: StorePathHash;
+	public readonly cause: Error;
 
-	constructor(
-		public readonly storePathHash: StorePathHash,
-		public override readonly cause: Error
-	) {
+	constructor(storePathHash: StorePathHash, cause: Error) {
 		super('Stored narinfo references are invalid');
+		this.storePathHash = storePathHash;
+		this.cause = cause;
 		this.name = 'StoredReferencesInvalidError';
 	}
 }
 
 export class StoredNarInfoRowInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly cause: Error;
 
-	constructor(public override readonly cause: Error) {
+	constructor(cause: Error) {
 		super('A stored narinfo row is invalid');
+		this.cause = cause;
 		this.name = 'StoredNarInfoRowInvalidError';
 	}
 }
 
 export class StoredReferencesJsonMalformedError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly storePathHash: StorePathHash;
 
-	constructor(public readonly storePathHash: StorePathHash) {
+	constructor(storePathHash: StorePathHash) {
 		super('Stored narinfo references are malformed JSON');
+		this.storePathHash = storePathHash;
 		this.name = 'StoredReferencesJsonMalformedError';
 	}
 }
 
 export class StoredReferencesNotArrayError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly storePathHash: StorePathHash;
 
-	constructor(public readonly storePathHash: StorePathHash) {
+	constructor(storePathHash: StorePathHash) {
 		super('Stored narinfo references are not an array');
+		this.storePathHash = storePathHash;
 		this.name = 'StoredReferencesNotArrayError';
 	}
 }
 
 export class StoredBuildInputsInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly storePathHash: StorePathHash;
+	public readonly cause: Error;
 
-	constructor(
-		public readonly storePathHash: StorePathHash,
-		public override readonly cause: Error
-	) {
+	constructor(storePathHash: StorePathHash, cause: Error) {
 		super('Stored narinfo build inputs are invalid');
+		this.storePathHash = storePathHash;
+		this.cause = cause;
 		this.name = 'StoredBuildInputsInvalidError';
 	}
 }
 
 export class StoredBuildInputsJsonMalformedError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly storePathHash: StorePathHash;
 
-	constructor(public readonly storePathHash: StorePathHash) {
+	constructor(storePathHash: StorePathHash) {
 		super('Stored narinfo build inputs are malformed JSON');
+		this.storePathHash = storePathHash;
 		this.name = 'StoredBuildInputsJsonMalformedError';
 	}
 }
 
 export class StoredBuildInputsNotArrayError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly storePathHash: StorePathHash;
 
-	constructor(public readonly storePathHash: StorePathHash) {
+	constructor(storePathHash: StorePathHash) {
 		super('Stored narinfo build inputs are not an array');
+		this.storePathHash = storePathHash;
 		this.name = 'StoredBuildInputsNotArrayError';
 	}
 }
 
 export class StoredSignaturesInvalidError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly storePathHash: StorePathHash;
+	public readonly cause: Error;
 
-	constructor(
-		public readonly storePathHash: StorePathHash,
-		public override readonly cause: Error
-	) {
+	constructor(storePathHash: StorePathHash, cause: Error) {
 		super('Stored narinfo signatures are invalid');
+		this.storePathHash = storePathHash;
+		this.cause = cause;
 		this.name = 'StoredSignaturesInvalidError';
 	}
 }
@@ -1929,11 +2085,11 @@ export type R2PresignBindingName =
 
 export class R2PresignConfigurationMissingError extends ServerHttpError {
 	readonly status = StatusCodes.INTERNAL_SERVER_ERROR;
+	public readonly missingBindings: readonly R2PresignBindingName[];
 
-	constructor(
-		public readonly missingBindings: readonly R2PresignBindingName[]
-	) {
+	constructor(missingBindings: readonly R2PresignBindingName[]) {
 		super('R2 presign configuration is incomplete');
+		this.missingBindings = missingBindings;
 		this.name = 'R2PresignConfigurationMissingError';
 	}
 }
@@ -1958,44 +2114,56 @@ export class InvalidPushIdError extends ServerHttpError {
 
 export class UploadNotFoundError extends ServerHttpError {
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly uploadId: UploadId;
 
-	constructor(public readonly uploadId: UploadId) {
+	constructor(uploadId: UploadId) {
 		super('Upload not found');
+		this.uploadId = uploadId;
 		this.name = 'UploadNotFoundError';
 	}
 }
 
 export class UploadExpiredError extends ServerHttpError {
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly uploadId: UploadId;
 
-	constructor(public readonly uploadId: UploadId) {
+	constructor(uploadId: UploadId) {
 		super('Upload expired');
+		this.uploadId = uploadId;
 		this.name = 'UploadExpiredError';
 	}
 }
 
 export class BlobDeclarationConflictError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
+	public readonly uploadId: UploadId;
 
-	constructor(public readonly uploadId: UploadId) {
+	constructor(uploadId: UploadId) {
 		super(
 			'The commit declared a different file hash or size from an earlier commit of the same upload.'
 		);
+		this.uploadId = uploadId;
 		this.name = 'BlobDeclarationConflictError';
 	}
 }
 
 export class UploadCacheMismatchError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
+	public readonly uploadId: UploadId;
+	public readonly negotiatedCache: CacheScope;
+	public readonly requestedCache: CacheScope;
 
 	constructor(
-		public readonly uploadId: UploadId,
-		public readonly negotiatedCache: CacheScope,
-		public readonly requestedCache: CacheScope
+		uploadId: UploadId,
+		negotiatedCache: CacheScope,
+		requestedCache: CacheScope
 	) {
 		super(
 			'The request tried to commit the upload to a different cache from the one used during negotiation.'
 		);
+		this.uploadId = uploadId;
+		this.negotiatedCache = negotiatedCache;
+		this.requestedCache = requestedCache;
 		this.name = 'UploadCacheMismatchError';
 	}
 }
@@ -2005,9 +2173,11 @@ export class UploadedObjectNotFoundError extends ServerHttpError {
 	// disappears after negotiation. The push client already renegotiates an
 	// upload when commit returns this status.
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly r2Key: R2ObjectKey;
 
-	constructor(public readonly r2Key: R2ObjectKey) {
+	constructor(r2Key: R2ObjectKey) {
 		super('Uploaded object not found');
+		this.r2Key = r2Key;
 		this.name = 'UploadedObjectNotFoundError';
 	}
 }
@@ -2018,11 +2188,13 @@ did not match the file hash that verification computed. The staging object
 changed after verification read it, so the verified bytes no longer exist.
 */
 export class StagedObjectDigestMismatchError extends Error {
+	public readonly stagingKey: R2ObjectKey;
 	constructor(
-		public readonly stagingKey: R2ObjectKey,
+		stagingKey: R2ObjectKey,
 		options: { readonly cause?: unknown } = {}
 	) {
 		super('Staged object does not match its verified file hash', options);
+		this.stagingKey = stagingKey;
 		this.name = 'StagedObjectDigestMismatchError';
 	}
 }
@@ -2035,12 +2207,18 @@ the object's size (`truncated`). The next verification pass reads the object
 again.
 */
 export class StoredObjectInconsistentError extends Error {
+	public readonly r2Key: R2ObjectKey;
+	public readonly offset: number;
+	public readonly reason: 'etag-changed' | 'deleted' | 'truncated';
 	constructor(
-		public readonly r2Key: R2ObjectKey,
-		public readonly offset: number,
-		public readonly reason: 'etag-changed' | 'deleted' | 'truncated'
+		r2Key: R2ObjectKey,
+		offset: number,
+		reason: 'etag-changed' | 'deleted' | 'truncated'
 	) {
 		super("A stored object's bytes did not match its first read");
+		this.r2Key = r2Key;
+		this.offset = offset;
+		this.reason = reason;
 		this.name = 'StoredObjectInconsistentError';
 	}
 }
@@ -2048,9 +2226,11 @@ export class StoredObjectInconsistentError extends Error {
 export class TenantAdmissionUnavailableError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly cause: unknown;
 
-	constructor(public override readonly cause: unknown) {
+	constructor(cause: unknown) {
 		super('Tenant admission is temporarily unavailable');
+		this.cause = cause;
 		this.name = 'TenantAdmissionUnavailableError';
 	}
 }
@@ -2066,14 +2246,15 @@ rebuilds the membership of every tenant.
 export class TenantMembershipUnpublishedError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly cause: unknown;
+	public readonly tenant: TenantId;
 
-	constructor(
-		readonly tenant: TenantId,
-		public override readonly cause: unknown
-	) {
+	constructor(tenant: TenantId, cause: unknown) {
 		super(
 			`Tenant ${tenant} was created, but the membership filter could not be published. Repeat the identical create request, or run \`cupboard deploy\` again to publish it`
 		);
+		this.tenant = tenant;
+		this.cause = cause;
 		this.name = 'TenantMembershipUnpublishedError';
 	}
 }
@@ -2081,9 +2262,11 @@ export class TenantMembershipUnpublishedError extends ServerHttpError {
 export class DatabaseOverloadedError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly cause: unknown;
 
-	constructor(public override readonly cause: unknown) {
+	constructor(cause: unknown) {
 		super('Database is temporarily overloaded');
+		this.cause = cause;
 		this.name = 'DatabaseOverloadedError';
 	}
 }
@@ -2094,9 +2277,11 @@ export class DatabaseOverloadedError extends ServerHttpError {
 export class SharedFactsUnavailableError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly cause: unknown;
 
-	constructor(public override readonly cause: unknown) {
+	constructor(cause: unknown) {
 		super('Cache facts are temporarily unavailable');
+		this.cause = cause;
 		this.name = 'SharedFactsUnavailableError';
 	}
 }
@@ -2107,9 +2292,11 @@ export class SharedFactsUnavailableError extends ServerHttpError {
 export class TenantDispatchInterruptedError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly cause: unknown;
 
-	constructor(public override readonly cause: unknown) {
+	constructor(cause: unknown) {
 		super('The service was temporarily unavailable');
+		this.cause = cause;
 		this.name = 'TenantDispatchInterruptedError';
 	}
 }
@@ -2125,12 +2312,13 @@ export class TenantDispatchInterruptedError extends ServerHttpError {
 export class SubrequestTimeoutError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly subrequest: string;
+	public readonly abandoned?: Promise<void>;
 
-	constructor(
-		public readonly subrequest: string,
-		public readonly abandoned?: Promise<void>
-	) {
+	constructor(subrequest: string, abandoned?: Promise<void>) {
 		super('A storage subrequest timed out');
+		this.subrequest = subrequest;
+		this.abandoned = abandoned;
 		this.name = 'SubrequestTimeoutError';
 	}
 }
@@ -2184,9 +2372,11 @@ export class TenantObjectTimeoutError extends ServerHttpError {
 export class R2ReadUnavailableError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly cause: unknown;
 
-	constructor(public override readonly cause: unknown) {
+	constructor(cause: unknown) {
 		super('R2 get was temporarily unavailable');
+		this.cause = cause;
 		this.name = 'R2ReadUnavailableError';
 	}
 }
@@ -2194,51 +2384,65 @@ export class R2ReadUnavailableError extends ServerHttpError {
 export class R2UnavailableError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 5;
+	public readonly cause: unknown;
 
-	constructor(public override readonly cause: unknown) {
+	constructor(cause: unknown) {
 		super('R2 was temporarily unavailable');
+		this.cause = cause;
 		this.name = 'R2UnavailableError';
 	}
 }
 
 export class AttestationUploadNotFoundError extends ServerHttpError {
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly uploadId: UploadId;
 
-	constructor(public readonly uploadId: UploadId) {
+	constructor(uploadId: UploadId) {
 		super('Attestation upload not found');
+		this.uploadId = uploadId;
 		this.name = 'AttestationUploadNotFoundError';
 	}
 }
 
 export class AttestationUploadExpiredError extends ServerHttpError {
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly uploadId: UploadId;
 
-	constructor(public readonly uploadId: UploadId) {
+	constructor(uploadId: UploadId) {
 		super('Attestation upload expired');
+		this.uploadId = uploadId;
 		this.name = 'AttestationUploadExpiredError';
 	}
 }
 
 export class AttestationUploadCacheMismatchError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
+	public readonly uploadId: UploadId;
+	public readonly negotiatedCache: CacheScope;
+	public readonly requestedCache: CacheScope;
 
 	constructor(
-		public readonly uploadId: UploadId,
-		public readonly negotiatedCache: CacheScope,
-		public readonly requestedCache: CacheScope
+		uploadId: UploadId,
+		negotiatedCache: CacheScope,
+		requestedCache: CacheScope
 	) {
 		super(
 			'The request tried to attach the attestation to a different cache from the one used during negotiation.'
 		);
+		this.uploadId = uploadId;
+		this.negotiatedCache = negotiatedCache;
+		this.requestedCache = requestedCache;
 		this.name = 'AttestationUploadCacheMismatchError';
 	}
 }
 
 export class AttestationPathNotFoundError extends ServerHttpError {
 	readonly status = StatusCodes.NOT_FOUND;
+	public readonly storePathHash: StorePathHash;
 
-	constructor(public readonly storePathHash: StorePathHash) {
+	constructor(storePathHash: StorePathHash) {
 		super('Committed store path not found');
+		this.storePathHash = storePathHash;
 		this.name = 'AttestationPathNotFoundError';
 	}
 }
@@ -2246,11 +2450,13 @@ export class AttestationPathNotFoundError extends ServerHttpError {
 export class AttestationInheritanceSourceChangedError extends ServerHttpError {
 	readonly status = StatusCodes.SERVICE_UNAVAILABLE;
 	override readonly retryAfterSeconds = 1;
+	public readonly digest: Sha256HexDigest;
 
-	constructor(public readonly digest: Sha256HexDigest) {
+	constructor(digest: Sha256HexDigest) {
 		super(
 			'The attestation object changed during inheritance. Retry inheritance.'
 		);
+		this.digest = digest;
 		this.name = 'AttestationInheritanceSourceChangedError';
 	}
 }
@@ -2279,101 +2485,124 @@ export class AttestationBundleInvalidError extends ServerHttpError {
 
 export class AttestationBundleTooLargeError extends ServerHttpError {
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
+	public readonly size: number;
+	public readonly maxSize: number;
 
-	constructor(
-		public readonly size: number,
-		public readonly maxSize: number
-	) {
+	constructor(size: number, maxSize: number) {
 		super('Attestation bundle is too large');
+		this.size = size;
+		this.maxSize = maxSize;
 		this.name = 'AttestationBundleTooLargeError';
 	}
 }
 
 export class AttestationSubjectMismatchError extends ServerHttpError {
 	readonly status = StatusCodes.UNPROCESSABLE_ENTITY;
+	public readonly expectedNarHash: string;
+	public readonly subjectDigest: string;
+	public readonly expectedSubjectName?: string;
 
 	constructor(
-		public readonly expectedNarHash: string,
-		public readonly subjectDigest: string,
-		public readonly expectedSubjectName?: string
+		expectedNarHash: string,
+		subjectDigest: string,
+		expectedSubjectName?: string
 	) {
 		super(
 			expectedSubjectName === undefined
 				? 'Attestation subject digest does not match the committed NAR'
 				: `Attestation bundle has no subject for ${expectedSubjectName} with the committed NAR hash`
 		);
+		this.expectedNarHash = expectedNarHash;
+		this.subjectDigest = subjectDigest;
+		this.expectedSubjectName = expectedSubjectName;
 		this.name = 'AttestationSubjectMismatchError';
 	}
 }
 
 export class AttestationDigestMismatchError extends ServerHttpError {
 	readonly status = StatusCodes.UNPROCESSABLE_ENTITY;
+	public readonly expectedDigest: string;
+	public readonly actualDigest: string;
 
-	constructor(
-		public readonly expectedDigest: string,
-		public readonly actualDigest: string
-	) {
+	constructor(expectedDigest: string, actualDigest: string) {
 		super('Attestation bundle digest does not match the negotiated digest');
+		this.expectedDigest = expectedDigest;
+		this.actualDigest = actualDigest;
 		this.name = 'AttestationDigestMismatchError';
 	}
 }
 
 export class UploadedObjectSizeMismatchError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
+	public readonly r2Key: R2ObjectKey;
+	public readonly expectedSize: number;
+	public readonly actualSize: number;
 
-	constructor(
-		public readonly r2Key: R2ObjectKey,
-		public readonly expectedSize: number,
-		public readonly actualSize: number
-	) {
+	constructor(r2Key: R2ObjectKey, expectedSize: number, actualSize: number) {
 		super('Uploaded object size does not match metadata');
+		this.r2Key = r2Key;
+		this.expectedSize = expectedSize;
+		this.actualSize = actualSize;
 		this.name = 'UploadedObjectSizeMismatchError';
 	}
 }
 
 export class UploadedObjectChecksumMissingError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
+	public readonly r2Key: R2ObjectKey;
 
-	constructor(public readonly r2Key: R2ObjectKey) {
+	constructor(r2Key: R2ObjectKey) {
 		super('Uploaded object SHA-256 checksum is missing');
+		this.r2Key = r2Key;
 		this.name = 'UploadedObjectChecksumMissingError';
 	}
 }
 
 export class UploadedObjectChecksumMismatchError extends ServerHttpError {
 	readonly status = StatusCodes.BAD_REQUEST;
+	public readonly r2Key: R2ObjectKey;
+	public readonly expectedFileHash: NixSha256HashString;
+	public readonly actualFileHash: NixSha256HashString;
 
 	constructor(
-		public readonly r2Key: R2ObjectKey,
-		public readonly expectedFileHash: NixSha256HashString,
-		public readonly actualFileHash: NixSha256HashString
+		r2Key: R2ObjectKey,
+		expectedFileHash: NixSha256HashString,
+		actualFileHash: NixSha256HashString
 	) {
 		super('Uploaded object SHA-256 checksum does not match metadata');
+		this.r2Key = r2Key;
+		this.expectedFileHash = expectedFileHash;
+		this.actualFileHash = actualFileHash;
 		this.name = 'UploadedObjectChecksumMismatchError';
 	}
 }
 
 export class NarVerificationFailedError extends ServerHttpError {
 	readonly status = StatusCodes.UNPROCESSABLE_ENTITY;
+	public readonly r2Key: R2ObjectKey;
+	public readonly reason:
+		'nar-hash-mismatch' | 'nar-size-mismatch' | 'undecodable';
 
 	constructor(
-		public readonly r2Key: R2ObjectKey,
-		public readonly reason:
-			'nar-hash-mismatch' | 'nar-size-mismatch' | 'undecodable'
+		r2Key: R2ObjectKey,
+		reason: 'nar-hash-mismatch' | 'nar-size-mismatch' | 'undecodable'
 	) {
 		super('Uploaded NAR does not match its declared hash or size');
+		this.r2Key = r2Key;
+		this.reason = reason;
 		this.name = 'NarVerificationFailedError';
 	}
 }
 
 export class NarTooLargeError extends ServerHttpError {
 	readonly status = StatusCodes.REQUEST_TOO_LONG;
+	public readonly narSize: number;
+	public readonly maxNarSize: number;
 
-	constructor(
-		public readonly narSize: number,
-		public readonly maxNarSize: number
-	) {
+	constructor(narSize: number, maxNarSize: number) {
 		super('The declared NAR size exceeds the verification limit');
+		this.narSize = narSize;
+		this.maxNarSize = maxNarSize;
 		this.name = 'NarTooLargeError';
 	}
 }
@@ -2388,10 +2617,12 @@ export class ZstdUnavailableError extends ServerHttpError {
 }
 
 export class UnboundableIoError extends Error {
-	constructor(public readonly member: string) {
+	public readonly member: string;
+	constructor(member: string) {
 		super(
 			`${member} cannot be bounded; use the raw binding outside a critical section`
 		);
+		this.member = member;
 		this.name = 'UnboundableIoError';
 	}
 }
@@ -2465,13 +2696,14 @@ export class MissingRowBudgetError extends Error {
 // sender derives the size from the same limits the slice applies, so this is a
 // defect in that derivation, not a condition a retry can clear.
 export class SubrequestSliceExceededError extends Error {
-	constructor(
-		public readonly subject: string,
-		public readonly subrequests: number
-	) {
+	public readonly subject: string;
+	public readonly subrequests: number;
+	constructor(subject: string, subrequests: number) {
 		super(
 			`${subject} needs ${String(subrequests)} subrequests and this invocation's slice cannot afford them`
 		);
+		this.subject = subject;
+		this.subrequests = subrequests;
 		this.name = 'SubrequestSliceExceededError';
 	}
 }
@@ -2482,13 +2714,14 @@ Both the D1 binding and the Durable Object's storage binding refuse such a
 statement before the runtime receives it.
 */
 export class StatementParameterLimitError extends Error {
-	constructor(
-		public readonly parameters: number,
-		public readonly limit: number
-	) {
+	public readonly parameters: number;
+	public readonly limit: number;
+	constructor(parameters: number, limit: number) {
 		super(
 			`A statement bound ${String(parameters)} parameters and the limit is ${String(limit)}`
 		);
+		this.parameters = parameters;
+		this.limit = limit;
 		this.name = 'StatementParameterLimitError';
 	}
 }
@@ -2499,13 +2732,14 @@ SQLite accepts as a bound parameter. A list is split until each part fits;
 one value that does not fit cannot be split any further.
 */
 export class BoundValueLengthError extends Error {
-	constructor(
-		public readonly bytes: number,
-		public readonly limit: number
-	) {
+	public readonly bytes: number;
+	public readonly limit: number;
+	constructor(bytes: number, limit: number) {
 		super(
 			`A bound value of ${String(bytes)} bytes exceeds the limit of ${String(limit)}`
 		);
+		this.bytes = bytes;
+		this.limit = limit;
 		this.name = 'BoundValueLengthError';
 	}
 }
@@ -2515,20 +2749,24 @@ A batch builder that produced an empty batch for a non-empty chunk. Reporting
 the chunk as processed would acknowledge work that was not executed.
 */
 export class EmptyStatementBatchError extends Error {
-	constructor(public readonly items: number) {
+	public readonly items: number;
+	constructor(items: number) {
 		super(
 			`A D1 batch builder produced no statements for a chunk of ${String(items)} items`
 		);
+		this.items = items;
 		this.name = 'EmptyStatementBatchError';
 	}
 }
 
 export class CacheClosedError extends ServerHttpError {
 	readonly status = StatusCodes.CONFLICT;
-	constructor(readonly cache: CacheScope) {
+	public readonly cache: CacheScope;
+	constructor(cache: CacheScope) {
 		super(
 			'This cache is closed. Reopen the cache before publishing or extending retention.'
 		);
+		this.cache = cache;
 		this.name = 'CacheClosedError';
 	}
 }

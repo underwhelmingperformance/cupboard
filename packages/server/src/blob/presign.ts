@@ -23,8 +23,10 @@ export interface R2PresignerConfiguration {
 
 export class R2Presigner {
 	private readonly endpoint: string;
+	readonly #configuration: R2PresignerConfiguration;
 
-	constructor(private readonly configuration: R2PresignerConfiguration) {
+	constructor(configuration: R2PresignerConfiguration) {
+		this.#configuration = configuration;
 		this.endpoint = `https://${configuration.accountId}.r2.cloudflarestorage.com`;
 	}
 
@@ -36,7 +38,7 @@ export class R2Presigner {
 	*/
 	async probeTemporaryCredential(now: Date): Promise<Response> {
 		const credential = await createR2TemporaryCredentials(
-			this.configuration,
+			this.#configuration,
 			{
 				actions: pushUploadActions,
 				prefixPaths: [credentialProbePrefix],
@@ -54,7 +56,7 @@ export class R2Presigner {
 		});
 
 		return client.fetch(
-			`${this.endpoint}/${this.configuration.bucketName}/${credentialProbeKey}`,
+			`${this.endpoint}/${this.#configuration.bucketName}/${credentialProbeKey}`,
 			{ method: 'GET' }
 		);
 	}

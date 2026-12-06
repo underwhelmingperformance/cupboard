@@ -63,12 +63,14 @@ keeps the underlying database error as its cause, so the real fault reaches
 the logs.
 */
 export class DurableObjectMigrationError extends Error {
-	constructor(
-		readonly tag: string,
-		readonly statement: string,
-		override readonly cause: unknown
-	) {
+	public readonly tag: string;
+	public readonly statement: string;
+	public readonly cause: unknown;
+	constructor(tag: string, statement: string, cause: unknown) {
 		super(`Durable Object migration ${tag} failed: ${rootMessage(cause)}`);
+		this.tag = tag;
+		this.statement = statement;
+		this.cause = cause;
 		this.name = 'DurableObjectMigrationError';
 	}
 }
@@ -77,14 +79,16 @@ export class DurableObjectMigrationError extends Error {
 A recorded migration's SQL no longer matches what this build carries.
 */
 export class DurableObjectMigrationDigestError extends Error {
-	constructor(
-		readonly tag: string,
-		readonly expected: string,
-		readonly actual: string
-	) {
+	public readonly tag: string;
+	public readonly expected: string;
+	public readonly actual: string;
+	constructor(tag: string, expected: string, actual: string) {
 		super(
 			`Durable Object migration ${tag} has digest ${actual}; expected ${expected}`
 		);
+		this.tag = tag;
+		this.expected = expected;
+		this.actual = actual;
 		this.name = 'DurableObjectMigrationDigestError';
 	}
 }
@@ -93,11 +97,12 @@ export class DurableObjectMigrationDigestError extends Error {
 The store's recorded history is not a history this build can continue.
 */
 export class DurableObjectMigrationJournalError extends Error {
-	constructor(
-		readonly tag: string,
-		readonly detail: string
-	) {
+	public readonly tag: string;
+	public readonly detail: string;
+	constructor(tag: string, detail: string) {
 		super(`Durable Object migration journal is invalid at ${tag}: ${detail}`);
+		this.tag = tag;
+		this.detail = detail;
 		this.name = 'DurableObjectMigrationJournalError';
 	}
 }
@@ -106,13 +111,14 @@ export class DurableObjectMigrationJournalError extends Error {
 A tracking row carries a verification state this build does not know.
 */
 export class DurableObjectMigrationVerificationStateError extends Error {
-	constructor(
-		readonly tag: string,
-		readonly verificationState: string
-	) {
+	public readonly tag: string;
+	public readonly verificationState: string;
+	constructor(tag: string, verificationState: string) {
 		super(
 			`Durable Object migration ${tag} has unknown verification state ${verificationState}`
 		);
+		this.tag = tag;
+		this.verificationState = verificationState;
 		this.name = 'DurableObjectMigrationVerificationStateError';
 	}
 }

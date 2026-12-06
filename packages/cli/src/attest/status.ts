@@ -73,10 +73,12 @@ export interface AttestationDiscoveryOptions {
 }
 
 export class InvalidAttestationDiscoveryError extends CliError {
-	constructor(override readonly cause?: unknown) {
+	public readonly cause?: unknown;
+	constructor(cause?: unknown) {
 		super(
 			'The cache returned invalid attestation discovery metadata. Retry against the current server revision.'
 		);
+		this.cause = cause;
 		this.name = 'InvalidAttestationDiscoveryError';
 	}
 	override get exitCode(): number {
@@ -144,13 +146,9 @@ export async function readAttestationInfo(
 			throw new AttestationDiscoveryScopeChangedError();
 		}
 		const body = await discoveryRefusalText(response, options.signal);
-		throw new CupboardHttpError(
-			method,
-			path,
-			response.status,
-			body,
-			response.headers.get('cf-ray') ?? undefined
-		);
+		throw new CupboardHttpError(method, path, response.status, body, {
+			ray: response.headers.get('cf-ray') ?? undefined
+		});
 	};
 	const read = async <Result>(
 		path: string,
@@ -326,13 +324,9 @@ async function discoveryRefusalText(
 function discoveryPageError(error: unknown, path: string): unknown {
 	if (error instanceof ReadResponseInvalidError) {
 		return error.status >= firstErrorStatus
-			? new CupboardHttpError(
-					'POST',
-					path,
-					error.status,
-					error.message,
-					error.ray
-				)
+			? new CupboardHttpError('POST', path, error.status, error.message, {
+					ray: error.ray
+				})
 			: new InvalidAttestationDiscoveryError(error);
 	}
 
@@ -364,7 +358,7 @@ function discoveryPageError(error: unknown, path: string): unknown {
 		error.status === notFoundStatus
 			? 'The advertised attestation discovery endpoint is unavailable.'
 			: error.message,
-		error.ray
+		{ ray: error.ray }
 	);
 }
 

@@ -78,11 +78,13 @@ export class SealedAccessIdentity {
 
 		return new SealedAccessIdentity(value, subject);
 	}
+	readonly #subject: OidcSubject;
+	public readonly value: string;
 
-	private constructor(
-		readonly value: string,
-		private readonly subject: OidcSubject
-	) {}
+	private constructor(value: string, subject: OidcSubject) {
+		this.value = value;
+		this.#subject = subject;
+	}
 
 	/**
 	Decrypts the identity. Returns undefined when the key context, the
@@ -109,7 +111,7 @@ export class SealedAccessIdentity {
 			await identityKey(context, salt),
 			ivBytes,
 			ciphertextBytes,
-			subjectBinding(this.subject)
+			subjectBinding(this.#subject)
 		);
 
 		if (plaintext === undefined) {

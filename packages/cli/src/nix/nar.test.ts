@@ -789,8 +789,10 @@ function parseNarFixtureMetadata(value: unknown): NarFixtureMetadata {
 }
 
 class InvalidNarFixtureMetadataError extends Error {
-	constructor(public readonly value: unknown) {
+	public readonly value: unknown;
+	constructor(value: unknown) {
 		super('Invalid NAR fixture metadata');
+		this.value = value;
 		this.name = 'InvalidNarFixtureMetadataError';
 	}
 }

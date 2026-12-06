@@ -45,18 +45,19 @@ interface InTotoStatement {
 type SigstoreBundle = ReturnType<typeof bundleFromJSON>;
 
 export class InTotoStatementError extends Error {
-	constructor(public readonly detail: string) {
+	public readonly detail: string;
+	constructor(detail: string) {
 		super(`in-toto statement ${detail}`);
+		this.detail = detail;
 		this.name = 'InTotoStatementError';
 	}
 }
 
 export class DsseDecodeError extends Error {
-	constructor(
-		public readonly detail: string,
-		options?: { readonly cause?: unknown }
-	) {
+	public readonly detail: string;
+	constructor(detail: string, options?: { readonly cause?: unknown }) {
 		super(`DSSE bundle ${detail}`, options);
+		this.detail = detail;
 		this.name = 'DsseDecodeError';
 	}
 }

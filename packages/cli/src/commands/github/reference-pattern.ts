@@ -17,8 +17,11 @@ export class ReferencePattern {
 	static parse(glob: string): ReferencePattern | undefined {
 		return supportedPattern.test(glob) ? new ReferencePattern(glob) : undefined;
 	}
+	public readonly glob: string;
 
-	private constructor(public readonly glob: string) {}
+	private constructor(glob: string) {
+		this.glob = glob;
+	}
 
 	private expression(): string {
 		return this.glob

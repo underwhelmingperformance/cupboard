@@ -70,14 +70,16 @@ export class CupboardCommand {
 
 		return new CupboardCommand(commandPath, s3);
 	}
+	readonly #s3: FakeS3;
+	public readonly path: string;
 
-	private constructor(
-		readonly path: string,
-		private readonly s3: FakeS3
-	) {}
+	private constructor(path: string, s3: FakeS3) {
+		this.path = path;
+		this.#s3 = s3;
+	}
 
 	async stop(): Promise<void> {
-		await this.s3.stop();
+		await this.#s3.stop();
 	}
 }
 
@@ -124,8 +126,6 @@ register(${JSON.stringify(pathToFileURL(hooksPath).href)});
 function commandSource(nodePath: string, registerPath: string): string {
 	const command = [
 		JSON.stringify(nodePath),
-		'--experimental-transform-types',
-		'--disable-warning=ExperimentalWarning',
 		`--import ${JSON.stringify(pathToFileURL(registerPath).href)}`,
 		JSON.stringify(cliEntrypoint),
 		'"$@"'

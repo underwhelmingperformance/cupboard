@@ -35,8 +35,11 @@ export class ReservationCharges {
 	private sequence = 0;
 	private forgottenThrough = 0;
 	private readonly latest = new Map<string, number>();
+	readonly #capacity: number;
 
-	constructor(private readonly capacity = recentChargeCapacity) {}
+	constructor(capacity = recentChargeCapacity) {
+		this.#capacity = capacity;
+	}
 
 	mark(): number {
 		return this.sequence;
@@ -47,7 +50,7 @@ export class ReservationCharges {
 		this.sequence += 1;
 		this.latest.delete(key);
 		this.latest.set(key, this.sequence);
-		if (this.latest.size <= this.capacity) {
+		if (this.latest.size <= this.#capacity) {
 			return;
 		}
 		const [oldest] = this.latest;

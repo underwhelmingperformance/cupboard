@@ -52,16 +52,18 @@ export interface AuthorizationServerMetadata {
 
 export class AuthKeysService {
 	private authKeysPromise: Promise<readonly AuthKey[]> | undefined;
+	readonly #context: ServerContext;
+	readonly #tenantIdentity: TenantIdentityService;
 
-	constructor(
-		private readonly context: ServerContext,
-		private readonly tenantIdentity: TenantIdentityService
-	) {}
+	constructor(context: ServerContext, tenantIdentity: TenantIdentityService) {
+		this.#context = context;
+		this.#tenantIdentity = tenantIdentity;
+	}
 
 	// Token issuance and verification use the identity assigned during tenant
 	// configuration. An unconfigured object cannot authenticate tokens.
 	private requireIdentity(): TenantIdentity {
-		const identity = this.tenantIdentity.current();
+		const identity = this.#tenantIdentity.current();
 
 		if (identity === undefined) {
 			throw new TenantNotConfiguredError();
@@ -92,7 +94,7 @@ export class AuthKeysService {
 	private async loadOrCreateAuthKeys(): Promise<readonly AuthKey[]> {
 		// Use insertion order instead of timestamps so every rotation has a strict
 		// order even within one clock tick.
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select()
 			.from(schema.authKeys)
 			.orderBy(sql`rowid`)
@@ -106,7 +108,7 @@ export class AuthKeysService {
 		const kid = authKeyIdSchema.parse(crypto.randomUUID());
 		const createdAtIso = isoTimestamp(new Date());
 
-		this.context.db
+		this.#context.db
 			.insert(schema.authKeys)
 			.values({
 				id: 'active',
@@ -137,7 +139,7 @@ export class AuthKeysService {
 	private backfillAuthKeyKid(id: string): AuthKeyId {
 		const kid = authKeyIdSchema.parse(crypto.randomUUID());
 
-		this.context.db
+		this.#context.db
 			.update(schema.authKeys)
 			.set({ kid })
 			.where(eq(schema.authKeys.id, id))
@@ -239,15 +241,15 @@ export class AuthKeysService {
 		const rotatedAt = new Date();
 		const scheduledRetireAt = scheduledAccessKeyRetireAt(rotatedAt);
 
-		return this.context.criticalSection(async () => {
+		return this.#context.criticalSection(async () => {
 			const outgoing = await this.activeAuthKey();
 
-			this.context.db
+			this.#context.db
 				.update(schema.authKeys)
 				.set({ scheduledRetireAt })
 				.where(eq(schema.authKeys.kid, outgoing.kid))
 				.run();
-			this.context.db
+			this.#context.db
 				.insert(schema.authKeys)
 				.values({
 					id: crypto.randomUUID(),
@@ -271,7 +273,7 @@ export class AuthKeysService {
 		// Check and retire inside one critical section so concurrent calls cannot
 		// remove the last key. Return refusal from the gate and throw afterwards;
 		// an exception inside `blockConcurrencyWhile` would break the input gate.
-		const outcome = await this.context.criticalSection(
+		const outcome = await this.#context.criticalSection(
 			async (): Promise<{ retired: boolean } | { refused: true }> => {
 				const keys = await this.authKeys();
 				const live = keys.filter((key) => !key.retired);
@@ -285,7 +287,7 @@ export class AuthKeysService {
 					return { refused: true };
 				}
 
-				this.context.db
+				this.#context.db
 					.update(schema.authKeys)
 					.set({ retiredAt: isoTimestamp(new Date()) })
 					.where(eq(schema.authKeys.kid, kid))
@@ -304,9 +306,9 @@ export class AuthKeysService {
 	}
 
 	async retireScheduledAuthKeys(now: Date = new Date()): Promise<number> {
-		return this.context.criticalSection(() => {
+		return this.#context.criticalSection(() => {
 			const nowIso = isoTimestamp(now);
-			const due = this.context.db
+			const due = this.#context.db
 				.select({ kid: schema.authKeys.kid })
 				.from(schema.authKeys)
 				.where(
@@ -321,7 +323,7 @@ export class AuthKeysService {
 			let retired = 0;
 
 			for (const key of due) {
-				const live = this.context.db
+				const live = this.#context.db
 					.select({ kid: schema.authKeys.kid })
 					.from(schema.authKeys)
 					.where(isNull(schema.authKeys.retiredAt))
@@ -331,7 +333,7 @@ export class AuthKeysService {
 					continue;
 				}
 
-				this.context.db
+				this.#context.db
 					.update(schema.authKeys)
 					.set({ retiredAt: nowIso })
 					.where(eq(schema.authKeys.kid, key.kid))

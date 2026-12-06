@@ -87,27 +87,34 @@ class ControlTableCopy {
 			keys
 		);
 	}
+	readonly #columns: readonly string[];
+	readonly #keys: readonly string[];
+	public readonly table: ControlTable;
 
 	private constructor(
-		readonly table: ControlTable,
-		private readonly columns: readonly string[],
-		private readonly keys: readonly string[]
-	) {}
+		table: ControlTable,
+		columns: readonly string[],
+		keys: readonly string[]
+	) {
+		this.table = table;
+		this.#columns = columns;
+		this.#keys = keys;
+	}
 
 	private readPage(
 		api: D1QueryApi,
 		database: DatabaseId,
 		after: string | undefined
 	): Promise<readonly string[]> {
-		const columns = this.columns.join(', ');
-		const order = this.keys.join(', ');
+		const columns = this.#columns.join(', ');
+		const order = this.#keys.join(', ');
 		const values =
 			after === undefined ? undefined : rowSchema.parse(JSON.parse(after));
 		const cursor =
 			values === undefined
 				? undefined
-				: this.keys.map((key) =>
-						z.string().parse(values[this.columns.indexOf(key)])
+				: this.#keys.map((key) =>
+						z.string().parse(values[this.#columns.indexOf(key)])
 					);
 		const where =
 			cursor === undefined
@@ -121,14 +128,14 @@ class ControlTableCopy {
 
 	private insert(row: string, source: DatabaseId): D1BoundStatement {
 		const values = rowSchema.parse(JSON.parse(row));
-		if (values.length !== this.columns.length) {
+		if (values.length !== this.#columns.length) {
 			throw new ControlDatabaseTransferError(
 				`row of ${this.table} does not match its schema`
 			);
 		}
 
 		return {
-			sql: `INSERT INTO ${this.table} (${this.columns.join(', ')}) SELECT ${values.map(() => '?').join(', ')} WHERE EXISTS (SELECT 1 FROM control_database_ready WHERE id = ${markerId} AND source_database_id = ? AND state = 'copying') ON CONFLICT DO NOTHING;`,
+			sql: `INSERT INTO ${this.table} (${this.#columns.join(', ')}) SELECT ${values.map(() => '?').join(', ')} WHERE EXISTS (SELECT 1 FROM control_database_ready WHERE id = ${markerId} AND source_database_id = ? AND state = 'copying') ON CONFLICT DO NOTHING;`,
 			params: [...values, source]
 		};
 	}

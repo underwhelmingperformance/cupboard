@@ -114,13 +114,15 @@ it with `json_each`, so a statement binds one parameter for the list however
 many values it holds.
 */
 class JsonValueList<T extends JsonListValue> implements SQLWrapper {
-	constructor(
-		readonly values: readonly T[],
-		private readonly json: string
-	) {}
+	readonly #json: string;
+	public readonly values: readonly T[];
+	constructor(values: readonly T[], json: string) {
+		this.values = values;
+		this.#json = json;
+	}
 
 	getSQL(): SQL {
-		return sql`select value from json_each(${this.json})`;
+		return sql`select value from json_each(${this.#json})`;
 	}
 
 	/**
@@ -136,7 +138,7 @@ class JsonValueList<T extends JsonListValue> implements SQLWrapper {
 	module-level `insertSource` for the column order the source must follow.
 	*/
 	insertSource(columns: readonly SQL[]): SQL {
-		return insertSource(this.json, columns);
+		return insertSource(this.#json, columns);
 	}
 }
 
@@ -145,10 +147,12 @@ A list of rows bound as one JSON parameter, for a comparison or an insert
 over several columns at once.
 */
 class JsonRowList<T extends JsonListRow<T>> {
-	constructor(
-		readonly rows: readonly T[],
-		private readonly json: string
-	) {}
+	readonly #json: string;
+	public readonly rows: readonly T[];
+	constructor(rows: readonly T[], json: string) {
+		this.rows = rows;
+		this.#json = json;
+	}
 
 	/**
 	The row's value for one key.
@@ -178,7 +182,7 @@ class JsonRowList<T extends JsonListRow<T>> {
 			listed.push(rowValue(key));
 		}
 
-		return sql`(${sql.join(compared, sql`, `)}) in (select ${sql.join(listed, sql`, `)} from json_each(${this.json}))`;
+		return sql`(${sql.join(compared, sql`, `)}) in (select ${sql.join(listed, sql`, `)} from json_each(${this.#json}))`;
 	}
 
 	/**
@@ -187,7 +191,7 @@ class JsonRowList<T extends JsonListRow<T>> {
 	comparison that {@link matches} cannot, such as a range.
 	*/
 	anyRow(predicate: SQL): SQL {
-		return sql`exists (select 1 from json_each(${this.json}) where ${predicate})`;
+		return sql`exists (select 1 from json_each(${this.#json}) where ${predicate})`;
 	}
 
 	/**
@@ -196,7 +200,7 @@ class JsonRowList<T extends JsonListRow<T>> {
 	module-level `insertSource` for the column order the source must follow.
 	*/
 	insertSource(columns: readonly SQL[]): SQL {
-		return insertSource(this.json, columns);
+		return insertSource(this.#json, columns);
 	}
 }
 

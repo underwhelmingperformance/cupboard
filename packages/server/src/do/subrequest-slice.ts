@@ -23,14 +23,16 @@ class SubrequestSlice {
 	private held = 0;
 	private hasRefused = false;
 	private refusedUnitCount = 0;
+	readonly #slice: number;
+	readonly #reserve: number;
 
-	constructor(
-		private readonly slice: number,
-		private readonly reserve: number
-	) {}
+	constructor(slice: number, reserve: number) {
+		this.#slice = slice;
+		this.#reserve = reserve;
+	}
 
 	get budget(): number {
-		return Math.max(0, this.slice - this.reserve);
+		return Math.max(0, this.#slice - this.#reserve);
 	}
 
 	get available(): number {
@@ -57,7 +59,7 @@ class SubrequestSlice {
 	}
 
 	spend(subrequests: number, subject: string): void {
-		if (this.spent + subrequests > this.slice) {
+		if (this.spent + subrequests > this.#slice) {
 			this.refuse(subrequests, subject);
 		}
 

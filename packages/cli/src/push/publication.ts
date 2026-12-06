@@ -94,8 +94,10 @@ export class PublicationCollection {
 	}
 
 	readonly #kinds: ReadonlyMap<string, PublicationKind>;
+	public readonly entries: readonly PublicationEntry[];
 
-	private constructor(readonly entries: readonly PublicationEntry[]) {
+	private constructor(entries: readonly PublicationEntry[]) {
+		this.entries = entries;
 		this.#kinds = new Map(
 			entries.map((entry) => [entry.storePath, entry.kind])
 		);

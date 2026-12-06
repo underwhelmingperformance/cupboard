@@ -28,11 +28,12 @@ export interface ResolvedResources {
 }
 
 export class MissingResourceError extends Error {
-	constructor(
-		public readonly kind: string,
-		public readonly resourceName: string
-	) {
+	public readonly kind: string;
+	public readonly resourceName: string;
+	constructor(kind: string, resourceName: string) {
 		super(`No resolved ${kind} for "${resourceName}"`);
+		this.kind = kind;
+		this.resourceName = resourceName;
 		this.name = 'MissingResourceError';
 	}
 }

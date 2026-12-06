@@ -94,12 +94,14 @@ interface RootEnsureOptions extends RootSetOptions, AccessKeyOptions {
 `root ensure` takes either a root name with its store paths, or `--plan`.
 */
 export class RootEnsureArgumentsError extends CliUsageError {
-	constructor(readonly reason: 'plan-with-root' | 'root-required') {
+	public readonly reason: 'plan-with-root' | 'root-required';
+	constructor(reason: 'plan-with-root' | 'root-required') {
 		super(
 			reason === 'plan-with-root'
 				? '--plan cannot be combined with a root name or store paths'
 				: 'give a root name and at least one store path, or --plan'
 		);
+		this.reason = reason;
 		this.name = 'RootEnsureArgumentsError';
 	}
 }
@@ -121,12 +123,14 @@ interface RootTargetsOptions extends RootListingOptions {
 `root targets` takes either a root name, or `--plan`.
 */
 export class RootTargetsArgumentsError extends CliUsageError {
-	constructor(readonly reason: 'plan-with-root' | 'root-required') {
+	public readonly reason: 'plan-with-root' | 'root-required';
+	constructor(reason: 'plan-with-root' | 'root-required') {
 		super(
 			reason === 'plan-with-root'
 				? '--plan cannot be combined with a root name'
 				: 'give a root name, or --plan'
 		);
+		this.reason = reason;
 		this.name = 'RootTargetsArgumentsError';
 	}
 }

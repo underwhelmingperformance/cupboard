@@ -295,13 +295,12 @@ describe('Nix substitution through a reuse view', () => {
 							path.join(directory, 'consumer'),
 							path.join(directory, 'consumer-home')
 						);
-						const publicKey = await new CupboardClient(
-							server.tenantUrl,
-							fetch,
-							{
+						const publicKey = await new CupboardClient(server.tenantUrl, {
+							fetcher: fetch,
+							cache: {
 								kind: 'default'
 							}
-						).publicKey();
+						}).publicKey();
 						await consumer.realise(client, {
 							substituter: server.tenantUrl.href,
 							trustedPublicKeys: [publicKey],
@@ -351,8 +350,11 @@ describe('Nix substitution through a reuse view', () => {
 				const server = await CupboardTestServer.start(directory);
 
 				try {
-					const client = new CupboardClient(server.tenantUrl, fetch, {
-						kind: 'default'
+					const client = new CupboardClient(server.tenantUrl, {
+						fetcher: fetch,
+						cache: {
+							kind: 'default'
+						}
 					});
 					const token = await server.ownerAdminToken();
 					const rpc = tenantRpc(server.tenantUrl, { credential: token });

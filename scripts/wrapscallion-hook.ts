@@ -123,14 +123,15 @@ export interface WrapscallionHost {
 }
 
 export class UnsupportedPlatformError extends CodedError {
-	constructor(
-		public readonly platform: string,
-		public readonly architecture: string
-	) {
+	public readonly platform: string;
+	public readonly architecture: string;
+	constructor(platform: string, architecture: string) {
 		super(
 			`wrapscallion ${wrapscallionVersion} has no release binary for ` +
 				`${platform} on ${architecture}`
 		);
+		this.platform = platform;
+		this.architecture = architecture;
 		this.name = 'UnsupportedPlatformError';
 	}
 }
@@ -144,10 +145,9 @@ NixOS and the interpreter path is missing or links to the stub from
 export type MissingInterpreterReason = 'missing' | 'nixos-without-nix-ld';
 
 export class MissingInterpreterError extends CodedError {
-	constructor(
-		public readonly interpreter: string,
-		public readonly reason: MissingInterpreterReason
-	) {
+	public readonly interpreter: string;
+	public readonly reason: MissingInterpreterReason;
+	constructor(interpreter: string, reason: MissingInterpreterReason) {
 		super(
 			reason === 'missing'
 				? `the wrapscallion ${wrapscallionVersion} release binary needs ` +
@@ -159,6 +159,8 @@ export class MissingInterpreterError extends CodedError {
 						'environment.stub-ld, which cannot start the binary. Enable ' +
 						'programs.nix-ld.'
 		);
+		this.interpreter = interpreter;
+		this.reason = reason;
 		this.name = 'MissingInterpreterError';
 	}
 }
@@ -170,11 +172,10 @@ true when that variable is unset or empty, so nix-ld would use its default
 loader.
 */
 export class NixLdLoaderMissingError extends CodedError {
-	constructor(
-		public readonly loader: string,
-		public readonly variable: string,
-		public readonly isDefaultLoader: boolean
-	) {
+	public readonly loader: string;
+	public readonly variable: string;
+	public readonly isDefaultLoader: boolean;
+	constructor(loader: string, variable: string, isDefaultLoader: boolean) {
 		super(
 			isDefaultLoader
 				? `nix-ld would start the wrapscallion ${wrapscallionVersion} ` +
@@ -186,47 +187,54 @@ export class NixLdLoaderMissingError extends CodedError {
 						`which does not exist. Set ${variable} to the path of glibc's ` +
 						'ld.so.'
 		);
+		this.loader = loader;
+		this.variable = variable;
+		this.isDefaultLoader = isDefaultLoader;
 		this.name = 'NixLdLoaderMissingError';
 	}
 }
 
 export class DigestMismatchError extends CodedError {
-	constructor(
-		public readonly asset: string,
-		public readonly expected: string,
-		public readonly actual: string
-	) {
+	public readonly asset: string;
+	public readonly expected: string;
+	public readonly actual: string;
+	constructor(asset: string, expected: string, actual: string) {
 		super(
 			`the downloaded ${asset} has SHA-256 ${actual}, but ` +
 				`scripts/wrapscallion-hook.ts pins ${expected}. The file was ` +
 				'not cached or run.'
 		);
+		this.asset = asset;
+		this.expected = expected;
+		this.actual = actual;
 		this.name = 'DigestMismatchError';
 	}
 }
 
 export class DownloadFailedError extends CodedError {
-	constructor(
-		public readonly url: string,
-		public readonly status: number | undefined,
-		options?: ErrorOptions
-	) {
+	public readonly url: string;
+	public readonly status: number | undefined;
+	constructor(url: string, status: number | undefined, options?: ErrorOptions) {
 		super(
 			status === undefined
 				? `could not download ${url}`
 				: `downloading ${url} returned HTTP ${String(status)}`,
 			options
 		);
+		this.url = url;
+		this.status = status;
 		this.name = 'DownloadFailedError';
 	}
 }
 
 export class MessagePathArgumentError extends UsageError {
-	constructor(public readonly received: readonly string[]) {
+	public readonly received: readonly string[];
+	constructor(received: readonly string[]) {
 		super(
 			'expected exactly one argument, the path of the commit message file, ' +
 				`but received ${String(received.length)}`
 		);
+		this.received = received;
 		this.name = 'MessagePathArgumentError';
 	}
 }

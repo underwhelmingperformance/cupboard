@@ -73,7 +73,6 @@ import { requireServedStorePaths } from '../policy/served-store.ts';
 
 import { armAlarmNoLaterThan } from './alarm.ts';
 import { type CacheRegistrationService } from './cache-registration-service.ts';
-import { type CommitPipelineService } from './commit-pipeline-service.ts';
 import { type ServerContext } from './context.ts';
 import { type DeletionQueueService } from './deletion-queue-service.ts';
 import {
@@ -209,24 +208,40 @@ export function uploadStatusOf(
 import { CacheClosureService } from './cache-closure-service.ts';
 
 export class UploadsService {
+	readonly #context: ServerContext;
+	readonly #registration: CacheRegistrationService;
+	readonly #uploadState: UploadStateService;
+	readonly #narInfoObjects: NarInfoObjectsService;
+	readonly #deletionQueue: DeletionQueueService;
+	readonly #reconcileQueue: ReconcileQueueService;
+	readonly #retention: RetentionService;
+	readonly #roots: RootsService;
 	constructor(
-		private readonly context: ServerContext,
-		private readonly registration: CacheRegistrationService,
-		private readonly uploadState: UploadStateService,
-		private readonly narInfoObjects: NarInfoObjectsService,
-		private readonly deletionQueue: DeletionQueueService,
-		private readonly reconcileQueue: ReconcileQueueService,
-		private readonly retention: RetentionService,
-		private readonly roots: RootsService,
-		private readonly commitPipeline: CommitPipelineService
-	) {}
+		context: ServerContext,
+		registration: CacheRegistrationService,
+		uploadState: UploadStateService,
+		narInfoObjects: NarInfoObjectsService,
+		deletionQueue: DeletionQueueService,
+		reconcileQueue: ReconcileQueueService,
+		retention: RetentionService,
+		roots: RootsService
+	) {
+		this.#context = context;
+		this.#registration = registration;
+		this.#uploadState = uploadState;
+		this.#narInfoObjects = narInfoObjects;
+		this.#deletionQueue = deletionQueue;
+		this.#reconcileQueue = reconcileQueue;
+		this.#retention = retention;
+		this.#roots = roots;
+	}
 
 	private async publicationGeneration(
 		scope: CacheScope,
 		shouldRequireWrite = false
 	) {
-		const tenant = this.context.requireTenant();
-		const row = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const row = await this.#context.d1
 			.select({
 				generation: currentCacheGeneration(tenant, scope),
 				status: d1Schema.tenant.status
@@ -236,11 +251,11 @@ export class UploadsService {
 			.get();
 		if (
 			shouldRequireWrite &&
-			(this.context.offboarding || row?.status !== 'active')
+			(this.#context.offboarding || row?.status !== 'active')
 		) {
 			throw new TenantWritesStoppedError(
 				tenant,
-				this.context.offboarding ? 'offboarding' : row?.status
+				this.#context.offboarding ? 'offboarding' : row?.status
 			);
 		}
 		return row?.generation ?? firstCacheGeneration;
@@ -262,11 +277,11 @@ export class UploadsService {
 				'generation-conflict'
 			);
 		}
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 		const cache =
 			acceptedCacheId === undefined
-				? await this.registration.forWrite(scope, entry.cacheGeneration)
-				: this.context.cacheRepository.resolve(scope);
+				? await this.#registration.forWrite(scope, entry.cacheGeneration)
+				: this.#context.cacheRepository.resolve(scope);
 		if (
 			cache?.generation !== entry.cacheGeneration ||
 			(acceptedCacheId !== undefined && acceptedCacheId !== cache.id)
@@ -285,7 +300,7 @@ export class UploadsService {
 		storePathHashes: readonly StorePathHash[]
 	): Map<StorePathHash, NarInfoRow> {
 		const rows = jsonValueLists(storePathHashes).flatMap((list) =>
-			this.context.db
+			this.#context.db
 				.select()
 				.from(schema.narInfos)
 				.where(
@@ -328,7 +343,7 @@ export class UploadsService {
 				? stagingObjectKey(pushId, uploadId)
 				: narObjectKey(metadata.narHash);
 
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.insert(schema.pendingUploads)
 				.values({
 					id: uploadId,
@@ -372,13 +387,13 @@ export class UploadsService {
 		cache: ResolvedCache,
 		hasPublication = false
 	): void {
-		if (hasPublication && this.context.offboarding) {
+		if (hasPublication && this.#context.offboarding) {
 			throw new TenantWritesStoppedError(
-				this.context.requireTenant(),
+				this.#context.requireTenant(),
 				'offboarding'
 			);
 		}
-		const current = this.context.cacheRepository.resolve(cache.scope);
+		const current = this.#context.cacheRepository.resolve(cache.scope);
 		if (
 			hasPublication &&
 			(current?.id !== cache.id || current.generation !== cache.generation)
@@ -388,7 +403,7 @@ export class UploadsService {
 				'generation-conflict'
 			);
 		}
-		new CacheClosureService(this.context).assertWritable(cache);
+		new CacheClosureService(this.#context).assertWritable(cache);
 
 		if (current?.id !== cache.id || current.generation !== cache.generation) {
 			throw new CacheNotFoundError(cache.scope);
@@ -407,7 +422,7 @@ export class UploadsService {
 		const rowHashes = existingRows.map((row) => row.narHash);
 
 		if (facts === undefined) {
-			return this.uploadState.presentNarHashes(rowHashes);
+			return this.#uploadState.presentNarHashes(rowHashes);
 		}
 
 		const requested = new Set(body.paths.map((path) => path.narHash));
@@ -417,7 +432,7 @@ export class UploadsService {
 			return facts.backedNarHashes;
 		}
 
-		const present = await this.uploadState.presentNarHashes(uncovered);
+		const present = await this.#uploadState.presentNarHashes(uncovered);
 
 		return new Set([...facts.backedNarHashes, ...present]);
 	}
@@ -444,8 +459,8 @@ export class UploadsService {
 		// reservations, because request hints do not cover all of their hashes.
 		const [committed, backedNarHashes] = await Promise.all([
 			facts?.committedEdges === undefined
-				? this.narInfoObjects.committedReferences(cache, existingRows)
-				: this.narInfoObjects.committedReferencesFrom(
+				? this.#narInfoObjects.committedReferences(cache, existingRows)
+				: this.#narInfoObjects.committedReferencesFrom(
 						facts.committedEdges,
 						existingRows
 					),
@@ -456,7 +471,7 @@ export class UploadsService {
 			(row) =>
 				committed.has(row.storePathHash) && backedNarHashes.has(row.narHash)
 		);
-		const canonicalNars = await this.uploadState.presentCanonicalNars(
+		const canonicalNars = await this.#uploadState.presentCanonicalNars(
 			backedRows.map((row) => row.narHash)
 		);
 		const missingCanonicalNars = new Set(
@@ -473,11 +488,11 @@ export class UploadsService {
 			.filter((path) => !skippable.has(path.storePathHash))
 			.map((path) => path.narHash);
 		const reusableByNarHash: ReadonlyMap<string, ReusableBlob> =
-			await this.uploadState.withoutMissingCanonicalNars(
+			await this.#uploadState.withoutMissingCanonicalNars(
 				facts?.reusableByNarHash ??
 					(await (shouldClaim
-						? this.uploadState.findReusableBlobs(candidateNarHashes, authority)
-						: this.uploadState.peekReusableBlobs(
+						? this.#uploadState.findReusableBlobs(candidateNarHashes, authority)
+						: this.#uploadState.peekReusableBlobs(
 								candidateNarHashes,
 								authority
 							))),
@@ -505,7 +520,7 @@ export class UploadsService {
 		destination: CacheScope,
 		grants: AuthorizationDetails
 	): ReuseAuthority {
-		return new ReuseViewLookupService(this.context).reuseAuthority(
+		return new ReuseViewLookupService(this.#context).reuseAuthority(
 			destination,
 			grants
 		);
@@ -515,7 +530,7 @@ export class UploadsService {
 	private admissionKey(cache: ResolvedCache, entry: PublicationEntry): string {
 		return JSON.stringify({
 			state:
-				new PublicationStore(this.context).get(entry.operationId)?.state ??
+				new PublicationStore(this.#context).get(entry.operationId)?.state ??
 				'none',
 			path: this.pathRowKey(cache, entry)
 		});
@@ -524,7 +539,7 @@ export class UploadsService {
 	// The path's narinfo row. A commit or deletion of the path by another
 	// operation changes it.
 	private pathRowKey(cache: ResolvedCache, entry: PublicationEntry): string {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({
 				generation: schema.narInfos.generation,
 				narHash: schema.narInfos.narHash
@@ -555,7 +570,7 @@ export class UploadsService {
 		entry: PublicationEntry
 	): Promise<void> {
 		const pendingRow = () =>
-			this.context.db
+			this.#context.db
 				.select()
 				.from(schema.pendingUploads)
 				.where(eq(schema.pendingUploads.id, entry.operationId))
@@ -574,8 +589,8 @@ export class UploadsService {
 			return;
 		}
 		const observedPath = this.pathRowKey(cache, entry);
-		const operations = new PublicationStore(this.context);
-		const cleared = await this.context.criticalSection(() => {
+		const operations = new PublicationStore(this.#context);
+		const cleared = await this.#context.criticalSection(() => {
 			this.requireCurrentCache(cache, true);
 			if (
 				JSON.stringify(pendingRow()) !== JSON.stringify(observed) ||
@@ -588,14 +603,14 @@ export class UploadsService {
 			}
 			operations.assertLive(entry.operationId);
 			return Promise.resolve(
-				this.uploadState.clearPendingUploadRow(entry.operationId, {
+				this.#uploadState.clearPendingUploadRow(entry.operationId, {
 					logger: rootLogger(),
 					outcome: 'absent'
 				})
 			);
 		});
 		if (cleared !== undefined) {
-			await this.uploadState.concludeClearedUpload(cleared, {
+			await this.#uploadState.concludeClearedUpload(cleared, {
 				logger: rootLogger(),
 				outcome: 'absent'
 			});
@@ -603,7 +618,7 @@ export class UploadsService {
 	}
 
 	uploadStatus(uploadId: UploadId): UploadStatusResponse {
-		const pending = this.context.db
+		const pending = this.#context.db
 			.select({
 				verdict: schema.pendingUploads.verdict,
 				cacheId: schema.pendingUploads.cacheId
@@ -616,7 +631,7 @@ export class UploadsService {
 		return {
 			status:
 				pending === undefined ||
-				this.context.cacheRepository.isRemoved(pending.cacheId)
+				this.#context.cacheRepository.isRemoved(pending.cacheId)
 					? 'absent'
 					: uploadStatusOf(pending)
 		};
@@ -633,11 +648,11 @@ export class UploadsService {
 		const expiresAtSeconds = pushIdExpiresAtSeconds(body.pushId);
 		if (
 			expiresAtSeconds === undefined ||
-			!(await this.context.pushCredentials().verify(body.pushId))
+			!(await this.#context.pushCredentials().verify(body.pushId))
 		) {
 			throw new InvalidPushIdError();
 		}
-		this.registration.refusePushOfRemovedCache(scope, body.pushId);
+		this.#registration.refusePushOfRemovedCache(scope, body.pushId);
 		const cacheGeneration = await this.publicationGeneration(scope);
 		const preview = await this.preview(
 			scope,
@@ -646,7 +661,7 @@ export class UploadsService {
 			false,
 			grants
 		);
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const uploads = await Promise.all(
 			body.paths.map(async (metadata, index) => {
 				const identity = await publicationIdentity({
@@ -688,7 +703,7 @@ export class UploadsService {
 		readonly kind: 'pending' | 'needs-upload' | 'concluded';
 	}> {
 		requireServedStorePaths([entry.metadata.storePath]);
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const identity = await publicationIdentity({
 			tenant,
 			cache: scope,
@@ -705,8 +720,8 @@ export class UploadsService {
 		}
 		// Before the generation checks, so an entry planned before the removal is
 		// refused because the cache was removed.
-		this.registration.refusePushOfRemovedCache(scope, pushId);
-		const operations = new PublicationStore(this.context);
+		this.#registration.refusePushOfRemovedCache(scope, pushId);
+		const operations = new PublicationStore(this.#context);
 		const original = operations.get(entry.operationId);
 		if (
 			original?.blobJson !== null &&
@@ -730,7 +745,7 @@ export class UploadsService {
 		}
 		if (
 			original === undefined &&
-			!(await this.context.pushCredentials().verify(pushId))
+			!(await this.#context.pushCredentials().verify(pushId))
 		) {
 			throw new InvalidPushIdError();
 		}
@@ -743,12 +758,12 @@ export class UploadsService {
 		// Demotion deletes a narinfo object without changing the path's row, so
 		// the row checks below cannot detect it. Watch the path until admission
 		// has decided whether the path is served and whether bytes are needed.
-		return this.context.narInfoDemotions.watching(
+		return this.#context.narInfoDemotions.watching(
 			cache.id,
 			[entry.metadata.storePathHash],
 			async (demotions) => {
 				let pathRow = this.pathRowKey(cache, entry);
-				const present = await this.narInfoObjects.servableStorePathHashes(
+				const present = await this.#narInfoObjects.servableStorePathHashes(
 					cache,
 					[entry.metadata.storePathHash]
 				);
@@ -764,11 +779,11 @@ export class UploadsService {
 					return { cache, kind: 'concluded' };
 				}
 				operations.assertLive(entry.operationId);
-				const reusable = await this.uploadState.peekReusableBlobs(
+				const reusable = await this.#uploadState.peekReusableBlobs(
 					[entry.metadata.narHash],
 					this.reuseAuthority(scope, grants)
 				);
-				const backed = await this.uploadState.presentCanonicalNars([
+				const backed = await this.#uploadState.presentCanonicalNars([
 					entry.metadata.narHash
 				]);
 				const blob = backed.has(entry.metadata.narHash)
@@ -786,7 +801,7 @@ export class UploadsService {
 				// The record can become completed after the first read. Verify the push ID
 				// for every entry, so the gate can refuse a repair whose push ID did not
 				// verify.
-				const isPushVerified = await this.context
+				const isPushVerified = await this.#context
 					.pushCredentials()
 					.verify(pushId);
 				const deadline =
@@ -802,18 +817,18 @@ export class UploadsService {
 				// Wait before entering the gate, which would otherwise stay closed to
 				// every other request for as long as the R2 delete takes.
 				if (blob === undefined) {
-					await this.context.stagingDeletes.finished(staged);
+					await this.#context.stagingDeletes.finished(staged);
 				}
 				// The gate checks only local state, so whether a completed operation's
 				// path is served is read before it.
 				const observed = this.admissionKey(cache, entry);
 				const repairable =
 					operations.get(entry.operationId)?.state === 'servable'
-						? await this.narInfoObjects.servableStorePathHashes(cache, [
+						? await this.#narInfoObjects.servableStorePathHashes(cache, [
 								entry.metadata.storePathHash
 							])
 						: new Set<StorePathHash>();
-				await this.context.criticalSection(() => {
+				await this.#context.criticalSection(() => {
 					this.requireCurrentCache(cache, true);
 					if (operations.get(entry.operationId)?.state === 'servable') {
 						if (this.admissionKey(cache, entry) !== observed) {
@@ -826,7 +841,7 @@ export class UploadsService {
 					if (Date.now() >= Date.parse(deadline)) {
 						throw new PublicationRecoveryExpiredError();
 					}
-					this.context.db.transaction((tx) => {
+					this.#context.db.transaction((tx) => {
 						const current = operations.get(entry.operationId);
 						if (current?.state === 'failed') {
 							throw new PublicationConflictError(
@@ -858,11 +873,11 @@ export class UploadsService {
 								'declaration-changed'
 							);
 						}
-						const graceSeconds = this.retention.resolveGraceSeconds(cache);
+						const graceSeconds = this.#retention.resolveGraceSeconds(cache);
 						const graceDecision: GraceDecision = {
 							reportsGrace: true,
 							graceSeconds,
-							retentionEpoch: new CacheClosureService(this.context).epoch(
+							retentionEpoch: new CacheClosureService(this.#context).epoch(
 								cache
 							),
 							publicationId: entry.operationId,
@@ -891,7 +906,7 @@ export class UploadsService {
 								})
 								.run();
 							if (entry.attachRoot !== undefined) {
-								this.roots.bindRunRoot(
+								this.#roots.bindRunRoot(
 									cache,
 									entry.attachRoot.name,
 									entry.attachRoot.retention,
@@ -933,7 +948,10 @@ export class UploadsService {
 						// A pass that cleared this operation's pending row can still be
 						// deleting its staged object, which would remove the bytes that this
 						// admission tracks again.
-						if (blob === undefined && this.context.stagingDeletes.has(staged)) {
+						if (
+							blob === undefined &&
+							this.#context.stagingDeletes.has(staged)
+						) {
 							throw new PublicationStagingDeletePendingError();
 						}
 						const captured = parseStoredGraceDecision(graceJson);
@@ -975,11 +993,11 @@ export class UploadsService {
 					return Promise.resolve();
 				});
 				await armAlarmNoLaterThan(
-					this.context.ctx.storage,
+					this.#context.ctx.storage,
 					Date.parse(deadline)
 				);
 				if (blob !== undefined) {
-					await this.uploadState.clearReaperTimers([entry.metadata.narHash]);
+					await this.#uploadState.clearReaperTimers([entry.metadata.narHash]);
 				}
 				let isServed =
 					present.has(entry.metadata.storePathHash) && !isDemoted();
@@ -996,14 +1014,14 @@ export class UploadsService {
 					]).get(entry.metadata.storePathHash);
 					wasCommitted =
 						existing !== undefined &&
-						(await this.narInfoObjects.hasCommittedReference(cache, existing));
-					const available = await this.narInfoObjects.servableStorePathHashes(
+						(await this.#narInfoObjects.hasCommittedReference(cache, existing));
+					const available = await this.#narInfoObjects.servableStorePathHashes(
 						cache,
 						[entry.metadata.storePathHash]
 					);
 					isServed =
 						available.has(entry.metadata.storePathHash) && !isDemoted();
-					await this.context.criticalSection(() => {
+					await this.#context.criticalSection(() => {
 						this.requireCurrentCache(cache, true);
 						operations.assertLive(entry.operationId);
 						if (this.pathRowKey(cache, entry) !== checked) {
@@ -1015,7 +1033,7 @@ export class UploadsService {
 				}
 
 				const stagedKey = () =>
-					this.context.db
+					this.#context.db
 						.select({ r2Key: schema.pendingUploads.r2Key })
 						.from(schema.pendingUploads)
 						.where(eq(schema.pendingUploads.id, entry.operationId))
@@ -1023,7 +1041,7 @@ export class UploadsService {
 				const isStagedMissing =
 					!isServed &&
 					stagedKey() === staged &&
-					(await this.context.env.BLOBS.head(staged)) === null;
+					(await this.#context.env.BLOBS.head(staged)) === null;
 				// Another operation's verification commits a reservation without changing
 				// the path's narinfo row, so read the reservation's D1 edge before asking
 				// for bytes.
@@ -1034,7 +1052,10 @@ export class UploadsService {
 					: undefined;
 				const isReservationCommitted =
 					reservation !== undefined &&
-					(await this.narInfoObjects.hasCommittedReference(cache, reservation));
+					(await this.#narInfoObjects.hasCommittedReference(
+						cache,
+						reservation
+					));
 				// Read the operation and its pending row after checking the staged object.
 				// Verification can complete the operation and delete the object while the
 				// R2 check waits.
@@ -1080,11 +1101,11 @@ export class UploadsService {
 		uploadIds: readonly UploadId[],
 		now: Date
 	): Promise<UploadRenewal> {
-		if (!(await this.context.pushCredentials().verify(pushId))) {
+		if (!(await this.#context.pushCredentials().verify(pushId))) {
 			return { renewed: [], refused: [...uploadIds] };
 		}
 
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select({
 				id: schema.pendingUploads.id,
 				cacheId: schema.pendingUploads.cacheId,
@@ -1109,7 +1130,7 @@ export class UploadsService {
 				continue;
 			}
 
-			this.context.db
+			this.#context.db
 				.update(schema.pendingUploads)
 				.set({ expiresAt })
 				.where(eq(schema.pendingUploads.id, uploadId))
@@ -1128,10 +1149,10 @@ export class UploadsService {
 		shouldReportGrace: boolean,
 		grants: AuthorizationDetails
 	): Promise<UploadNegotiateResponse> {
-		if (!(await this.context.pushCredentials().verify(body.pushId))) {
+		if (!(await this.#context.pushCredentials().verify(body.pushId))) {
 			throw new InvalidPushIdError();
 		}
-		this.registration.refusePushOfRemovedCache(cacheScope, body.pushId);
+		this.#registration.refusePushOfRemovedCache(cacheScope, body.pushId);
 
 		requireServedStorePaths(body.paths.map((path) => path.storePath));
 
@@ -1139,15 +1160,15 @@ export class UploadsService {
 			return { uploads: [] };
 		}
 
-		const cache = await this.registration.forWrite(cacheScope);
+		const cache = await this.#registration.forWrite(cacheScope);
 
 		if (body.paths.length === 0) {
 			const attachRoot = body.attachRoot;
 
-			return this.context.criticalSection(() => {
+			return this.#context.criticalSection(() => {
 				this.requireCurrentCache(cache);
 				if (attachRoot !== undefined) {
-					this.roots.bindRunRoot(cache, attachRoot.name, attachRoot.retention);
+					this.#roots.bindRunRoot(cache, attachRoot.name, attachRoot.retention);
 				}
 
 				return Promise.resolve({ uploads: [] });
@@ -1190,14 +1211,14 @@ export class UploadsService {
 		}
 
 		for (const narHash of missingCanonicalNars) {
-			await this.uploadState.markCanonicalNarMissing(narHash);
+			await this.#uploadState.markCanonicalNarMissing(narHash);
 		}
 
 		// Capture grace once and store it with every pending upload. A later cache
 		// change cannot alter the decision before commit finishes. Attach grace facts
 		// only when the client requested them, so a client that did not ask still
 		// receives the legacy response shape.
-		const resolvedGraceSeconds = this.retention.resolveGraceSeconds(cache);
+		const resolvedGraceSeconds = this.#retention.resolveGraceSeconds(cache);
 		const graceDecision: GraceDecision = {
 			reportsGrace: shouldReportGrace,
 			...(resolvedGraceSeconds !== undefined && {
@@ -1212,10 +1233,10 @@ export class UploadsService {
 		const armedReuseHashes = new Set<NixSha256HashString>();
 		const removedRows: NarInfoRow[] = [];
 
-		const uploads = await this.context.criticalSection(async () => {
+		const uploads = await this.#context.criticalSection(async () => {
 			this.requireCurrentCache(cache);
 			graceDecision.retentionEpoch = new CacheClosureService(
-				this.context
+				this.#context
 			).epoch(cache);
 
 			for (const metadata of body.paths) {
@@ -1225,14 +1246,18 @@ export class UploadsService {
 					existing !== undefined &&
 					!skippable.has(metadata.storePathHash) &&
 					committed.has(metadata.storePathHash) &&
-					(await this.deletionQueue.reconcileMissingNar(existing, origin, true))
+					(await this.#deletionQueue.reconcileMissingNar(
+						existing,
+						origin,
+						true
+					))
 				) {
 					removedRows.push(existing);
 				}
 			}
 
 			if (body.attachRoot !== undefined) {
-				this.roots.bindRunRoot(
+				this.#roots.bindRunRoot(
 					cache,
 					body.attachRoot.name,
 					body.attachRoot.retention
@@ -1245,8 +1270,8 @@ export class UploadsService {
 			// classification awaited shared facts; a replaced row receives no grace and
 			// will not be returned as a skip below.
 			const skipFacts = confirmGraceBatch(
-				this.context,
-				this.retention,
+				this.#context,
+				this.#retention,
 				cache,
 				skippableRows.map((row) => ({
 					storePathHash: row.storePathHash,
@@ -1259,7 +1284,7 @@ export class UploadsService {
 			// A skip has no later commit step. Attach each confirmed skip to the run root
 			// now, using the same identity-checked set that the response loop uses.
 			if (body.attachRoot !== undefined) {
-				this.roots.attachRunRootTargets(
+				this.#roots.attachRunRootTargets(
 					cache,
 					body.attachRoot.name,
 					body.paths.filter((path) => skipFacts.has(path.storePathHash))
@@ -1315,15 +1340,15 @@ export class UploadsService {
 
 		// Remove the published objects of the rows removed above, so readers get a
 		// 404 for the narinfo instead of a narinfo whose NAR is missing.
-		await this.deletionQueue.cleanUpRemovedNarInfos(removedRows, origin);
+		await this.#deletionQueue.cleanUpRemovedNarInfos(removedRows, origin);
 
 		// Worker hints bypass `findReusableBlobs`, which normally clears armed
 		// timers. Clear the hinted timers before returning the decisions. Otherwise
 		// the reaper could remove a canonical object after the client receives a
 		// commit decision but before that commit binds its new reference.
-		await this.uploadState.clearReaperTimers([...armedReuseHashes]);
+		await this.#uploadState.clearReaperTimers([...armedReuseHashes]);
 
-		await this.reconcileQueue.enqueue(
+		await this.#reconcileQueue.enqueue(
 			origin,
 			skippableRows.map((row) => ({
 				cacheId: cache.id,
@@ -1350,11 +1375,11 @@ export class UploadsService {
 		}
 
 		requireServedStorePaths(body.paths.map((path) => path.storePath));
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 		const resolvedGraceSeconds =
 			cache === undefined
 				? undefined
-				: this.retention.resolveGraceSeconds(cache);
+				: this.#retention.resolveGraceSeconds(cache);
 		const authority = this.reuseAuthority(cacheScope, grants);
 
 		if (cache === undefined) {
@@ -1362,7 +1387,7 @@ export class UploadsService {
 				hints === undefined ? undefined : factsFromHints(hints, authority);
 			const reusableByNarHash =
 				facts?.reusableByNarHash ??
-				(await this.uploadState.peekReusableBlobs(
+				(await this.#uploadState.peekReusableBlobs(
 					body.paths.map((path) => path.narHash),
 					authority
 				));
@@ -1395,7 +1420,7 @@ export class UploadsService {
 				? {}
 				: { graceSeconds: resolvedGraceSeconds };
 		const storedDeadlines = storedGraceDeadlines(
-			this.context.db,
+			this.#context.db,
 			cache,
 			body.paths
 				.map((metadata) => metadata.storePathHash)
@@ -1458,7 +1483,7 @@ export class UploadsService {
 			return { paths: [] };
 		}
 
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 
 		if (cache === undefined) {
 			return {
@@ -1480,15 +1505,16 @@ export class UploadsService {
 		// Deduplicate the storage queries without removing duplicate response entries.
 		const uniqueHashes = [...new Set(probedHashes)];
 		const { answeredHashes, facts } =
-			await this.context.narInfoDemotions.watching(
+			await this.#context.narInfoDemotions.watching(
 				cache.id,
 				uniqueHashes,
 				async (demotions) => {
 					const probe = await withHeldSubrequests(
 						uploadConfirmBlobStateSubrequests + trailingEligibilitySubrequests,
-						() => this.narInfoObjects.servableNarInfoPrefix(cache, uniqueHashes)
+						() =>
+							this.#narInfoObjects.servableNarInfoPrefix(cache, uniqueHashes)
 					);
-					const backed = await this.uploadState.presentNarHashes(
+					const backed = await this.#uploadState.presentNarHashes(
 						probe.versions
 							.values()
 							.map((version) => version.narHash)
@@ -1500,7 +1526,7 @@ export class UploadsService {
 						(storePathHash) => !evaluated.has(storePathHash)
 					);
 					const resolvedGraceSeconds =
-						this.retention.resolveGraceSeconds(cache);
+						this.#retention.resolveGraceSeconds(cache);
 
 					const confirmable = answeredUnique.flatMap((storePathHash) => {
 						const version = probe.versions.get(storePathHash);
@@ -1515,12 +1541,12 @@ export class UploadsService {
 					// row. Re-check identity while applying grace and confirm only
 					// unchanged rows. Skip a path when demotion deleted its narinfo
 					// object during the probe.
-					const confirmed = await this.context.criticalSection(() => {
-						new CacheClosureService(this.context).assertWritable(cache);
+					const confirmed = await this.#context.criticalSection(() => {
+						new CacheClosureService(this.#context).assertWritable(cache);
 						return Promise.resolve(
 							confirmGraceBatch(
-								this.context,
-								this.retention,
+								this.#context,
+								this.#retention,
 								cache,
 								confirmable.filter(
 									({ storePathHash }) => !demotions.wasDemoted(storePathHash)
@@ -1528,7 +1554,7 @@ export class UploadsService {
 								{
 									reportsGrace: true,
 									graceSeconds: resolvedGraceSeconds,
-									retentionEpoch: new CacheClosureService(this.context).epoch(
+									retentionEpoch: new CacheClosureService(this.#context).epoch(
 										cache
 									)
 								}
@@ -1568,7 +1594,7 @@ export class UploadsService {
 	): Promise<PushCredentialInput> {
 		const now = new Date();
 		const ttlSeconds = pushCredentialTtlSeconds(tokenExpiresAt, now);
-		const issuer = this.context.pushCredentials();
+		const issuer = this.#context.pushCredentials();
 
 		if (pushId === undefined) {
 			return issuer.issue(ttlSeconds, now, hasPublication);

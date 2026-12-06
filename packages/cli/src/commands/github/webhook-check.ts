@@ -61,11 +61,12 @@ export class WebhookKeyMissingFinding extends FailedCheckFinding {
 }
 
 export class WebhookKeyStatusFinding extends FailedCheckFinding {
-	constructor(
-		public readonly keyId: string,
-		public readonly keyStatus: Exclude<AccessKeyStatus, 'valid'>
-	) {
+	public readonly keyId: string;
+	public readonly keyStatus: Exclude<AccessKeyStatus, 'valid'>;
+	constructor(keyId: string, keyStatus: Exclude<AccessKeyStatus, 'valid'>) {
 		super('webhook key');
+		this.keyId = keyId;
+		this.keyStatus = keyStatus;
 	}
 
 	detail(): string {
@@ -75,9 +76,11 @@ export class WebhookKeyStatusFinding extends FailedCheckFinding {
 
 export class WebhookKeyFinding extends CheckFinding {
 	readonly status = 'ok';
+	public readonly keyId: string;
 
-	constructor(public readonly keyId: string) {
+	constructor(keyId: string) {
 		super('webhook key');
+		this.keyId = keyId;
 	}
 
 	detail(): string {
@@ -92,9 +95,11 @@ use it, so the finding passes the check.
 */
 export class IgnoredWebhookKeyFinding extends CheckFinding {
 	readonly status = 'warning';
+	public readonly keyId: string;
 
-	constructor(public readonly keyId: string) {
+	constructor(keyId: string) {
 		super('ignored webhook key');
+		this.keyId = keyId;
 	}
 
 	detail(): string {
@@ -123,9 +128,11 @@ export class WebhookKeyUnverifiedFinding extends CheckFinding {
 
 export class GithubWebhookUnverifiedFinding extends CheckFinding {
 	readonly status = 'unverified';
+	public readonly isTokenSet: boolean;
 
-	constructor(public readonly isTokenSet: boolean) {
+	constructor(isTokenSet: boolean) {
 		super('GitHub webhook');
+		this.isTokenSet = isTokenSet;
 	}
 
 	detail(): string {
@@ -138,8 +145,10 @@ export class GithubWebhookUnverifiedFinding extends CheckFinding {
 }
 
 export class GithubWebhookMissingFinding extends FailedCheckFinding {
-	constructor(public readonly earlierHookId?: number) {
+	public readonly earlierHookId?: number;
+	constructor(earlierHookId?: number) {
 		super('GitHub webhook');
+		this.earlierHookId = earlierHookId;
 	}
 
 	detail(): string {
@@ -150,11 +159,12 @@ export class GithubWebhookMissingFinding extends FailedCheckFinding {
 }
 
 export class GithubWebhookConfigurationFinding extends FailedCheckFinding {
-	constructor(
-		public readonly hookId: number,
-		public readonly problems: readonly string[]
-	) {
+	public readonly hookId: number;
+	public readonly problems: readonly string[];
+	constructor(hookId: number, problems: readonly string[]) {
 		super('GitHub webhook');
+		this.hookId = hookId;
+		this.problems = problems;
 	}
 
 	detail(): string {
@@ -164,9 +174,11 @@ export class GithubWebhookConfigurationFinding extends FailedCheckFinding {
 
 export class GithubWebhookFinding extends CheckFinding {
 	readonly status = 'ok';
+	public readonly hookId: number;
 
-	constructor(public readonly hookId: number) {
+	constructor(hookId: number) {
 		super('GitHub webhook');
+		this.hookId = hookId;
 	}
 
 	detail(): string {
@@ -176,9 +188,11 @@ export class GithubWebhookFinding extends CheckFinding {
 
 export class GithubWebhookDeliveryFinding extends CheckFinding {
 	readonly status = 'ok';
+	public readonly statusCode?: number;
 
-	constructor(public readonly statusCode?: number) {
+	constructor(statusCode?: number) {
 		super('GitHub webhook deliveries');
+		this.statusCode = statusCode;
 	}
 
 	detail(): string {
@@ -189,8 +203,10 @@ export class GithubWebhookDeliveryFinding extends CheckFinding {
 }
 
 export class GithubWebhookDeliveryFailedFinding extends FailedCheckFinding {
-	constructor(public readonly statusCode: number) {
+	public readonly statusCode: number;
+	constructor(statusCode: number) {
 		super('GitHub webhook deliveries');
+		this.statusCode = statusCode;
 	}
 
 	detail(): string {
@@ -210,12 +226,14 @@ repository has no hook for its webhook key; `isReplacedBySetup` says
 whether setup replaces this one.
 */
 export class OrphanedWebhookFinding extends FailedCheckFinding {
-	constructor(
-		public readonly hookId: number,
-		public readonly keyId: string,
-		public readonly isReplacedBySetup: boolean
-	) {
+	public readonly hookId: number;
+	public readonly keyId: string;
+	public readonly isReplacedBySetup: boolean;
+	constructor(hookId: number, keyId: string, isReplacedBySetup: boolean) {
 		super('orphaned webhook');
+		this.hookId = hookId;
+		this.keyId = keyId;
+		this.isReplacedBySetup = isReplacedBySetup;
 	}
 
 	detail(): string {
@@ -233,13 +251,21 @@ a failure: `setup` for a refusal that re-running setup repairs, and
 `deliveries` for a refusal whose cause the delivery log shows.
 */
 export class WebhookDeliveryLogFinding extends CheckFinding {
+	public readonly status: 'ok' | 'failed';
+	public readonly entries: readonly string[];
+	public readonly repair?: 'setup' | 'deliveries';
+	public readonly isBeforeHookUpdate: boolean;
 	constructor(
-		public readonly status: 'ok' | 'failed',
-		public readonly entries: readonly string[],
-		public readonly repair?: 'setup' | 'deliveries',
-		public readonly isBeforeHookUpdate = false
+		status: 'ok' | 'failed',
+		entries: readonly string[],
+		repair?: 'setup' | 'deliveries',
+		isBeforeHookUpdate = false
 	) {
 		super('webhook delivery log');
+		this.status = status;
+		this.entries = entries;
+		this.repair = repair;
+		this.isBeforeHookUpdate = isBeforeHookUpdate;
 	}
 
 	detail(): string {

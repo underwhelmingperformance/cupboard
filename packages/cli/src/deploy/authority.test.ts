@@ -676,13 +676,9 @@ describe('decideAuthority', () => {
 		},
 		{
 			name: 'the deployment fails with a Cloudflare ray',
-			error: new CupboardHttpError(
-				'POST',
-				'/control/instance',
-				500,
-				'boom',
-				'ray-1'
-			),
+			error: new CupboardHttpError('POST', '/control/instance', 500, 'boom', {
+				ray: 'ray-1'
+			}),
 			failure: { kind: 'error-status', status: 500, ray: 'ray-1' }
 		},
 		{
@@ -1581,9 +1577,8 @@ describe('adminLogin', () => {
 			const calls: unknown[] = [];
 			const issued: string[] = [];
 			let exchangeError: unknown;
-			const client = new CupboardClient(
-				deploymentUrl,
-				(input, init) => {
+			const client = new CupboardClient(deploymentUrl, {
+				fetcher: (input, init) => {
 					if (typeof init?.body !== 'string') {
 						throw new TypeError('The token exchange must send an encoded form');
 					}
@@ -1604,8 +1599,8 @@ describe('adminLogin', () => {
 						})
 					);
 				},
-				{ kind: 'default' }
-			);
+				cache: { kind: 'default' }
+			});
 			const login = adminLogin({
 				info: () => {
 					calls.push('info');
@@ -1701,7 +1696,7 @@ describe('adminLogin', () => {
 					error: 'temporarily_unavailable',
 					error_description: 'The issuer is unavailable'
 				}),
-				'ray-1'
+				{ ray: 'ray-1' }
 			),
 			failure: {
 				kind: 'error-status',
@@ -1721,7 +1716,7 @@ describe('adminLogin', () => {
 					error: 'temporarily_unavailable',
 					error_description: 'The issuer is unavailable'
 				}),
-				'ray-1'
+				{ ray: 'ray-1' }
 			),
 			failure: {
 				kind: 'error-status',
@@ -1733,13 +1728,9 @@ describe('adminLogin', () => {
 		{
 			name: 'server failure',
 			stage: 'exchange',
-			error: new CupboardHttpError(
-				'POST',
-				'/token',
-				500,
-				'server failed',
-				'ray-1'
-			),
+			error: new CupboardHttpError('POST', '/token', 500, 'server failed', {
+				ray: 'ray-1'
+			}),
 			failure: { kind: 'error-status', status: 500, ray: 'ray-1' }
 		},
 		{

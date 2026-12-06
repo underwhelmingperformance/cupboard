@@ -5,14 +5,15 @@ No candidate runtime directory yields a hook socket path that fits within
 `sun_path`, so the invocation endpoint cannot be created anywhere.
 */
 export class SocketPathTooLongError extends CodedError {
-	constructor(
-		public readonly socketPath: string,
-		public readonly limitBytes: number
-	) {
+	public readonly socketPath: string;
+	public readonly limitBytes: number;
+	constructor(socketPath: string, limitBytes: number) {
 		super(
 			`No runtime directory yields a hook socket path within ` +
 				`${String(limitBytes)} bytes; the shortest candidate was ${socketPath}`
 		);
+		this.socketPath = socketPath;
+		this.limitBytes = limitBytes;
 		this.name = 'SocketPathTooLongError';
 	}
 }
@@ -26,8 +27,10 @@ export type BuildEventMalformedKind =
 	'missing-line' | 'invalid-json' | 'invalid-event';
 
 export class BuildEventMalformedError extends BuildEventRejectedError {
-	constructor(public readonly kind: BuildEventMalformedKind) {
+	public readonly kind: BuildEventMalformedKind;
+	constructor(kind: BuildEventMalformedKind) {
 		super(`Rejected a malformed build event: ${kind}`);
+		this.kind = kind;
 		this.name = 'BuildEventMalformedError';
 	}
 }
@@ -37,13 +40,14 @@ The invocation listener received a build event that exceeded the fixed byte
 limit.
 */
 export class BuildEventTooLargeError extends BuildEventRejectedError {
-	constructor(
-		public readonly maximumBytes: number,
-		public readonly observedBytes: number
-	) {
+	public readonly maximumBytes: number;
+	public readonly observedBytes: number;
+	constructor(maximumBytes: number, observedBytes: number) {
 		super(
 			`Rejected a build event after ${String(observedBytes)} bytes; the limit is ${String(maximumBytes)} bytes`
 		);
+		this.maximumBytes = maximumBytes;
+		this.observedBytes = observedBytes;
 		this.name = 'BuildEventTooLargeError';
 	}
 }
@@ -53,8 +57,10 @@ The listener accepted a valid event but could not protect its output paths from
 garbage collection.
 */
 export class BuildEventHandlingError extends BuildEventRejectedError {
-	constructor(public override readonly cause: unknown) {
+	public readonly cause: unknown;
+	constructor(cause: unknown) {
 		super('Cupboard could not protect the completed outputs for streaming.');
+		this.cause = cause;
 		this.name = 'BuildEventHandlingError';
 	}
 }
@@ -79,13 +85,15 @@ no completed-output events. Refuse the build before it starts;
 */
 export class UntrustedDaemonError extends CodedError {
 	public readonly requiredSetting = 'trusted-users';
+	public readonly trust: 'not-trusted' | 'unknown';
 
-	constructor(public readonly trust: 'not-trusted' | 'unknown') {
+	constructor(trust: 'not-trusted' | 'unknown') {
 		super(
 			`The Nix daemon does not trust this user, so it would ignore the ` +
 				`post-build-hook configured for this run. Add the user to the daemon's ` +
 				`trusted-users setting.`
 		);
+		this.trust = trust;
 		this.name = 'UntrustedDaemonError';
 	}
 
@@ -99,12 +107,14 @@ The selected store runs on another machine, so its build hook cannot connect to
 the listener on this machine.
 */
 export class RemoteBuildPushStoreError extends CodedError {
-	constructor(public readonly storeKind: 'ssh-ng') {
+	public readonly storeKind: 'ssh-ng';
+	constructor(storeKind: 'ssh-ng') {
 		super(
 			'Cupboard cannot stream build outputs from an ssh-ng store because ' +
 				'the build hook and Cupboard run on different machines. Use a local ' +
 				'store or a local Nix daemon.'
 		);
+		this.storeKind = storeKind;
 		this.name = 'RemoteBuildPushStoreError';
 	}
 
@@ -119,11 +129,13 @@ exactly one, so streaming mode refuses; it never silently overrides an
 operator's hook.
 */
 export class PostBuildHookConflictError extends CodedError {
-	constructor(public readonly existingHook: string) {
+	public readonly existingHook: string;
+	constructor(existingHook: string) {
 		super(
 			`The Nix configuration already sets post-build-hook (${existingHook}), ` +
 				`and Nix supports exactly one. Remove it, or run without streaming.`
 		);
+		this.existingHook = existingHook;
 		this.name = 'PostBuildHookConflictError';
 	}
 }
@@ -134,11 +146,13 @@ streaming publication cannot start. `candidates` lists every location that
 was checked.
 */
 export class HookHelperMissingError extends CodedError {
-	constructor(public readonly candidates: readonly string[]) {
+	public readonly candidates: readonly string[];
+	constructor(candidates: readonly string[]) {
 		super(
 			`This installation is missing its cupboard-hook-relay hook helper; ` +
 				`checked: ${candidates.join(', ')}.`
 		);
+		this.candidates = candidates;
 		this.name = 'HookHelperMissingError';
 	}
 }
@@ -149,13 +163,14 @@ directory. Only paths beneath that directory are publication candidates, so
 the event is refused before anything enters the accepted set.
 */
 export class BuildEventOutsideStoreError extends BuildEventRejectedError {
-	constructor(
-		public readonly storePath: string,
-		public readonly storeDirectory: string
-	) {
+	public readonly storePath: string;
+	public readonly storeDirectory: string;
+	constructor(storePath: string, storeDirectory: string) {
 		super(
 			`Rejected a build event: ${storePath} is not beneath ${storeDirectory}`
 		);
+		this.storePath = storePath;
+		this.storeDirectory = storeDirectory;
 		this.name = 'BuildEventOutsideStoreError';
 	}
 }

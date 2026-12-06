@@ -95,8 +95,10 @@ function referenceKey(
 export class NarInfoObjectsService {
 	private readonly publishes = new Map<string, Promise<void>>();
 	private readonly cachePurges: CachePurgeQueueService;
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {
+	constructor(context: ServerContext) {
+		this.#context = context;
 		this.cachePurges = new CachePurgeQueueService(context);
 	}
 
@@ -126,7 +128,7 @@ export class NarInfoObjectsService {
 			narHash,
 			narInfo
 		);
-		await this.context.criticalSection(() =>
+		await this.#context.criticalSection(() =>
 			this.confirmPublishedObjectLocked(cache, storePathHash, version)
 		);
 	}
@@ -138,7 +140,7 @@ export class NarInfoObjectsService {
 		narHash: NixSha256HashString,
 		narInfo: NarInfo
 	): Promise<NarInfoObjectVersion> {
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -189,7 +191,7 @@ export class NarInfoObjectsService {
 		storePathHash: StorePathHash,
 		version: NarInfoObjectVersion
 	): Promise<void> {
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -203,7 +205,7 @@ export class NarInfoObjectsService {
 		const blob =
 			row === undefined
 				? undefined
-				: await this.context.d1
+				: await this.#context.d1
 						.select({ incarnation: d1Schema.blobState.incarnation })
 						.from(d1Schema.blobState)
 						.where(eq(d1Schema.blobState.narHash, row.narHash))
@@ -221,7 +223,7 @@ export class NarInfoObjectsService {
 
 		if (
 			row === undefined ||
-			this.context.offboarding ||
+			this.#context.offboarding ||
 			!(await this.hasCommittedReference(cache, row))
 		) {
 			await this.deleteNarInfoObject(cache, storePathHash);
@@ -258,11 +260,11 @@ export class NarInfoObjectsService {
 		committedEdges?: readonly CommittedReferenceEdge[]
 	): Promise<void> {
 		// Offboarding must not recreate an object while the drain is deleting it.
-		if (this.context.offboarding) {
+		if (this.#context.offboarding) {
 			return;
 		}
 
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -288,7 +290,7 @@ export class NarInfoObjectsService {
 			return;
 		}
 
-		const existing = await this.context.env.BLOBS.head(
+		const existing = await this.#context.env.BLOBS.head(
 			this.objectKey(cache, storePathHash)
 		);
 
@@ -345,7 +347,7 @@ export class NarInfoObjectsService {
 		storePathHash: StorePathHash,
 		narHash: NixSha256HashString
 	): Promise<void> {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ narHash: schema.narInfos.narHash })
 			.from(schema.narInfos)
 			.where(
@@ -360,14 +362,14 @@ export class NarInfoObjectsService {
 			return;
 		}
 
-		const state = await this.context.d1
+		const state = await this.#context.d1
 			.select({ incarnation: d1Schema.blobState.incarnation })
 			.from(d1Schema.blobState)
 			.where(eq(d1Schema.blobState.narHash, narHash))
 			.get();
 		const isBlobPresent =
 			state !== undefined &&
-			(await this.context.env.BLOBS.head(
+			(await this.#context.env.BLOBS.head(
 				narObjectKey(narHash, state.incarnation)
 			)) !== null;
 
@@ -375,7 +377,7 @@ export class NarInfoObjectsService {
 			return;
 		}
 
-		this.context.narInfoDemotions.record(cache.id, storePathHash);
+		this.#context.narInfoDemotions.record(cache.id, storePathHash);
 		await this.deleteNarInfoObject(cache, storePathHash);
 	}
 
@@ -413,7 +415,7 @@ export class NarInfoObjectsService {
 	// deletion of the same name never writes over what its predecessor left.
 	objectKey(cache: ResolvedCache, storePathHash: StorePathHash): R2ObjectKey {
 		return narInfoObjectKey(
-			this.context.requireTenant(),
+			this.#context.requireTenant(),
 			storePathHash,
 			cache.scope,
 			cache.generation
@@ -452,7 +454,7 @@ export class NarInfoObjectsService {
 		generation: NarInfoGeneration,
 		narHash: NixSha256HashString
 	): Promise<boolean> {
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -469,7 +471,7 @@ export class NarInfoObjectsService {
 			return false;
 		}
 
-		const object = await this.context.env.BLOBS.head(
+		const object = await this.#context.env.BLOBS.head(
 			this.objectKey(cache, storePathHash)
 		);
 
@@ -538,7 +540,7 @@ export class NarInfoObjectsService {
 	async blobFields(
 		narHash: NixSha256HashString
 	): Promise<NarInfoBlobFields | undefined> {
-		return this.context.d1
+		return this.#context.d1
 			.select({
 				fileHash: d1Schema.blobState.fileHash,
 				fileSize: d1Schema.blobState.fileSize,
@@ -591,7 +593,7 @@ export class NarInfoObjectsService {
 		cache: ResolvedCache,
 		storePathHash: StorePathHash
 	): Promise<void> {
-		await this.context.criticalSection(() =>
+		await this.#context.criticalSection(() =>
 			this.materialiseIfRecoverable(cache, storePathHash)
 		);
 	}
@@ -605,7 +607,7 @@ export class NarInfoObjectsService {
 		storePathHash: StorePathHash,
 		committedEdges?: readonly CommittedReferenceEdge[]
 	): Promise<boolean> {
-		return this.context.criticalSection(() =>
+		return this.#context.criticalSection(() =>
 			this.isServableLocked(cache, storePathHash, committedEdges)
 		);
 	}
@@ -619,7 +621,7 @@ export class NarInfoObjectsService {
 	): Promise<boolean> {
 		await this.materialiseIfRecoverable(cache, storePathHash, committedEdges);
 
-		const object = await this.context.env.BLOBS.head(
+		const object = await this.#context.env.BLOBS.head(
 			this.objectKey(cache, storePathHash)
 		);
 
@@ -630,8 +632,8 @@ export class NarInfoObjectsService {
 		cache: ResolvedCache,
 		row: typeof schema.narInfos.$inferSelect
 	): Promise<boolean> {
-		const tenant = this.context.requireTenant();
-		const reference = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const reference = await this.#context.d1
 			.select({ narHash: d1Schema.blobReference.narHash })
 			.from(d1Schema.blobReference)
 			.where(
@@ -678,10 +680,10 @@ export class NarInfoObjectsService {
 			return [];
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 
 		const queries = jsonValueLists(storePathHashes).map((list) =>
-			this.context.d1
+			this.#context.d1
 				.select({
 					storePathHash: d1Schema.blobReference.storePathHash,
 					generation: d1Schema.blobReference.generation,
@@ -701,7 +703,7 @@ export class NarInfoObjectsService {
 				)
 		);
 
-		const results = await batchNonEmpty(this.context.d1, queries);
+		const results = await batchNonEmpty(this.#context.d1, queries);
 		return results.flat();
 	}
 
@@ -714,7 +716,7 @@ export class NarInfoObjectsService {
 		}
 
 		return jsonValueLists(storePathHashes).flatMap((list) =>
-			this.context.db
+			this.#context.db
 				.select()
 				.from(schema.narInfos)
 				.where(
@@ -795,7 +797,7 @@ export class NarInfoObjectsService {
 			[...new Set(storePathHashes)],
 			maxOutgoingConnections,
 			async (storePathHash) => {
-				const object = await this.context.env.BLOBS.head(
+				const object = await this.#context.env.BLOBS.head(
 					this.objectKey(cache, storePathHash)
 				);
 				const metadata = recordedNarInfoMetadata(object);
@@ -841,10 +843,10 @@ export class NarInfoObjectsService {
 			committed.has(row.storePathHash)
 		);
 		const objects = await recordedNarObjects(
-			this.context.d1,
+			this.#context.d1,
 			committedRows.map((row) => row.narHash)
 		);
-		const backed = await presentNarObjects(this.context.env.BLOBS, objects);
+		const backed = await presentNarObjects(this.#context.env.BLOBS, objects);
 		const currentNarUrls = new Map(
 			objects.map((object) => [
 				object.narHash,
@@ -952,10 +954,10 @@ export class NarInfoObjectsService {
 				groupRows
 			);
 			const objects = await recordedNarObjects(
-				this.context.d1,
+				this.#context.d1,
 				committedRows.map((row) => row.narHash)
 			);
-			const backed = await presentNarObjects(this.context.env.BLOBS, objects);
+			const backed = await presentNarObjects(this.#context.env.BLOBS, objects);
 			const currentNarUrls = new Map(
 				objects.map((object) => [
 					object.narHash,
@@ -1031,7 +1033,7 @@ export class NarInfoObjectsService {
 		cache: ResolvedCache,
 		storePathHash: StorePathHash
 	): Promise<typeof schema.narInfos.$inferSelect | undefined> {
-		const row = this.context.db
+		const row = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -1049,7 +1051,7 @@ export class NarInfoObjectsService {
 		// The D1 edge identifies this exact generation and NAR hash. Re-read the
 		// local row after the D1 await so a concurrent recommit cannot return a row
 		// that no longer matches the edge.
-		const current = this.context.db
+		const current = this.#context.db
 			.select()
 			.from(schema.narInfos)
 			.where(
@@ -1080,7 +1082,7 @@ export class NarInfoObjectsService {
 		storePathHash: StorePathHash,
 		narHash: NixSha256HashString
 	): Promise<void> {
-		await this.context.criticalSection(() =>
+		await this.#context.criticalSection(() =>
 			this.demoteUnbackedLocked(cache, storePathHash, narHash)
 		);
 	}
@@ -1096,11 +1098,11 @@ export class NarInfoObjectsService {
 		// Cap the put with a deadline scope, not a second `boundedSubrequest`. The
 		// bucket's own bounded call must time out, because only its abandoned
 		// signal follows the native put, and `objectWrites` waits for that put.
-		await this.context.objectWrites.write([key], () =>
+		await this.#context.objectWrites.write([key], () =>
 			withDeadlineBudget(
 				perCallCapMs,
 				() =>
-					this.context.env.BLOBS.put(key, narInfo.render(), {
+					this.#context.env.BLOBS.put(key, narInfo.render(), {
 						customMetadata: narInfoObjectMetadata(version),
 						httpMetadata: {
 							contentType: 'text/x-nix-narinfo; charset=utf-8',
@@ -1121,8 +1123,8 @@ export class NarInfoObjectsService {
 	): Promise<void> {
 		const key = this.objectKey(cache, storePathHash);
 
-		await this.context.objectWrites.write([key], () =>
-			this.context.env.BLOBS.delete(key)
+		await this.#context.objectWrites.write([key], () =>
+			this.#context.env.BLOBS.delete(key)
 		);
 	}
 
@@ -1138,8 +1140,8 @@ export class NarInfoObjectsService {
 			this.objectKey(cache, storePathHash)
 		);
 
-		await this.context.objectWrites.write(keys, () =>
-			deleteObjects(this.context.env.BLOBS, keys)
+		await this.#context.objectWrites.write(keys, () =>
+			deleteObjects(this.#context.env.BLOBS, keys)
 		);
 	}
 }

@@ -214,11 +214,13 @@ export class GithubWebhookRoute {
 			? undefined
 			: new GithubWebhookRoute(parsed.origin, parsed.tenant);
 	}
+	public readonly origin: string;
+	public readonly tenant: string;
 
-	constructor(
-		readonly origin: string,
-		readonly tenant: string
-	) {}
+	constructor(origin: string, tenant: string) {
+		this.origin = origin;
+		this.tenant = tenant;
+	}
 
 	/**
 	The key id in a hook URL of this route, or undefined for any other URL.

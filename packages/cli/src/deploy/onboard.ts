@@ -755,7 +755,11 @@ function onboardClientFor(
 	fetcher: typeof fetch = keepAliveFetch
 ): OnboardClient {
 	const parsed = parseWorkerUrl(url);
-	const raw = new CupboardClient(parsed, fetcher, { kind: 'default' }, signal);
+	const raw = new CupboardClient(parsed, {
+		fetcher: fetcher,
+		cache: { kind: 'default' },
+		signal: signal
+	});
 	const control = (credential: AccessCredential) =>
 		controlRpc(parsed, { credential, signal, fetcher });
 
@@ -1072,12 +1076,16 @@ response from `/signup`, when there was one, and `status` selects `advice`.
 export class DeploymentClaimFailedError extends CliError {
 	override readonly humanMessage: string;
 	readonly advice: ClaimFailureAdvice;
+	public readonly url: URL;
+	public readonly detail: string;
+	public readonly status: number | undefined;
+	public readonly ray: string | undefined;
 
 	constructor(
-		public readonly url: URL,
-		public readonly detail: string,
-		public readonly status: number | undefined,
-		public readonly ray: string | undefined,
+		url: URL,
+		detail: string,
+		status: number | undefined,
+		ray: string | undefined,
 		options?: { readonly cause: unknown }
 	) {
 		const advice = claimFailureAdviceFor(status);
@@ -1086,6 +1094,10 @@ export class DeploymentClaimFailedError extends CliError {
 			`The admin claim failed: ${detail}. ${claimFailureAdviceText(url, advice)}`,
 			options
 		);
+		this.url = url;
+		this.detail = detail;
+		this.status = status;
+		this.ray = ray;
 		this.name = 'DeploymentClaimFailedError';
 		this.humanMessage = `Administrator setup failed at ${url.origin}. ${claimFailureAdviceText(url, advice)} Use --debug for the diagnostic.`;
 		this.advice = advice;
@@ -1098,9 +1110,11 @@ machine, so the steps that need an admin token cannot run.
 */
 export class AdminSessionNotCachedError extends CliError {
 	override readonly humanMessage: string;
+	public readonly url: URL;
+	public readonly admin: OwnerBinding;
 	constructor(
-		public readonly url: URL,
-		public readonly admin: OwnerBinding,
+		url: URL,
+		admin: OwnerBinding,
 		options: { readonly cause: unknown }
 	) {
 		const reason =
@@ -1113,6 +1127,8 @@ export class AdminSessionNotCachedError extends CliError {
 				're-run `cupboard init` to finish setting up the deployment.',
 			options
 		);
+		this.url = url;
+		this.admin = admin;
 		this.name = 'AdminSessionNotCachedError';
 		this.humanMessage = `Administrator setup succeeded, but the sign-in could not be saved on this machine. Sign in with \`${adminLoginCommand(url, admin)}\`, then rerun cupboard deploy to finish setup.`;
 	}
@@ -1124,10 +1140,9 @@ one that the operator confirmed before the upload.
 */
 export class ClaimantChangedError extends CliError {
 	override readonly humanMessage = this.message;
-	constructor(
-		public readonly confirmed: Claimant,
-		public readonly presented: Principal | undefined
-	) {
+	public readonly confirmed: Claimant;
+	public readonly presented: Principal | undefined;
+	constructor(confirmed: Claimant, presented: Principal | undefined) {
 		const presentedText =
 			presented === undefined
 				? 'an id_token without an issuer and subject'
@@ -1140,6 +1155,8 @@ export class ClaimantChangedError extends CliError {
 				'claimed. Re-run `cupboard init` and log in as the identity that ' +
 				'should become the admin.'
 		);
+		this.confirmed = confirmed;
+		this.presented = presented;
 		this.name = 'ClaimantChangedError';
 	}
 }
@@ -1381,13 +1398,15 @@ needs the audience for its owner trust rule.
 */
 export class OwnerAudienceUnknownError extends CliError {
 	override readonly humanMessage: string;
-	constructor(public readonly owner: OwnerBinding) {
+	public readonly owner: OwnerBinding;
+	constructor(owner: OwnerBinding) {
 		super(
 			`The control database records no audience for the admin ` +
 				`${principalLabel(owner)}, so the first tenant cannot make the admin ` +
 				'its owner. Create the tenant with `cupboard tenant create`, passing ' +
 				'`--owner-issuer`, `--owner-subject` and `--owner-audience`.'
 		);
+		this.owner = owner;
 		this.name = 'OwnerAudienceUnknownError';
 		this.humanMessage =
 			'The deployment administrator’s sign-in settings are incomplete. Follow the recovery procedure in docs/operator/deploying.md before rerunning deployment.';
@@ -1400,15 +1419,14 @@ another.
 */
 export class FirstCacheSlugTakenError extends CliError {
 	override readonly humanMessage = this.message;
-	constructor(
-		public readonly slug: string,
-		options: { readonly cause: unknown }
-	) {
+	public readonly slug: string;
+	constructor(slug: string, options: { readonly cause: unknown }) {
 		super(
 			`The tenant slug "${slug}" from --cache is already taken, so the first ` +
 				'tenant was not created. Re-run `cupboard init` with another --cache.',
 			options
 		);
+		this.slug = slug;
 		this.name = 'FirstCacheSlugTakenError';
 	}
 }

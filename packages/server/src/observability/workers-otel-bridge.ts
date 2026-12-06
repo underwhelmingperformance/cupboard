@@ -153,8 +153,10 @@ class WorkersSpan implements Span {
 	// the request.
 	private readonly ids: SpanContext;
 	private status: SpanStatusCode = SpanStatusCode.UNSET;
+	readonly #native: NativeSpan;
 
-	constructor(private readonly native: NativeSpan) {
+	constructor(native: NativeSpan) {
+		this.#native = native;
 		this.ids = native.spanContext();
 	}
 
@@ -163,7 +165,7 @@ class WorkersSpan implements Span {
 	}
 
 	isRecording(): boolean {
-		return safely(() => this.native.isTraced) ?? false;
+		return safely(() => this.#native.isTraced) ?? false;
 	}
 
 	setAttribute(key: string, value: unknown): this {
@@ -176,7 +178,7 @@ class WorkersSpan implements Span {
 			typeof value === 'boolean' ||
 			typeof value === 'number'
 		) {
-			safely(() => this.native.setAttribute(key, value));
+			safely(() => this.#native.setAttribute(key, value));
 		} else {
 			unsupported('non-scalar attributes (dropped)');
 		}
@@ -205,7 +207,7 @@ class WorkersSpan implements Span {
 				return;
 			}
 
-			this.native.setStatus({
+			this.#native.setStatus({
 				code,
 				message: code === 'error' ? status.message : undefined
 			});
@@ -216,7 +218,7 @@ class WorkersSpan implements Span {
 	}
 
 	updateName(name: string): this {
-		safely(() => this.native.updateName(nativeName(name)));
+		safely(() => this.#native.updateName(nativeName(name)));
 
 		return this;
 	}
@@ -227,7 +229,7 @@ class WorkersSpan implements Span {
 		}
 
 		safely(() => {
-			this.native.recordException(exception);
+			this.#native.recordException(exception);
 		});
 	}
 
@@ -237,7 +239,7 @@ class WorkersSpan implements Span {
 		}
 
 		safely(() => {
-			this.native.end();
+			this.#native.end();
 		});
 	}
 

@@ -56,15 +56,18 @@ export function projectedStorePathCount(
 
 export class CacheListingProjection {
 	private complete = false;
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {}
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	isReady(): boolean {
 		if (this.complete) {
 			return true;
 		}
 
-		const state = this.context.db
+		const state = this.#context.db
 			.select({
 				narinfoComplete: schema.cacheListingProjectionMigration.narinfoComplete,
 				graceComplete: schema.cacheListingProjectionMigration.graceComplete
@@ -83,7 +86,7 @@ export class CacheListingProjection {
 	}
 
 	advance(): void {
-		const state = this.context.db
+		const state = this.#context.db
 			.select()
 			.from(schema.cacheListingProjectionMigration)
 			.where(eq(schema.cacheListingProjectionMigration.id, 1))
@@ -94,7 +97,7 @@ export class CacheListingProjection {
 		}
 
 		if (!state.narinfoComplete) {
-			const rows = this.context.db.all<{ rowid: number }>(sql`
+			const rows = this.#context.db.all<{ rowid: number }>(sql`
 				SELECT rowid FROM narinfo
 				WHERE rowid > ${state.narinfoCursor}
 					AND rowid <= ${state.narinfoInitialRowidHighWater}
@@ -102,7 +105,7 @@ export class CacheListingProjection {
 				LIMIT ${cacheListingProjectionRowsPerPass}
 			`);
 			const last = rows.at(-1)?.rowid ?? state.narinfoInitialRowidHighWater;
-			this.context.db.transaction((tx) => {
+			this.#context.db.transaction((tx) => {
 				tx.run(sql`
 					INSERT INTO cache_narinfo_count (cache_id, count)
 					SELECT cache_id, count(*) FROM narinfo
@@ -127,7 +130,7 @@ export class CacheListingProjection {
 			return;
 		}
 
-		const rows = this.context.db.all<{ rowid: number }>(sql`
+		const rows = this.#context.db.all<{ rowid: number }>(sql`
 			SELECT rowid FROM retention_grace
 			WHERE rowid > ${state.graceCursor}
 				AND rowid <= ${state.graceInitialRowidHighWater}
@@ -135,7 +138,7 @@ export class CacheListingProjection {
 			LIMIT ${cacheListingProjectionRowsPerPass}
 		`);
 		const last = rows.at(-1)?.rowid ?? state.graceInitialRowidHighWater;
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			tx.run(sql`
 				INSERT OR REPLACE INTO retention_grace_by_deadline
 					(cache_id, retain_until, store_path_hash)

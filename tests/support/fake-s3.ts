@@ -188,11 +188,12 @@ interface MultipartUpload {
 }
 
 class FakeS3RequestError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string
-	) {
+	public readonly status: number;
+	public readonly code: string;
+	constructor(status: number, code: string) {
 		super(code);
+		this.status = status;
+		this.code = code;
 		this.name = 'FakeS3RequestError';
 	}
 }
@@ -226,14 +227,21 @@ export class FakeS3 {
 	private readonly stored = new Map<string, StoredBytes>();
 
 	private readonly uploads = new Map<string, MultipartUpload>();
+	readonly #server: Server;
+	readonly #options: FakeS3Options;
 
 	readonly requests: FakeS3Request[] = [];
+	public readonly endpoint: string;
 
 	private constructor(
-		private readonly server: Server,
-		readonly endpoint: string,
-		private readonly options: FakeS3Options
-	) {}
+		server: Server,
+		endpoint: string,
+		options: FakeS3Options
+	) {
+		this.endpoint = endpoint;
+		this.#server = server;
+		this.#options = options;
+	}
 
 	// Answers a request that waits for `100 Continue`, refusing it when the
 	// next matching fault says so.
@@ -254,7 +262,7 @@ export class FakeS3 {
 			return;
 		}
 
-		this.options.onEvent?.({
+		this.#options.onEvent?.({
 			kind: 'start',
 			operation: target.operation,
 			key: target.key,
@@ -282,7 +290,7 @@ export class FakeS3 {
 		const { operation, key, partNumber } = base;
 		const fault = this.takeFault(operation, partNumber);
 
-		this.options.onEvent?.({
+		this.#options.onEvent?.({
 			kind: 'start',
 			operation,
 			key,
@@ -401,7 +409,7 @@ export class FakeS3 {
 		const md5 = createHash('md5');
 		// A completion request lists the parts, so its body is always kept.
 		const isRetain =
-			this.options.retainBytes !== false ||
+			this.#options.retainBytes !== false ||
 			target.operation === 'CompleteMultipartUpload';
 		const resetAfter =
 			fault?.response.kind === 'reset' ? (fault.afterBytes ?? 0) : undefined;
@@ -439,13 +447,13 @@ export class FakeS3 {
 		const watchIdle = (): void => {
 			cancelIdle?.();
 
-			if (this.options.idleTimeoutMs === undefined) {
+			if (this.#options.idleTimeoutMs === undefined) {
 				return;
 			}
 
-			cancelIdle = (this.options.schedule ?? realSchedule)(
+			cancelIdle = (this.#options.schedule ?? realSchedule)(
 				reset,
-				this.options.idleTimeoutMs
+				this.#options.idleTimeoutMs
 			);
 		};
 
@@ -467,7 +475,7 @@ export class FakeS3 {
 				chunks.push(accepted);
 			}
 
-			this.options.onEvent?.({
+			this.#options.onEvent?.({
 				kind: 'data',
 				operation: target.operation,
 				key: target.key,
@@ -501,7 +509,7 @@ export class FakeS3 {
 	}
 
 	private throttle(request: IncomingMessage, bytes: number): void {
-		const rate = this.options.bytesPerSecond;
+		const rate = this.#options.bytesPerSecond;
 
 		if (rate === undefined) {
 			return;
@@ -596,13 +604,13 @@ export class FakeS3 {
 		this.stored.set(key, object);
 
 		if (object.bytes !== undefined) {
-			await this.options.onObject?.(key, object.bytes);
+			await this.#options.onObject?.(key, object.bytes);
 		}
 	}
 
 	private finish(request: FakeS3Request): void {
 		this.requests.push(request);
-		this.options.onEvent?.({ kind: 'end', request });
+		this.#options.onEvent?.({ kind: 'end', request });
 	}
 
 	/**
@@ -654,9 +662,9 @@ export class FakeS3 {
 	}
 
 	async stop(): Promise<void> {
-		this.server.closeAllConnections();
+		this.#server.closeAllConnections();
 		await new Promise<void>((resolve, reject) => {
-			this.server.close((error) => {
+			this.#server.close((error) => {
 				if (error === undefined) {
 					resolve();
 					return;

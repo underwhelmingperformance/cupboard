@@ -62,7 +62,10 @@ export function maxPathsReconciledPerRun(subrequestAllowance: number): number {
 }
 
 export class ReconcileQueueService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	/**
 	The queue key of one target. A pass that finishes only part of its page
@@ -81,7 +84,7 @@ export class ReconcileQueueService {
 		}
 
 		for (const batch of chunk(targets, maxStoragePutEntries)) {
-			await this.context.ctx.storage.put(
+			await this.#context.ctx.storage.put(
 				Object.fromEntries(
 					batch.map((target) => [this.entryKey(target), target])
 				)
@@ -89,17 +92,17 @@ export class ReconcileQueueService {
 		}
 
 		if (origin !== undefined) {
-			await this.context.ctx.storage.put(reconcileOriginKey, origin);
+			await this.#context.ctx.storage.put(reconcileOriginKey, origin);
 		}
-		await this.context.ctx.storage.setAlarm(Date.now());
+		await this.#context.ctx.storage.setAlarm(Date.now());
 	}
 
 	claimChunk(
 		limit: number = maxPathsReconciledPerRun(
-			this.context.subrequestsPerInvocation
+			this.#context.subrequestsPerInvocation
 		)
 	): Promise<Map<string, ReconcileTarget>> {
-		return this.context.ctx.storage.list<ReconcileTarget>({
+		return this.#context.ctx.storage.list<ReconcileTarget>({
 			prefix: reconcileEntryPrefix,
 			limit
 		});
@@ -109,7 +112,7 @@ export class ReconcileQueueService {
 	// use. A missing or malformed origin reconciles without an edge purge.
 	async origin(): Promise<RequestOrigin | undefined> {
 		const stored =
-			await this.context.ctx.storage.get<string>(reconcileOriginKey);
+			await this.#context.ctx.storage.get<string>(reconcileOriginKey);
 		const parsed =
 			stored === undefined ? undefined : requestOriginSchema.safeParse(stored);
 
@@ -117,11 +120,11 @@ export class ReconcileQueueService {
 	}
 
 	async clearKeys(keys: readonly string[]): Promise<void> {
-		await this.context.ctx.storage.delete([...keys]);
+		await this.#context.ctx.storage.delete([...keys]);
 	}
 
 	async hasPending(): Promise<boolean> {
-		const remaining = await this.context.ctx.storage.list({
+		const remaining = await this.#context.ctx.storage.list({
 			prefix: reconcileEntryPrefix,
 			limit: 1
 		});
@@ -130,7 +133,7 @@ export class ReconcileQueueService {
 	}
 
 	async hasPendingForCache(cacheId: CacheId): Promise<boolean> {
-		const remaining = await this.context.ctx.storage.list({
+		const remaining = await this.#context.ctx.storage.list({
 			prefix: `${reconcileEntryPrefix}${String(cacheId)}:`,
 			limit: 1
 		});
@@ -139,6 +142,6 @@ export class ReconcileQueueService {
 	}
 
 	async clearOrigin(): Promise<void> {
-		await this.context.ctx.storage.delete(reconcileOriginKey);
+		await this.#context.ctx.storage.delete(reconcileOriginKey);
 	}
 }

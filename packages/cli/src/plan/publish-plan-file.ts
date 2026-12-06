@@ -21,13 +21,14 @@ The plan document was written by a cupboard release with a different
 document version, so this release could misread it.
 */
 export class PublishPlanVersionError extends CliUsageError {
-	constructor(
-		readonly found: unknown,
-		readonly supported: number
-	) {
+	public readonly found: unknown;
+	public readonly supported: number;
+	constructor(found: unknown, supported: number) {
 		super(
 			`The publish plan has version ${found === undefined ? 'none' : JSON.stringify(found)}, but this cupboard reads only version ${String(supported)}. Use the cupboard release that matches the publish workflow.`
 		);
+		this.found = found;
+		this.supported = supported;
 		this.name = 'PublishPlanVersionError';
 	}
 }
@@ -37,13 +38,14 @@ The cohort roots document was written by a cupboard release with a different
 document version, so this release could misread it.
 */
 export class CohortRootsVersionError extends CliUsageError {
-	constructor(
-		readonly found: unknown,
-		readonly supported: number
-	) {
+	public readonly found: unknown;
+	public readonly supported: number;
+	constructor(found: unknown, supported: number) {
 		super(
 			`The roots file has version ${found === undefined ? 'none' : JSON.stringify(found)}, but this cupboard reads only version ${String(supported)}. Use the cupboard release that matches the publish workflow.`
 		);
+		this.found = found;
+		this.supported = supported;
 		this.name = 'CohortRootsVersionError';
 	}
 }
@@ -53,13 +55,14 @@ The build inputs document was written by a cupboard release with a different
 document version, so this release could misread it.
 */
 export class BuildInputsDocumentVersionError extends CliUsageError {
-	constructor(
-		readonly found: unknown,
-		readonly supported: number
-	) {
+	public readonly found: unknown;
+	public readonly supported: number;
+	constructor(found: unknown, supported: number) {
 		super(
 			`The build inputs file has version ${found === undefined ? 'none' : JSON.stringify(found)}, but this cupboard reads only version ${String(supported)}. Use the cupboard release that matches the publish workflow.`
 		);
+		this.found = found;
+		this.supported = supported;
 		this.name = 'BuildInputsDocumentVersionError';
 	}
 }
@@ -69,13 +72,14 @@ The dependency graph document was written by a cupboard release with a
 different document version, so this release could misread it.
 */
 export class DependencyGraphDocumentVersionError extends CliUsageError {
-	constructor(
-		readonly found: unknown,
-		readonly supported: number
-	) {
+	public readonly found: unknown;
+	public readonly supported: number;
+	constructor(found: unknown, supported: number) {
 		super(
 			`The dependency graph file has version ${found === undefined ? 'none' : JSON.stringify(found)}, but this cupboard reads only version ${String(supported)}. Use the cupboard release that matches the publish workflow.`
 		);
+		this.found = found;
+		this.supported = supported;
 		this.name = 'DependencyGraphDocumentVersionError';
 	}
 }

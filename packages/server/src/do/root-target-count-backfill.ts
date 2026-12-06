@@ -24,11 +24,14 @@ spent, so it always counts at least one root.
 */
 export class RootTargetCountBackfill {
 	private complete = false;
+	readonly #context: ServerContext;
 
-	constructor(private readonly context: ServerContext) {}
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private progress() {
-		return this.context.db
+		return this.#context.db
 			.select({ cursor: state.cursor, rowidHighWater: state.rowidHighWater })
 			.from(state)
 			.where(eq(state.id, 1))
@@ -55,7 +58,7 @@ export class RootTargetCountBackfill {
 		}
 
 		const rowid = sql<number>`${roots}.rowid`;
-		const page = this.context.db
+		const page = this.#context.db
 			.select({ rowid })
 			.from(roots)
 			.where(
@@ -67,7 +70,7 @@ export class RootTargetCountBackfill {
 		let counted = 0;
 
 		for (const root of page) {
-			this.context.db
+			this.#context.db
 				.update(roots)
 				.set({ targetCount: liveRootTargetCount() })
 				.where(and(eq(rowid, root.rowid), isNull(roots.targetCount)))
@@ -85,6 +88,6 @@ export class RootTargetCountBackfill {
 			? progress.rowidHighWater
 			: (page[counted - 1]?.rowid ?? progress.cursor);
 
-		this.context.db.update(state).set({ cursor }).where(eq(state.id, 1)).run();
+		this.#context.db.update(state).set({ cursor }).where(eq(state.id, 1)).run();
 	}
 }

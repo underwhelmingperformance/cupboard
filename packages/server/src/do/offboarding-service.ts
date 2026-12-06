@@ -121,10 +121,13 @@ export function buildTenantCasBlobDeleteStatement(
 // presence rows during offboarding. Each bounded pass removes rows through this
 // service, allowing the global reaper to collect unreferenced shared objects.
 export class OffboardingService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private tenantSlug(): TenantId | undefined {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ tenant: schema.tenantIdentity.tenant })
 			.from(schema.tenantIdentity)
 			.get();
@@ -136,7 +139,7 @@ export class OffboardingService {
 		tenant: TenantId,
 		limit: number
 	): Promise<void> {
-		const references = await this.context.d1
+		const references = await this.#context.d1
 			.select({
 				cacheKind: d1Schema.blobReference.cacheKind,
 				cacheName: d1Schema.blobReference.cacheName,
@@ -170,8 +173,8 @@ export class OffboardingService {
 			);
 
 			return [
-				this.context.d1.delete(d1Schema.blobReference).where(keyFilter),
-				this.context.d1
+				this.#context.d1.delete(d1Schema.blobReference).where(keyFilter),
+				this.#context.d1
 					.delete(d1Schema.publication)
 					.where(
 						and(
@@ -182,14 +185,14 @@ export class OffboardingService {
 			];
 		});
 
-		await batchNonEmpty(this.context.d1, deletes);
+		await batchNonEmpty(this.#context.d1, deletes);
 	}
 
 	private async deletePresenceBatch(
 		tenant: TenantId,
 		limit: number
 	): Promise<void> {
-		const blobs = await this.context.d1
+		const blobs = await this.#context.d1
 			.select({ narHash: d1Schema.tenantBlob.narHash })
 			.from(d1Schema.tenantBlob)
 			.where(eq(d1Schema.tenantBlob.tenant, tenant))
@@ -202,17 +205,17 @@ export class OffboardingService {
 
 		const narHashes = blobs.map((blob) => blob.narHash);
 		const deletes = jsonValueLists(narHashes).map((hashes) =>
-			buildTenantBlobDeleteStatement(this.context.d1, tenant, hashes)
+			buildTenantBlobDeleteStatement(this.#context.d1, tenant, hashes)
 		);
 
-		await batchNonEmpty(this.context.d1, deletes);
+		await batchNonEmpty(this.#context.d1, deletes);
 	}
 
 	private async deleteAttestationReferenceBatch(
 		tenant: TenantId,
 		limit: number
 	): Promise<void> {
-		const references = await this.context.d1
+		const references = await this.#context.d1
 			.select({
 				cacheKind: d1Schema.attestationReference.cacheKind,
 				cacheName: d1Schema.attestationReference.cacheName,
@@ -249,19 +252,19 @@ export class OffboardingService {
 				attestationReferenceMatch(rows)
 			);
 
-			return this.context.d1
+			return this.#context.d1
 				.delete(d1Schema.attestationReference)
 				.where(keyFilter);
 		});
 
-		await batchNonEmpty(this.context.d1, deletes);
+		await batchNonEmpty(this.#context.d1, deletes);
 	}
 
 	private async deleteCasPresenceBatch(
 		tenant: TenantId,
 		limit: number
 	): Promise<void> {
-		const blobs = await this.context.d1
+		const blobs = await this.#context.d1
 			.select({ digest: d1Schema.tenantCasBlob.digest })
 			.from(d1Schema.tenantCasBlob)
 			.where(eq(d1Schema.tenantCasBlob.tenant, tenant))
@@ -274,10 +277,10 @@ export class OffboardingService {
 
 		const digests = blobs.map((blob) => blob.digest);
 		const deletes = jsonValueLists(digests).map((list) =>
-			buildTenantCasBlobDeleteStatement(this.context.d1, tenant, list)
+			buildTenantCasBlobDeleteStatement(this.#context.d1, tenant, list)
 		);
 
-		await batchNonEmpty(this.context.d1, deletes);
+		await batchNonEmpty(this.#context.d1, deletes);
 	}
 
 	private async deletePathFenceBatch(
@@ -285,41 +288,41 @@ export class OffboardingService {
 		limit: number
 	): Promise<void> {
 		const fence = d1Schema.pathReadRevocation;
-		const rows = this.context.d1
+		const rows = this.#context.d1
 			.select({ rowid: sql`rowid` })
 			.from(fence)
 			.where(eq(fence.tenant, tenant))
 			.orderBy(fence.cacheKind, fence.cacheName, fence.storePathHash)
 			.limit(limit);
-		await this.context.d1.delete(fence).where(inArray(sql`rowid`, rows));
+		await this.#context.d1.delete(fence).where(inArray(sql`rowid`, rows));
 	}
 
 	private async hasResidue(tenant: TenantId): Promise<boolean> {
 		// The terminal (fully-drained) pass checks all five tables anyway, so read
 		// them in one batch.
 		const [edge, presence, attestation, casPresence, fences] =
-			await this.context.d1.batch([
-				this.context.d1
+			await this.#context.d1.batch([
+				this.#context.d1
 					.select({ tenant: d1Schema.blobReference.tenant })
 					.from(d1Schema.blobReference)
 					.where(eq(d1Schema.blobReference.tenant, tenant))
 					.limit(1),
-				this.context.d1
+				this.#context.d1
 					.select({ tenant: d1Schema.tenantBlob.tenant })
 					.from(d1Schema.tenantBlob)
 					.where(eq(d1Schema.tenantBlob.tenant, tenant))
 					.limit(1),
-				this.context.d1
+				this.#context.d1
 					.select({ tenant: d1Schema.attestationReference.tenant })
 					.from(d1Schema.attestationReference)
 					.where(eq(d1Schema.attestationReference.tenant, tenant))
 					.limit(1),
-				this.context.d1
+				this.#context.d1
 					.select({ tenant: d1Schema.tenantCasBlob.tenant })
 					.from(d1Schema.tenantCasBlob)
 					.where(eq(d1Schema.tenantCasBlob.tenant, tenant))
 					.limit(1),
-				this.context.d1
+				this.#context.d1
 					.select({ tenant: d1Schema.pathReadRevocation.tenant })
 					.from(d1Schema.pathReadRevocation)
 					.where(eq(d1Schema.pathReadRevocation.tenant, tenant))
@@ -337,7 +340,7 @@ export class OffboardingService {
 
 	// Prevent verification recovery from restoring objects while offboarding.
 	begin(): void {
-		this.context.offboarding = true;
+		this.#context.offboarding = true;
 	}
 
 	// A missing identity means an earlier finalisation already purged local state.
@@ -349,7 +352,7 @@ export class OffboardingService {
 			return { drained: true };
 		}
 
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 		this.begin();
 
 		await this.deleteReferenceBatch(tenant, limit);

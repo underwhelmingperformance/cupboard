@@ -134,8 +134,10 @@ export class MissingGrantsError extends AccessTokenError {
 }
 
 export class InvalidGrantsError extends AccessTokenError {
-	constructor(public readonly cause: unknown) {
+	public readonly cause: unknown;
+	constructor(cause: unknown) {
 		super('Access token authorization_details claim is malformed');
+		this.cause = cause;
 		this.name = 'InvalidGrantsError';
 	}
 }
@@ -155,8 +157,10 @@ export class MissingIdentityError extends AccessTokenError {
 }
 
 export class InvalidAccessClaimError extends AccessTokenError {
-	constructor(readonly claim: TenantAccessClaimName) {
+	public readonly claim: TenantAccessClaimName;
+	constructor(claim: TenantAccessClaimName) {
 		super(`Access token ${claim} claim is malformed`);
+		this.claim = claim;
 		this.name = 'InvalidAccessClaimError';
 	}
 }

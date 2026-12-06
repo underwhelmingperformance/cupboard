@@ -19,12 +19,19 @@ class FakeNativeSpan {
 	readonly attributes: Record<string, boolean | number | string> = {};
 	readonly exceptions: unknown[] = [];
 	isEnded = false;
+	public name: string;
+	public readonly ids: NativeSpanContext;
+	public readonly parentSpanId: string | undefined;
 
 	constructor(
-		public name: string,
-		readonly ids: NativeSpanContext,
-		readonly parentSpanId: string | undefined
-	) {}
+		name: string,
+		ids: NativeSpanContext,
+		parentSpanId: string | undefined
+	) {
+		this.ids = ids;
+		this.parentSpanId = parentSpanId;
+		this.name = name;
+	}
 
 	spanContext(): NativeSpanContext {
 		return this.ids;

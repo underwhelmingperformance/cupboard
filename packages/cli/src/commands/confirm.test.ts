@@ -526,8 +526,6 @@ describe('confirm command', () => {
 				const child = spawn(
 					process.execPath,
 					[
-						'--experimental-transform-types',
-						'--disable-warning=ExperimentalWarning',
 						path.resolve(import.meta.dirname, '../main.ts'),
 						'--output-mode',
 						'json',
@@ -625,8 +623,6 @@ describe('confirm command', () => {
 				const child = spawn(
 					process.execPath,
 					[
-						'--experimental-transform-types',
-						'--disable-warning=ExperimentalWarning',
 						path.resolve(import.meta.dirname, '../main.ts'),
 						'--output-mode',
 						'json',

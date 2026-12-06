@@ -59,24 +59,26 @@ export class EndToEndArtifactRun {
 	#disposal: Promise<void> | undefined;
 	#isDisposed = false;
 	#generation = 0;
+	readonly #checkoutRoot: string;
+	readonly #builders: EndToEndArtifactBuilders;
 
-	constructor(
-		private readonly checkoutRoot: string,
-		private readonly builders: EndToEndArtifactBuilders
-	) {}
+	constructor(checkoutRoot: string, builders: EndToEndArtifactBuilders) {
+		this.#checkoutRoot = checkoutRoot;
+		this.#builders = builders;
+	}
 
 	private async build(): Promise<EndToEndArtifactManifest> {
-		const checkoutRoot = await realpath(this.checkoutRoot);
+		const checkoutRoot = await realpath(this.#checkoutRoot);
 		const directory = await mkdtemp(
 			path.join(tmpdir(), 'cupboard-e2e-artifacts-')
 		);
 		this.#directories.add(directory);
 
 		try {
-			const payload = await this.builders.currentPayload(checkoutRoot);
+			const payload = await this.#builders.currentPayload(checkoutRoot);
 			const [worker, predecessor] = await Promise.allSettled([
-				this.builders.workerBundle(checkoutRoot, directory),
-				this.builders.predecessorBundles(checkoutRoot)
+				this.#builders.workerBundle(checkoutRoot, directory),
+				this.#builders.predecessorBundles(checkoutRoot)
 			]);
 			if (worker.status === 'rejected') {
 				const error: unknown = worker.reason;
@@ -206,8 +208,11 @@ const predecessorBundlesSchema = z.strictObject({
 
 class EndToEndArtifactProvider {
 	#staged: Promise<StagedDeploymentArtifacts> | undefined;
+	public readonly manifest: EndToEndArtifactManifest;
 
-	constructor(readonly manifest: EndToEndArtifactManifest) {}
+	constructor(manifest: EndToEndArtifactManifest) {
+		this.manifest = manifest;
+	}
 
 	private async readStaged(): Promise<StagedDeploymentArtifacts> {
 		const [predecessor, current] = await Promise.all([

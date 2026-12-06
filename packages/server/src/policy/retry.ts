@@ -61,10 +61,13 @@ const scheduleByPhase: Readonly<Record<RetryPhase, RetrySchedule>> = {
 const maximumEligibleAgeMs = 24 * 60 * 60_000;
 
 export class RetryPolicy {
-	constructor(private readonly phase: RetryPhase) {}
+	readonly #phase: RetryPhase;
+	constructor(phase: RetryPhase) {
+		this.#phase = phase;
+	}
 
 	private get schedule(): RetrySchedule {
-		return scheduleByPhase[this.phase];
+		return scheduleByPhase[this.#phase];
 	}
 
 	private capAtEligibleAgeLimit(
@@ -141,19 +144,22 @@ export interface EligibleRetryClockState {
 }
 
 export class EligibleRetryClock {
-	constructor(private readonly state: EligibleRetryClockState) {}
+	readonly #state: EligibleRetryClockState;
+	constructor(state: EligibleRetryClockState) {
+		this.#state = state;
+	}
 
 	get isActive(): boolean {
-		return this.state.status === 'active';
+		return this.#state.status === 'active';
 	}
 
 	elapsedAt(nowMs: number): number {
 		const activeMs =
-			this.state.status === 'active' && this.state.activeSinceMs !== undefined
-				? Math.max(0, nowMs - this.state.activeSinceMs)
+			this.#state.status === 'active' && this.#state.activeSinceMs !== undefined
+				? Math.max(0, nowMs - this.#state.activeSinceMs)
 				: 0;
 
-		return this.state.activeElapsedMs + activeMs;
+		return this.#state.activeElapsedMs + activeMs;
 	}
 
 	ageAt(startedAt: number, nowMs: number): number {

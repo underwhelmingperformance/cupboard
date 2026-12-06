@@ -313,17 +313,25 @@ fills, which would also detach chunks already given to the decoder.
 class RangeRead {
 	private releasedBytes = 0;
 	private isReleased = false;
+	readonly #lease: NarReadBufferLease;
+	readonly #onReleased: (range: RangeRead, isLost: boolean) => void;
 	readonly filled: Promise<ArrayBuffer>;
+	public readonly offset: number;
+	public readonly length: number;
 
 	constructor(
 		object: StoredObject,
-		readonly offset: number,
-		readonly length: number,
-		private readonly lease: NarReadBufferLease,
+		offset: number,
+		length: number,
+		lease: NarReadBufferLease,
 		watch: ReadWatch,
 		signals: RangeReadSignals,
-		private readonly onReleased: (range: RangeRead, isLost: boolean) => void
+		onReleased: (range: RangeRead, isLost: boolean) => void
 	) {
+		this.offset = offset;
+		this.length = length;
+		this.#lease = lease;
+		this.#onReleased = onReleased;
 		this.filled = this.fill(object, watch, signals);
 		void this.filled.catch(() => {
 			// `StoredNarChunks.readRange` or `stop` observes the outcome later.
@@ -364,11 +372,11 @@ class RangeRead {
 				// allocates a native buffer of the requested size for every read.
 				const { done, value } = await reader.readAtLeast(
 					size,
-					new Uint8Array(this.lease.buffer, filled, size)
+					new Uint8Array(this.#lease.buffer, filled, size)
 				);
 
 				if (value !== undefined) {
-					this.lease.replaceBuffer(value.buffer);
+					this.#lease.replaceBuffer(value.buffer);
 				}
 
 				signal.throwIfAborted();
@@ -385,7 +393,7 @@ class RangeRead {
 				watch.restart();
 			}
 
-			return this.lease.buffer;
+			return this.#lease.buffer;
 		} finally {
 			cancelPendingRead.removeEventListener('abort', cancelRead);
 			await cancelQuietly(reader.cancel());
@@ -422,9 +430,9 @@ class RangeRead {
 		}
 
 		this.isReleased = true;
-		const isLost = this.lease.buffer.detached;
-		this.lease.release();
-		this.onReleased(this, isLost);
+		const isLost = this.#lease.buffer.detached;
+		this.#lease.release();
+		this.#onReleased(this, isLost);
 	}
 
 	/**
@@ -471,14 +479,22 @@ class StoredNarChunks implements StoredNarChunkSource {
 	private readonly signal: AbortSignal;
 	private readonly prefetchSignals: RangeReadSignals;
 	private reading: Promise<unknown> = Promise.resolve();
+	readonly #object: StoredObject;
+	readonly #buffers: NarReadBufferPool;
+	readonly #watch: ReadWatch;
+	readonly #progress: RangeReadProgress;
 
 	constructor(
-		private readonly object: StoredObject,
+		object: StoredObject,
 		body: ReadableStream,
-		private readonly buffers: NarReadBufferPool,
-		private readonly watch: ReadWatch,
-		private readonly progress: RangeReadProgress
+		buffers: NarReadBufferPool,
+		watch: ReadWatch,
+		progress: RangeReadProgress
 	) {
+		this.#object = object;
+		this.#buffers = buffers;
+		this.#watch = watch;
+		this.#progress = progress;
 		this.head = new SequentialBody(body, 0);
 		this.signal = AbortSignal.any([watch.signal, this.closing.signal]);
 		this.prefetchSignals = {
@@ -493,8 +509,8 @@ class StoredNarChunks implements StoredNarChunkSource {
 	private async next(): Promise<NarChunk | undefined> {
 		this.signal.throwIfAborted();
 
-		if (this.position === this.object.size) {
-			this.watch.stop();
+		if (this.position === this.#object.size) {
+			this.#watch.stop();
 			await this.closeHead();
 			return undefined;
 		}
@@ -518,7 +534,7 @@ class StoredNarChunks implements StoredNarChunkSource {
 		while (this.held.size < maxRangeBuffersPerSource) {
 			const offset = this.nextRangeOffset();
 
-			if (offset >= this.object.size) {
+			if (offset >= this.#object.size) {
 				return;
 			}
 
@@ -528,18 +544,18 @@ class StoredNarChunks implements StoredNarChunkSource {
 
 			if (!hasSubrequestsFor(subrequests)) {
 				if (offset !== this.skippedOffset) {
-					this.progress.rangeBudgetSkips += 1;
+					this.#progress.rangeBudgetSkips += 1;
 					this.skippedOffset = offset;
 				}
 
 				return;
 			}
 
-			const lease = this.buffers.tryAcquire();
+			const lease = this.#buffers.tryAcquire();
 
 			if (lease === undefined) {
 				if (offset !== this.missedOffset) {
-					this.progress.rangeBufferMisses += 1;
+					this.#progress.rangeBufferMisses += 1;
 					this.missedOffset = offset;
 				}
 
@@ -547,23 +563,23 @@ class StoredNarChunks implements StoredNarChunkSource {
 			}
 
 			const range = new RangeRead(
-				this.object,
+				this.#object,
 				offset,
-				Math.min(this.buffers.bufferSize, this.object.size - offset),
+				Math.min(this.#buffers.bufferSize, this.#object.size - offset),
 				lease,
-				this.watch,
+				this.#watch,
 				this.prefetchSignals,
 				(released, isLost) => {
 					this.held.delete(released);
-					this.progress.lostRangeBuffers += isLost ? 1 : 0;
+					this.#progress.lostRangeBuffers += isLost ? 1 : 0;
 				}
 			);
 			this.headGet ??= holdSubrequests(1);
 			this.ahead.push(range);
 			this.held.add(range);
-			this.progress.ranges += 1;
-			this.progress.peakRangeBuffers = Math.max(
-				this.progress.peakRangeBuffers,
+			this.#progress.ranges += 1;
+			this.#progress.peakRangeBuffers = Math.max(
+				this.#progress.peakRangeBuffers,
 				this.held.size
 			);
 		}
@@ -578,7 +594,7 @@ class StoredNarChunks implements StoredNarChunkSource {
 			return last.offset + last.length;
 		}
 
-		const blockSize = this.buffers.bufferSize;
+		const blockSize = this.#buffers.bufferSize;
 
 		return (Math.floor(this.position / blockSize) + 1) * blockSize;
 	}
@@ -622,19 +638,19 @@ class StoredNarChunks implements StoredNarChunkSource {
 	private async readHead(): Promise<NarChunk> {
 		const head =
 			this.head?.offset === this.position ? this.head : await this.openHead();
-		const end = this.ahead[0]?.offset ?? this.object.size;
+		const end = this.ahead[0]?.offset ?? this.#object.size;
 		const bytes = await head.read(Math.min(narChunkSize, end - this.position));
 		this.signal.throwIfAborted();
 
 		if (bytes === undefined) {
 			throw new StoredObjectInconsistentError(
-				this.object.r2Key,
+				this.#object.r2Key,
 				this.position,
 				'truncated'
 			);
 		}
 
-		this.watch.restart();
+		this.#watch.restart();
 		this.position += bytes.byteLength;
 
 		return { bytes, release: releaseNothing };
@@ -645,7 +661,7 @@ class StoredNarChunks implements StoredNarChunkSource {
 		this.headGet?.release();
 		this.headGet = undefined;
 		const part = await getStoredPart(
-			this.object,
+			this.#object,
 			{ offset: this.position },
 			this.signal
 		);
@@ -668,7 +684,7 @@ class StoredNarChunks implements StoredNarChunkSource {
 	}
 
 	get size(): number {
-		return this.object.size;
+		return this.#object.size;
 	}
 
 	read(): Promise<NarChunk | undefined> {

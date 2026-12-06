@@ -56,7 +56,10 @@ function pruneWakeTime(pruneAfter: number, notBefore: number): number {
 }
 
 export class PublicationStore {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	/**
 	Returns the operation as every reader sees it. An accepted operation of a
@@ -67,14 +70,14 @@ export class PublicationStore {
 		if (!publicationIdSchema.safeParse(id).success) {
 			return;
 		}
-		const operation = this.context.db
+		const operation = this.#context.db
 			.select()
 			.from(schema.publicationOperations)
 			.where(eq(schema.publicationOperations.id, id))
 			.get();
 		if (
 			operation?.state !== 'accepted' ||
-			!this.context.cacheRepository.isRemoved(operation.cacheId)
+			!this.#context.cacheRepository.isRemoved(operation.cacheId)
 		) {
 			return operation;
 		}
@@ -98,7 +101,7 @@ export class PublicationStore {
 	): boolean {
 		if (
 			operation.state !== 'accepted' ||
-			!this.context.cacheRepository.isRemoved(operation.cacheId)
+			!this.#context.cacheRepository.isRemoved(operation.cacheId)
 		) {
 			return false;
 		}
@@ -127,7 +130,7 @@ export class PublicationStore {
 	}
 
 	graceDeadline(id: UploadId, candidate: IsoTimestamp): IsoTimestamp {
-		this.context.db
+		this.#context.db
 			.update(schema.publicationOperations)
 			.set({
 				graceDeadline: sql`coalesce(${schema.publicationOperations.graceDeadline}, ${candidate})`
@@ -161,7 +164,7 @@ export class PublicationStore {
 			eq(schema.narInfos.cacheId, pending.cacheId),
 			eq(schema.narInfos.storePathHash, metadata.storePathHash)
 		);
-		const result = this.context.db
+		const result = this.#context.db
 			.select({
 				storePathHash: schema.narInfos.storePathHash,
 				narHash: schema.narInfos.narHash,
@@ -181,7 +184,7 @@ export class PublicationStore {
 		if (!publicationIdSchema.safeParse(id).success) {
 			return;
 		}
-		this.context.db
+		this.#context.db
 			.update(schema.publicationOperations)
 			.set({ state, resultJson })
 			.where(
@@ -198,7 +201,7 @@ export class PublicationStore {
 	}
 
 	prune(now: string, limit = maxTerminalPublicationsPrunedPerRun): void {
-		const ids = this.context.db
+		const ids = this.#context.db
 			.select({ id: schema.publicationOperations.id })
 			.from(schema.publicationOperations)
 			.where(
@@ -210,7 +213,7 @@ export class PublicationStore {
 			.limit(limit)
 			.all();
 		for (const { id } of ids) {
-			this.context.db
+			this.#context.db
 				.delete(schema.publicationOperations)
 				.where(eq(schema.publicationOperations.id, id))
 				.run();
@@ -223,7 +226,7 @@ export class PublicationStore {
 	// record that becomes due after `notBefore` is pruned at the next multiple
 	// of `pruneWakeWindowMs`. Recovery deadlines are armed exactly.
 	async armRecoveryAlarm(notBefore: number): Promise<void> {
-		const deadline = this.context.db
+		const deadline = this.#context.db
 			.select({ at: schema.publicationOperations.recoveryDeadline })
 			.from(schema.publicationOperations)
 			.where(eq(schema.publicationOperations.state, 'accepted'))
@@ -231,7 +234,7 @@ export class PublicationStore {
 			.limit(1)
 			.get();
 		const pruneTimes = terminalPublicationStates.map((state) =>
-			this.context.db
+			this.#context.db
 				.select({ at: schema.publicationOperations.pruneAfter })
 				.from(schema.publicationOperations)
 				.where(eq(schema.publicationOperations.state, state))
@@ -249,7 +252,7 @@ export class PublicationStore {
 			return;
 		}
 		await armAlarmNoLaterThan(
-			this.context.ctx.storage,
+			this.#context.ctx.storage,
 			Math.max(notBefore, Math.min(...times))
 		);
 	}

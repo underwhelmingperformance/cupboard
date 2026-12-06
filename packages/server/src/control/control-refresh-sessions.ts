@@ -116,7 +116,10 @@ member with a conditional update in one batch and checks whether the update
 changed a row.
 */
 export class ControlRefreshSessions {
-	constructor(private readonly dependencies: ControlRefreshDependencies) {}
+	readonly #dependencies: ControlRefreshDependencies;
+	constructor(dependencies: ControlRefreshDependencies) {
+		this.#dependencies = dependencies;
+	}
 
 	private async retryConsumedToken(
 		logger: Logger,
@@ -149,7 +152,7 @@ export class ControlRefreshSessions {
 		}
 
 		const value = await openRefreshSuccessor(
-			this.dependencies.keys,
+			this.#dependencies.keys,
 			presented,
 			successor.id,
 			spent.successorEnvelope
@@ -158,7 +161,7 @@ export class ControlRefreshSessions {
 			value === undefined ? undefined : RefreshCredential.parse(value);
 		const authority = await credential?.authenticate(
 			successor.credentialHash,
-			this.dependencies.keys
+			this.#dependencies.keys
 		);
 
 		if (
@@ -185,7 +188,7 @@ export class ControlRefreshSessions {
 			throw new StaleRefreshTokenError();
 		}
 
-		const accessToken = await this.dependencies.issueAccessToken(
+		const accessToken = await this.#dependencies.issueAccessToken(
 			selection.rule,
 			oidcSubjectSchema.parse(authority.identity.sub),
 			authority.grants
@@ -212,7 +215,7 @@ export class ControlRefreshSessions {
 		familyId: string,
 		successor: ControlRefreshMember
 	): Promise<boolean> {
-		const active = await this.dependencies.database
+		const active = await this.#dependencies.database
 			.select()
 			.from(families)
 			.where(
@@ -242,7 +245,7 @@ export class ControlRefreshSessions {
 		authority: AuthenticatedRefreshAuthority,
 		grants: AuthorizationDetails
 	): Promise<OidcTrustSelection> {
-		return this.dependencies.selectPolicy(authority.identity, grants);
+		return this.#dependencies.selectPolicy(authority.identity, grants);
 	}
 
 	private async prepare(
@@ -272,7 +275,7 @@ export class ControlRefreshSessions {
 				identity: policyIdentity,
 				grants
 			},
-			this.dependencies.keys
+			this.#dependencies.keys
 		);
 
 		return {
@@ -310,7 +313,7 @@ export class ControlRefreshSessions {
 		successor: PreparedControlRefresh,
 		envelope: string
 	): Promise<ControlRotationOutcome> {
-		const { database } = this.dependencies;
+		const { database } = this.#dependencies;
 		const successorId = successor.member.id;
 		const now = isoTimestamp(new Date());
 		const activeSuccessorCondition = and(
@@ -390,7 +393,7 @@ export class ControlRefreshSessions {
 	}
 
 	private async revokeFamily(familyId: string): Promise<boolean> {
-		const { database } = this.dependencies;
+		const { database } = this.#dependencies;
 		const [, deleted] = await database.batch([
 			database.delete(members).where(eq(members.familyId, familyId)),
 			database
@@ -403,7 +406,7 @@ export class ControlRefreshSessions {
 	}
 
 	private family(id: string): Promise<ControlRefreshFamily | undefined> {
-		return this.dependencies.database
+		return this.#dependencies.database
 			.select()
 			.from(families)
 			.where(eq(families.id, id))
@@ -411,7 +414,7 @@ export class ControlRefreshSessions {
 	}
 
 	private member(id: string): Promise<ControlRefreshMember | undefined> {
-		return this.dependencies.database
+		return this.#dependencies.database
 			.select()
 			.from(members)
 			.where(eq(members.id, id))
@@ -439,7 +442,7 @@ export class ControlRefreshSessions {
 			familyId: refreshSessionIdSchema.parse(prepared.family.id),
 			refreshToken: prepared.credential.value
 		};
-		const { database } = this.dependencies;
+		const { database } = this.#dependencies;
 
 		if (nonce === undefined) {
 			await database.batch([
@@ -524,7 +527,7 @@ export class ControlRefreshSessions {
 
 		const authority = await presented.authenticate(
 			member.credentialHash,
-			this.dependencies.keys
+			this.#dependencies.keys
 		);
 		const family = await this.family(member.familyId);
 
@@ -566,7 +569,7 @@ export class ControlRefreshSessions {
 		}
 
 		const subject = oidcSubjectSchema.parse(authority.identity.sub);
-		const accessToken = await this.dependencies.issueAccessToken(
+		const accessToken = await this.#dependencies.issueAccessToken(
 			selection.rule,
 			subject,
 			grants
@@ -579,7 +582,7 @@ export class ControlRefreshSessions {
 			family
 		);
 		const envelope = await sealRefreshSuccessor(
-			this.dependencies.keys,
+			this.#dependencies.keys,
 			presented,
 			successor.credential
 		);
@@ -620,7 +623,7 @@ export class ControlRefreshSessions {
 		const member = await this.member(presented.id);
 		const authority = await presented.authenticate(
 			member?.credentialHash ?? unknownMemberCredentialHash,
-			this.dependencies.keys
+			this.#dependencies.keys
 		);
 
 		if (member === undefined || authority?.familyId !== member.familyId) {
@@ -635,7 +638,7 @@ export class ControlRefreshSessions {
 
 	async list(): Promise<RefreshSessionListResponseInput> {
 		const now = isoTimestamp(new Date());
-		const live = await this.dependencies.database
+		const live = await this.#dependencies.database
 			.select()
 			.from(families)
 			.where(gt(families.expiresAt, now))

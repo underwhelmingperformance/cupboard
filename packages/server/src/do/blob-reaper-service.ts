@@ -366,13 +366,24 @@ export function fencedCasObjectDeletion(
 // whose grace expired and which remain unreferenced. Atomic compare-and-delete,
 // not a Durable Object gate, protects concurrent commits and promotions.
 export class BlobReaperService {
+	readonly #d1: DrizzleD1Database<typeof d1Schema>;
+	readonly #blobs: R2Bucket;
+	readonly #demoter: NarInfoDemoter;
+	readonly #casDemoter: CasReferenceDemoter;
+	readonly #subrequestAllowance: number;
 	constructor(
-		private readonly d1: DrizzleD1Database<typeof d1Schema>,
-		private readonly blobs: R2Bucket,
-		private readonly demoter: NarInfoDemoter,
-		private readonly casDemoter: CasReferenceDemoter,
-		private readonly subrequestAllowance: number
-	) {}
+		d1: DrizzleD1Database<typeof d1Schema>,
+		blobs: R2Bucket,
+		demoter: NarInfoDemoter,
+		casDemoter: CasReferenceDemoter,
+		subrequestAllowance: number
+	) {
+		this.#d1 = d1;
+		this.#blobs = blobs;
+		this.#demoter = demoter;
+		this.#casDemoter = casDemoter;
+		this.#subrequestAllowance = subrequestAllowance;
+	}
 
 	// Determine global reachability from `blob_ref.nar_hash`, not from one
 	// tenant's narinfos. A later reference clears the grace timer.
@@ -383,10 +394,10 @@ export class BlobReaperService {
 		const deletionTime = isoTimestamp(
 			new Date(now.getTime() + blobReaperGraceMs)
 		);
-		const referencedHashes = this.d1
+		const referencedHashes = this.#d1
 			.select({ narHash: d1Schema.blobReference.narHash })
 			.from(d1Schema.blobReference);
-		const candidates = await this.d1
+		const candidates = await this.#d1
 			.select({ narHash: d1Schema.blobState.narHash })
 			.from(d1Schema.blobState)
 			.where(
@@ -414,13 +425,13 @@ export class BlobReaperService {
 				notInArray(d1Schema.blobState.narHash, referencedHashes)
 			);
 
-			return this.d1
+			return this.#d1
 				.update(d1Schema.blobState)
 				.set({ deleteAfter: deletionTime })
 				.where(fence);
 		});
 
-		await batchNonEmpty(this.d1, queries);
+		await batchNonEmpty(this.#d1, queries);
 
 		return candidates.length > batch.length;
 	}
@@ -433,7 +444,7 @@ export class BlobReaperService {
 		limit: number
 	): Promise<{ readonly deleted: number; readonly hasMoreWork: boolean }> {
 		const nowIso = isoTimestamp(now);
-		const expired = await this.d1
+		const expired = await this.#d1
 			.select({
 				narHash: d1Schema.blobState.narHash,
 				incarnation: d1Schema.blobState.incarnation
@@ -456,16 +467,16 @@ export class BlobReaperService {
 
 		for (const hashes of hashLists) {
 			await registerLegacyObjectIncarnations(
-				this.d1,
+				this.#d1,
 				{ kind: 'nar', objectIds: hashes },
 				nowIso
 			);
 			const { retire, queueDeletion, remove } = buildBlobCollection(
-				this.d1,
+				this.#d1,
 				hashes,
 				nowIso
 			);
-			const collection = await this.d1.batch([retire, queueDeletion, remove]);
+			const collection = await this.#d1.batch([retire, queueDeletion, remove]);
 			const removed = collection[2];
 
 			for (const row of removed) {
@@ -486,10 +497,10 @@ export class BlobReaperService {
 		const deletionTime = isoTimestamp(
 			new Date(now.getTime() + blobReaperGraceMs)
 		);
-		const referencedDigests = this.d1
+		const referencedDigests = this.#d1
 			.select({ digest: d1Schema.attestationReference.digest })
 			.from(d1Schema.attestationReference);
-		const candidates = await this.d1
+		const candidates = await this.#d1
 			.select({ digest: d1Schema.casObject.digest })
 			.from(d1Schema.casObject)
 			.where(
@@ -517,13 +528,13 @@ export class BlobReaperService {
 				notInArray(d1Schema.casObject.digest, referencedDigests)
 			);
 
-			return this.d1
+			return this.#d1
 				.update(d1Schema.casObject)
 				.set({ deleteAfter: deletionTime })
 				.where(fence);
 		});
 
-		await batchNonEmpty(this.d1, queries);
+		await batchNonEmpty(this.#d1, queries);
 
 		return candidates.length > batch.length;
 	}
@@ -533,7 +544,7 @@ export class BlobReaperService {
 		limit: number
 	): Promise<{ readonly deleted: number; readonly hasMoreWork: boolean }> {
 		const nowIso = isoTimestamp(now);
-		const expired = await this.d1
+		const expired = await this.#d1
 			.select({
 				digest: d1Schema.casObject.digest,
 				incarnation: d1Schema.casObject.incarnation
@@ -556,16 +567,16 @@ export class BlobReaperService {
 
 		for (const digests of digestLists) {
 			await registerLegacyObjectIncarnations(
-				this.d1,
+				this.#d1,
 				{ kind: 'cas', objectIds: digests },
 				nowIso
 			);
 			const { retire, queueDeletion, remove } = buildCasCollection(
-				this.d1,
+				this.#d1,
 				digests,
 				nowIso
 			);
-			const collection = await this.d1.batch([retire, queueDeletion, remove]);
+			const collection = await this.#d1.batch([retire, queueDeletion, remove]);
 			const removed = collection[2];
 
 			for (const row of removed) {
@@ -586,7 +597,7 @@ export class BlobReaperService {
 			jsonValueLists(narHashes),
 			maxOutgoingConnections,
 			(list) =>
-				this.d1
+				this.#d1
 					.selectDistinct({
 						tenant: d1Schema.blobReference.tenant,
 						narHash: d1Schema.blobReference.narHash,
@@ -632,7 +643,7 @@ export class BlobReaperService {
 			objects,
 			maxOutgoingConnections,
 			async (object) =>
-				(await this.blobs.head(
+				(await this.#blobs.head(
 					casObjectKey(object.digest, object.incarnation)
 				)) === null
 					? undefined
@@ -683,12 +694,12 @@ export class BlobReaperService {
 		rows: readonly BlobStateVersion[]
 	): Promise<number> {
 		const queries = jsonRowLists(rows).map((batch) => {
-			const { retire, remove } = fencedBlobStateDeletion(this.d1, batch);
+			const { retire, remove } = fencedBlobStateDeletion(this.#d1, batch);
 
 			return [retire, remove] as const;
 		});
 
-		const results = await batchNonEmpty(this.d1, queries.flat());
+		const results = await batchNonEmpty(this.#d1, queries.flat());
 
 		let demoted = 0;
 
@@ -705,7 +716,7 @@ export class BlobReaperService {
 		after: string,
 		limit: number
 	): Promise<{ narHash: NixSha256HashString; incarnation: number }[]> {
-		return this.d1
+		return this.#d1
 			.select({
 				narHash: d1Schema.blobState.narHash,
 				incarnation: d1Schema.blobState.incarnation
@@ -722,12 +733,12 @@ export class BlobReaperService {
 		rows: readonly CasObjectVersion[]
 	): Promise<number> {
 		const queries = jsonRowLists(rows).map((batch) => {
-			const { retire, remove } = fencedCasObjectDeletion(this.d1, batch);
+			const { retire, remove } = fencedCasObjectDeletion(this.#d1, batch);
 
 			return [retire, remove] as const;
 		});
 
-		const results = await batchNonEmpty(this.d1, queries.flat());
+		const results = await batchNonEmpty(this.#d1, queries.flat());
 
 		let demoted = 0;
 
@@ -744,7 +755,7 @@ export class BlobReaperService {
 		after: string,
 		limit: number
 	): Promise<{ digest: Sha256HexDigest; incarnation: number }[]> {
-		return this.d1
+		return this.#d1
 			.select({
 				digest: d1Schema.casObject.digest,
 				incarnation: d1Schema.casObject.incarnation
@@ -768,7 +779,7 @@ export class BlobReaperService {
 			jsonValueLists(objects.map((object) => object.digest)),
 			maxOutgoingConnections,
 			(list) =>
-				this.d1
+				this.#d1
 					.selectDistinct({
 						tenant: d1Schema.attestationReference.tenant,
 						digest: d1Schema.attestationReference.digest
@@ -809,10 +820,10 @@ export class BlobReaperService {
 		switch (phase) {
 			case 'delete-existing': {
 				const result = await drainObjectDeletions(
-					this.d1,
-					this.blobs,
+					this.#d1,
+					this.#blobs,
 					kind,
-					Math.min(limit, objectDeletionBatchSize(this.subrequestAllowance))
+					Math.min(limit, objectDeletionBatchSize(this.#subrequestAllowance))
 				);
 
 				return {
@@ -822,12 +833,12 @@ export class BlobReaperService {
 			}
 			case 'recover': {
 				const result = await recoverAbandonedIncarnations(
-					this.d1,
-					this.blobs,
+					this.#d1,
+					this.#blobs,
 					kind,
 					now,
-					Math.min(limit, objectRecoveryBatchSize(this.subrequestAllowance)),
-					this.subrequestAllowance,
+					Math.min(limit, objectRecoveryBatchSize(this.#subrequestAllowance)),
+					this.#subrequestAllowance,
 					logger
 				);
 
@@ -852,10 +863,10 @@ export class BlobReaperService {
 			}
 			case 'delete-collected': {
 				const result = await drainObjectDeletions(
-					this.d1,
-					this.blobs,
+					this.#d1,
+					this.#blobs,
 					kind,
-					Math.min(limit, objectDeletionBatchSize(this.subrequestAllowance))
+					Math.min(limit, objectDeletionBatchSize(this.#subrequestAllowance))
 				);
 
 				return {
@@ -921,7 +932,7 @@ export class BlobReaperService {
 			return 0;
 		}
 
-		const present = await presentNarObjects(this.blobs, batch);
+		const present = await presentNarObjects(this.#blobs, batch);
 		const missing = batch.filter((blob) => !present.has(blob.narHash));
 
 		if (missing.length === 0) {
@@ -936,7 +947,7 @@ export class BlobReaperService {
 		const failedTenants = await this.routeByTenant(
 			log,
 			demotionsByTenant,
-			(tenant, demotions) => this.demoter.demote(tenant, demotions)
+			(tenant, demotions) => this.#demoter.demote(tenant, demotions)
 		);
 		const blocked = new Set<NixSha256HashString>();
 
@@ -981,7 +992,7 @@ export class BlobReaperService {
 		const failedTenants = await this.routeByTenant(
 			log,
 			demotionsByTenant,
-			(tenant, demotions) => this.casDemoter.demote(tenant, demotions)
+			(tenant, demotions) => this.#casDemoter.demote(tenant, demotions)
 		);
 		const blocked = new Set<Sha256HexDigest>();
 

@@ -77,32 +77,39 @@ class NarInfoReader {
 
 	// A set keeps each signature once, in the order of its first line.
 	private readonly signatures = new Set<string>();
+	readonly #source: string;
+	readonly #storePath: StorePathString;
+	readonly #storeDirectory: StoreDirectory;
 
 	constructor(
-		private readonly source: string,
-		private readonly storePath: StorePathString,
-		private readonly storeDirectory: StoreDirectory
-	) {}
+		source: string,
+		storePath: StorePathString,
+		storeDirectory: StoreDirectory
+	) {
+		this.#source = source;
+		this.#storePath = storePath;
+		this.#storeDirectory = storeDirectory;
+	}
 
 	private readLines(): void {
 		let position = 0;
 
-		while (position < this.source.length) {
-			const colon = this.source.indexOf(':', position);
+		while (position < this.#source.length) {
+			const colon = this.#source.indexOf(':', position);
 
 			if (colon === -1) {
-				throw new CorruptNarInfoError(this.storePath);
+				throw new CorruptNarInfoError(this.#storePath);
 			}
 
-			const end = this.source.indexOf('\n', colon + 2);
+			const end = this.#source.indexOf('\n', colon + 2);
 
 			if (end === -1) {
-				throw new CorruptNarInfoError(this.storePath);
+				throw new CorruptNarInfoError(this.#storePath);
 			}
 
 			this.readField(
-				this.source.slice(position, colon),
-				this.source.slice(colon + 2, end)
+				this.#source.slice(position, colon),
+				this.#source.slice(colon + 2, end)
 			);
 			position = end + 1;
 		}
@@ -110,8 +117,8 @@ class NarInfoReader {
 
 	private readField(name: string, value: string): void {
 		if (name === 'StorePath') {
-			if (value !== this.storePath) {
-				throw new MismatchedNarInfoPathError(this.storePath);
+			if (value !== this.#storePath) {
+				throw new MismatchedNarInfoPathError(this.#storePath);
 			}
 
 			this.hasPath = true;
@@ -132,7 +139,7 @@ class NarInfoReader {
 		if (name === 'Compression') {
 			// Nix interprets an empty value as its default compression.
 			if (value !== '' && !compressionAlgorithms.has(value)) {
-				throw new CorruptNarInfoError(this.storePath);
+				throw new CorruptNarInfoError(this.#storePath);
 			}
 
 			return;
@@ -158,7 +165,7 @@ class NarInfoReader {
 			// Nix separates references with single spaces. Other whitespace becomes
 			// part of a basename, which makes the store path invalid.
 			if (this.references !== undefined) {
-				throw new CorruptNarInfoError(this.storePath);
+				throw new CorruptNarInfoError(this.#storePath);
 			}
 
 			const references = boundedReferencesSchema.safeParse(
@@ -166,7 +173,7 @@ class NarInfoReader {
 			);
 
 			if (!references.success) {
-				throw new CorruptNarInfoError(this.storePath);
+				throw new CorruptNarInfoError(this.#storePath);
 			}
 
 			this.references = references.data.map((basename) =>
@@ -188,7 +195,7 @@ class NarInfoReader {
 			const canonical = canonicalNixSignature(value);
 
 			if (canonical === undefined) {
-				throw new CorruptNarInfoError(this.storePath);
+				throw new CorruptNarInfoError(this.#storePath);
 			}
 
 			// Nix keeps the signatures in a set of the key name and the decoded
@@ -205,7 +212,7 @@ class NarInfoReader {
 
 	private readContentAddress(value: string): void {
 		if (this.contentAddress !== undefined) {
-			throw new CorruptNarInfoError(this.storePath);
+			throw new CorruptNarInfoError(this.#storePath);
 		}
 
 		if (value === '') {
@@ -213,7 +220,7 @@ class NarInfoReader {
 		}
 
 		if (!isContentAddress(value)) {
-			throw new CorruptNarInfoError(this.storePath);
+			throw new CorruptNarInfoError(this.#storePath);
 		}
 
 		this.contentAddress = value;
@@ -227,7 +234,7 @@ class NarInfoReader {
 		const hash = decodeNixHashField(value);
 
 		if (hash === undefined) {
-			throw new CorruptNarInfoError(this.storePath);
+			throw new CorruptNarInfoError(this.#storePath);
 		}
 
 		if (name === 'NarHash') {
@@ -239,7 +246,7 @@ class NarInfoReader {
 		const size = narInfoSize(value);
 
 		if (size === undefined) {
-			throw new CorruptNarInfoError(this.storePath);
+			throw new CorruptNarInfoError(this.#storePath);
 		}
 
 		if (name === 'NarSize') {
@@ -251,11 +258,11 @@ class NarInfoReader {
 
 	private inStore(basename: string): StorePathString {
 		const named = storePathSchema.safeParse(
-			`${this.storeDirectory}/${basename}`
+			`${this.#storeDirectory}/${basename}`
 		);
 
 		if (!named.success) {
-			throw new CorruptNarInfoError(this.storePath);
+			throw new CorruptNarInfoError(this.#storePath);
 		}
 
 		return named.data;
@@ -274,7 +281,7 @@ class NarInfoReader {
 			this.url === '' ||
 			this.narSize === 0
 		) {
-			throw new CorruptNarInfoError(this.storePath);
+			throw new CorruptNarInfoError(this.#storePath);
 		}
 
 		return {

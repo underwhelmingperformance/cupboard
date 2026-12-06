@@ -11,18 +11,20 @@ binding. A batch is unaffected. `failures` counts the rejected calls.
 export class D1StatementFault {
 	private failed = 0;
 	private readonly prepare: MockInstance<D1Database['prepare']>;
+	readonly #pattern: RegExp;
+	readonly #error: Error;
 
-	constructor(
-		database: D1Database,
-		private readonly pattern: RegExp,
-		private readonly error: Error
-	) {
+	constructor(database: D1Database, pattern: RegExp, error: Error) {
+		this.#pattern = pattern;
+		this.#error = error;
 		const prepare = database.prepare.bind(database);
 
 		this.prepare = vi
 			.spyOn(database, 'prepare')
 			.mockImplementation((query) =>
-				this.pattern.test(query) ? this.failing(prepare(query)) : prepare(query)
+				this.#pattern.test(query)
+					? this.failing(prepare(query))
+					: prepare(query)
 			);
 	}
 
@@ -30,7 +32,7 @@ export class D1StatementFault {
 		const reject = (): Promise<never> => {
 			this.failed += 1;
 
-			return Promise.reject(this.error);
+			return Promise.reject(this.#error);
 		};
 
 		return new Proxy(statement, {

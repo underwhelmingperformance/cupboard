@@ -1146,12 +1146,15 @@ class GateProbe {
 	private running = 0;
 	private passed = 0;
 	private isStopped = false;
+	readonly #skipped: number;
 	readonly calls: boolean[] = [];
 	readonly pause = new DurableObjectPause();
 
 	// The probe lets `skipped` calls made outside a critical section run before
 	// it stops one.
-	constructor(private readonly skipped = 0) {}
+	constructor(skipped = 0) {
+		this.#skipped = skipped;
+	}
 
 	// Called inside the Durable Object.
 	watch(context: CupboardServer['context']) {
@@ -1175,7 +1178,7 @@ class GateProbe {
 		if (isInGate || this.isStopped) {
 			return call();
 		}
-		if (this.passed < this.skipped) {
+		if (this.passed < this.#skipped) {
 			this.passed += 1;
 			return call();
 		}

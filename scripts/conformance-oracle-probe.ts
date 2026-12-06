@@ -24,38 +24,47 @@ class UnparsableSettingsDocumentError extends Error {
 }
 
 class OracleProbeCommandStartError extends Error {
-	constructor(
-		public readonly binary: string,
-		options: { cause: unknown }
-	) {
+	public readonly binary: string;
+	constructor(binary: string, options: { cause: unknown }) {
 		super(`could not start ${binary}`, options);
+		this.binary = binary;
 		this.name = 'OracleProbeCommandStartError';
 	}
 }
 
 class OracleProbeCommandTimedOutError extends Error {
+	public readonly binary: string;
+	public readonly arguments_: readonly string[];
+	public readonly timeoutMilliseconds: number;
+	public readonly stderr: string;
 	constructor(
-		public readonly binary: string,
-		public readonly arguments_: readonly string[],
-		public readonly timeoutMilliseconds: number,
-		public readonly stderr: string,
+		binary: string,
+		arguments_: readonly string[],
+		timeoutMilliseconds: number,
+		stderr: string,
 		options: { cause: unknown }
 	) {
 		super(
 			`${binary} ${arguments_.join(' ')} did not finish within ${String(timeoutMilliseconds)} ms:\n${stderr}`,
 			options
 		);
+		this.binary = binary;
+		this.arguments_ = arguments_;
+		this.timeoutMilliseconds = timeoutMilliseconds;
+		this.stderr = stderr;
 		this.name = 'OracleProbeCommandTimedOutError';
 	}
 }
 
 class OracleProbeCommandError extends Error {
-	constructor(
-		public readonly operation: string,
-		public readonly status: number | null,
-		public readonly stderr: string
-	) {
+	public readonly operation: string;
+	public readonly status: number | null;
+	public readonly stderr: string;
+	constructor(operation: string, status: number | null, stderr: string) {
 		super(`${operation} exited with status ${String(status)}:\n${stderr}`);
+		this.operation = operation;
+		this.status = status;
+		this.stderr = stderr;
 		this.name = 'OracleProbeCommandError';
 	}
 }
@@ -68,13 +77,14 @@ class InvalidOracleProbeArgumentsError extends Error {
 }
 
 class OracleProbeSystemMismatchError extends Error {
-	constructor(
-		public readonly expected: string,
-		public readonly reported: string
-	) {
+	public readonly expected: string;
+	public readonly reported: string;
+	constructor(expected: string, reported: string) {
 		super(
 			`the oracle probe requested ${expected}, but its Nix binary reports ${reported}`
 		);
+		this.expected = expected;
+		this.reported = reported;
 		this.name = 'OracleProbeSystemMismatchError';
 	}
 }

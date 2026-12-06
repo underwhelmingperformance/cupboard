@@ -35,8 +35,11 @@ describe('Nix substitution through a signing-key rotation', () => {
 
 				try {
 					await server.withManualAlarms(async (runAlarmPass) => {
-						const client = new CupboardClient(server.tenantUrl, fetch, {
-							kind: 'default'
+						const client = new CupboardClient(server.tenantUrl, {
+							fetcher: fetch,
+							cache: {
+								kind: 'default'
+							}
 						});
 						const token = await server.ownerAdminToken();
 						const rpc = tenantRpc(server.tenantUrl, {

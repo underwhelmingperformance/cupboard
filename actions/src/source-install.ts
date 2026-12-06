@@ -44,60 +44,69 @@ export interface SourceInstallDependencies {
 }
 
 export class SourceCheckoutRepositoryMismatchError extends CodedError {
-	constructor(
-		public readonly expectedRepository: string,
-		public readonly remote: string
-	) {
+	public readonly expectedRepository: string;
+	public readonly remote: string;
+	constructor(expectedRepository: string, remote: string) {
 		super(
 			`source checkout remote '${remote}' is not for repository ${expectedRepository}`
 		);
+		this.expectedRepository = expectedRepository;
+		this.remote = remote;
 		this.name = 'SourceCheckoutRepositoryMismatchError';
 	}
 }
 
 export class SourceCheckoutCommitMismatchError extends CodedError {
-	constructor(
-		public readonly expectedCommit: string,
-		public readonly actualCommit: string
-	) {
+	public readonly expectedCommit: string;
+	public readonly actualCommit: string;
+	constructor(expectedCommit: string, actualCommit: string) {
 		super(
 			`source checkout is at ${actualCommit}, but ${expectedCommit} was resolved`
 		);
+		this.expectedCommit = expectedCommit;
+		this.actualCommit = actualCommit;
 		this.name = 'SourceCheckoutCommitMismatchError';
 	}
 }
 
 export class SourceCheckoutDirtyError extends CodedError {
-	constructor(public readonly changes: readonly string[]) {
+	public readonly changes: readonly string[];
+	constructor(changes: readonly string[]) {
 		super(`source checkout has tracked changes: ${changes.join(', ')}`);
+		this.changes = changes;
 		this.name = 'SourceCheckoutDirtyError';
 	}
 }
 
 export class SourceBuildOutputError extends CodedError {
-	constructor(public readonly outputs: readonly string[]) {
+	public readonly outputs: readonly string[];
+	constructor(outputs: readonly string[]) {
 		super(
 			`nix build returned ${String(outputs.length)} Cupboard outputs; expected exactly one`
 		);
+		this.outputs = outputs;
 		this.name = 'SourceBuildOutputError';
 	}
 }
 
 export class SourceInstallationIncompleteError extends CodedError {
-	constructor(public readonly path: string) {
+	public readonly path: string;
+	constructor(path: string) {
 		super(`source-built Cupboard is missing executable file ${path}`);
+		this.path = path;
 		this.name = 'SourceInstallationIncompleteError';
 	}
 }
 
 export class SourceInstallationVersionMismatchError extends CodedError {
-	constructor(
-		public readonly expected: string,
-		public readonly actual: string
-	) {
+	public readonly expected: string;
+	public readonly actual: string;
+	constructor(expected: string, actual: string) {
 		super(
 			`source-built Cupboard reported version '${actual}'; expected '${expected}'`
 		);
+		this.expected = expected;
+		this.actual = actual;
 		this.name = 'SourceInstallationVersionMismatchError';
 	}
 }

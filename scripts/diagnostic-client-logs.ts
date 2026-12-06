@@ -157,8 +157,10 @@ function nativeIdentifiers(row: ServerEvidence): readonly string[] {
 
 class ServerTelemetryIndex {
 	private readonly identifiers = new Map<string, number[]>();
+	readonly #evidence: readonly ServerEvidence[];
 
-	constructor(private readonly evidence: readonly ServerEvidence[]) {
+	constructor(evidence: readonly ServerEvidence[]) {
+		this.#evidence = evidence;
 		for (const [index, row] of evidence.entries()) {
 			for (const identifier of nativeIdentifiers(row)) {
 				const indices = this.identifiers.get(identifier) ?? [];
@@ -175,7 +177,7 @@ class ServerTelemetryIndex {
 
 		while (pending.length > 0) {
 			const index = pending.pop();
-			const row = index === undefined ? undefined : this.evidence[index];
+			const row = index === undefined ? undefined : this.#evidence[index];
 
 			if (row === undefined) {
 				continue;

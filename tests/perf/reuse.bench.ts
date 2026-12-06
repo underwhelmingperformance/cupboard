@@ -313,32 +313,36 @@ class UninitialisedHarnessError extends Error {
 }
 
 class CommitPoolExhaustedError extends Error {
-	constructor(public readonly cursor: number) {
+	public readonly cursor: number;
+	constructor(cursor: number) {
 		super(
 			`Commit path pool exhausted at ${String(cursor)}; increase commitBatchSize * commitRuns`
 		);
+		this.cursor = cursor;
 		this.name = 'CommitPoolExhaustedError';
 	}
 }
 
 class UnexpectedProbeStatusError extends Error {
-	constructor(
-		public readonly hash: string,
-		public readonly status: number
-	) {
+	public readonly hash: string;
+	public readonly status: number;
+	constructor(hash: string, status: number) {
 		super(`Unexpected reuse probe status ${String(status)} for ${hash}`);
+		this.hash = hash;
+		this.status = status;
 		this.name = 'UnexpectedProbeStatusError';
 	}
 }
 
 class RetryableRefusalThresholdExceededError extends Error {
-	constructor(
-		public readonly retryableRefusals: number,
-		public readonly requestCount: number
-	) {
+	public readonly retryableRefusals: number;
+	public readonly requestCount: number;
+	constructor(retryableRefusals: number, requestCount: number) {
 		super(
 			`${String(retryableRefusals)}/${String(requestCount)} reuse probes were retryably refused, exceeding the ${String(maximumRetryableRefusalFraction * 100)}% gate`
 		);
+		this.retryableRefusals = retryableRefusals;
+		this.requestCount = requestCount;
 		this.name = 'RetryableRefusalThresholdExceededError';
 	}
 }

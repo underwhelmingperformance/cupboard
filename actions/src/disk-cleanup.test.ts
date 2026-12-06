@@ -261,8 +261,6 @@ try {
 			await writeFile(script, childSource);
 
 			const { stdout } = await execFileAsync(process.execPath, [
-				'--experimental-transform-types',
-				'--disable-warning=ExperimentalWarning',
 				script,
 				files.status,
 				files.log,

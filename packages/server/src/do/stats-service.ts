@@ -13,10 +13,13 @@ import { projectedStorePathCount } from './cache-listing-projection.ts';
 import { type ServerContext } from './context.ts';
 
 export class StatsService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	async stats(cacheScope: CacheScope): Promise<StatsResponseInput> {
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 
 		if (cache === undefined) {
 			return {
@@ -30,9 +33,9 @@ export class StatsService {
 			};
 		}
 
-		const tenant = this.context.requireTenant();
-		const storePaths = projectedStorePathCount(this.context.db, cache);
-		const pending = this.context.db
+		const tenant = this.#context.requireTenant();
+		const storePaths = projectedStorePathCount(this.#context.db, cache);
+		const pending = this.#context.db
 			.select({ count: count() })
 			.from(schema.pendingUploads)
 			.where(eq(schema.pendingUploads.cacheId, cache.id))
@@ -63,8 +66,8 @@ export class StatsService {
 					)
 		);
 
-		const [narObjects, casObjects] = await this.context.d1.batch([
-			this.context.d1
+		const [narObjects, casObjects] = await this.#context.d1.batch([
+			this.#context.d1
 				.select({
 					narHash: d1Schema.blobReference.narHash,
 					fileSize: d1Schema.blobState.fileSize
@@ -75,7 +78,7 @@ export class StatsService {
 					eq(d1Schema.blobReference.narHash, d1Schema.blobState.narHash)
 				)
 				.where(narFilter),
-			this.context.d1
+			this.#context.d1
 				.select({
 					digest: d1Schema.attestationReference.digest,
 					size: d1Schema.casObject.size
@@ -108,8 +111,8 @@ export class StatsService {
 	}
 
 	async usage(): Promise<UsageResponseInput> {
-		const tenant = this.context.requireTenant();
-		const usage = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const usage = await this.#context.d1
 			.select({
 				blobs: d1Schema.tenantUsage.blobs,
 				bytes: d1Schema.tenantUsage.bytes,

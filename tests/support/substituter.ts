@@ -48,8 +48,10 @@ export class FakeSubstituter {
 	private readonly cacheInfo: CacheInfo;
 	private readonly server: Server;
 	private origin = '';
+	readonly #storeDirectory: StoreDirectory;
 
-	private constructor(private readonly storeDirectory: StoreDirectory) {
+	private constructor(storeDirectory: StoreDirectory) {
+		this.#storeDirectory = storeDirectory;
 		this.cacheInfo = new CacheInfo(storeDirectory, true, priority);
 		this.server = createServer((request, response) => {
 			this.route(request, response);
@@ -128,7 +130,7 @@ export class FakeSubstituter {
 			toNixBase32(randomBytes(32)).slice(0, 32)
 		);
 		const storePath = storePathSchema.parse(
-			`${this.storeDirectory}/${hash}-${name}`
+			`${this.#storeDirectory}/${hash}-${name}`
 		);
 
 		this.servePath(storePath);
@@ -193,8 +195,10 @@ export class FakeSubstituter {
 }
 
 export class FakeSubstituterAddressError extends Error {
-	constructor(public readonly address: string | null) {
+	public readonly address: string | null;
+	constructor(address: string | null) {
 		super('the fake substituter did not report a TCP address');
+		this.address = address;
 		this.name = 'FakeSubstituterAddressError';
 	}
 }

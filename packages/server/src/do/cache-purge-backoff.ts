@@ -40,16 +40,23 @@ the mutation queue and from the signing-key backfill alike, and a success on
 either path clears it. Any other failure delays only the row that failed.
 */
 export class CachePurgeBackoff {
+	readonly #storage: DurableObjectStorage;
+	readonly #database: SchemaDatabase;
+	readonly #policy: CachePurgeRetryPolicy;
 	constructor(
-		private readonly storage: DurableObjectStorage,
-		private readonly database: SchemaDatabase,
-		private readonly policy: CachePurgeRetryPolicy = new CachePurgeRetryPolicy()
-	) {}
+		storage: DurableObjectStorage,
+		database: SchemaDatabase,
+		policy: CachePurgeRetryPolicy = new CachePurgeRetryPolicy()
+	) {
+		this.#storage = storage;
+		this.#database = database;
+		this.#policy = policy;
+	}
 
 	private async rateLimit(): Promise<
 		z.infer<typeof rateLimitSchema> | undefined
 	> {
-		const stored = await this.storage.get(cachePurgeRateLimitKey);
+		const stored = await this.#storage.get(cachePurgeRateLimitKey);
 
 		return stored === undefined ? undefined : rateLimitSchema.parse(stored);
 	}
@@ -92,7 +99,7 @@ export class CachePurgeBackoff {
 
 			return {
 				nextAttemptAt: isoTimestamp(
-					new Date(this.policy.nextAttemptAt(error, failedAttempts, failedAt))
+					new Date(this.#policy.nextAttemptAt(error, failedAttempts, failedAt))
 				),
 				failedAttempts
 			};
@@ -104,8 +111,8 @@ export class CachePurgeBackoff {
 			failedAt - previous.notBefore <= cachePurgeBackoffCapMs;
 		const refusals = (isSameRun ? previous.refusals : 0) + 1;
 
-		await this.storage.put(cachePurgeRateLimitKey, {
-			notBefore: this.policy.nextAttemptAt(error, refusals, failedAt),
+		await this.#storage.put(cachePurgeRateLimitKey, {
+			notBefore: this.#policy.nextAttemptAt(error, refusals, failedAt),
 			refusals
 		});
 
@@ -123,7 +130,7 @@ export class CachePurgeBackoff {
 			return;
 		}
 
-		await this.storage.delete(cachePurgeRateLimitKey);
+		await this.#storage.delete(cachePurgeRateLimitKey);
 	}
 
 	/**
@@ -135,7 +142,7 @@ export class CachePurgeBackoff {
 			return;
 		}
 
-		const queued = this.database
+		const queued = this.#database
 			.select({ id: schema.cachePurgeContinuations.id })
 			.from(schema.cachePurgeContinuations)
 			.limit(1)
@@ -145,6 +152,6 @@ export class CachePurgeBackoff {
 			return;
 		}
 
-		await this.storage.delete(cachePurgeRateLimitKey);
+		await this.#storage.delete(cachePurgeRateLimitKey);
 	}
 }

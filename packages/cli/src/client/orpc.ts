@@ -452,8 +452,7 @@ function statusError(
 		new URL(request.url).pathname,
 		response.status,
 		detail,
-		response.headers.get('cf-ray') ?? undefined,
-		options
+		{ ray: response.headers.get('cf-ray') ?? undefined, ...options }
 	);
 }
 

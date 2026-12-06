@@ -172,9 +172,11 @@ export interface DiscoveredGithubCheckResult {
 
 export class DiscoveryUnverifiedFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly reason: string;
 
-	constructor(public readonly reason: string) {
+	constructor(reason: string) {
 		super('workflow discovery');
+		this.reason = reason;
 	}
 
 	detail(): string {
@@ -184,12 +186,13 @@ export class DiscoveryUnverifiedFinding extends CheckFinding {
 
 export class PublishingJobMissingFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly tenant: URL;
+	public readonly branch: string;
 
-	constructor(
-		public readonly tenant: URL,
-		public readonly branch: string
-	) {
+	constructor(tenant: URL, branch: string) {
 		super('workflow discovery');
+		this.tenant = tenant;
+		this.branch = branch;
 	}
 
 	detail(): string {
@@ -215,11 +218,13 @@ export class SharedPullRequestCacheFinding extends CheckFinding {
 }
 
 export class WorkflowPinFailedFinding extends FailedCheckFinding {
+	public readonly error:
+		WorkflowReferenceMutableError | WorkflowReferenceNotFoundError;
 	constructor(
-		public readonly error:
-			WorkflowReferenceMutableError | WorkflowReferenceNotFoundError
+		error: WorkflowReferenceMutableError | WorkflowReferenceNotFoundError
 	) {
 		super('workflow reference');
+		this.error = error;
 	}
 
 	detail(): string {

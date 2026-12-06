@@ -721,8 +721,11 @@ class LegacyResultStream {
 	private buffer = '';
 	private readonly events: ReporterResultEvent[] = [];
 	private lastErrorMessage: string | undefined;
+	readonly #onWarning: (message: string) => void;
 
-	constructor(private readonly onWarning: (message: string) => void) {}
+	constructor(onWarning: (message: string) => void) {
+		this.#onWarning = onWarning;
+	}
 
 	private handleLine(line: string): void {
 		let value: unknown;
@@ -745,7 +748,7 @@ class LegacyResultStream {
 		}
 
 		if (event.data.event === 'warn') {
-			this.onWarning(warningMessage(event.data));
+			this.#onWarning(warningMessage(event.data));
 			return;
 		}
 

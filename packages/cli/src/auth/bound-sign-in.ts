@@ -107,17 +107,16 @@ that it was set up with.
 */
 export class TargetNotAcceptedError extends CliError {
 	override readonly humanMessage: string;
+	public readonly target: CanonicalTarget;
 
-	constructor(
-		public readonly target: CanonicalTarget,
-		options: { readonly cause: unknown }
-	) {
+	constructor(target: CanonicalTarget, options: { readonly cause: unknown }) {
 		super(
 			`${target} refused the sign-in because it does not accept this URL as ` +
 				'its own. Sign in at the URL that the deployment or tenant was set up ' +
 				'with, for example its custom domain if it has one.',
 			options
 		);
+		this.target = target;
 		this.name = 'TargetNotAcceptedError';
 		this.humanMessage = this.message;
 	}
@@ -154,11 +153,13 @@ from one that the CLI derived from it, never from a server's response.
 */
 export class BoundSignIn {
 	#held: HeldSignIn | undefined;
+	readonly #method: SignInMethod | undefined;
+	readonly #now: () => number;
 
-	constructor(
-		private readonly method: SignInMethod | undefined,
-		private readonly now: () => number = Date.now
-	) {}
+	constructor(method: SignInMethod | undefined, now: () => number = Date.now) {
+		this.#method = method;
+		this.#now = now;
+	}
 
 	private async presentOnce<T>(
 		targets: readonly CanonicalTarget[],
@@ -186,7 +187,7 @@ export class BoundSignIn {
 			return false;
 		}
 
-		const ageSeconds = this.now() / 1000 - issuedAt;
+		const ageSeconds = this.#now() / 1000 - issuedAt;
 
 		return (
 			ageSeconds < reusableSignInAgeSeconds &&
@@ -204,7 +205,7 @@ export class BoundSignIn {
 			return held.token;
 		}
 
-		if (this.method === undefined) {
+		if (this.#method === undefined) {
 			throw new OwnerLoginRequiredError();
 		}
 
@@ -213,7 +214,7 @@ export class BoundSignIn {
 		const seed = randomBytes(32).toString('base64url');
 		const binding = { seed, targets: [...targets] };
 		const nonce = await subjectBindingNonce(binding.targets, seed);
-		const idToken = await this.method.signIn(nonce);
+		const idToken = await this.#method.signIn(nonce);
 		const claims = idTokenClaimsSchema.safeParse(decodeJwtPayload(idToken));
 
 		if (!claims.success || claims.data.nonce !== nonce) {

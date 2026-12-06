@@ -82,11 +82,10 @@ class ManifestOutputLimitError extends CodedError {
 }
 
 class EvaluationCommandFailedError extends CodedError {
-	constructor(
-		executable: string,
-		readonly status: number | null
-	) {
+	public readonly status: number | null;
+	constructor(executable: string, status: number | null) {
 		super(`${executable} exited with status ${String(status)}.`);
+		this.status = status;
 		this.name = 'EvaluationCommandFailedError';
 	}
 	override get exitCode(): number {

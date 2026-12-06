@@ -40,8 +40,11 @@ export function recordFetchOutcome(disposition: FetchDisposition): void {
 
 class HttpAttemptContext {
 	followPropagation: FollowTracePropagation | undefined;
+	public readonly fields: Record<string, unknown>;
 
-	constructor(readonly fields: Record<string, unknown>) {}
+	constructor(fields: Record<string, unknown>) {
+		this.fields = fields;
+	}
 }
 
 interface FollowTracePropagation {

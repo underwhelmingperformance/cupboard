@@ -154,15 +154,18 @@ export async function ensureRetentionRuleSet(
 }
 
 export class RetentionRuleService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	private async bind(
 		cache: ResolvedCache,
 		rules: readonly RootRetentionOverride[]
 	): Promise<void> {
-		const ruleSetId = await ensureRetentionRuleSet(this.context.db, rules);
+		const ruleSetId = await ensureRetentionRuleSet(this.#context.db, rules);
 
-		this.context.db
+		this.#context.db
 			.update(schema.cacheIdentities)
 			.set({ rootRetentionRuleSetId: ruleSetId })
 			.where(eq(schema.cacheIdentities.id, cache.id))
@@ -172,11 +175,11 @@ export class RetentionRuleService {
 	listForRuleSet(
 		ruleSetId: (typeof schema.cacheIdentities.$inferSelect)['rootRetentionRuleSetId']
 	): readonly RootRetentionOverride[] {
-		return listRules(this.context.db, ruleSetId);
+		return listRules(this.#context.db, ruleSetId);
 	}
 
 	listForCache(cache: ResolvedCache): readonly RootRetentionOverride[] {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ ruleSetId: schema.cacheIdentities.rootRetentionRuleSetId })
 			.from(schema.cacheIdentities)
 			.where(eq(schema.cacheIdentities.id, cache.id))

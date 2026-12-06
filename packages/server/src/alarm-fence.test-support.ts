@@ -144,8 +144,10 @@ export function controlAlarms(state: DurableObjectState): void {
 }
 
 export class AlarmFenceNotOpenError extends Error {
-	constructor(public readonly objectId: string) {
+	public readonly objectId: string;
+	constructor(objectId: string) {
 		super('An alarm fence was closed without an open fence for the object');
+		this.objectId = objectId;
 		this.name = 'AlarmFenceNotOpenError';
 	}
 }

@@ -55,12 +55,11 @@ Reports the token endpoint's refusal and the delay before a retry.
 */
 export class PlanArchiveExchangeError extends CodedError {
 	readonly isTransient: boolean;
+	public readonly status: number;
+	public readonly problem?: string;
+	public readonly retryAfterMs?: number;
 
-	constructor(
-		public readonly status: number,
-		public readonly problem?: string,
-		public readonly retryAfterMs?: number
-	) {
+	constructor(status: number, problem?: string, retryAfterMs?: number) {
 		const isTransient = isTransientResponse({ status });
 		let recovery = 'Check the server version and tenant OIDC trust policy.';
 		if (isTransient) {
@@ -77,6 +76,9 @@ export class PlanArchiveExchangeError extends CodedError {
 		super(
 			`Cupboard refused the plan archive key exchange (HTTP ${String(status)}${problem === undefined ? '' : ', ' + problem}). ${recovery}`
 		);
+		this.status = status;
+		this.problem = problem;
+		this.retryAfterMs = retryAfterMs;
 		this.name = 'PlanArchiveExchangeError';
 		this.isTransient = isTransient;
 	}

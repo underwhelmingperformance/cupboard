@@ -109,12 +109,15 @@ async function commitInOrder(
 
 // A clock that the test moves by hand.
 class SteppedClock {
-	readonly now = (): number => this.nowMs;
+	#nowMs: number;
+	readonly now = (): number => this.#nowMs;
 
-	constructor(private nowMs: number) {}
+	constructor(nowMs: number) {
+		this.#nowMs = nowMs;
+	}
 
 	advanceTo(nowMs: number): void {
-		this.nowMs = nowMs;
+		this.#nowMs = nowMs;
 	}
 }
 

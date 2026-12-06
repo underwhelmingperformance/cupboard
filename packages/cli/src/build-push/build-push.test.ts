@@ -1535,7 +1535,7 @@ describe('classifyPublicationFailures', () => {
 				new CommitCapacityTimeoutError(
 					600,
 					600,
-					new CommitCapacityQueuedError(2)
+					new CommitCapacityQueuedError({ ahead: 2 })
 				)
 			],
 			expectedExitCode: 75,

@@ -79,12 +79,17 @@ export interface ProgressiveCollectionLimits {
 }
 
 export class ProgressiveCollectionLimitError extends Error {
+	public readonly description: string;
+	public readonly maximumItems: number;
+	public readonly maximumPages: number;
+	public readonly observedItems: number;
+	public readonly observedPages: number;
 	constructor(
-		public readonly description: string,
-		public readonly maximumItems: number,
-		public readonly maximumPages: number,
-		public readonly observedItems: number,
-		public readonly observedPages: number
+		description: string,
+		maximumItems: number,
+		maximumPages: number,
+		observedItems: number,
+		observedPages: number
 	) {
 		const limitDescription =
 			observedItems > maximumItems
@@ -94,6 +99,11 @@ export class ProgressiveCollectionLimitError extends Error {
 		super(
 			`${description} ${limitDescription}. It read ${String(observedItems)} items across ${String(observedPages)} pages; narrow the search before retrying`
 		);
+		this.description = description;
+		this.maximumItems = maximumItems;
+		this.maximumPages = maximumPages;
+		this.observedItems = observedItems;
+		this.observedPages = observedPages;
 		this.name = 'ProgressiveCollectionLimitError';
 	}
 }

@@ -395,15 +395,24 @@ export function teardownPresenceBatch(
 }
 
 export class DeletionQueueService {
+	readonly #context: ServerContext;
+	readonly #attestationCas: AttestationCasService;
+	readonly #attestations: AttestationsService;
+	readonly #narInfoObjects: NarInfoObjectsService;
+	readonly #cachePurges: CachePurgeQueueService;
 	constructor(
-		private readonly context: ServerContext,
-		private readonly attestationCas: AttestationCasService,
-		private readonly attestations: AttestationsService,
-		private readonly narInfoObjects: NarInfoObjectsService,
-		private readonly cachePurges: CachePurgeQueueService = new CachePurgeQueueService(
-			context
-		)
-	) {}
+		context: ServerContext,
+		attestationCas: AttestationCasService,
+		attestations: AttestationsService,
+		narInfoObjects: NarInfoObjectsService,
+		cachePurges: CachePurgeQueueService = new CachePurgeQueueService(context)
+	) {
+		this.#context = context;
+		this.#attestationCas = attestationCas;
+		this.#attestations = attestations;
+		this.#narInfoObjects = narInfoObjects;
+		this.#cachePurges = cachePurges;
+	}
 
 	// The deferral state of the queued deletions for these entries.
 	private deferralsOf(
@@ -418,7 +427,7 @@ export class DeletionQueueService {
 				generation: entry.generation
 			}))
 		).flatMap((list) =>
-			this.context.db
+			this.#context.db
 				.select({
 					storePathHash: table.storePathHash,
 					generation: table.generation,
@@ -457,7 +466,7 @@ export class DeletionQueueService {
 
 		const storePathHashes = deferred.map((entry) => entry.storePathHash);
 		const liveGenerations = new Map(
-			this.narInfoObjects
+			this.#narInfoObjects
 				.narInfoRowsFor(cache, storePathHashes)
 				.map((row) => [row.storePathHash, row.generation] as const)
 		);
@@ -466,7 +475,7 @@ export class DeletionQueueService {
 
 			return live === undefined || live === entry.generation;
 		});
-		await this.narInfoObjects.deleteNarInfoObjects(
+		await this.#narInfoObjects.deleteNarInfoObjects(
 			cache,
 			removable.map((entry) => entry.storePathHash)
 		);
@@ -485,14 +494,14 @@ export class DeletionQueueService {
 			return;
 		}
 
-		const purgeable = this.cachePurges.purgeableCache(cache);
+		const purgeable = this.#cachePurges.purgeableCache(cache);
 
 		if (purgeable === undefined) {
 			return;
 		}
 
 		for (const priority of purgePriorities) {
-			await this.cachePurges.enqueueNarInfos(
+			await this.#cachePurges.enqueueNarInfos(
 				purgeable,
 				entries
 					.filter((entry) => purgePriority(entry) === priority)
@@ -514,8 +523,8 @@ export class DeletionQueueService {
 			return;
 		}
 
-		await new PathReadAuthorityService(this.context).revoke(cache, explicit);
-		await this.cachePurges.enqueueNars(
+		await new PathReadAuthorityService(this.#context).revoke(cache, explicit);
+		await this.#cachePurges.enqueueNars(
 			cache,
 			[...new Set(explicit.map((entry) => entry.narHash))],
 			'urgent'
@@ -579,7 +588,7 @@ export class DeletionQueueService {
 		}));
 
 		for (const list of jsonRowLists(keys)) {
-			this.context.db
+			this.#context.db
 				.update(table)
 				.set({ withdrawn: true })
 				.where(
@@ -603,7 +612,7 @@ export class DeletionQueueService {
 		generation: NarInfoGeneration,
 		narHash: NixSha256HashString
 	): Promise<void> {
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const now = isoTimestamp(new Date());
 
 		// Credit only while the captured edge still exists, then delete that exact
@@ -620,7 +629,7 @@ export class DeletionQueueService {
 			eq(d1Schema.blobReference.generation, generation)
 		);
 		const edgeExists = exists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.blobReference)
 				.where(edgeFilter)
@@ -641,18 +650,18 @@ export class DeletionQueueService {
 			eq(d1Schema.publication.generation, generation)
 		);
 
-		await this.context.d1.batch([
-			this.context.d1
+		await this.#context.d1.batch([
+			this.#context.d1
 				.update(d1Schema.tenantUsage)
 				.set({
 					narinfos: sql`${d1Schema.tenantUsage.narinfos} - 1`,
 					updatedAt: now
 				})
 				.where(creditNarInfoFilter),
-			this.context.d1.delete(d1Schema.blobReference).where(edgeFilter),
-			this.context.d1.delete(d1Schema.publication).where(publicationFilter),
+			this.#context.d1.delete(d1Schema.blobReference).where(edgeFilter),
+			this.#context.d1.delete(d1Schema.publication).where(publicationFilter),
 			reclaimPathReadFence(
-				this.context.d1,
+				this.#context.d1,
 				tenant,
 				cache.scope,
 				jsonRowList([{ storePathHash }])
@@ -672,8 +681,8 @@ export class DeletionQueueService {
 			currentCacheGenerationReference()
 		);
 
-		const [stillReferencedRows, presenceRows] = await this.context.d1.batch([
-			this.context.d1
+		const [stillReferencedRows, presenceRows] = await this.#context.d1.batch([
+			this.#context.d1
 				.select({
 					kind: d1Schema.blobReference.cacheKind,
 					name: d1Schema.blobReference.cacheName
@@ -681,7 +690,7 @@ export class DeletionQueueService {
 				.from(d1Schema.blobReference)
 				.innerJoin(d1Schema.cacheLifecycle, referencedCacheLifecycle())
 				.where(retainedReferenceFilter),
-			this.context.d1
+			this.#context.d1
 				.select({ fileSize: d1Schema.tenantBlob.fileSize })
 				.from(d1Schema.tenantBlob)
 				.where(presenceFilter)
@@ -694,7 +703,7 @@ export class DeletionQueueService {
 		);
 
 		if (!hasExactReference) {
-			await this.cachePurges.enqueueNars(cache, [narHash]);
+			await this.#cachePurges.enqueueNars(cache, [narHash]);
 		}
 
 		if (stillReferencedRows[0] !== undefined) {
@@ -710,7 +719,7 @@ export class DeletionQueueService {
 		}
 
 		const presenceExists = exists(
-			this.context.d1
+			this.#context.d1
 				.select({ one: sql`1` })
 				.from(d1Schema.tenantBlob)
 				.where(presenceFilter)
@@ -720,8 +729,8 @@ export class DeletionQueueService {
 			presenceExists
 		);
 
-		await this.context.d1.batch([
-			this.context.d1
+		await this.#context.d1.batch([
+			this.#context.d1
 				.update(d1Schema.tenantUsage)
 				.set({
 					bytes: sql`${d1Schema.tenantUsage.bytes} - ${presence.fileSize}`,
@@ -729,7 +738,7 @@ export class DeletionQueueService {
 					updatedAt: now
 				})
 				.where(creditBytesFilter),
-			this.context.d1.delete(d1Schema.tenantBlob).where(presenceFilter)
+			this.#context.d1.delete(d1Schema.tenantBlob).where(presenceFilter)
 		]);
 	}
 
@@ -745,18 +754,18 @@ export class DeletionQueueService {
 			return;
 		}
 
-		const purgeable = this.cachePurges.purgeableCache(cache);
+		const purgeable = this.#cachePurges.purgeableCache(cache);
 
 		if (purgeable === undefined) {
 			return;
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const stillReferenced = new Set<NixSha256HashString>();
 
 		for (const list of jsonValueLists(narHashes)) {
 			const rows = await cacheReferenceSelect(
-				this.context.d1,
+				this.#context.d1,
 				tenant,
 				cache.scope,
 				list
@@ -772,7 +781,7 @@ export class DeletionQueueService {
 		);
 
 		for (const priority of purgePriorities) {
-			await this.cachePurges.enqueueNars(
+			await this.#cachePurges.enqueueNars(
 				purgeable,
 				unreferenced.filter(
 					(narHash) =>
@@ -788,7 +797,7 @@ export class DeletionQueueService {
 	private async blobHashUnreferenced(
 		narHash: NixSha256HashString
 	): Promise<boolean> {
-		const referenced = await this.context.d1
+		const referenced = await this.#context.d1
 			.select({ narHash: d1Schema.blobReference.narHash })
 			.from(d1Schema.blobReference)
 			.where(eq(d1Schema.blobReference.narHash, narHash))
@@ -802,7 +811,7 @@ export class DeletionQueueService {
 		storePathHash: StorePathHash,
 		generation: NarInfoGeneration
 	): void {
-		this.context.db
+		this.#context.db
 			.delete(schema.narInfoDeletions)
 			.where(
 				and(
@@ -832,12 +841,12 @@ export class DeletionQueueService {
 	): Promise<boolean> {
 		const affordable = Math.min(
 			maxSinglePathAttestationRetirements(
-				this.context.subrequestsPerInvocation
+				this.#context.subrequestsPerInvocation
 			),
 			affordableSubrequestOperations(attestationRetirementSubrequests)
 		);
-		const tenant = this.context.requireTenant();
-		const references = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const references = await this.#context.d1
 			.select({
 				storePathHash: d1Schema.attestationReference.storePathHash,
 				generation: d1Schema.attestationReference.generation,
@@ -864,7 +873,7 @@ export class DeletionQueueService {
 		const retiring = references.slice(0, affordable);
 
 		for (const reference of retiring) {
-			await this.attestationCas.removeCapturedReference({
+			await this.#attestationCas.removeCapturedReference({
 				...reference,
 				cache: cache.scope
 			});
@@ -921,7 +930,7 @@ export class DeletionQueueService {
 		const retiring = references.slice(0, affordable);
 
 		for (const reference of retiring) {
-			await this.attestationCas.removeCapturedReference(reference);
+			await this.#attestationCas.removeCapturedReference(reference);
 		}
 
 		if (
@@ -933,7 +942,7 @@ export class DeletionQueueService {
 
 		const storePathHashes = batch.map((entry) => entry.storePathHash);
 		const liveRows = jsonValueLists(storePathHashes).flatMap((list) =>
-			this.context.db
+			this.#context.db
 				.select({
 					storePathHash: schema.narInfos.storePathHash,
 					generation: schema.narInfos.generation
@@ -957,7 +966,7 @@ export class DeletionQueueService {
 		});
 		const superseded = batch.filter((entry) => !removable.includes(entry));
 
-		await this.narInfoObjects.deleteNarInfoObjects(
+		await this.#narInfoObjects.deleteNarInfoObjects(
 			cache,
 			removable.map((entry) => entry.storePathHash)
 		);
@@ -969,14 +978,14 @@ export class DeletionQueueService {
 		for (const entries of jsonRowLists<TornDownNarInfo>(batch)) {
 			const { creditUpdate, edgeDelete, publicationDelete, fenceDelete } =
 				fencedEdgeRetirement(
-					this.context.d1,
+					this.#context.d1,
 					tenant,
 					cache.scope,
 					entries,
 					now
 				);
 
-			await this.context.d1.batch([
+			await this.#context.d1.batch([
 				creditUpdate,
 				edgeDelete,
 				publicationDelete,
@@ -991,12 +1000,12 @@ export class DeletionQueueService {
 		// Every hash in the claimed chunk fits in one presence batch. The statement
 		// reserve above covers that batch.
 		const retiredHashes = await drainStatementBatches(
-			this.context.d1,
+			this.#context.d1,
 			[...new Set(batch.map((entry) => entry.narHash))],
 			(hashes) =>
 				jsonValueLists(hashes).flatMap((list) => {
 					const { update, presenceDelete } = teardownPresenceBatch(
-						this.context.d1,
+						this.#context.d1,
 						tenant,
 						list,
 						now
@@ -1020,7 +1029,7 @@ export class DeletionQueueService {
 		// keeps its queue entry, and clearing each completed chunk preserves
 		// progress across a timeout.
 		for (const entries of jsonRowLists<TornDownNarInfo>(batch)) {
-			this.context.db
+			this.#context.db
 				.delete(schema.narInfoDeletions)
 				.where(
 					and(
@@ -1051,7 +1060,7 @@ export class DeletionQueueService {
 
 		for (const entries of jsonRowLists(batch)) {
 			const rows = await capturedReferenceSelect(
-				this.context.d1,
+				this.#context.d1,
 				tenant,
 				cache.scope,
 				entries,
@@ -1084,13 +1093,13 @@ export class DeletionQueueService {
 		removable: readonly TornDownNarInfo[],
 		superseded: readonly TornDownNarInfo[]
 	): Promise<void> {
-		await this.attestations.discardLists(
+		await this.#attestations.discardLists(
 			cache,
 			removable.map((entry) => entry.storePathHash)
 		);
 
 		for (const entry of superseded) {
-			await this.attestations.discardListOfGeneration(
+			await this.#attestations.discardListOfGeneration(
 				cache,
 				entry.storePathHash,
 				entry.generation
@@ -1163,7 +1172,7 @@ export class DeletionQueueService {
 		origin?: RequestOrigin,
 		limit: number = maxNarInfoDeletionsFlushedPerRun
 	): Promise<number> {
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
 		// Read the retirable entries first, in key order. Fill the rest of the
 		// flush with deferred entries that have not been withdrawn yet. Each
@@ -1172,7 +1181,7 @@ export class DeletionQueueService {
 		const table = schema.narInfoDeletions;
 		const deferred = deferredDeletionCondition(isoTimestamp(new Date()));
 		const keyOrder = [table.cacheId, table.storePathHash, table.generation];
-		const retirable = this.context.db
+		const retirable = this.#context.db
 			.select()
 			.from(table)
 			.where(sql`not ${deferred}`)
@@ -1181,7 +1190,7 @@ export class DeletionQueueService {
 			.all();
 		const toWithdraw =
 			retirable.length < limit
-				? this.context.db
+				? this.#context.db
 						.select()
 						.from(table)
 						.where(and(eq(table.withdrawn, false), deferred))
@@ -1210,7 +1219,7 @@ export class DeletionQueueService {
 
 		for (const [cacheId, entries] of byCache) {
 			deleted += await this.retireTornDownNarInfos(
-				this.context.cacheRepository.resolvedForId(cacheId),
+				this.#context.cacheRepository.resolvedForId(cacheId),
 				entries,
 				origin
 			);
@@ -1227,7 +1236,7 @@ export class DeletionQueueService {
 	hasNarInfoDeletionWork(now: Date = new Date()): boolean {
 		const table = schema.narInfoDeletions;
 		const deferred = deferredDeletionCondition(isoTimestamp(now));
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ storePathHash: table.storePathHash })
 			.from(table)
 			.where(or(eq(table.withdrawn, false), sql`not ${deferred}`))
@@ -1257,7 +1266,7 @@ export class DeletionQueueService {
 		const matchingNar = eq(pending.narHash, deletion.narHash);
 		const matchingPath = sql`json_extract(${pending.metadataJson}, '$.storePathHash') = +${deletion.storePathHash}`;
 		const matchingDeletion = and(eligibleCache, matchingNar, matchingPath);
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ expiresAt: sql<string | null>`min(${pending.expiresAt})` })
 			.from(pending)
 			.innerJoin(deletion, matchingDeletion)
@@ -1283,8 +1292,8 @@ export class DeletionQueueService {
 		const stored = await this.deferralWakeAt();
 		const next = stored === undefined ? wakeAt : Math.min(stored, wakeAt);
 
-		await this.context.ctx.storage.put(gcDeferralWakeKey, next);
-		await armAlarmNoLaterThan(this.context.ctx.storage, next);
+		await this.#context.ctx.storage.put(gcDeferralWakeKey, next);
+		await armAlarmNoLaterThan(this.#context.ctx.storage, next);
 	}
 
 	/**
@@ -1294,13 +1303,13 @@ export class DeletionQueueService {
 	async deferralWakeAt(): Promise<number | undefined> {
 		const stored = z
 			.number()
-			.safeParse(await this.context.ctx.storage.get(gcDeferralWakeKey));
+			.safeParse(await this.#context.ctx.storage.get(gcDeferralWakeKey));
 
 		return stored.success ? stored.data : undefined;
 	}
 
 	async clearDeferralWake(): Promise<void> {
-		await this.context.ctx.storage.delete(gcDeferralWakeKey);
+		await this.#context.ctx.storage.delete(gcDeferralWakeKey);
 	}
 
 	/**
@@ -1319,7 +1328,7 @@ export class DeletionQueueService {
 			eq(identities.id, table.cacheId),
 			eq(identities.access, 'public')
 		);
-		const publicSourceRow = this.context.db
+		const publicSourceRow = this.#context.db
 			.select({ one: sql`1` })
 			.from(identities)
 			.where(publicSource);
@@ -1328,7 +1337,7 @@ export class DeletionQueueService {
 			and(sql`${table.cacheId} != ${cacheId}`, exists(publicSourceRow))
 		);
 		const deferred = deferredDeletionCondition(isoTimestamp(new Date()));
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ storePathHash: table.storePathHash })
 			.from(table)
 			.where(
@@ -1348,7 +1357,7 @@ export class DeletionQueueService {
 	// Select a real column because this driver returns undefined for a projected
 	// SQL literal even when the query finds a row.
 	hasQueuedNarInfoDeletions(): boolean {
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ storePathHash: schema.narInfoDeletions.storePathHash })
 			.from(schema.narInfoDeletions)
 			.limit(1)
@@ -1374,13 +1383,13 @@ export class DeletionQueueService {
 		generation: NarInfoGeneration,
 		shouldDeferForInheritance = true
 	): Promise<QueuedNarInfoRetirement> {
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
 		const now = isoTimestamp(new Date());
 		const deferred = shouldDeferForInheritance
 			? deferredDeletionCondition(now)
 			: crossCacheInheritanceCondition(now);
-		const found = this.context.db
+		const found = this.#context.db
 			.select({ queued: schema.narInfoDeletions, isDeferred: deferred })
 			.from(schema.narInfoDeletions)
 			.where(
@@ -1398,7 +1407,7 @@ export class DeletionQueueService {
 
 		const { queued } = found;
 
-		const current = this.context.db
+		const current = this.#context.db
 			.select({ generation: schema.narInfos.generation })
 			.from(schema.narInfos)
 			.where(
@@ -1412,7 +1421,7 @@ export class DeletionQueueService {
 			current !== undefined && current.generation !== queued.generation;
 
 		if (!wasNewerCommitted) {
-			await this.narInfoObjects.deleteNarInfoObject(cache, storePathHash);
+			await this.#narInfoObjects.deleteNarInfoObject(cache, storePathHash);
 		}
 
 		if (queued.explicit) {
@@ -1423,7 +1432,7 @@ export class DeletionQueueService {
 		// generation's narinfo.
 		if (found.isDeferred) {
 			if (!wasNewerCommitted) {
-				await this.cachePurges.enqueueNarInfos(
+				await this.#cachePurges.enqueueNarInfos(
 					cache,
 					[storePathHash],
 					purgePriority(queued)
@@ -1500,7 +1509,7 @@ export class DeletionQueueService {
 		// A newer generation keeps the path-keyed object and the attestation list
 		// it owns. The captured generation's attestations still need to be retired.
 		if (wasNewerCommitted) {
-			await this.cachePurges.enqueueNarInfos(
+			await this.#cachePurges.enqueueNarInfos(
 				cache,
 				[storePathHash],
 				purgePriority(queued)
@@ -1511,7 +1520,7 @@ export class DeletionQueueService {
 				storePathHash,
 				queued.generation
 			);
-			await this.attestations.discardListOfGeneration(
+			await this.#attestations.discardListOfGeneration(
 				cache,
 				storePathHash,
 				queued.generation
@@ -1531,7 +1540,7 @@ export class DeletionQueueService {
 			};
 		}
 
-		await this.cachePurges.enqueueNarInfos(
+		await this.#cachePurges.enqueueNarInfos(
 			cache,
 			[storePathHash],
 			purgePriority(queued)
@@ -1545,7 +1554,7 @@ export class DeletionQueueService {
 		// This is the latest generation for the path, so remove its list even if an
 		// earlier attempt already removed the reference rows. The same call removes
 		// a stale object left by an interrupted replay.
-		await this.attestations.discardLists(cache, [storePathHash]);
+		await this.#attestations.discardLists(cache, [storePathHash]);
 
 		// Re-check the live edges because another path may have committed the same
 		// NAR after this row was removed. The global reaper owns NAR deletion.
@@ -1583,11 +1592,11 @@ export class DeletionQueueService {
 	reader of the next cache of this name.
 	*/
 	async revokeCacheGeneration(cache: ResolvedCache): Promise<void> {
-		await writeCacheLifecycle(this.context.d1, async (table) => {
-			const tenant = this.context.requireTenant();
+		await writeCacheLifecycle(this.#context.d1, async (table) => {
+			const tenant = this.#context.requireTenant();
 			const now = isoTimestamp(new Date());
 			const { scope, access } = cache;
-			const update = this.context.d1
+			const update = this.#context.d1
 				.update(table)
 				.set({
 					access,
@@ -1609,7 +1618,7 @@ export class DeletionQueueService {
 				return;
 			}
 
-			const lifecycle = await this.context.d1
+			const lifecycle = await this.#context.d1
 				.select({ deletedAt: table.deletedAt })
 				.from(table)
 				.where(cacheLifecycleFilter(tenant, scope, table))
@@ -1621,7 +1630,7 @@ export class DeletionQueueService {
 				throw new CacheNotFoundError(scope);
 			}
 
-			const insert = this.context.d1
+			const insert = this.#context.d1
 				.insert(table)
 				.values({
 					tenant,
@@ -1663,8 +1672,8 @@ export class DeletionQueueService {
 		cache: ResolvedCache,
 		limit: number
 	): Promise<number> {
-		const tenant = this.context.requireTenant();
-		const page = await this.context.d1
+		const tenant = this.#context.requireTenant();
+		const page = await this.#context.d1
 			.select({
 				storePathHash: d1Schema.blobReference.storePathHash,
 				generation: d1Schema.blobReference.generation,
@@ -1692,7 +1701,7 @@ export class DeletionQueueService {
 
 		const now = isoTimestamp(new Date());
 
-		this.context.db.transaction((tx) => {
+		this.#context.db.transaction((tx) => {
 			for (const edge of page) {
 				this.enqueueNarInfoDeletion(
 					tx,
@@ -1726,13 +1735,13 @@ export class DeletionQueueService {
 		_origin?: RequestOrigin,
 		shouldDeferForInheritance = true
 	): Promise<number> {
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
 		if (entries.length === 0) {
 			return 0;
 		}
 
-		const tenant = this.context.requireTenant();
+		const tenant = this.#context.requireTenant();
 		const now = isoTimestamp(new Date());
 
 		let deletedObjects = 0;
@@ -1769,7 +1778,7 @@ export class DeletionQueueService {
 		storePathHash: StorePathHash,
 		origin: RequestOrigin
 	): Promise<DeletePathResponseInput> {
-		const cache = this.context.cacheRepository.resolve(cacheScope);
+		const cache = this.#context.cacheRepository.resolve(cacheScope);
 
 		if (cache === undefined) {
 			return {
@@ -1781,10 +1790,10 @@ export class DeletionQueueService {
 
 		// Keep row removal and opportunistic object cleanup in one critical section
 		// so healing cannot recreate the object between them.
-		return this.context.criticalSection(async () => {
-			await this.context.transitions.refresh();
+		return this.#context.criticalSection(async () => {
+			await this.#context.transitions.refresh();
 			if (
-				!(await this.context.transitions.hasReached(
+				!(await this.#context.transitions.hasReached(
 					'blob-reference-read-authority',
 					'complete'
 				))
@@ -1792,7 +1801,7 @@ export class DeletionQueueService {
 				throw new PathReadAuthorityMigrationPendingError();
 			}
 
-			const row = this.context.db
+			const row = this.#context.db
 				.select()
 				.from(schema.narInfos)
 				.where(
@@ -1805,7 +1814,7 @@ export class DeletionQueueService {
 
 			if (row === undefined) {
 				const deletion = schema.narInfoDeletions;
-				const queued = this.context.db
+				const queued = this.#context.db
 					.select({ generation: deletion.generation })
 					.from(deletion)
 					.where(
@@ -1837,7 +1846,7 @@ export class DeletionQueueService {
 			// period starts only after cleanup removes the object.
 			const now = isoTimestamp(new Date());
 
-			this.context.db.transaction((tx) => {
+			this.#context.db.transaction((tx) => {
 				tx.delete(schema.narInfos)
 					.where(
 						and(
@@ -1862,7 +1871,7 @@ export class DeletionQueueService {
 					row.generation,
 					now
 				);
-				new ProtectedInheritanceService(this.context).capture(
+				new ProtectedInheritanceService(this.#context).capture(
 					tx,
 					cache,
 					row,
@@ -1889,7 +1898,7 @@ export class DeletionQueueService {
 		handle: SchemaWriter,
 		row: typeof schema.narInfos.$inferSelect
 	): boolean {
-		const cache = this.context.cacheRepository.resolvedForId(row.cacheId);
+		const cache = this.#context.cacheRepository.resolvedForId(row.cacheId);
 		const deleted = handle
 			.delete(schema.narInfos)
 			.where(
@@ -1987,7 +1996,7 @@ export class DeletionQueueService {
 	queueDueReplacementCleanups(now: IsoTimestamp): boolean {
 		const table = schema.replacementChargeCleanups;
 
-		return this.context.db.transaction((tx) => {
+		return this.#context.db.transaction((tx) => {
 			const due = tx
 				.select({
 					cacheId: table.cacheId,
@@ -2010,7 +2019,7 @@ export class DeletionQueueService {
 				}));
 				this.enqueueNarInfoDeletions(
 					tx,
-					this.context.cacheRepository.resolvedForId(cacheId),
+					this.#context.cacheRepository.resolvedForId(cacheId),
 					entries,
 					now
 				);
@@ -2040,7 +2049,7 @@ export class DeletionQueueService {
 	*/
 	replacementCleanupDueAt(): number | undefined {
 		const table = schema.replacementChargeCleanups;
-		const row = this.context.db
+		const row = this.#context.db
 			.select({ dueAt: min(table.dueAt) })
 			.from(table)
 			.get();
@@ -2056,10 +2065,10 @@ export class DeletionQueueService {
 		origin?: RequestOrigin,
 		shouldDeferCleanup = false
 	): Promise<boolean> {
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
-		const cache = this.context.cacheRepository.resolvedForId(row.cacheId);
-		const wasRemoved = this.context.db.transaction((tx) =>
+		const cache = this.#context.cacheRepository.resolvedForId(row.cacheId);
+		const wasRemoved = this.#context.db.transaction((tx) =>
 			this.removeNarInfoRow(tx, row)
 		);
 
@@ -2093,13 +2102,13 @@ export class DeletionQueueService {
 		rows: readonly (typeof schema.narInfos.$inferSelect)[],
 		origin?: RequestOrigin
 	): Promise<void> {
-		await new PathReadAuthorityService(this.context).requireWritable();
+		await new PathReadAuthorityService(this.#context).requireWritable();
 
 		for (const row of rows) {
-			const cache = this.context.cacheRepository.resolvedForId(row.cacheId);
+			const cache = this.#context.cacheRepository.resolvedForId(row.cacheId);
 
 			try {
-				await this.context.criticalSection(() =>
+				await this.#context.criticalSection(() =>
 					this.deleteQueuedNarInfo(
 						cache,
 						row.storePathHash,

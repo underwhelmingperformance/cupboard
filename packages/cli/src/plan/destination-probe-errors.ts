@@ -8,15 +8,15 @@ or a body that does not match the shared schema. The failure is transient
 because a retry may succeed without changing the command.
 */
 export class DestinationProbeResponseError extends CliError {
-	constructor(
-		public readonly url: string,
-		public readonly status: number,
-		cause?: unknown
-	) {
+	public readonly url: string;
+	public readonly status: number;
+	constructor(url: string, status: number, cause?: unknown) {
 		super(
 			`Could not read ${url}: HTTP ${String(status)}`,
 			cause === undefined ? undefined : { cause }
 		);
+		this.url = url;
+		this.status = status;
 		this.name = 'DestinationProbeResponseError';
 	}
 

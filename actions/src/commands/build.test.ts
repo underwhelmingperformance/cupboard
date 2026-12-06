@@ -947,8 +947,6 @@ process.stdin.on('end', () => {
 		await execFileAsync(
 			execPath,
 			[
-				'--experimental-transform-types',
-				'--disable-warning=ExperimentalWarning',
 				action.pathname,
 				'build',
 				'--installables-file',

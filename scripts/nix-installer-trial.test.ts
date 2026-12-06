@@ -136,7 +136,7 @@ it.each([
 						{
 							env: {
 								...process.env,
-								NODE_OPTIONS: '--no-experimental-transform-types'
+								NODE_OPTIONS: '--no-strip-types'
 							}
 						}
 					);

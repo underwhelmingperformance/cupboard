@@ -21,23 +21,26 @@ interface UpgradeFailureEvents {
 }
 
 class FakeEmitter<Events extends Record<keyof Events, readonly unknown[]>> {
-	constructor(
-		private readonly listeners: {
-			[E in keyof Events]: ((...eventArguments: Events[E]) => void)[];
-		}
-	) {}
+	readonly #listeners: {
+		[E in keyof Events]: ((...eventArguments: Events[E]) => void)[];
+	};
+	constructor(listeners: {
+		[E in keyof Events]: ((...eventArguments: Events[E]) => void)[];
+	}) {
+		this.#listeners = listeners;
+	}
 
 	on<E extends keyof Events>(
 		event: E,
 		listener: (...eventArguments: Events[E]) => void
 	): this {
-		this.listeners[event].push(listener);
+		this.#listeners[event].push(listener);
 
 		return this;
 	}
 
 	emit<E extends keyof Events>(event: E, ...eventArguments: Events[E]): void {
-		const listeners = this.listeners[event];
+		const listeners = this.#listeners[event];
 		for (const listener of listeners) {
 			listener(...eventArguments);
 		}
@@ -151,14 +154,23 @@ export class FakeUpgradeFailure
 	implements UpgradeFailure
 {
 	destroyed = false;
+	public readonly statusCode?: number;
+	public readonly headers: Readonly<
+		Record<string, string | string[] | undefined>
+	>;
 
 	constructor(
-		readonly statusCode?: number,
-		readonly headers: Readonly<
-			Record<string, string | string[] | undefined>
-		> = {}
+		options: {
+			readonly statusCode?: number;
+			readonly headers?: Readonly<
+				Record<string, string | string[] | undefined>
+			>;
+		} = {}
 	) {
+		const { statusCode, headers = {} } = options;
 		super({ data: [], end: [] });
+		this.statusCode = statusCode;
+		this.headers = headers;
 	}
 
 	destroy(): void {

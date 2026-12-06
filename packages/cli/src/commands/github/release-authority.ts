@@ -21,9 +21,11 @@ import { type PublicationCase } from './publication.ts';
 
 export class ReleaseTagCoverageFinding extends CheckFinding {
 	readonly status = 'unverified' as const;
+	public readonly rule: string;
 
-	constructor(public readonly rule: string) {
+	constructor(rule: string) {
 		super('release tag coverage');
+		this.rule = rule;
 	}
 
 	detail(): string {

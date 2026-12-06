@@ -130,8 +130,11 @@ export class CheckPlan {
 			}))
 		]);
 	}
+	public readonly tasks: readonly CheckTask[];
 
-	private constructor(readonly tasks: readonly CheckTask[]) {}
+	private constructor(tasks: readonly CheckTask[]) {
+		this.tasks = tasks;
+	}
 
 	select(group: CheckGroup | 'all' | 'tests'): readonly CheckTask[] {
 		if (group === 'all') {

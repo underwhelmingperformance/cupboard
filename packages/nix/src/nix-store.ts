@@ -338,20 +338,21 @@ export function claimUnseen(
 export abstract class NixStoreError extends Error {}
 
 export class NixStorePathNotFoundError extends NixStoreError {
-	constructor(
-		public readonly storePath: string,
-		options?: ErrorOptions
-	) {
+	public readonly storePath: string;
+	constructor(storePath: string, options?: ErrorOptions) {
 		super(`Nix store path is not registered locally: ${storePath}`, options);
+		this.storePath = storePath;
 		this.name = 'NixStorePathNotFoundError';
 	}
 }
 
 export class InvalidNixStorePathError extends NixStoreError {
-	constructor(public readonly path: string) {
+	public readonly path: string;
+	constructor(path: string) {
 		super(
 			`The Nix store returned an invalid store path '${path}': expected an absolute directory followed by a 32-character hash, a dash, and a name`
 		);
+		this.path = path;
 		this.name = 'InvalidNixStorePathError';
 	}
 }
@@ -374,13 +375,14 @@ const includeFailureDescriptions: Readonly<
 };
 
 export class NixConfigIncludeError extends NixStoreError {
-	constructor(
-		public readonly target: string,
-		public readonly reason: NixConfigIncludeFailure
-	) {
+	public readonly target: string;
+	public readonly reason: NixConfigIncludeFailure;
+	constructor(target: string, reason: NixConfigIncludeFailure) {
 		super(
 			`Could not include Nix configuration ${target}: ${includeFailureDescriptions[reason]}`
 		);
+		this.target = target;
+		this.reason = reason;
 		this.name = 'NixConfigIncludeError';
 	}
 }
@@ -392,11 +394,12 @@ any other form. This client also rejects malformed lines so it cannot
 proceed under a configuration Nix would reject.
 */
 export class NixConfigSyntaxError extends NixStoreError {
-	constructor(
-		public readonly line: string,
-		public readonly source: string
-	) {
+	public readonly line: string;
+	public readonly source: string;
+	constructor(line: string, source: string) {
 		super(`Syntax error in Nix configuration line '${line}' in ${source}`);
+		this.line = line;
+		this.source = source;
 		this.name = 'NixConfigSyntaxError';
 	}
 }
@@ -406,8 +409,10 @@ A malformed netrc. Nix delegates parsing to libcurl, which fails the
 transfer instead of proceeding without the expected credentials.
 */
 export class NixNetrcSyntaxError extends NixStoreError {
-	constructor(public readonly found: string) {
+	public readonly found: string;
+	constructor(found: string) {
 		super(`The netrc file is invalid: it contains ${found}`);
+		this.found = found;
 		this.name = 'NixNetrcSyntaxError';
 	}
 }
@@ -429,12 +434,16 @@ file may include another, so a chain of them can be followed only so far.
 the machines file path when a read fails.
 */
 export class NixMachineFileError extends NixStoreError {
+	public readonly source: string;
+	public readonly reason: NixMachineFileFailure;
 	constructor(
-		public readonly source: string,
-		public readonly reason: NixMachineFileFailure,
+		source: string,
+		reason: NixMachineFileFailure,
 		options?: ErrorOptions
 	) {
 		super(machineFileFailureMessage(source, reason), options);
+		this.source = source;
+		this.reason = reason;
 		this.name = 'NixMachineFileError';
 	}
 }
@@ -449,14 +458,16 @@ function machineFileFailureMessage(
 }
 
 export class NixConfigSettingError extends NixStoreError {
-	constructor(
-		public readonly setting: string,
-		public readonly value: string,
-		public readonly expected: string
-	) {
+	public readonly setting: string;
+	public readonly value: string;
+	public readonly expected: string;
+	constructor(setting: string, value: string, expected: string) {
 		super(
 			`Nix configuration setting '${setting}' has invalid value '${value}': expected ${expected}`
 		);
+		this.setting = setting;
+		this.value = value;
+		this.expected = expected;
 		this.name = 'NixConfigSettingError';
 	}
 }
@@ -464,13 +475,14 @@ export class NixConfigSettingError extends NixStoreError {
 export type NixStoreDirectorySource = 'NIX_STORE_DIR' | 'NIX_STORE';
 
 export class InvalidNixStoreDirectoryError extends NixStoreError {
-	constructor(
-		public readonly storeDirectory: string,
-		public readonly source: NixStoreDirectorySource
-	) {
+	public readonly storeDirectory: string;
+	public readonly source: NixStoreDirectorySource;
+	constructor(storeDirectory: string, source: NixStoreDirectorySource) {
 		super(
 			`${source} contains invalid Nix store directory '${storeDirectory}': expected an absolute path of one or more segments, none of them '.' or '..'`
 		);
+		this.storeDirectory = storeDirectory;
+		this.source = source;
 		this.name = 'InvalidNixStoreDirectoryError';
 	}
 }
@@ -480,22 +492,25 @@ A local store URI with a relative directory parameter. Nix resolves these
 parameters from the filesystem root and rejects every non-absolute value.
 */
 export class InvalidNixStoreParameterError extends NixStoreError {
-	constructor(
-		public readonly parameter: string,
-		public readonly value: string
-	) {
+	public readonly parameter: string;
+	public readonly value: string;
+	constructor(parameter: string, value: string) {
 		super(
 			`Store parameter '${parameter}' must be an absolute path, got '${value}'`
 		);
+		this.parameter = parameter;
+		this.value = value;
 		this.name = 'InvalidNixStoreParameterError';
 	}
 }
 
 export class UnsupportedNixStoreError extends NixStoreError {
-	constructor(public readonly storeUri: string) {
+	public readonly storeUri: string;
+	constructor(storeUri: string) {
 		super(
 			`Cannot read path information from the Nix store '${storeUri}': only the local store, the daemon and an ssh-ng remote are supported`
 		);
+		this.storeUri = storeUri;
 		this.name = 'UnsupportedNixStoreError';
 	}
 }
@@ -508,27 +523,32 @@ export class NixStoreDatabaseError extends NixStoreError {
 }
 
 export class UnsupportedNixStoreOperationError extends NixStoreError {
-	constructor(public readonly operation: string) {
+	public readonly operation: string;
+	constructor(operation: string) {
 		super(`The selected Nix store does not support ${operation}`);
+		this.operation = operation;
 		this.name = 'UnsupportedNixStoreOperationError';
 	}
 }
 
 export class NixDaemonUnavailableError extends NixStoreError {
-	constructor(public readonly socketPath: string) {
+	public readonly socketPath: string;
+	constructor(socketPath: string) {
 		super(
 			`No Nix daemon is available: its socket ${socketPath} does not exist`
 		);
+		this.socketPath = socketPath;
 		this.name = 'NixDaemonUnavailableError';
 	}
 }
 
 export class NotInNixStoreError extends NixStoreError {
-	constructor(
-		public readonly path: string,
-		public readonly storeDirectory: StoreDirectory
-	) {
+	public readonly path: string;
+	public readonly storeDirectory: StoreDirectory;
+	constructor(path: string, storeDirectory: StoreDirectory) {
 		super(`${path} is not inside the Nix store ${storeDirectory}`);
+		this.path = path;
+		this.storeDirectory = storeDirectory;
 		this.name = 'NotInNixStoreError';
 	}
 }

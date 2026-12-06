@@ -54,16 +54,18 @@ Fails a NAR whose size differs from its declared size. With `ending` set to
 at least `actual` bytes.
 */
 export class NarSizeChangedError extends NarError {
-	constructor(
-		public readonly expected: number,
-		public readonly actual: number,
-		public readonly ending: 'ended' | 'continued'
-	) {
+	public readonly expected: number;
+	public readonly actual: number;
+	public readonly ending: 'ended' | 'continued';
+	constructor(expected: number, actual: number, ending: 'ended' | 'continued') {
 		super(
 			ending === 'ended'
 				? `The NAR ended after ${String(actual)} bytes, but its declared size is ${String(expected)}`
 				: `The NAR has at least ${String(actual)} bytes, but its declared size is ${String(expected)}`
 		);
+		this.expected = expected;
+		this.actual = actual;
+		this.ending = ending;
 		this.name = 'NarSizeChangedError';
 	}
 }
@@ -127,13 +129,14 @@ compressed offset at which the difference was found. The NAR or its source
 changed between the two reads.
 */
 export class RecompressedNarMismatchError extends NarError {
-	constructor(
-		public readonly frame: number,
-		public readonly position: number
-	) {
+	public readonly frame: number;
+	public readonly position: number;
+	constructor(frame: number, position: number) {
 		super(
 			`The recompressed bytes of frame ${String(frame)} differ from the first read at compressed offset ${String(position)}`
 		);
+		this.frame = frame;
+		this.position = position;
 		this.name = 'RecompressedNarMismatchError';
 	}
 }
@@ -143,10 +146,12 @@ Fails `FramedNarCompressor.checkpoint` when no compressed byte follows
 `position`. A checkpoint is taken only after `hasMore` resolves to true.
 */
 export class CheckpointUnavailableError extends NarError {
-	constructor(public readonly position: number) {
+	public readonly position: number;
+	constructor(position: number) {
 		super(
 			`No compressed byte follows position ${String(position)}, so it cannot be a checkpoint`
 		);
+		this.position = position;
 		this.name = 'CheckpointUnavailableError';
 	}
 }
@@ -156,8 +161,10 @@ Fails a rewind to the frame that starts at NAR offset `offset` when the NAR
 hash has not reached that frame, so its state there is unknown.
 */
 export class NarHashStateMissingError extends NarError {
-	constructor(public readonly offset: number) {
+	public readonly offset: number;
+	constructor(offset: number) {
 		super(`The NAR hash has not reached the frame at offset ${String(offset)}`);
+		this.offset = offset;
 		this.name = 'NarHashStateMissingError';
 	}
 }
@@ -243,14 +250,18 @@ export class FramedNarCompressor {
 	private replayedNarBytes = 0;
 
 	private narReached = 0;
+	readonly #source: NarSource;
+	readonly #options: NarCompressionOptions;
 
 	readonly frames: NarFrames;
 
 	constructor(
-		private readonly source: NarSource,
+		source: NarSource,
 		narSize: number,
-		private readonly options: NarCompressionOptions = defaultNarCompression
+		options: NarCompressionOptions = defaultNarCompression
 	) {
+		this.#source = source;
+		this.#options = options;
 		this.frames = new NarFrames(narSize);
 		this.reader = new NarReader(source.open(0), narSize, 0, this.hasher);
 		this.events = frameEvents(this.reader, this.frames, 0, options)[
@@ -300,7 +311,7 @@ export class FramedNarCompressor {
 			return;
 		}
 
-		const startedAt = this.options.now();
+		const startedAt = this.#options.now();
 
 		try {
 			for (;;) {
@@ -326,7 +337,7 @@ export class FramedNarCompressor {
 				}
 			}
 		} finally {
-			this.compressionMs += this.options.now() - startedAt;
+			this.compressionMs += this.#options.now() - startedAt;
 		}
 	}
 
@@ -540,7 +551,7 @@ export class FramedNarCompressor {
 		const narStart = this.frames.narOffset(from.frame);
 		this.hasher = this.hasher.rewoundTo(narStart);
 		this.reader = new NarReader(
-			this.source.open(narStart),
+			this.#source.open(narStart),
 			this.frames.narSize,
 			narStart,
 			this.hasher
@@ -549,7 +560,7 @@ export class FramedNarCompressor {
 			this.reader,
 			this.frames,
 			from.frame,
-			this.options
+			this.#options
 		)[Symbol.asyncIterator]();
 		this.pending = undefined;
 		this.isDone = false;
@@ -632,8 +643,10 @@ of zero bytes has one empty frame.
 */
 export class NarFrames {
 	readonly lengths: readonly number[];
+	public readonly narSize: number;
 
-	constructor(readonly narSize: number) {
+	constructor(narSize: number) {
+		this.narSize = narSize;
 		const whole = Array.from(
 			{ length: Math.floor(narSize / frameSize) },
 			() => frameSize
@@ -783,6 +796,8 @@ class NarReader {
 	private pending: Uint8Array | undefined;
 
 	private total: number;
+	readonly #hasher: NarHasher;
+	public readonly narSize: number;
 
 	/**
 	Reads `source`, which starts at NAR offset `start`, and hashes every byte
@@ -790,10 +805,12 @@ class NarReader {
 	*/
 	constructor(
 		source: ByteSource,
-		readonly narSize: number,
+		narSize: number,
 		start: number,
-		private readonly hasher: NarHasher
+		hasher: NarHasher
 	) {
+		this.narSize = narSize;
+		this.#hasher = hasher;
 		this.total = start;
 		this.chunks = chunksOf(source)[Symbol.asyncIterator]();
 	}
@@ -833,7 +850,7 @@ class NarReader {
 		const bytes = chunk.subarray(0, limit);
 		this.pending = chunk.byteLength > limit ? chunk.subarray(limit) : undefined;
 		this.total += bytes.byteLength;
-		this.hasher.update(bytes);
+		this.#hasher.update(bytes);
 
 		return bytes;
 	}
@@ -879,22 +896,24 @@ class NarHasher {
 	// whose hash is read more than once (a fake, or a retry) gets the same value.
 	private finalised:
 		{ readonly hash: NixSha256Hash; readonly size: number } | undefined;
+	readonly #hash: Hash;
+	#size: number;
 
-	constructor(
-		private readonly hash: Hash = createHash('sha256'),
-		private size = 0
-	) {}
+	constructor(hash: Hash = createHash('sha256'), size = 0) {
+		this.#hash = hash;
+		this.#size = size;
+	}
 
 	update(chunk: Uint8Array): void {
-		if (this.size % frameSize === 0 && !this.frameStarts.has(this.size)) {
-			this.frameStarts.set(this.size, {
-				hash: this.hash.copy(),
-				size: this.size
+		if (this.#size % frameSize === 0 && !this.frameStarts.has(this.#size)) {
+			this.frameStarts.set(this.#size, {
+				hash: this.#hash.copy(),
+				size: this.#size
 			});
 		}
 
-		this.hash.update(chunk);
-		this.size += chunk.byteLength;
+		this.#hash.update(chunk);
+		this.#size += chunk.byteLength;
 	}
 
 	/**
@@ -936,8 +955,8 @@ class NarHasher {
 		readonly size: number;
 	} {
 		this.finalised ??= {
-			hash: NixSha256Hash.fromDigest(this.hash.digest()),
-			size: this.size
+			hash: NixSha256Hash.fromDigest(this.#hash.digest()),
+			size: this.#size
 		};
 
 		return this.finalised;

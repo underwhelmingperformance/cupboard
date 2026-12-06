@@ -238,11 +238,12 @@ class NarDecoder {
 	private readonly hash = new Sha256Stream();
 	private readonly halted = Promise.withResolvers<DecodeHalt>();
 	private readonly zstd: ZstdDecoder;
+	readonly #limit: number;
+	readonly #progress: NarVerifyProgress;
 
-	constructor(
-		private readonly limit: number,
-		private readonly progress: NarVerifyProgress
-	) {
+	constructor(limit: number, progress: NarVerifyProgress) {
+		this.#limit = limit;
+		this.#progress = progress;
 		this.zstd = new ZstdDecoder({
 			chunkSize: narChunkSize,
 			windowLogMax: maxWindowLog,
@@ -251,13 +252,13 @@ class NarDecoder {
 	}
 
 	private accept(chunk: Uint8Array): Promise<void> | undefined {
-		this.progress.narBytes += chunk.byteLength;
+		this.#progress.narBytes += chunk.byteLength;
 
-		if (this.progress.narBytes > this.limit) {
+		if (this.#progress.narBytes > this.#limit) {
 			this.halted.resolve({
 				ok: false,
 				reason: 'nar-size-mismatch',
-				actualNarSize: this.progress.narBytes
+				actualNarSize: this.#progress.narBytes
 			});
 			this.zstd.destroy();
 			return undefined;
@@ -303,13 +304,14 @@ class StallWatchdog {
 	private readonly controller = new AbortController();
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly onOuterAbort = (): void => {
-		this.controller.abort(this.outer?.reason);
+		this.controller.abort(this.#outer?.reason);
 	};
+	readonly #stallMs: number;
+	readonly #outer?: AbortSignal;
 
-	constructor(
-		private readonly stallMs: number,
-		private readonly outer?: AbortSignal
-	) {
+	constructor(stallMs: number, outer?: AbortSignal) {
+		this.#stallMs = stallMs;
+		this.#outer = outer;
 		if (outer?.aborted === true) {
 			this.onOuterAbort();
 			return;
@@ -335,7 +337,7 @@ class StallWatchdog {
 
 		this.timer = setTimeout(() => {
 			this.controller.abort(new SubrequestTimeoutError('nar.verify'));
-		}, this.stallMs);
+		}, this.#stallMs);
 	}
 
 	stop(): void {
@@ -344,7 +346,7 @@ class StallWatchdog {
 
 	dispose(): void {
 		clearTimeout(this.timer);
-		this.outer?.removeEventListener('abort', this.onOuterAbort);
+		this.#outer?.removeEventListener('abort', this.onOuterAbort);
 	}
 }
 
@@ -605,17 +607,21 @@ class CanonicalWriter implements CompressedSink<DeclaredNarVerification> {
 
 	private readonly onReceived = (): void => {
 		if (this.result === undefined) {
-			this.receiving.restart();
+			this.#receiving.restart();
 		}
 	};
+	readonly #target: CanonicalWriteTarget;
+	readonly #receiving: StallWatchdog;
 
 	constructor(
 		blobs: Pick<R2ObjectStore, 'put'>,
-		private readonly target: CanonicalWriteTarget,
+		target: CanonicalWriteTarget,
 		narSize: number,
 		canonicalPut: SubrequestHold | undefined,
-		private readonly receiving: StallWatchdog
+		receiving: StallWatchdog
 	) {
+		this.#target = target;
+		this.#receiving = receiving;
 		const stream = new FixedLengthStream(target.fileSize);
 		this.writer = stream.writable.getWriter();
 		canonicalPut?.release();
@@ -628,7 +634,7 @@ class CanonicalWriter implements CompressedSink<DeclaredNarVerification> {
 		);
 		void this.put.then((result) => {
 			this.result = result;
-			this.receiving.stop();
+			this.#receiving.stop();
 		});
 	}
 
@@ -651,7 +657,7 @@ class CanonicalWriter implements CompressedSink<DeclaredNarVerification> {
 	async write(bytes: Uint8Array, release: () => void): Promise<void> {
 		this.received += bytes.byteLength;
 
-		if (this.received >= this.target.fileSize) {
+		if (this.received >= this.#target.fileSize) {
 			this.finalChunk = { bytes, release };
 			return;
 		}

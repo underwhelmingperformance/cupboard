@@ -100,6 +100,11 @@ class RecordingStore implements Pick<
 	| 'unreachableSubstituters'
 > {
 	private missingIndex = 0;
+	readonly #missing: NixMissingPartition | readonly NixMissingPartition[];
+	readonly #substitutable: readonly string[];
+	readonly #valid: readonly string[];
+	readonly #unreachable: readonly UnreachableSubstituter[];
+	readonly #substitutableInfos: readonly NixSubstitutablePathInfo[];
 
 	readonly missingCalls: (readonly string[])[] = [];
 	readonly substitutableInfoCalls: (readonly string[])[] = [];
@@ -107,21 +112,28 @@ class RecordingStore implements Pick<
 	readonly validCalls: (readonly string[])[] = [];
 
 	constructor(
-		private readonly missing:
+		missing:
 			NixMissingPartition | readonly NixMissingPartition[] = emptyMissing(),
-		private readonly substitutable: readonly string[] = [],
-		private readonly valid: readonly string[] = [],
-		private readonly unreachable: readonly UnreachableSubstituter[] = [],
-		private readonly substitutableInfos: readonly NixSubstitutablePathInfo[] = []
-	) {}
+		substitutable: readonly string[] = [],
+		valid: readonly string[] = [],
+		unreachable: readonly UnreachableSubstituter[] = [],
+		substitutableInfos: readonly NixSubstitutablePathInfo[] = []
+	) {
+		this.#missing = missing;
+		this.#substitutable = substitutable;
+		this.#valid = valid;
+		this.#unreachable = unreachable;
+		this.#substitutableInfos = substitutableInfos;
+	}
 
 	unreachableSubstituters(): Promise<readonly UnreachableSubstituter[]> {
-		return Promise.resolve(this.unreachable);
+		return Promise.resolve(this.#unreachable);
 	}
 
 	queryMissing(targets: readonly string[]): Promise<NixMissingPartition> {
 		this.missingCalls.push(targets);
-		const answers = 'willBuild' in this.missing ? [this.missing] : this.missing;
+		const answers =
+			'willBuild' in this.#missing ? [this.#missing] : this.#missing;
 		const answer = answers[this.missingIndex] ?? answers.at(-1);
 		this.missingIndex += 1;
 
@@ -135,7 +147,7 @@ class RecordingStore implements Pick<
 
 		const requested = new Set(paths);
 		return Promise.resolve(
-			this.substitutable.filter((storePath) => requested.has(storePath))
+			this.#substitutable.filter((storePath) => requested.has(storePath))
 		);
 	}
 
@@ -146,7 +158,7 @@ class RecordingStore implements Pick<
 		const requested = new Set(paths);
 
 		return Promise.resolve(
-			this.substitutableInfos.filter((info) => requested.has(info.storePath))
+			this.#substitutableInfos.filter((info) => requested.has(info.storePath))
 		);
 	}
 
@@ -155,7 +167,7 @@ class RecordingStore implements Pick<
 		const requested = new Set(paths);
 
 		return Promise.resolve(
-			this.valid.filter((storePath) => requested.has(storePath))
+			this.#valid.filter((storePath) => requested.has(storePath))
 		);
 	}
 }

@@ -101,22 +101,24 @@ class PausableByteSource {
 }
 
 class CloseCancellableTransport implements NixDaemonTransport {
-	constructor(
-		private readonly transport: NixDaemonTransport,
-		private readonly cancelOperation: () => void
-	) {}
+	readonly #transport: NixDaemonTransport;
+	readonly #cancelOperation: () => void;
+	constructor(transport: NixDaemonTransport, cancelOperation: () => void) {
+		this.#transport = transport;
+		this.#cancelOperation = cancelOperation;
+	}
 
 	write(bytes: Uint8Array): Promise<void> {
-		return this.transport.write(bytes);
+		return this.#transport.write(bytes);
 	}
 
 	read(byteLength: number): Promise<Uint8Array> {
-		return this.transport.read(byteLength);
+		return this.#transport.read(byteLength);
 	}
 
 	async close(): Promise<void> {
-		this.cancelOperation();
-		await this.transport.close();
+		this.#cancelOperation();
+		await this.#transport.close();
 	}
 }
 
@@ -138,11 +140,14 @@ interface ScriptedDaemonResponses {
 class ScriptedDaemonTransport implements NixDaemonTransport {
 	private readonly pending: Buffer[] = [];
 	private writeCount = 0;
+	readonly #responses: ScriptedDaemonResponses;
 
 	readonly readsByWrite = new Map<number, number[]>();
 	closed = false;
 
-	constructor(private readonly responses: ScriptedDaemonResponses) {}
+	constructor(responses: ScriptedDaemonResponses) {
+		this.#responses = responses;
+	}
 
 	private responseForWrite(): Buffer | undefined {
 		if (this.writeCount === 1) {
@@ -153,20 +158,20 @@ class ScriptedDaemonTransport implements NixDaemonTransport {
 		}
 
 		if (this.writeCount === 2) {
-			return this.responses.features ?? stringSetFrame([]);
+			return this.#responses.features ?? stringSetFrame([]);
 		}
 
 		if (this.writeCount === 3) {
-			return this.responses.postHandshake ?? postHandshakeFrame('2.33.3');
+			return this.#responses.postHandshake ?? postHandshakeFrame('2.33.3');
 		}
 
 		if (this.writeCount === 4) {
 			return integerFrame(stderrLast);
 		}
 
-		return Buffer.isBuffer(this.responses.operation)
-			? this.responses.operation
-			: this.responses.operation[this.writeCount - 5];
+		return Buffer.isBuffer(this.#responses.operation)
+			? this.#responses.operation
+			: this.#responses.operation[this.writeCount - 5];
 	}
 
 	write(): Promise<void> {

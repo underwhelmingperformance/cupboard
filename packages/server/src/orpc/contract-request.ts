@@ -145,12 +145,14 @@ leaves the original body unread, so a later route can read it.
 export class ContractRequest {
 	#isTooLarge = false;
 	readonly request: Request;
+	public readonly maximumBytes: number;
 
 	constructor(
 		original: Request,
 		authenticate: () => Promise<unknown>,
-		readonly maximumBytes: number
+		maximumBytes: number
 	) {
+		this.maximumBytes = maximumBytes;
 		this.request =
 			original.body === null
 				? original

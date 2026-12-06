@@ -25,8 +25,10 @@ export interface NativeEvaluationDependencies {
 }
 
 class EvaluationSignalError extends CodedError {
-	constructor(readonly signal: 'SIGINT' | 'SIGTERM') {
+	public readonly signal: 'SIGINT' | 'SIGTERM';
+	constructor(signal: 'SIGINT' | 'SIGTERM') {
 		super(`Target manifest evaluation cancelled by ${signal}.`);
+		this.signal = signal;
 		this.name = 'EvaluationSignalError';
 	}
 	override get exitCode(): number {

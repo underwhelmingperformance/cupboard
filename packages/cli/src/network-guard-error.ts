@@ -18,13 +18,14 @@ that module installs the guard as a top-level side effect and exports
 nothing, as a Vitest setup file should.
 */
 export class NonLoopbackConnectionError extends Error {
-	constructor(
-		public readonly origin: string | undefined,
-		public readonly destination: RefusedDestination
-	) {
+	public readonly origin: string | undefined;
+	public readonly destination: RefusedDestination;
+	constructor(origin: string | undefined, destination: RefusedDestination) {
 		super(
 			`${describeOrigin(origin)} tried to connect to ${describeDestination(destination)}. CLI tests cannot connect beyond the loopback interface: serve the fixture from 127.0.0.1 or a unix socket, or stub the client.`
 		);
+		this.origin = origin;
+		this.destination = destination;
 		this.name = 'NonLoopbackConnectionError';
 	}
 }

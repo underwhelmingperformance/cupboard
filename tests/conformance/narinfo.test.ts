@@ -351,8 +351,10 @@ const stricterCases: readonly NarinfoCase[] = [
 ];
 
 class ConflictingCasesError extends Error {
-	constructor(public readonly caseName: string) {
+	public readonly caseName: string;
+	constructor(caseName: string) {
 		super('two different cases have the same name');
+		this.caseName = caseName;
 		this.name = 'ConflictingCasesError';
 	}
 }

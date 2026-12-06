@@ -7,13 +7,17 @@ export interface NixConfigOptions {
 }
 
 export class NixConfig {
+	readonly #options: NixConfigOptions;
 	readonly substituters: readonly URL[];
+	public readonly publicKey: string;
 
 	constructor(
 		substituters: URL | readonly URL[],
-		public readonly publicKey: string,
-		private readonly options: NixConfigOptions = {}
+		publicKey: string,
+		options: NixConfigOptions = {}
 	) {
+		this.publicKey = publicKey;
+		this.#options = options;
 		this.substituters =
 			substituters instanceof URL ? [substituters] : substituters;
 	}
@@ -30,9 +34,9 @@ export class NixConfig {
 		return [
 			`extra-substituters = ${substituters.join(' ')}`,
 			`extra-trusted-public-keys = ${trustedPublicKeys.join(' ')}`,
-			...(this.options.netrcFile === undefined
+			...(this.#options.netrcFile === undefined
 				? []
-				: [`netrc-file = ${this.options.netrcFile}`]),
+				: [`netrc-file = ${this.#options.netrcFile}`]),
 			''
 		].join('\n');
 	}

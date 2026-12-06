@@ -1734,6 +1734,7 @@ class UploadCancelledError extends Error {
 }
 
 class RecordingObserver implements NarUploadObserver {
+	readonly #afterRetry?: () => void;
 	bytes = 0;
 
 	readonly parts: NarPartReport[] = [];
@@ -1754,7 +1755,7 @@ class RecordingObserver implements NarUploadObserver {
 
 	readonly onRetry = (report: NarRetryReport): void => {
 		this.retries.push(report);
-		this.afterRetry?.();
+		this.#afterRetry?.();
 	};
 
 	readonly onRecompression = (report: NarRecompressionReport): void => {
@@ -1765,7 +1766,9 @@ class RecordingObserver implements NarUploadObserver {
 		this.padding.push(report);
 	};
 
-	constructor(private readonly afterRetry?: () => void) {}
+	constructor(afterRetry?: () => void) {
+		this.#afterRetry = afterRetry;
+	}
 }
 
 /**

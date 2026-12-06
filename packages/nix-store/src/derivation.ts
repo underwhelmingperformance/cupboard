@@ -390,11 +390,14 @@ const escapedCharacters = new Map([
 
 class ATermReader {
 	private offset = 0;
+	readonly #text: string;
 
-	constructor(private readonly text: string) {}
+	constructor(text: string) {
+		this.#text = text;
+	}
 
 	private expect(literal: string): void {
-		if (!this.text.startsWith(literal, this.offset)) {
+		if (!this.#text.startsWith(literal, this.offset)) {
 			throw new MalformedDerivationError(
 				`expected '${literal}' at offset ${String(this.offset)}`
 			);
@@ -409,7 +412,7 @@ class ATermReader {
 		let value = '';
 
 		for (;;) {
-			const character = this.text[this.offset];
+			const character = this.#text[this.offset];
 
 			if (character === undefined) {
 				throw new MalformedDerivationError('an unterminated string');
@@ -426,7 +429,7 @@ class ATermReader {
 				continue;
 			}
 
-			const escaped = this.text[this.offset];
+			const escaped = this.#text[this.offset];
 
 			if (escaped === undefined) {
 				throw new MalformedDerivationError('an unterminated escape');
@@ -440,7 +443,7 @@ class ATermReader {
 	private readSequence(close: string): readonly ATermValue[] {
 		const values: ATermValue[] = [];
 
-		if (this.text.startsWith(close, this.offset)) {
+		if (this.#text.startsWith(close, this.offset)) {
 			this.offset += close.length;
 
 			return values;
@@ -449,7 +452,7 @@ class ATermReader {
 		for (;;) {
 			values.push(this.readValue());
 
-			const separator = this.text[this.offset];
+			const separator = this.#text[this.offset];
 			this.offset += 1;
 
 			if (separator === close) {
@@ -465,7 +468,7 @@ class ATermReader {
 	}
 
 	private readValue(): ATermValue {
-		const character = this.text[this.offset];
+		const character = this.#text[this.offset];
 
 		if (character === '"') {
 			return this.readString();

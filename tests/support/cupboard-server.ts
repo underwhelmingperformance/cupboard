@@ -114,12 +114,16 @@ type TestServerStartStage =
 	| 'tenant-provisioning';
 
 export class CupboardTestServerStartError extends Error {
+	public readonly stage: TestServerStartStage;
+	public readonly cleanupErrors: readonly unknown[];
 	constructor(
-		readonly stage: TestServerStartStage,
+		stage: TestServerStartStage,
 		cause: unknown,
-		readonly cleanupErrors: readonly unknown[]
+		cleanupErrors: readonly unknown[]
 	) {
 		super(`Test server startup failed during ${stage}`, { cause });
+		this.stage = stage;
+		this.cleanupErrors = cleanupErrors;
 		this.name = 'CupboardTestServerStartError';
 	}
 }
@@ -405,20 +409,39 @@ export class CupboardTestServer {
 	}
 
 	private s3: Promise<FakeS3> | undefined;
+	readonly #worker: Miniflare;
+	readonly #bindings: WorkerBindings;
+	readonly #server: Server;
+	readonly #commitCounters: CommitSessionCounters;
+	public readonly url: URL;
+	public readonly issuer: StubOidcIssuer;
+	public readonly requests: readonly {
+		method: string;
+		path: string;
+		status: number;
+	}[];
 
 	private constructor(
-		readonly url: URL,
-		readonly issuer: StubOidcIssuer,
-		private readonly worker: Miniflare,
-		private readonly bindings: WorkerBindings,
-		private readonly server: Server,
-		private readonly commitCounters: CommitSessionCounters,
-		readonly requests: readonly {
+		url: URL,
+		issuer: StubOidcIssuer,
+		worker: Miniflare,
+		bindings: WorkerBindings,
+		server: Server,
+		commitCounters: CommitSessionCounters,
+		requests: readonly {
 			method: string;
 			path: string;
 			status: number;
 		}[]
-	) {}
+	) {
+		this.url = url;
+		this.issuer = issuer;
+		this.requests = requests;
+		this.#worker = worker;
+		this.#bindings = bindings;
+		this.#server = server;
+		this.#commitCounters = commitCounters;
+	}
 
 	private objectStore(): Promise<FakeS3> {
 		this.s3 ??= FakeS3.start({
@@ -496,10 +519,10 @@ export class CupboardTestServer {
 	*/
 	get commitSessions(): CommitSessionObservations {
 		return {
-			upgrades: this.commitCounters.upgrades,
-			creditFrames: this.commitCounters.creditFrames,
-			queuedFrames: this.commitCounters.queuedFrames,
-			abandonedUpgrades: this.commitCounters.abandonedUpgrades
+			upgrades: this.#commitCounters.upgrades,
+			creditFrames: this.#commitCounters.creditFrames,
+			queuedFrames: this.#commitCounters.queuedFrames,
+			abandonedUpgrades: this.#commitCounters.abandonedUpgrades
 		};
 	}
 
@@ -531,7 +554,7 @@ export class CupboardTestServer {
 	framing that workerd chose for the entry Worker's response.
 	*/
 	dispatchGet(url: URL): Promise<MiniflareResponse> {
-		return this.worker.dispatchFetch(url.href);
+		return this.#worker.dispatchFetch(url.href);
 	}
 
 	/**
@@ -539,7 +562,7 @@ export class CupboardTestServer {
 	returns its result once processing finishes.
 	*/
 	processGithubWebhookDelivery(message: unknown): Promise<unknown> {
-		return this.bindings.processGithubWebhookDelivery(fixtureTenant, message);
+		return this.#bindings.processGithubWebhookDelivery(fixtureTenant, message);
 	}
 
 	/**
@@ -548,20 +571,20 @@ export class CupboardTestServer {
 	with `isMaintenanceQueueCaptured`.
 	*/
 	nextMaintenanceQueueMessage(): Promise<unknown> {
-		return this.bindings.nextMaintenanceQueueMessage();
+		return this.#bindings.nextMaintenanceQueueMessage();
 	}
 
 	withManualAlarms<T>(
 		use: (runAlarmPass: () => Promise<void>) => Promise<T>
 	): Promise<T> {
 		return withManualAlarmControl(
-			this.bindings.manualAlarms(fixtureTenant),
+			this.#bindings.manualAlarms(fixtureTenant),
 			use
 		);
 	}
 
 	isManualAlarmFenceOpen(): Promise<boolean> {
-		return this.bindings.manualAlarms(fixtureTenant).isManualAlarmFenceOpen();
+		return this.#bindings.manualAlarms(fixtureTenant).isManualAlarmFenceOpen();
 	}
 
 	/**
@@ -645,7 +668,7 @@ export class CupboardTestServer {
 	}
 
 	async stageObject(r2Key: string, bytes: Uint8Array): Promise<void> {
-		await this.bindings.bucket().put(r2Key, bytes, {
+		await this.#bindings.bucket().put(r2Key, bytes, {
 			sha256: createHash('sha256').update(bytes).digest('hex')
 		});
 	}
@@ -711,7 +734,7 @@ export class CupboardTestServer {
 	}): Promise<void> {
 		const now = new Date();
 
-		await this.bindings
+		await this.#bindings
 			.database('CONTROL_DB')
 			.prepare(
 				'INSERT INTO control_trust (id, issuer, audience, claims_json, created_at) VALUES (?, ?, ?, ?, ?)'
@@ -728,8 +751,8 @@ export class CupboardTestServer {
 
 	async stop(): Promise<void> {
 		await Promise.all([
-			closeServer(this.server),
-			this.worker.dispose(),
+			closeServer(this.#server),
+			this.#worker.dispose(),
 			this.issuer.stop(),
 			stopObjectStore(this.s3)
 		]);
@@ -737,31 +760,34 @@ export class CupboardTestServer {
 }
 
 export class TokenExchangeFailedError extends Error {
-	constructor(
-		public readonly status: number,
-		public readonly body: string
-	) {
+	public readonly status: number;
+	public readonly body: string;
+	constructor(status: number, body: string) {
 		super(`Token exchange failed with ${String(status)}: ${body}`);
+		this.status = status;
+		this.body = body;
 		this.name = 'TokenExchangeFailedError';
 	}
 }
 
 export class TenantProvisionFailedError extends Error {
-	constructor(
-		public readonly status: number,
-		public readonly body: string
-	) {
+	public readonly status: number;
+	public readonly body: string;
+	constructor(status: number, body: string) {
 		super(`Tenant provisioning failed with ${String(status)}: ${body}`);
+		this.status = status;
+		this.body = body;
 		this.name = 'TenantProvisionFailedError';
 	}
 }
 
 class InstanceInitialisationFailedError extends Error {
-	constructor(
-		public readonly status: number,
-		public readonly body: string
-	) {
+	public readonly status: number;
+	public readonly body: string;
+	constructor(status: number, body: string) {
 		super(`Instance initialisation failed with ${String(status)}: ${body}`);
+		this.status = status;
+		this.body = body;
 		this.name = 'InstanceInitialisationFailedError';
 	}
 }
@@ -1238,8 +1264,10 @@ class LocalServerAddressUnavailableError extends Error {
 }
 
 class InvalidLocalUrlError extends Error {
-	constructor(public readonly url: URL) {
+	public readonly url: URL;
+	constructor(url: URL) {
 		super(`Invalid local server URL: ${url.href}`);
+		this.url = url;
 		this.name = 'InvalidLocalUrlError';
 	}
 }

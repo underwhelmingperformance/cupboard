@@ -47,7 +47,10 @@ Stores the idle lifetimes of named caches and decides when each cache is due
 to close. The callers close the caches.
 */
 export class IdleCloseService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	/**
 	Gives the cache an idle lifetime of `seconds`. The lifetime counts from
@@ -58,7 +61,7 @@ export class IdleCloseService {
 	async set(
 		cacheId: CacheId,
 		seconds: IdleCloseSeconds,
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): Promise<void> {
 		await this.arm(this.write(cacheId, seconds, database));
 	}
@@ -70,7 +73,7 @@ export class IdleCloseService {
 	write(
 		cacheId: CacheId,
 		seconds: IdleCloseSeconds,
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): IsoTimestamp {
 		const created = database
 			.select({ createdAt: schema.cacheIdentities.createdAt })
@@ -103,10 +106,10 @@ export class IdleCloseService {
 	}
 
 	async arm(dueAt: IsoTimestamp): Promise<void> {
-		await armAlarmNoLaterThan(this.context.ctx.storage, Date.parse(dueAt));
+		await armAlarmNoLaterThan(this.#context.ctx.storage, Date.parse(dueAt));
 	}
 
-	clear(cacheId: CacheId, database: SchemaWriter = this.context.db): void {
+	clear(cacheId: CacheId, database: SchemaWriter = this.#context.db): void {
 		database
 			.delete(schema.cacheIdleClose)
 			.where(eq(schema.cacheIdleClose.cacheId, cacheId))
@@ -122,7 +125,7 @@ export class IdleCloseService {
 	renew(
 		cacheId: CacheId,
 		now: Date,
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): void {
 		const nowIso = isoTimestamp(now);
 		const renewed = sql<IsoTimestamp>`strftime(${isoFormat}, ${nowIso}, ${schema.cacheIdleClose.idleSeconds} || ' seconds')`;
@@ -164,7 +167,7 @@ export class IdleCloseService {
 	async resume(
 		cacheId: CacheId,
 		now: Date,
-		database: SchemaWriter = this.context.db
+		database: SchemaWriter = this.#context.db
 	): Promise<void> {
 		const row = database
 			.update(schema.cacheIdleClose)
@@ -178,7 +181,7 @@ export class IdleCloseService {
 
 		if (row?.dueAt !== undefined && row.dueAt !== null) {
 			await armAlarmNoLaterThan(
-				this.context.ctx.storage,
+				this.#context.ctx.storage,
 				Date.parse(row.dueAt)
 			);
 		}
@@ -189,7 +192,7 @@ export class IdleCloseService {
 	or undefined when no open cache has an idle lifetime.
 	*/
 	nextDueAt(): number | undefined {
-		const earliest = this.context.db
+		const earliest = this.#context.db
 			.select({ dueAt: min(schema.cacheIdleClose.dueAt) })
 			.from(schema.cacheIdleClose)
 			.where(isNotNull(schema.cacheIdleClose.dueAt))
@@ -206,7 +209,7 @@ export class IdleCloseService {
 	dueCaches(now: Date, limit: number): CacheId[] {
 		const nowIso = isoTimestamp(now);
 
-		return this.context.db
+		return this.#context.db
 			.select({ cacheId: schema.cacheIdleClose.cacheId })
 			.from(schema.cacheIdleClose)
 			.where(
@@ -230,7 +233,7 @@ export class IdleCloseService {
 			return new Map();
 		}
 
-		const rows = this.context.db
+		const rows = this.#context.db
 			.select()
 			.from(schema.cacheIdleClose)
 			.where(inArray(schema.cacheIdleClose.cacheId, jsonValueList(cacheIds)))

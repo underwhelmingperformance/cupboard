@@ -34,12 +34,11 @@ export async function issueGithubReadCredential(
 	input: IssueGithubReadCredentialInput
 ): Promise<ReadCredentialLease> {
 	const requestedAtMs = (input.now ?? Date.now)();
-	const client = new CupboardClient(
-		input.tenantUrl,
-		input.fetcher,
-		input.cache ?? { kind: 'default' },
-		input.signal
-	);
+	const client = new CupboardClient(input.tenantUrl, {
+		fetcher: input.fetcher,
+		cache: input.cache ?? { kind: 'default' },
+		signal: input.signal
+	});
 	const subject = await fetchGithubOidcToken({
 		audience: input.audience,
 		...(input.signal !== undefined && { signal: input.signal }),

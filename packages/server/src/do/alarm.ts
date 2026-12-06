@@ -51,14 +51,17 @@ scheduler would arm an immediate alarm for it, and two stalled passes would
 keep waking each other.
 */
 export class MaintenanceRetrySchedule {
-	constructor(private readonly storage: DurableObjectStorage) {}
+	readonly #storage: DurableObjectStorage;
+	constructor(storage: DurableObjectStorage) {
+		this.#storage = storage;
+	}
 
 	/**
 	The time before which the pass must not run again, or `undefined` when it
 	may run now.
 	*/
 	async notBefore(key: string): Promise<number | undefined> {
-		return this.storage.get<number>(maintenanceRetryKey(key));
+		return this.#storage.get<number>(maintenanceRetryKey(key));
 	}
 
 	/**
@@ -73,7 +76,7 @@ export class MaintenanceRetrySchedule {
 		const storageKey = maintenanceRetryKey(key);
 
 		await (progress === 'progressed'
-			? this.storage.delete(storageKey)
-			: this.storage.put(storageKey, now + noProgressRetryMs));
+			? this.#storage.delete(storageKey)
+			: this.#storage.put(storageKey, now + noProgressRetryMs));
 	}
 }

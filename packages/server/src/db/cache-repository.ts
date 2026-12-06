@@ -53,7 +53,10 @@ Reads and writes the `cache_identity` rows that hold each cache's scope,
 access and surrogate key.
 */
 export class CacheRepository {
-	constructor(private readonly database: SchemaDatabase) {}
+	readonly #database: SchemaDatabase;
+	constructor(database: SchemaDatabase) {
+		this.#database = database;
+	}
 
 	private resolved(row: CacheIdentityRow): ResolvedCache {
 		return {
@@ -72,7 +75,7 @@ export class CacheRepository {
 	gets an identity of its own.
 	*/
 	resolve(scope: CacheScope): ResolvedCache | undefined {
-		const row = this.database
+		const row = this.#database
 			.select(identityColumns)
 			.from(schema.cacheIdentities)
 			.where(
@@ -104,7 +107,7 @@ export class CacheRepository {
 	Every live cache of the tenant, in identity order.
 	*/
 	live(): ResolvedCache[] {
-		return this.database
+		return this.#database
 			.select(identityColumns)
 			.from(schema.cacheIdentities)
 			.where(isNull(schema.cacheIdentities.deletedAt))
@@ -119,7 +122,7 @@ export class CacheRepository {
 	deletion, and the check reads that one row.
 	*/
 	wasDeletedSince(scope: CacheScope, since: Date): boolean {
-		const newest = this.database
+		const newest = this.#database
 			.select({ deletedAt: schema.cacheIdentities.deletedAt })
 			.from(schema.cacheIdentities)
 			.where(
@@ -150,7 +153,7 @@ export class CacheRepository {
 		scope: CacheScope,
 		generation: CacheGeneration
 	): boolean {
-		const deleted = this.database
+		const deleted = this.#database
 			.select({ id: schema.cacheIdentities.id })
 			.from(schema.cacheIdentities)
 			.where(
@@ -176,7 +179,7 @@ export class CacheRepository {
 	build is keyed by name and is resumed through this lookup.
 	*/
 	lastDeleted(scope: CacheScope): ResolvedCache | undefined {
-		const row = this.database
+		const row = this.#database
 			.select(identityColumns)
 			.from(schema.cacheIdentities)
 			.where(
@@ -197,7 +200,7 @@ export class CacheRepository {
 	}
 
 	create(scope: CacheScope, configuration: CacheCreation): ResolvedCache {
-		const created = this.database
+		const created = this.#database
 			.insert(schema.cacheIdentities)
 			.values({
 				kind: scope.kind,
@@ -231,7 +234,7 @@ export class CacheRepository {
 			throw new CacheIdentityMissingError(scope);
 		}
 
-		this.database
+		this.#database
 			.insert(schema.cacheIdentities)
 			.values({
 				kind: 'named',
@@ -251,7 +254,7 @@ export class CacheRepository {
 			return cache;
 		}
 
-		this.database
+		this.#database
 			.update(schema.cacheIdentities)
 			.set({ access })
 			.where(eq(schema.cacheIdentities.id, cache.id))
@@ -268,7 +271,7 @@ export class CacheRepository {
 	The cache identified by a row's `cache_id`, including deleted caches.
 	*/
 	resolvedForId(id: ResolvedCache['id']): ResolvedCache {
-		const row = this.database
+		const row = this.#database
 			.select(identityColumns)
 			.from(schema.cacheIdentities)
 			.where(eq(schema.cacheIdentities.id, id))
@@ -288,7 +291,7 @@ export class CacheRepository {
 	*/
 	isRemoved(id: ResolvedCache['id']): boolean {
 		return (
-			this.database
+			this.#database
 				.select({ id: schema.cacheIdentities.id })
 				.from(schema.cacheIdentities)
 				.where(
@@ -322,7 +325,7 @@ export class CacheRepository {
 		cache: ResolvedCache,
 		generation: CacheGeneration
 	): ResolvedCache {
-		this.database
+		this.#database
 			.update(schema.cacheIdentities)
 			.set({ generation })
 			.where(

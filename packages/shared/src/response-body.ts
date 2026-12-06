@@ -45,17 +45,25 @@ export interface BoundedFetchResponseOptions {
 export type RemoteBodySizeSource = 'declared' | 'received';
 
 export class RemoteBodyTooLargeError extends Error {
+	public readonly description: string;
+	public readonly maximumBytes: number;
+	public readonly observedBytes: number;
+	public readonly sizeSource: RemoteBodySizeSource;
 	constructor(
-		public readonly description: string,
-		public readonly maximumBytes: number,
-		public readonly observedBytes: number,
-		public readonly sizeSource: RemoteBodySizeSource = 'received'
+		description: string,
+		maximumBytes: number,
+		observedBytes: number,
+		sizeSource: RemoteBodySizeSource = 'received'
 	) {
 		super(
 			sizeSource === 'declared'
 				? `${description} declared ${String(observedBytes)} bytes, above the ${String(maximumBytes)}-byte limit`
 				: `${description} exceeded the ${String(maximumBytes)}-byte limit after receiving ${String(observedBytes)} bytes`
 		);
+		this.description = description;
+		this.maximumBytes = maximumBytes;
+		this.observedBytes = observedBytes;
+		this.sizeSource = sizeSource;
 		this.name = 'RemoteBodyTooLargeError';
 	}
 }

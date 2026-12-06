@@ -34,22 +34,25 @@ ESLint's exit status when linting could not finish.
 const fatalStatus = 2;
 
 export class MisorderedLintScopeError extends Error {
-	constructor(
-		readonly scope: string,
-		readonly containingScope: string
-	) {
+	public readonly scope: string;
+	public readonly containingScope: string;
+	constructor(scope: string, containingScope: string) {
 		super(
 			`Lint scope ${scope} is listed after ${containingScope}, which contains it`
 		);
+		this.scope = scope;
+		this.containingScope = containingScope;
 		this.name = 'MisorderedLintScopeError';
 	}
 }
 
 export class UnsupportedLintArgumentError extends Error {
-	constructor(readonly argument: string) {
+	public readonly argument: string;
+	constructor(argument: string) {
 		super(
 			`The lint script accepts only ${[...scopeIndependentOptions].join(', ')}, not ${argument}`
 		);
+		this.argument = argument;
 		this.name = 'UnsupportedLintArgumentError';
 	}
 }
@@ -59,11 +62,10 @@ One ESLint process: a scope, minus the scopes nested inside it.
 */
 export class LintRun {
 	readonly ignorePatterns: readonly string[];
+	public readonly scope: string;
 
-	constructor(
-		readonly scope: string,
-		nestedScopes: readonly string[]
-	) {
+	constructor(scope: string, nestedScopes: readonly string[]) {
+		this.scope = scope;
 		this.ignorePatterns = nestedScopes.map((nested) => `${nested}/`);
 	}
 

@@ -78,21 +78,25 @@ interface SetQuotaOptions {
 }
 
 class QuotaBytesSelectionError extends CliUsageError {
-	constructor(readonly selection: 'missing' | 'multiple') {
+	public readonly selection: 'missing' | 'multiple';
+	constructor(selection: 'missing' | 'multiple') {
 		super(
 			selection === 'missing'
 				? 'Pass a quota in bytes as the positional argument or with --quota-bytes.'
 				: 'Pass the quota once: use either the positional bytes argument or --quota-bytes.'
 		);
+		this.selection = selection;
 		this.name = 'QuotaBytesSelectionError';
 	}
 }
 
 export class InvalidQuotaBytesError extends CliUsageError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(
 			`Invalid quota bytes: ${value}. Pass a non-negative integer in bytes, such as 1048576 (at most ${String(Number.MAX_SAFE_INTEGER)}).`
 		);
+		this.value = value;
 		this.name = 'InvalidQuotaBytesError';
 	}
 }

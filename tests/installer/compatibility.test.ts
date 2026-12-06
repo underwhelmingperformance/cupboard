@@ -83,11 +83,12 @@ class LoopbackSsh {
 	readonly otherKey: string;
 	readonly commands: string;
 	readonly outputLock: string;
+	public readonly directory: string;
+	public readonly port: number;
 
-	constructor(
-		readonly directory: string,
-		readonly port: number
-	) {
+	constructor(directory: string, port: number) {
+		this.directory = directory;
+		this.port = port;
 		this.identity = path.join(directory, 'identity');
 		this.hostKey = path.join(directory, 'host-key');
 		this.otherKey = path.join(directory, 'other-key');

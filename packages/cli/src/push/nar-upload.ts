@@ -83,14 +83,22 @@ the HTTP status of the store's response, and is `undefined` when the
 connection failed before a response arrived.
 */
 export class ObjectStoreRequestError extends Error {
+	public readonly operation: ObjectStoreOperation;
+	public readonly isRetryable: boolean;
+	public readonly reason: string;
+	public readonly status: number | undefined;
 	constructor(
-		public readonly operation: ObjectStoreOperation,
-		public readonly isRetryable: boolean,
-		public readonly reason: string,
-		public readonly status: number | undefined,
+		operation: ObjectStoreOperation,
+		isRetryable: boolean,
+		reason: string,
+		status: number | undefined,
 		options?: ErrorOptions
 	) {
 		super(`${operation} failed: ${reason}`, options);
+		this.operation = operation;
+		this.isRetryable = isRetryable;
+		this.reason = reason;
+		this.status = status;
 		this.name = 'ObjectStoreRequestError';
 	}
 }
@@ -110,14 +118,20 @@ parts that were sent. `found` is the object at `key`, or `undefined` when
 there is none.
 */
 export class UnverifiedMultipartUploadError extends Error {
+	public readonly key: string;
+	public readonly expected: StoredObject;
+	public readonly found: StoredObject | undefined;
 	constructor(
-		public readonly key: string,
-		public readonly expected: StoredObject,
-		public readonly found: StoredObject | undefined
+		key: string,
+		expected: StoredObject,
+		found: StoredObject | undefined
 	) {
 		super(
 			`The multipart upload of ${key} may not have completed: the stored object does not match the parts that were sent`
 		);
+		this.key = key;
+		this.expected = expected;
+		this.found = found;
 		this.name = 'UnverifiedMultipartUploadError';
 	}
 }
@@ -394,15 +408,21 @@ class AttemptBody implements AsyncIterable<Uint8Array> {
 	private lastProducedAt: number;
 
 	private failure: unknown;
+	readonly #outer: AbortSignal;
+	readonly #now: () => number;
+	readonly #onChunk: (bytes: number) => void;
 
 	readonly signal: AbortSignal;
 
 	constructor(
 		source: AsyncIterable<Uint8Array>,
-		private readonly outer: AbortSignal,
-		private readonly now: () => number,
-		private readonly onChunk: (bytes: number) => void
+		outer: AbortSignal,
+		now: () => number,
+		onChunk: (bytes: number) => void
 	) {
+		this.#outer = outer;
+		this.#now = now;
+		this.#onChunk = onChunk;
 		this.signal = AbortSignal.any([outer, this.controller.signal]);
 		this.iterator = source[Symbol.asyncIterator]();
 		this.lastProducedAt = now();
@@ -413,8 +433,8 @@ class AttemptBody implements AsyncIterable<Uint8Array> {
 			const next = await this.iterator.next();
 
 			if (next.done !== true) {
-				this.lastProducedAt = this.now();
-				this.onChunk(next.value.byteLength);
+				this.lastProducedAt = this.#now();
+				this.#onChunk(next.value.byteLength);
 			}
 
 			return next;
@@ -436,7 +456,7 @@ class AttemptBody implements AsyncIterable<Uint8Array> {
 	How long the body has gone without producing a chunk.
 	*/
 	idleMs(): number {
-		return this.now() - this.lastProducedAt;
+		return this.#now() - this.lastProducedAt;
 	}
 
 	[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
@@ -464,7 +484,7 @@ class AttemptBody implements AsyncIterable<Uint8Array> {
 	*/
 	async stop(): Promise<void> {
 		try {
-			await abortable(this.pulling, this.outer);
+			await abortable(this.pulling, this.#outer);
 		} catch (error) {
 			this.abandon();
 			throw error;
@@ -543,6 +563,7 @@ failure that another attempt can fix.
 */
 class RequestSender {
 	private readonly backoff: Backoff;
+	readonly #counts: TransferCounts;
 
 	readonly observer: NarUploadObserver;
 
@@ -550,10 +571,8 @@ class RequestSender {
 
 	readonly now: () => number;
 
-	constructor(
-		options: RequestOptions,
-		private readonly counts: TransferCounts
-	) {
+	constructor(options: RequestOptions, counts: TransferCounts) {
+		this.#counts = counts;
 		this.observer = options.observer ?? {};
 		this.signal = options.signal ?? new AbortController().signal;
 		this.now = options.now ?? (() => performance.now());
@@ -582,7 +601,7 @@ class RequestSender {
 				this.signal,
 				this.now,
 				(bytes) => {
-					this.counts.countHanded(bytes);
+					this.#counts.countHanded(bytes);
 				}
 			);
 
@@ -707,7 +726,7 @@ class RequestSender {
 	}
 
 	retried(target: NarRequestTarget, attempt: number, reason: string): void {
-		this.counts.countRetry();
+		this.#counts.countRetry();
 		this.observer.onRetry?.({ target, attempt, reason });
 	}
 }
@@ -748,14 +767,18 @@ class NarUpload {
 	private recompression: Recompression | undefined;
 
 	private storedBytes = 0;
+	readonly #store: ObjectStore;
+	readonly #key: string;
 
 	constructor(
-		private readonly store: ObjectStore,
-		private readonly key: string,
+		store: ObjectStore,
+		key: string,
 		source: NarSource,
 		narSize: number,
 		options: NarUploadOptions
 	) {
+		this.#store = store;
+		this.#key = key;
 		this.compressor = new FramedNarCompressor(
 			source,
 			narSize,
@@ -855,7 +878,7 @@ class NarUpload {
 			'buffered',
 			buffer.length,
 			buffer,
-			(body) => this.store.uploadPart(this.key, uploadId, partNumber, body)
+			(body) => this.#store.uploadPart(this.#key, uploadId, partNumber, body)
 		);
 
 		return { partNumber, etag };
@@ -879,7 +902,7 @@ class NarUpload {
 
 				return this.streamedBody(partNumber, start);
 			},
-			(body) => this.store.uploadPart(this.key, uploadId, partNumber, body)
+			(body) => this.#store.uploadPart(this.#key, uploadId, partNumber, body)
 		);
 
 		return { partNumber, etag };
@@ -1017,8 +1040,8 @@ class NarUpload {
 
 		for (let attempt = 1; ; attempt += 1) {
 			try {
-				await this.store.completeMultipartUpload(
-					this.key,
+				await this.#store.completeMultipartUpload(
+					this.#key,
 					uploadId,
 					parts,
 					this.signal
@@ -1057,7 +1080,7 @@ class NarUpload {
 			etag: multipartEtag(parts.map((part) => part.etag))
 		};
 		const found = await this.sender.request('HeadObject', (signal) =>
-			this.store.headObject(this.key, signal)
+			this.#store.headObject(this.#key, signal)
 		);
 
 		if (
@@ -1067,12 +1090,12 @@ class NarUpload {
 			return;
 		}
 
-		throw new UnverifiedMultipartUploadError(this.key, expected, found);
+		throw new UnverifiedMultipartUploadError(this.#key, expected, found);
 	}
 
 	private async abort(uploadId: string): Promise<void> {
 		try {
-			await this.store.abortMultipartUpload(this.key, uploadId);
+			await this.#store.abortMultipartUpload(this.#key, uploadId);
 		} catch {
 			// The upload has already failed, and the caller reports that error. R2
 			// removes an incomplete multipart upload after seven days.
@@ -1097,7 +1120,7 @@ class NarUpload {
 				'single-request',
 				single.length,
 				single,
-				(body) => this.store.putObject(this.key, body)
+				(body) => this.#store.putObject(this.#key, body)
 			);
 
 			return this.result(true);
@@ -1105,7 +1128,7 @@ class NarUpload {
 
 		const uploadId = await this.sender.request(
 			'CreateMultipartUpload',
-			(signal) => this.store.createMultipartUpload(this.key, signal)
+			(signal) => this.#store.createMultipartUpload(this.#key, signal)
 		);
 
 		try {

@@ -10,21 +10,24 @@ import {
 A text that counts the characters that a scan reads.
 */
 class CountingText implements ScannedText {
+	readonly #text: string;
 	reads = 0;
 
-	constructor(private readonly text: string) {}
+	constructor(text: string) {
+		this.#text = text;
+	}
 
 	get length(): number {
-		return this.text.length;
+		return this.#text.length;
 	}
 
 	codePointAt(index: number): number | undefined {
 		this.reads += 1;
-		return this.text.codePointAt(index);
+		return this.#text.codePointAt(index);
 	}
 
 	slice(start: number, end?: number): string {
-		return this.text.slice(start, end);
+		return this.#text.slice(start, end);
 	}
 }
 

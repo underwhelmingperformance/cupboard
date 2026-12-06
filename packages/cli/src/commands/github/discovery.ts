@@ -175,12 +175,13 @@ export class WorkflowParseError extends WorkflowDiscoveryError {
 
 export class WorkflowBranchNotFoundError extends WorkflowDiscoveryError {
 	override readonly humanMessage: string;
+	public readonly repository: string;
+	public readonly branch: string;
 
-	constructor(
-		public readonly repository: string,
-		public readonly branch: string
-	) {
+	constructor(repository: string, branch: string) {
 		super(`GitHub repository ${repository} has no branch ${branch}.`);
+		this.repository = repository;
+		this.branch = branch;
 		this.name = 'WorkflowBranchNotFoundError';
 		this.humanMessage = this.message;
 	}
@@ -188,14 +189,15 @@ export class WorkflowBranchNotFoundError extends WorkflowDiscoveryError {
 
 export class WorkflowReferenceMissingError extends WorkflowDiscoveryError {
 	override readonly humanMessage: string;
+	public readonly repository: string;
+	public readonly reference: string;
 
-	constructor(
-		public readonly repository: string,
-		public readonly reference: string
-	) {
+	constructor(repository: string, reference: string) {
 		super(
 			`GitHub could not find a tag or branch for ${repository}@${reference}`
 		);
+		this.repository = repository;
+		this.reference = reference;
 		this.name = 'WorkflowReferenceMissingError';
 		this.humanMessage = this.message;
 	}

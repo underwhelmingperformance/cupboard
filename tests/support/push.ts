@@ -215,11 +215,12 @@ function byIdentity(left: UploadIdentity, right: UploadIdentity): number {
 }
 
 class UnexpectedUploadDecisionError extends Error {
-	constructor(
-		public readonly storePathHash: string,
-		public readonly narHash: string
-	) {
+	public readonly storePathHash: string;
+	public readonly narHash: string;
+	constructor(storePathHash: string, narHash: string) {
 		super(`No negotiated path for decision ${storePathHash}/${narHash}`);
+		this.storePathHash = storePathHash;
+		this.narHash = narHash;
 		this.name = 'UnexpectedUploadDecisionError';
 	}
 }

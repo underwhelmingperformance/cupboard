@@ -57,8 +57,11 @@ export class OperationCost {
 	more specific than the request middleware matched it.
 	*/
 	route: string | undefined;
+	public readonly label: string;
 
-	constructor(readonly label: string) {}
+	constructor(label: string) {
+		this.label = label;
+	}
 
 	/**
 	Applies `record` to this scope. After the scope has reported, applies it

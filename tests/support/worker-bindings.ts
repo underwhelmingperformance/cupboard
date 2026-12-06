@@ -56,11 +56,14 @@ call bundles again.
 */
 export class BindingsWorkerBundle {
 	private script: Promise<string> | undefined;
+	readonly #bundle: () => Promise<string>;
 
-	constructor(private readonly bundle: () => Promise<string>) {}
+	constructor(bundle: () => Promise<string>) {
+		this.#bundle = bundle;
+	}
 
 	async get(): Promise<string> {
-		const script = this.script ?? this.bundle();
+		const script = this.script ?? this.#bundle();
 		this.script = script;
 
 		try {
@@ -98,20 +101,25 @@ export function bindingsWorker(
 }
 
 class BindingsWorkerRequestError extends Error {
-	constructor(
-		readonly operation: string,
-		readonly status: number,
-		readonly body: string
-	) {
+	public readonly operation: string;
+	public readonly status: number;
+	public readonly body: string;
+	constructor(operation: string, status: number, body: string) {
 		super(
 			`The bindings Worker refused ${operation} with ${String(status)}: ${body}`
 		);
+		this.operation = operation;
+		this.status = status;
+		this.body = body;
 		this.name = 'BindingsWorkerRequestError';
 	}
 }
 
 class BindingsWorkerClient {
-	constructor(private readonly worker: Pick<Miniflare, 'dispatchFetch'>) {}
+	readonly #worker: Pick<Miniflare, 'dispatchFetch'>;
+	constructor(worker: Pick<Miniflare, 'dispatchFetch'>) {
+		this.#worker = worker;
+	}
 
 	async send(
 		method: 'POST' | 'PUT',
@@ -119,7 +127,7 @@ class BindingsWorkerClient {
 		body: string | Uint8Array,
 		headers: Readonly<Record<string, string>>
 	): Promise<MiniflareResponse> {
-		const response = await this.worker.dispatchFetch(
+		const response = await this.#worker.dispatchFetch(
 			new URL(pathname, bindingsOrigin).href,
 			{
 				method,
@@ -168,13 +176,15 @@ prepared statement that the harnesses use. A BLOB column reads as an array of
 byte values, as D1 returns it.
 */
 class TestD1Statement {
-	constructor(
-		private readonly database: TestD1Database,
-		readonly statement: TestBoundStatement
-	) {}
+	readonly #database: TestD1Database;
+	public readonly statement: TestBoundStatement;
+	constructor(database: TestD1Database, statement: TestBoundStatement) {
+		this.statement = statement;
+		this.#database = database;
+	}
 
 	bind(...parameters: TestD1Value[]): TestD1Statement {
-		return new TestD1Statement(this.database, {
+		return new TestD1Statement(this.#database, {
 			sql: this.statement.sql,
 			params: parameters
 		});
@@ -183,18 +193,18 @@ class TestD1Statement {
 	async all(): Promise<{
 		readonly results: readonly Record<string, unknown>[];
 	}> {
-		return { results: await this.database.rows(this.statement) };
+		return { results: await this.#database.rows(this.statement) };
 	}
 
 	/**
 	The first row, or `null` if there is none, as D1 returns it.
 	*/
 	first(): Promise<Record<string, unknown> | null> {
-		return this.database.firstRow(this.statement);
+		return this.#database.firstRow(this.statement);
 	}
 
 	run(): Promise<void> {
-		return this.database.run([this.statement]);
+		return this.#database.run([this.statement]);
 	}
 }
 
@@ -202,10 +212,12 @@ class TestD1Statement {
 A D1 database reached through the bindings Worker.
 */
 export class TestD1Database {
-	constructor(
-		private readonly client: BindingsWorkerClient,
-		private readonly database: TestDatabase
-	) {}
+	readonly #client: BindingsWorkerClient;
+	readonly #database: TestDatabase;
+	constructor(client: BindingsWorkerClient, database: TestDatabase) {
+		this.#client = client;
+		this.#database = database;
+	}
 
 	prepare(sql: string): TestD1Statement {
 		return new TestD1Statement(this, { sql, params: [] });
@@ -215,8 +227,8 @@ export class TestD1Database {
 	Runs the statements one at a time, in order, outside a transaction.
 	*/
 	async run(statements: readonly TestBoundStatement[]): Promise<void> {
-		await this.client.post('/d1/run', {
-			database: this.database,
+		await this.#client.post('/d1/run', {
+			database: this.#database,
 			statements: statements.map((statement) => wireStatement(statement))
 		});
 	}
@@ -225,8 +237,8 @@ export class TestD1Database {
 	Runs the statements as one D1 batch, which is a single transaction.
 	*/
 	async batch(statements: readonly TestD1Statement[]): Promise<void> {
-		await this.client.post('/d1/batch', {
-			database: this.database,
+		await this.#client.post('/d1/batch', {
+			database: this.#database,
 			statements: statements.map(({ statement }) => wireStatement(statement))
 		});
 	}
@@ -234,8 +246,8 @@ export class TestD1Database {
 	async rows(
 		statement: TestBoundStatement
 	): Promise<readonly Record<string, unknown>[]> {
-		const response = await this.client.post('/d1/all', {
-			database: this.database,
+		const response = await this.#client.post('/d1/all', {
+			database: this.#database,
 			statement: wireStatement(statement)
 		});
 
@@ -245,8 +257,8 @@ export class TestD1Database {
 	async firstRow(
 		statement: TestBoundStatement
 	): Promise<Record<string, unknown> | null> {
-		const response = await this.client.post('/d1/first', {
-			database: this.database,
+		const response = await this.#client.post('/d1/first', {
+			database: this.#database,
 			statement: wireStatement(statement)
 		});
 
@@ -260,7 +272,10 @@ type TestR2Object = z.infer<typeof objectHeadResponseSchema>['object'];
 The R2 bucket bound as `BLOBS`, reached through the bindings Worker.
 */
 export class TestR2Bucket {
-	constructor(private readonly client: BindingsWorkerClient) {}
+	readonly #client: BindingsWorkerClient;
+	constructor(client: BindingsWorkerClient) {
+		this.#client = client;
+	}
 
 	async put(
 		key: string,
@@ -271,7 +286,7 @@ export class TestR2Bucket {
 			readonly customMetadata?: Readonly<Record<string, string>>;
 		} = {}
 	): Promise<void> {
-		await this.client.send('PUT', '/r2/object', value, {
+		await this.#client.send('PUT', '/r2/object', value, {
 			[objectPutHeader]: encodeURIComponent(JSON.stringify({ key, ...options }))
 		});
 	}
@@ -281,7 +296,7 @@ export class TestR2Bucket {
 	bucket has no object with the key, as an R2 `head` returns.
 	*/
 	async head(key: string): Promise<TestR2Object> {
-		const response = await this.client.post('/r2/head', { key });
+		const response = await this.#client.post('/r2/head', { key });
 
 		return objectHeadResponseSchema.parse(await response.json()).object;
 	}

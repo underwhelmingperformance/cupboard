@@ -255,13 +255,14 @@ export async function fetchWithProbeRetries<Result>(
 }
 
 export class PageResultCountError extends CodedError {
-	constructor(
-		public readonly requested: number,
-		public readonly returned: number
-	) {
+	public readonly requested: number;
+	public readonly returned: number;
+	constructor(requested: number, returned: number) {
 		super(
 			`A paged lookup requested ${String(requested)} inputs but received ${String(returned)} results; the response must contain between 1 and ${String(requested)} results`
 		);
+		this.requested = requested;
+		this.returned = returned;
 		this.name = 'PageResultCountError';
 	}
 }

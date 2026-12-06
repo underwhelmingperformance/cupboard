@@ -140,12 +140,13 @@ export type GithubRepairProblem =
 
 export class GithubRepairUnavailableError extends CliError {
 	override readonly humanMessage: string;
+	public readonly problem: GithubRepairProblem;
+	public readonly reason: string;
 
-	constructor(
-		public readonly problem: GithubRepairProblem,
-		public readonly reason: string
-	) {
+	constructor(problem: GithubRepairProblem, reason: string) {
 		super(`Cannot repair this configuration automatically: ${reason}`);
+		this.problem = problem;
+		this.reason = reason;
 		this.name = 'GithubRepairUnavailableError';
 		this.humanMessage = this.message;
 	}
@@ -204,16 +205,24 @@ function humanShadowReason(
 
 export class GithubRepairShadowsRuleError extends CliError {
 	override readonly humanMessage: string;
+	public readonly shadow: GithubRepairShadow;
+	public readonly job: string;
+	public readonly trigger: string | undefined;
+	public readonly rules: readonly string[];
 
 	constructor(
-		public readonly shadow: GithubRepairShadow,
-		public readonly job: string,
-		public readonly trigger: string | undefined,
-		public readonly rules: readonly string[]
+		shadow: GithubRepairShadow,
+		job: string,
+		trigger: string | undefined,
+		rules: readonly string[]
 	) {
 		super(
 			`Cannot repair this configuration automatically: ${shadowReason(shadow, job, trigger, rules)} Change the configuration by hand.`
 		);
+		this.shadow = shadow;
+		this.job = job;
+		this.trigger = trigger;
+		this.rules = rules;
 		this.name = 'GithubRepairShadowsRuleError';
 		this.humanMessage = humanShadowReason(shadow, job, trigger, rules);
 	}
@@ -233,12 +242,15 @@ export class GithubRepairStateChangedError extends CliError {
 
 export class GithubRepairPartialError extends CliError {
 	override readonly humanMessage: string;
+	public readonly step: string;
+	public readonly applied: readonly string[];
+	public readonly isUnconfirmed: boolean;
 
 	constructor(
-		public readonly step: string,
-		public readonly applied: readonly string[],
+		step: string,
+		applied: readonly string[],
 		cause: unknown,
-		public readonly isUnconfirmed = false
+		isUnconfirmed = false
 	) {
 		const reason =
 			cause instanceof GithubCheckFailedError
@@ -251,6 +263,9 @@ export class GithubRepairPartialError extends CliError {
 			`${isUnconfirmed ? `Could not confirm the attempt to ${step}. The attempted write may have completed.` : reason} ${applied.length === 0 ? 'No writes were confirmed.' : `Applied: ${applied.join(', ')}.`} Run cupboard github check again before you retry the repair.`,
 			{ cause }
 		);
+		this.step = step;
+		this.applied = applied;
+		this.isUnconfirmed = isUnconfirmed;
 		this.name = 'GithubRepairPartialError';
 		this.humanMessage = this.message;
 	}

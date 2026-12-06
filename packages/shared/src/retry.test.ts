@@ -849,11 +849,12 @@ describe('retryingFetcher for a replay-unsafe request', () => {
 });
 
 class HostDownError extends Error {
-	constructor(
-		public readonly host: string,
-		public override readonly cause: TypeError
-	) {
+	public readonly host: string;
+	public readonly cause: TypeError;
+	constructor(host: string, cause: TypeError) {
 		super('host down');
+		this.host = host;
+		this.cause = cause;
 		this.name = 'HostDownError';
 	}
 }

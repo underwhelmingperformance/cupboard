@@ -3,43 +3,55 @@ import type { StorePathString } from './scalars.ts';
 export abstract class ProtocolError extends Error {}
 
 export class MalformedNarInfoLineError extends ProtocolError {
-	constructor(public readonly line: string) {
+	public readonly line: string;
+	constructor(line: string) {
 		super(`Malformed narinfo line: ${line}`);
+		this.line = line;
 		this.name = 'MalformedNarInfoLineError';
 	}
 }
 
 export class CorruptNarInfoError extends ProtocolError {
-	constructor(public readonly storePath: StorePathString) {
+	public readonly storePath: StorePathString;
+	constructor(storePath: StorePathString) {
 		super(`The narinfo served for ${storePath} is missing required fields`);
+		this.storePath = storePath;
 		this.name = 'CorruptNarInfoError';
 	}
 }
 
 export class MismatchedNarInfoPathError extends ProtocolError {
-	constructor(public readonly storePath: StorePathString) {
+	public readonly storePath: StorePathString;
+	constructor(storePath: StorePathString) {
 		super(`The narinfo served does not describe ${storePath}`);
+		this.storePath = storePath;
 		this.name = 'MismatchedNarInfoPathError';
 	}
 }
 
 export class InvalidStorePathError extends ProtocolError {
-	constructor(public readonly storePath: string) {
+	public readonly storePath: string;
+	constructor(storePath: string) {
 		super(`Invalid store path: ${storePath}`);
+		this.storePath = storePath;
 		this.name = 'InvalidStorePathError';
 	}
 }
 
 export class InvalidNixSha256HashError extends ProtocolError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid Nix SHA-256 hash: ${value}`);
+		this.value = value;
 		this.name = 'InvalidNixSha256HashError';
 	}
 }
 
 export class InvalidSha256DigestLengthError extends ProtocolError {
-	constructor(public readonly length: number) {
+	public readonly length: number;
+	constructor(length: number) {
 		super(`Invalid SHA-256 digest length: ${String(length)}`);
+		this.length = length;
 		this.name = 'InvalidSha256DigestLengthError';
 	}
 }
@@ -48,8 +60,10 @@ export class InvalidSha256DigestLengthError extends ProtocolError {
 // string, `.` or `..` would collapse or climb the path rather than address a
 // child of the cache base.
 export class InvalidCacheUrlSegmentError extends ProtocolError {
-	constructor(public readonly segment: string) {
+	public readonly segment: string;
+	constructor(segment: string) {
 		super(`Invalid cache URL segment: ${segment}`);
+		this.segment = segment;
 		this.name = 'InvalidCacheUrlSegmentError';
 	}
 }
@@ -67,23 +81,24 @@ export class InvalidCacheUrlBaseError extends ProtocolError {
 // Requests to a tenant cache URL can contain tokens and access keys, so
 // plain HTTP is accepted only for a loopback host.
 export class InsecureCacheUrlError extends ProtocolError {
-	constructor(public readonly url: string) {
+	public readonly url: string;
+	constructor(url: string) {
 		super(
 			'Tenant cache URL must use https://, or http:// with localhost, 127.0.0.1 or [::1]'
 		);
+		this.url = url;
 		this.name = 'InsecureCacheUrlError';
 	}
 }
 
 export class InvalidTenantCacheUrlError extends ProtocolError {
-	constructor(
-		public readonly url: string,
-		options?: { readonly cause?: unknown }
-	) {
+	public readonly url: string;
+	constructor(url: string, options?: { readonly cause?: unknown }) {
 		super(
 			'Tenant cache URL must end with /t/<tenant> or /t/<tenant>/cache/<name>',
 			options
 		);
+		this.url = url;
 		this.name = 'InvalidTenantCacheUrlError';
 	}
 }
@@ -92,15 +107,19 @@ export class InvalidTenantCacheUrlError extends ProtocolError {
 // required: the name identifies the signer, and the decoded material contains
 // the public key used for verification.
 export class InvalidNixPublicKeyError extends ProtocolError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid Nix public key: ${value}`);
+		this.value = value;
 		this.name = 'InvalidNixPublicKeyError';
 	}
 }
 
 export class InvalidNixPublicKeySetError extends ProtocolError {
-	constructor(public readonly detail: string) {
+	public readonly detail: string;
+	constructor(detail: string) {
 		super(`Invalid Nix public key set: ${detail}`);
+		this.detail = detail;
 		this.name = 'InvalidNixPublicKeySetError';
 	}
 }
@@ -109,8 +128,10 @@ export class InvalidNixPublicKeySetError extends ProtocolError {
 // the name selects the key the signature is checked against, and the material
 // is the detached signature itself.
 export class InvalidNixSignatureError extends ProtocolError {
-	constructor(public readonly value: string) {
+	public readonly value: string;
+	constructor(value: string) {
 		super(`Invalid Nix signature: ${value}`);
+		this.value = value;
 		this.name = 'InvalidNixSignatureError';
 	}
 }
@@ -128,8 +149,10 @@ export class NetrcControlCharacterError extends ProtocolError {
 // names the first field that failed, so a consumer that must not guess a
 // default, such as one comparing priorities, can report which field was wrong.
 export class CacheInfoParseError extends ProtocolError {
-	constructor(public readonly field: string) {
+	public readonly field: string;
+	constructor(field: string) {
 		super(`Invalid nix-cache-info: ${field}`);
+		this.field = field;
 		this.name = 'CacheInfoParseError';
 	}
 }
@@ -138,8 +161,10 @@ export class CacheInfoParseError extends ProtocolError {
 // the point the read stopped, so a caller can tell a term in an unsupported
 // shape from bytes that are not a derivation at all.
 export class MalformedDerivationError extends ProtocolError {
-	constructor(public readonly reason: string) {
+	public readonly reason: string;
+	constructor(reason: string) {
 		super(`Malformed derivation: ${reason}`);
+		this.reason = reason;
 		this.name = 'MalformedDerivationError';
 	}
 }

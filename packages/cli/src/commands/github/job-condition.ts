@@ -274,11 +274,14 @@ function tokens(source: string): Token[] {
 
 class Parser {
 	private position = 0;
+	readonly #input: readonly Token[];
 
-	constructor(private readonly input: readonly Token[]) {}
+	constructor(input: readonly Token[]) {
+		this.#input = input;
+	}
 
 	private peek(): Token | undefined {
-		return this.input[this.position];
+		return this.#input[this.position];
 	}
 
 	private accept(operator: string): boolean {
@@ -445,7 +448,7 @@ class Parser {
 	}
 
 	private expectEnd(): void {
-		if (this.position !== this.input.length) {
+		if (this.position !== this.#input.length) {
 			throw new ConditionSyntaxError();
 		}
 	}

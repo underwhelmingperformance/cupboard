@@ -51,19 +51,26 @@ key costs the same rows to check.
 export class WebhookKeyStates {
 	// The tenant URL's origin, read once for each instance.
 	private origin: string | undefined;
+	readonly #context: ServerContext;
+	readonly #oidcTrust: OidcTrustService;
+	readonly #logger: Logger;
 
 	constructor(
-		private readonly context: ServerContext,
-		private readonly oidcTrust: OidcTrustService,
-		private readonly logger: Logger
-	) {}
+		context: ServerContext,
+		oidcTrust: OidcTrustService,
+		logger: Logger
+	) {
+		this.#context = context;
+		this.#oidcTrust = oidcTrust;
+		this.#logger = logger;
+	}
 
 	private tenantOrigin(): string {
 		if (this.origin !== undefined) {
 			return this.origin;
 		}
 
-		const identity = this.context.db
+		const identity = this.#context.db
 			.select({ audience: schema.tenantIdentity.audience })
 			.from(schema.tenantIdentity)
 			.get();
@@ -81,8 +88,8 @@ export class WebhookKeyStates {
 		grant: AuthorizationDetail
 	): AccessKeyStatus {
 		try {
-			const selection = this.oidcTrust.currentSelection(
-				this.logger,
+			const selection = this.#oidcTrust.currentSelection(
+				this.#logger,
 				key.rootIdentity,
 				[grant]
 			);
@@ -121,8 +128,8 @@ export class WebhookKeyStates {
 	slot.
 	*/
 	describe(key: StoredWebhookKey): WebhookKeyState {
-		const tenant = this.context.requireTenant();
-		const slot = currentGithubWebhookKey(this.context.env)?.slot;
+		const tenant = this.#context.requireTenant();
+		const slot = currentGithubWebhookKey(this.#context.env)?.slot;
 
 		return {
 			status: this.chainStatus(

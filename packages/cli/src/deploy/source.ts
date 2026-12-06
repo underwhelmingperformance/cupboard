@@ -47,10 +47,12 @@ export interface RunEnvironment {
 }
 
 export class NoCheckoutError extends Error {
-	constructor(public readonly cwd: string) {
+	public readonly cwd: string;
+	constructor(cwd: string) {
 		super(
 			'Tree mode needs a cupboard checkout, but none was found above the working directory.'
 		);
+		this.cwd = cwd;
 		this.name = 'NoCheckoutError';
 	}
 }

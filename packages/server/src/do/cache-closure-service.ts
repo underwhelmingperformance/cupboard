@@ -8,10 +8,13 @@ import { CacheClosedError } from '../errors.ts';
 import type { ServerContext } from './context.ts';
 
 export class CacheClosureService {
-	constructor(private readonly context: ServerContext) {}
+	readonly #context: ServerContext;
+	constructor(context: ServerContext) {
+		this.#context = context;
+	}
 
 	assertWritable(cache: ResolvedCache): void {
-		const retirement = this.context.db
+		const retirement = this.#context.db
 			.select({ startedAt: schema.managedCacheRetirements.retirementStartedAt })
 			.from(schema.managedCacheRetirements)
 			.where(eq(schema.managedCacheRetirements.cacheId, cache.id))
@@ -23,7 +26,7 @@ export class CacheClosureService {
 
 	epoch(cache: ResolvedCache): number {
 		return (
-			this.context.db
+			this.#context.db
 				.select({ epoch: schema.cacheIdentities.retentionEpoch })
 				.from(schema.cacheIdentities)
 				.where(eq(schema.cacheIdentities.id, cache.id))
@@ -35,7 +38,7 @@ export class CacheClosureService {
 		cache: ResolvedCache,
 		epoch: number
 	): typeof schema.cacheCloseEvents.$inferSelect | undefined {
-		return this.context.db
+		return this.#context.db
 			.select()
 			.from(schema.cacheCloseEvents)
 			.where(
@@ -57,7 +60,7 @@ export class CacheClosureService {
 
 	materialiseRoots(cache: ResolvedCache, limit: number): boolean {
 		const epoch = this.epoch(cache);
-		const candidates = this.context.db
+		const candidates = this.#context.db
 			.select()
 			.from(schema.retentionRoots)
 			.where(
@@ -79,7 +82,7 @@ export class CacheClosureService {
 				(root.expiresAt === null || root.expiresAt > close.closedAt)
 					? close.closedAt
 					: root.expiresAt;
-			this.context.db
+			this.#context.db
 				.update(schema.retentionRoots)
 				.set({
 					expiresAt,
@@ -100,7 +103,7 @@ export class CacheClosureService {
 	}
 
 	restartHistory(cache: ResolvedCache): void {
-		this.context.db
+		this.#context.db
 			.update(schema.cacheIdentities)
 			.set({ closeHistoryCursor: 0 })
 			.where(
@@ -122,12 +125,12 @@ export class CacheClosureService {
 	*/
 	cleanHistory(cache: ResolvedCache, limit: number): boolean {
 		const cursor =
-			this.context.db
+			this.#context.db
 				.select({ cursor: schema.cacheIdentities.closeHistoryCursor })
 				.from(schema.cacheIdentities)
 				.where(eq(schema.cacheIdentities.id, cache.id))
 				.get()?.cursor ?? 0;
-		const page = this.context.db
+		const page = this.#context.db
 			.select({ epoch: schema.cacheCloseEvents.epoch })
 			.from(schema.cacheCloseEvents)
 			.where(
@@ -140,7 +143,7 @@ export class CacheClosureService {
 			.limit(limit)
 			.all();
 		for (const event of page) {
-			this.context.db
+			this.#context.db
 				.run(sql`DELETE FROM cache_close_event WHERE cache_id = ${cache.id} AND epoch = ${event.epoch}
     AND NOT EXISTS (SELECT 1 FROM retention_root WHERE cache_id = ${cache.id}
      AND retention_epoch >= coalesce((SELECT epoch FROM cache_close_event WHERE cache_id = ${cache.id} AND epoch < ${event.epoch} ORDER BY epoch DESC LIMIT 1), 0)
@@ -153,7 +156,7 @@ export class CacheClosureService {
 		const next = hasMore ? (page.at(-1)?.epoch ?? 0) : 0;
 
 		if (next !== cursor) {
-			this.context.db
+			this.#context.db
 				.update(schema.cacheIdentities)
 				.set({ closeHistoryCursor: next })
 				.where(eq(schema.cacheIdentities.id, cache.id))

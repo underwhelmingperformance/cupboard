@@ -28,16 +28,18 @@ export const recordedOracle: OracleRecord = parseOracleRecord(
 );
 
 export class OracleVersionDriftError extends Error {
-	constructor(
-		public readonly system: OracleSystem,
-		public readonly recorded: string,
-		public readonly resolved: string
-	) {
+	public readonly system: OracleSystem;
+	public readonly recorded: string;
+	public readonly resolved: string;
+	constructor(system: OracleSystem, recorded: string, resolved: string) {
 		super(
 			`${oracleFilePath} records Nix version ${recorded} for ${system}, but ` +
 				`the flake builds ${resolved}. Run \`pnpm update:conformance-oracle ` +
 				`--system ${system}\` to refresh it.`
 		);
+		this.system = system;
+		this.recorded = recorded;
+		this.resolved = resolved;
 		this.name = 'OracleVersionDriftError';
 	}
 }
@@ -48,28 +50,37 @@ uses an environment supplied by the caller to select the fixture
 configuration.
 */
 export class Oracle {
+	readonly #binary: string;
+	public readonly outLink: string;
+	public readonly system: OracleSystem;
+	public readonly version: string;
 	constructor(
-		private readonly binary: string,
+		binary: string,
 		/**
 		The root owned by this test run.
 		*/
-		public readonly outLink: string,
-		public readonly system: OracleSystem,
-		public readonly version: string
-	) {}
+		outLink: string,
+		system: OracleSystem,
+		version: string
+	) {
+		this.#binary = binary;
+		this.outLink = outLink;
+		this.system = system;
+		this.version = version;
+	}
 
 	run(
 		arguments_: readonly string[],
 		options: NixOptions = {}
 	): Promise<NixResult> {
-		return runNix(this.binary, arguments_, options);
+		return runNix(this.#binary, arguments_, options);
 	}
 
 	/**
 	Reads the setting types and infers the integer widths for this Nix.
 	*/
 	readSettingTable(): Promise<NixSettingTable> {
-		return readNixSettingTable(this.binary);
+		return readNixSettingTable(this.#binary);
 	}
 
 	/**
@@ -83,7 +94,7 @@ export class Oracle {
 		options: NixOptions = {}
 	): Promise<NixResult> {
 		return runNix(
-			path.join(path.dirname(this.binary), tool),
+			path.join(path.dirname(this.#binary), tool),
 			arguments_,
 			options
 		);
