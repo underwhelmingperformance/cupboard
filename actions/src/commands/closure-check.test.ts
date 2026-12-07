@@ -27,7 +27,8 @@ import { type ClosureRecord, closureRecordVersion } from '../closure-check.ts';
 import {
 	ClosureGapsError,
 	ClosureRecordInvalidError,
-	ClosureRecordMissingError
+	ClosureRecordMissingError,
+	ReadCachesInvalidError
 } from '../errors.ts';
 import { recordingGithubReporter } from '../reporter-testing.ts';
 
@@ -202,6 +203,7 @@ interface CheckOptions {
 	readonly fetcher: typeof fetch;
 	readonly environment?: Record<string, string>;
 	readonly record?: string;
+	readonly readCaches?: string;
 }
 
 async function check(workspace: Workspace, options: CheckOptions) {
@@ -219,6 +221,9 @@ async function check(workspace: Workspace, options: CheckOptions) {
 				recordFile: workspace.recordFile,
 				url: tenantUrl,
 				enforce: String(options.isEnforced),
+				...(options.readCaches !== undefined && {
+					readCaches: options.readCaches
+				}),
 				resultFile
 			},
 			{
@@ -263,6 +268,100 @@ const summaryRows = (rows: readonly (readonly [string, number])[]): string =>
 	rows.map(([label, value]) => `| ${label} | ${String(value)} |`).join('\n');
 
 describe('closureCheckAction', () => {
+	it.each([
+		{ status: StatusCodes.OK, expectedMissing: 0 },
+		{ status: StatusCodes.UNAUTHORIZED, expectedMissing: 1 }
+	])(
+		'counts a path from a declared read cache when its read session can fetch it ($status)',
+		async ({ status, expectedMissing }) => {
+			await withWorkspace(async (workspace) => {
+				const readCache = `${tenantUrl}/cache/private-dependencies`;
+				const destination = new Map([
+					[appPath, [libraryPath]],
+					[libraryPath, [glibcPath]],
+					[toolPath, [glibcPath]]
+				]);
+				const readCachePaths = new Map(
+					status === StatusCodes.OK ? [[glibcPath, []]] : []
+				);
+				const fetcher = serving(
+					readCache,
+					readCachePaths,
+					status === StatusCodes.OK ? StatusCodes.NOT_FOUND : status,
+					caches(destination, new Map())
+				);
+				const { outcome, result } = await check(workspace, {
+					isEnforced: true,
+					fetcher,
+					readCaches: readCache
+				});
+
+				expect({ outcome, result }).toStrictEqual({
+					outcome: expectedMissing === 0 ? undefined : new ClosureGapsError(1),
+					result: {
+						mode: 'enforce',
+						checkedRoots: 2,
+						uncheckedRoots: [],
+						unpublishedRoots: [],
+						upstreamStatuses:
+							expectedMissing === 0
+								? []
+								: [{ upstream: readCache, status, paths: 2 }],
+						paths: {
+							destination: 3,
+							upstream: 1 - expectedMissing,
+							'local-build': 1,
+							'evaluation-source': 0,
+							missing: expectedMissing
+						},
+						gaps:
+							expectedMissing === 0
+								? []
+								: [
+										{
+											storePath: glibcPath,
+											roots: [
+												'github:acme/app/main/app',
+												'github:acme/app/main/home'
+											]
+										}
+									]
+					}
+				});
+			});
+		}
+	);
+
+	it.each([
+		{
+			readCaches:
+				'https://cache.example.test/t/another/cache/private-dependencies',
+			message: 'Every read cache must belong to the selected tenant.'
+		},
+		{
+			readCaches:
+				'https://user:password@cache.example.test/t/acme/cache/private-dependencies',
+			message:
+				'Use canonical cache URLs without credentials, a query or a fragment.'
+		}
+	])(
+		'rejects invalid declared read caches',
+		async ({ readCaches, message }) => {
+			await withWorkspace(async (workspace) => {
+				const { outcome, result } = await check(workspace, {
+					isEnforced: true,
+					fetcher: caches(new Map(), new Map()),
+					readCaches
+				});
+
+				expect({ outcome, result }).toStrictEqual({
+					outcome: new ReadCachesInvalidError(message),
+					result: undefined
+				});
+			});
+		}
+	);
+
 	it('passes a permanent-root run whose closures the destination and an upstream serve', async () => {
 		await withWorkspace(async (workspace) => {
 			const destination = new Map([
@@ -387,7 +486,7 @@ describe('closureCheckAction', () => {
 		{
 			status: StatusCodes.UNAUTHORIZED,
 			warnings: [
-				`::warning::${bucketUrl} answered HTTP 401 for the narinfos of 2 paths, so it requires credentials. The check sends no credentials to upstream substituters, so it counted those paths as not served by this substituter.`
+				`::warning::${bucketUrl} answered HTTP 401 for the narinfos of 2 paths. The check could not verify those paths in this cache.`
 			]
 		},
 		{ status: StatusCodes.FORBIDDEN, warnings: [] },

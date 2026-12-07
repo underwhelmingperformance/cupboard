@@ -515,14 +515,18 @@ derivations aren't reproducible, build them again with `nix build --rebuild`.
 
 With the preset and `publish: built` or `publish: closure`, the workflow checks
 the closure of every target root after all cohort jobs have finished. Each path
-in a root's closure must be in the destination cache or on one of the run's
-upstream substituters, such as `https://cache.nixos.org`. The check also covers
-the roots that the plan retained without a build. The upstream substituters are
-the HTTP substituters in the run's Nix configuration, without their store
-parameters such as `?priority=41`. The check leaves out the tenant's own caches,
-any URL that contains a credential, and any host on a loopback or private
-network, because a consumer elsewhere can't reach it. A path that only such a
-substituter serves is a gap.
+in a root's closure must be available from the destination cache, an upstream
+substituter such as `https://cache.nixos.org`, or a declared read cache. The
+check also covers the roots that the plan retained without a build. The upstream
+substituters are the HTTP substituters in the run's Nix configuration, without
+their store parameters such as `?priority=41`. This list excludes the tenant's
+own caches, URLs with credentials, and hosts on loopback or private networks.
+
+Use `closure-check-read-caches` to list additional cache URLs from the same
+tenant, one per line, when consumers are configured to read them. The check job
+requests OIDC read access for those caches and checks whether they serve the
+required paths. The tenant's trust rules must grant the workflow this access.
+This input applies to the closure check. Use `read-caches` for the build jobs.
 
 A path that no cache serves is a gap: a consumer of the root would have to build
 it. On a branch run, which writes permanent roots, a gap fails the

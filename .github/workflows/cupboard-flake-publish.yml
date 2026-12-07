@@ -110,6 +110,14 @@ on:
         required: false
         default: ''
         type: string
+      closure-check-read-caches:
+        description:
+          Additional cache URLs from the selected tenant, one per line. The
+          closure check requests OIDC read access and counts paths in these
+          caches. Specify caches that consumers are configured to read.
+        required: false
+        default: ''
+        type: string
       merged-pull-request:
         description:
           Merged pull request selected by the trusted-contributor wrapper. Leave
@@ -996,7 +1004,7 @@ jobs:
     permissions:
       attestations: read # verify a selected cupboard release
       contents: read # check out the workflow code that installs cupboard
-      id-token: write # OIDC token for reading a private destination cache
+      id-token: write # OIDC token for cache reads
     steps:
       - uses: $/actions/prepare
         if: ${{ fromJSON(needs.configure.outputs.cupboard).kind == 'source' }}
@@ -1027,6 +1035,7 @@ jobs:
           audience: ${{ inputs.audience }}
           cache: ${{ needs.configure.outputs.cache }}
           cupboard: ${{ needs.configure.outputs.cupboard }}
+          read-caches: ${{ inputs.closure-check-read-caches }}
           access-key: ${{ secrets.access_key }}
           checkout-dir: ${{ github.workspace }}/.cupboard-workflow
 
@@ -1040,6 +1049,7 @@ jobs:
         id: check
         with:
           mode: check
+          read-caches: ${{ inputs.closure-check-read-caches }}
           url: ${{ inputs.url }}
           cache: ${{ needs.configure.outputs.cache }}
           record-file: ${{ runner.temp }}/closure/cupboard-closure-record.json
