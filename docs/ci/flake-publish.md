@@ -591,15 +591,17 @@ The job summary counts the skipped roots.
 The check reads each path of the closures once. It asks the destination cache
 for 32 paths in each request, then searches the read caches and the recorded
 upstream substituters. Each lookup covers the paths that the preceding caches
-didn't serve. Requests to the recorded upstream substituters are anonymous. When
-a cache answers a path's narinfo request with HTTP 403, 404 or 410, the check
-counts the path as not served by that substituter and asks the next one, as Nix
-does. An S3 bucket without public listing answers 403 for a missing path. The
-check also counts a path as not served when the cache answers HTTP 401, and
-warns once for each such substituter with the number of paths. Nix fails on a
-401 unless `--fallback` is set. The report lists the number of paths for each
-upstream substituter and each of these statuses other than 404. Any other error
-from a cache fails the check.
+didn't serve. Requests to the recorded upstream substituters are anonymous. A
+404 from the destination on a narinfo request lets the check look for that path
+in the other caches. Other destination errors abort the check.
+
+For read caches and recorded upstream substituters, a narinfo response of HTTP
+401, 403, 404 or 410 causes the check to look for the path in the next cache. An
+S3 bucket without public listing can answer 403 for a missing path. Nix fails on
+a 401 unless `--fallback` is set. The check warns once per cache that returns
+401 and includes the number of affected paths. The report counts paths for each
+cache and status other than 404. Other errors from a read cache or upstream
+substituter abort the check.
 
 ## Selecting the cupboard version
 
