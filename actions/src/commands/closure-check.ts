@@ -16,6 +16,7 @@ import {
 } from '@cupboard/nix/cache-metadata';
 import { parseTenantCacheUrl } from '@cupboard/nix-store/cache-url';
 import { StorePath } from '@cupboard/nix-store/store-path';
+import { canonicalHref } from '@cupboard/nix-store/url';
 import {
 	createGithubReporter,
 	formatCount,
@@ -43,9 +44,15 @@ import {
 	ClosureGapsError,
 	ClosureRecordInvalidError,
 	ClosureRecordMissingError,
-	MissingInputError
+	MissingInputError,
+	ReadCachesInvalidError
 } from '../errors.ts';
-import { type Environment, requireEnvironment, setOutput } from '../inputs.ts';
+import {
+	type Environment,
+	parseLines,
+	requireEnvironment,
+	setOutput
+} from '../inputs.ts';
 import {
 	accessKeyCredential,
 	isEnabled,
@@ -81,6 +88,7 @@ export interface ClosureCheckOptions {
 	readonly recordFile?: string;
 	readonly url?: string;
 	readonly cache?: string;
+	readonly readCaches?: string;
 	readonly enforce?: string;
 	readonly resultFile?: string;
 }
@@ -139,6 +147,10 @@ export function registerClosureCheckCommand(
 		)
 		.requiredOption('--url <url>', 'tenant URL of the destination')
 		.option('--cache <name>', 'named destination cache')
+		.option(
+			'--read-caches <urls>',
+			'additional cache URLs that consumers can read, one per line'
+		)
 		.option(
 			'--enforce <value>',
 			'fail when a path is in no cache: true or false',
@@ -226,10 +238,10 @@ export async function closureRecordAction(
 }
 
 /**
-Checks the closure of every root in a closure record against the
-destination cache and the record's upstream substituters. It writes the
-report to the result file and the job summary, and warns about each path that
-no cache serves. With `enforce`, such a path fails the step with
+Checks the closure of every root in a closure record against the destination
+cache, the declared read caches and the record's upstream substituters. It
+writes the report to the result file and the job summary, and warns about each
+path that no cache serves. With `enforce`, such a path fails the step with
 {@link ClosureGapsError}.
 */
 export async function closureCheckAction(
@@ -270,6 +282,11 @@ export async function closureCheckAction(
 	const readerOptions =
 		dependencies.signal === undefined ? {} : { signal: dependencies.signal };
 	const destination = cacheUrlFor(url, providedCacheSelection(options.cache));
+	const upstreams = new Set([
+		...closureReadCaches(options.readCaches, url),
+		...record.upstreams
+	]);
+	upstreams.delete(canonicalHref(destination));
 	const availability: ClosureAvailability = {
 		destination: referenceLookup(
 			{
@@ -280,7 +297,7 @@ export async function closureCheckAction(
 			fetcher,
 			readerOptions
 		),
-		upstreams: record.upstreams.map((upstream) =>
+		upstreams: [...upstreams].map((upstream) =>
 			upstreamLookup(upstream, fetcher, readerOptions)
 		)
 	};
@@ -306,6 +323,34 @@ export async function closureCheckAction(
 	}
 
 	return report;
+}
+
+function closureReadCaches(
+	value: string | undefined,
+	url: URL
+): readonly string[] {
+	const entries = parseLines(value ?? '');
+	if (entries.length === 0) {
+		return [];
+	}
+
+	const tenant = canonicalHref(parseTenantCacheUrl(url).tenantUrl);
+	return entries.map((entry) => {
+		try {
+			const parsed = parseTenantCacheUrl(new URL(entry));
+			if (canonicalHref(parsed.tenantUrl) === tenant) {
+				return canonicalHref(cacheUrlFor(parsed.tenantUrl, parsed.cache));
+			}
+		} catch {
+			throw new ReadCachesInvalidError(
+				'Use canonical cache URLs without credentials, a query or a fragment.'
+			);
+		}
+
+		throw new ReadCachesInvalidError(
+			'Every read cache must belong to the selected tenant.'
+		);
+	});
 }
 
 function requiredUrl(value: string | undefined): URL {
@@ -361,8 +406,8 @@ const unauthorisedStatus: number = StatusCodes.UNAUTHORIZED;
 /**
 Whether the check counts a narinfo response with `status` as a path that the
 upstream does not serve. Nix treats 403, 404 and 410 that way. Nix fails on a
-401 unless `--fallback` is set, but the check models a consumer without
-credentials, and such a consumer cannot fetch the path from that upstream.
+401 unless `--fallback` is set. The check continues looking for the path in
+other caches because the upstream rejected the request.
 */
 function isUnservedStatus(status: number): boolean {
 	return absentStatuses.has(status) || status === unauthorisedStatus;
@@ -542,7 +587,7 @@ function reportClosureCheck(
 
 		reporter.warn('closure-upstream-unauthorised', {
 			value: upstream,
-			humanMessage: `${upstream} answered HTTP 401 for the narinfos of ${formatCount(paths)} ${pathUnit}, so it requires credentials. The check sends no credentials to upstream substituters, so it counted those paths as not served by this substituter.`
+			humanMessage: `${upstream} answered HTTP 401 for the narinfos of ${formatCount(paths)} ${pathUnit}. The check could not verify those paths in this cache.`
 		});
 	}
 

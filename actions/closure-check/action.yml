@@ -33,6 +33,11 @@ inputs:
       With mode check, the named destination cache. Leave empty for the default
       cache.
     required: false
+  read-caches:
+    description:
+      With mode check, additional cache URLs from the selected tenant, one per
+      line. Pass the same URLs to actions/setup to obtain OIDC read access.
+    required: false
   enforce:
     description:
       With mode check, fail the step when a path is in no cache. When false, the
@@ -117,6 +122,7 @@ runs:
         RECORD_FILE: ${{ inputs.record-file }}
         CACHE: ${{ inputs.cache }}
         ENFORCE: ${{ inputs.enforce }}
+        CLOSURE_READ_CACHES: ${{ inputs.read-caches }}
         CUPBOARD_PATH: ${{ inputs.cupboard-path }}
         READ_SESSION_TARGET: ${{ inputs.read-session-target }}
         READ_SESSION_AUDIENCE: ${{ inputs.audience }}
@@ -142,6 +148,7 @@ runs:
                 --record-file "$RECORD_FILE" \
                 --url "$URL" \
                 --cache "$CACHE" \
+                --read-caches "$CLOSURE_READ_CACHES" \
                 --enforce "$ENFORCE"
             ;;
           *)
