@@ -30,7 +30,7 @@
 		"parse5": "^8.1.1",
 		"postject": "^1.0.0-alpha.6",
 		"prettier": "3.10.2",
-		"syncpack": "^15.3.1",
+		"syncpack": "^15.4.0",
 		"testcontainers": "^12.1.0",
 		"typescript": "catalog:",
 		"typescript-eslint": "8.74.0",
@@ -48,7 +48,7 @@
 		"#nix-systems": "./packages/nix/src/nix-systems.ts"
 	},
 	"license": "AGPL-3.0-or-later",
-	"packageManager": "pnpm@12.25.1",
+	"packageManager": "pnpm@12.26.0",
 	"private": true,
 	"scripts": {
 		"bench:push": "pnpm --filter @cupboard/server build-info && vitest bench --run --config tests/perf/vitest.config.ts",
