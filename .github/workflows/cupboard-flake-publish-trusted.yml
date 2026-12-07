@@ -99,19 +99,11 @@ on:
       read-caches:
         description:
           Additional canonical cache URLs from the selected tenant, one per
-          line. Adds runner substituters and OIDC read resources without
-          changing the destination cache. The workflow refuses this input
+          line. Adds runner substituters and OIDC read resources. The closure
+          check also searches these caches. The workflow refuses this input
           together with the access_key secret, and refuses a URL that contains a
           user name or password or that private_substituters also lists. Remote
           builders need their own credentials.
-        required: false
-        default: ''
-        type: string
-      closure-check-read-caches:
-        description:
-          Additional cache URLs from the selected tenant, one per line. The
-          closure check requests OIDC read access and counts paths in these
-          caches. Specify caches that consumers are configured to read.
         required: false
         default: ''
         type: string
@@ -463,7 +455,6 @@ jobs:
       run-root-ttl: ${{ inputs.run-root-ttl }}
       run-root-permanent: ${{ inputs.run-root-permanent }}
       read-caches: ${{ inputs.read-caches }}
-      closure-check-read-caches: ${{ inputs.closure-check-read-caches }}
       reuse-view: ${{ inputs.reuse-view }}
       trusted-public-key: ${{ inputs.trusted-public-key }}
       cupboard-version: ${{ inputs.cupboard-version }}
