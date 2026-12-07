@@ -242,26 +242,25 @@ describe('diagnostic artifacts', () => {
 	);
 });
 
-it('passes the configured read caches to the build jobs and the closure check', async () => {
+it('passes the same read caches to the build jobs and the closure check', async () => {
 	const workflow = await loadWorkflow(flakeWorkflow);
-	const closureInput =
-		workflow.on.workflow_call?.inputs['closure-check-read-caches'];
 	expect({
 		input: workflow.on.workflow_call?.inputs['read-caches']?.type,
-		closureInput: { type: closureInput?.type, default: closureInput?.default },
+		closureInput:
+			workflow.on.workflow_call?.inputs['closure-check-read-caches'],
 		setups: stepsUsing(workflow, cupboardAction('setup')).map(
 			({ job, step }) => ({ job, readCaches: step.with?.['read-caches'] })
 		)
 	}).toStrictEqual({
 		input: 'string',
-		closureInput: { type: 'string', default: '' },
+		closureInput: undefined,
 		setups: [
 			{ job: 'plan', readCaches: '${{ inputs.read-caches }}' },
 			{ job: 'cohort', readCaches: '${{ inputs.read-caches }}' },
 			{ job: 'closure-record', readCaches: '${{ inputs.read-caches }}' },
 			{
 				job: 'closure-check',
-				readCaches: '${{ inputs.closure-check-read-caches }}'
+				readCaches: '${{ inputs.read-caches }}'
 			}
 		]
 	});
@@ -997,7 +996,7 @@ describe('cohort planning and publication', () => {
 					mode: 'check',
 					url: '${{ inputs.url }}',
 					cache: '${{ needs.configure.outputs.cache }}',
-					'read-caches': '${{ inputs.closure-check-read-caches }}',
+					'read-caches': '${{ inputs.read-caches }}',
 					'record-file':
 						'${{ runner.temp }}/closure/cupboard-closure-record.json',
 					enforce: "${{ needs.configure.outputs.permanent == 'true' }}",

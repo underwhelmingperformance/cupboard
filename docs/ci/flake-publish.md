@@ -516,17 +516,16 @@ derivations aren't reproducible, build them again with `nix build --rebuild`.
 With the preset and `publish: built` or `publish: closure`, the workflow checks
 the closure of every target root after all cohort jobs have finished. Each path
 in a root's closure must be available from the destination cache, an upstream
-substituter such as `https://cache.nixos.org`, or a declared read cache. The
-check also covers the roots that the plan retained without a build. The upstream
-substituters are the HTTP substituters in the run's Nix configuration, without
-their store parameters such as `?priority=41`. This list excludes the tenant's
-own caches, URLs with credentials, and hosts on loopback or private networks.
+substituter such as `https://cache.nixos.org`, or a cache listed in
+`read-caches`. The check also covers the roots that the plan retained without a
+build. The upstream substituters are the HTTP substituters in the run's Nix
+configuration, without their store parameters such as `?priority=41`. This list
+excludes the tenant's own caches, URLs with credentials, and hosts on loopback
+or private networks.
 
-Use `closure-check-read-caches` to list additional cache URLs from the same
-tenant, one per line, when consumers are configured to read them. The check job
-requests OIDC read access for those caches and checks whether they serve the
-required paths. The tenant's trust rules must grant the workflow this access.
-This input applies to the closure check. Use `read-caches` for the build jobs.
+The check job requests its own OIDC read session for the tenant caches in
+`read-caches`. It counts the paths that those caches serve. Consumers need read
+access to any of those caches that supply paths in the published closure.
 
 A path that no cache serves is a gap: a consumer of the root would have to build
 it. On a branch run, which writes permanent roots, a gap fails the
@@ -590,17 +589,17 @@ its targets, because the target failed and the run leaves that root as it was.
 The job summary counts the skipped roots.
 
 The check reads each path of the closures once. It asks the destination cache
-for 32 paths in each request, and asks each upstream substituter only about the
-paths that the caches before it don't serve. It doesn't send credentials to the
-upstream substituters. When an upstream substituter answers a path's narinfo
-request with HTTP 403, 404 or 410, the check counts the path as not served by
-that substituter and asks the next one, as Nix does. An S3 bucket without public
-listing answers 403 for a missing path. The check also counts a path as not
-served when the substituter answers HTTP 401, because a consumer without
-credentials can't fetch the path from it, and warns once for each such
-substituter with the number of paths. Nix fails on a 401 unless `--fallback` is
-set. The report lists the number of paths for each upstream substituter and each
-of these statuses other than 404. Any other error from a cache fails the check.
+for 32 paths in each request, then searches the read caches and the recorded
+upstream substituters. Each lookup covers the paths that the preceding caches
+didn't serve. Requests to the recorded upstream substituters are anonymous. When
+a cache answers a path's narinfo request with HTTP 403, 404 or 410, the check
+counts the path as not served by that substituter and asks the next one, as Nix
+does. An S3 bucket without public listing answers 403 for a missing path. The
+check also counts a path as not served when the cache answers HTTP 401, and
+warns once for each such substituter with the number of paths. Nix fails on a
+401 unless `--fallback` is set. The report lists the number of paths for each
+upstream substituter and each of these statuses other than 404. Any other error
+from a cache fails the check.
 
 ## Selecting the cupboard version
 
