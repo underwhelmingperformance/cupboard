@@ -14,7 +14,7 @@ import {
 	readScopeChangedErrorCode
 } from '@cupboard/protocol/contract';
 import { uploadIdSchema } from '@cupboard/protocol/upload';
-import { ORPCError } from '@orpc/server';
+import { ORPCError, ValidationError } from '@orpc/server';
 import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { StatusCodes } from 'http-status-codes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -521,6 +521,54 @@ describe('bridgedError', () => {
 		const bridged = bridgedError(rootLogger(), orpcError);
 
 		expect(bridged).toBe(orpcError);
+		expect(capture.logs).toStrictEqual([]);
+	});
+
+	it('restores the full issues of an input validation failure', () => {
+		const parsed = z
+			.object({
+				narHash: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+				sources: z.array(z.string()).max(16)
+			})
+			.safeParse({
+				narHash: 'sha256:not-a-valid-hash',
+				sources: Array.from({ length: 17 }, () => 'source')
+			});
+
+		if (parsed.success) {
+			throw new TypeError('Expected the input to fail validation');
+		}
+
+		// oRPC 1.17 narrows the failure's `data.issues` to the public shape
+		// (`message` and `path`); the full issues stay on the cause.
+		const orpcError = new ORPCError('BAD_REQUEST', {
+			message: 'Input validation failed',
+			data: {
+				issues: parsed.error.issues.map((issue) => ({
+					message: issue.message,
+					path: issue.path
+				}))
+			},
+			cause: new ValidationError({
+				message: 'Input validation failed',
+				issues: parsed.error.issues,
+				data: { narHash: 'sha256:not-a-valid-hash' }
+			})
+		});
+
+		const bridged = bridgedError(rootLogger(), orpcError);
+
+		if (!(bridged instanceof ORPCError)) {
+			throw new TypeError('Expected an oRPC error');
+		}
+
+		expect(bridged.toJSON()).toStrictEqual({
+			defined: false,
+			code: 'BAD_REQUEST',
+			status: StatusCodes.BAD_REQUEST,
+			message: 'Input validation failed',
+			data: { issues: parsed.error.issues }
+		});
 		expect(capture.logs).toStrictEqual([]);
 	});
 
