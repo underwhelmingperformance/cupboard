@@ -31,20 +31,16 @@ export default {
 		}
 	],
 	semverGroups: [
-		// Pin linters and formatters exactly so dependency resolution cannot change
-		// lint or formatting results without an explicit update.
+		// Dev dependencies are pinned to exact versions. Renovate pins
+		// them, and an exact pin keeps the tooling a developer runs
+		// identical to the tooling CI runs, so a patch release cannot
+		// silently change lint, format, typecheck or test results.
+		// Production dependencies keep ^ ranges so a lockfile refresh
+		// can pick up compatible fixes.
 		{
 			range: '',
-			dependencyTypes: ['dev', 'prod'],
-			dependencies: [
-				'@eslint/js',
-				'eslint',
-				'eslint-config-prettier',
-				'eslint-plugin-simple-import-sort',
-				'eslint-plugin-unicorn',
-				'prettier',
-				'typescript-eslint'
-			],
+			dependencyTypes: ['dev'],
+			dependencies: ['**'],
 			packages: ['**']
 		},
 		{
