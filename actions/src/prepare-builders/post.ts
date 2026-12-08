@@ -1,6 +1,7 @@
 import { getState, setFailed } from '@actions/core';
 import { configureConnectionAttempts } from '@cupboard/shared/connection-attempts';
 import { formatErrorWithCauses } from '@cupboard/shared/errors';
+import { installBase64Polyfill } from '@cupboard/shared/node-base64-polyfill';
 import { initialiseTracing } from '@cupboard/shared/node-tracing';
 
 import { withActionLogging } from '../diagnostics/logging.ts';
@@ -15,6 +16,7 @@ async function post(): Promise<void> {
 	}
 }
 
+installBase64Polyfill();
 configureConnectionAttempts();
 initialiseTracing();
 
