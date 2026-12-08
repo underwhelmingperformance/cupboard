@@ -38,6 +38,7 @@
 		"./in-toto": "./src/in-toto.ts",
 		"./keep-alive-fetch": "./src/keep-alive-fetch.ts",
 		"./limits": "./src/limits.ts",
+		"./node-base64-polyfill": "./src/node-base64-polyfill.ts",
 		"./node-tracing": "./src/node-tracing.ts",
 		"./octokit": "./src/octokit.ts",
 		"./paging": "./src/paging.ts",

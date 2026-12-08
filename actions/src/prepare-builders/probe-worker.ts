@@ -3,9 +3,11 @@ import { access, appendFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { configureConnectionAttempts } from '@cupboard/shared/connection-attempts';
+import { installBase64Polyfill } from '@cupboard/shared/node-base64-polyfill';
 
 import { requireEnvironment } from '../inputs.ts';
 
+installBase64Polyfill();
 configureConnectionAttempts();
 
 async function main(): Promise<void> {
