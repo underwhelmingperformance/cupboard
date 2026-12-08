@@ -7,7 +7,7 @@
 
 import type { NixIntegerWidth, NixSettingValueType } from './setting-types.ts';
 
-export const generatedFromNix = 'nix (Nix) 2.34.8';
+export const generatedFromNix = 'nix (Nix) 2.34.9';
 
 export const nixSettingTypes: Readonly<Record<string, NixSettingValueType>> = {
 	'abort-on-warn': 'boolean',
