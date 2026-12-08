@@ -121,6 +121,11 @@ A Cloudflare client whose HTTP layer is a fake: responses are looked up by
 recorded. This exercises the real interface code against the response shapes
 the live API actually produces, which the SDK's published types do not always
 match.
+
+An array result is the first page of its collection: a later page returns an
+empty list, as the live API ends a collection with an empty page. The SDK's
+page-based pagination reads until a page comes back empty, so a fake that
+returned the same page again would page forever.
 */
 function fakeCloudflare(routes: Readonly<Record<string, unknown>>): {
 	client: Cloudflare;
@@ -161,12 +166,15 @@ function fakeCloudflare(routes: Readonly<Record<string, unknown>>): {
 			);
 		}
 
+		const page = Number(url.searchParams.get('page') ?? '1');
+		const result = Array.isArray(body) && page > 1 ? [] : body;
+
 		return Promise.resolve(
 			Response.json({
 				success: true,
 				errors: [],
 				messages: [],
-				result: body
+				result
 			})
 		);
 	};
@@ -848,12 +856,14 @@ describe('findQueue across a run', () => {
 			await api.findQueue('staging-maintenance-dlq')
 		];
 
+		// One listing across both lookups: the first page and the empty page
+		// that ends it.
 		expect({
 			found,
 			requests: requests.map((request) => request.path)
 		}).toStrictEqual({
 			found: [undefined, undefined],
-			requests: [queuesPath]
+			requests: [queuesPath, queuesPath]
 		});
 	});
 
@@ -895,7 +905,10 @@ describe('findQueue across a run', () => {
 		await api.findQueue('staging-maintenance');
 		await api.findQueue('staging-maintenance');
 
+		// One listing across both lookups: the first page and the empty page
+		// that ends it, then each queue's consumers once.
 		expect(requests.map((request) => request.path)).toStrictEqual([
+			queuesPath,
 			queuesPath,
 			`${queuesPath}/queue-1/consumers`,
 			`${queuesPath}/queue-2/consumers`
@@ -1754,7 +1767,11 @@ describe('findConsumerDeadLetterQueue', () => {
 
 		expect({ deadLetterQueue, requests }).toStrictEqual({
 			deadLetterQueue: undefined,
-			requests: [{ method: 'GET', path: queuesPath }]
+			// The listing is the first page and the empty page that ends it.
+			requests: [
+				{ method: 'GET', path: queuesPath },
+				{ method: 'GET', path: queuesPath }
+			]
 		});
 	});
 
