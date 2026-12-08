@@ -664,7 +664,7 @@ importers:
         specifier: 'catalog:'
         version: 2.3.0
       undici:
-        specifier: ^8.14.0
+        specifier: ^8.14.1
         version: 8.14.1
       zod:
         specifier: 'catalog:'
