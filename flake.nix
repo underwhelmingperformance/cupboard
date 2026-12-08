@@ -228,7 +228,14 @@
         let
           pkgs = packageSets.${system};
           cupboard = mkCupboard packageSets.${system};
-          conformanceNix = pkgs.nix.out;
+          # Pinned to Nix 2.34, not the flake's default Nix: the probe runs
+          # its Nix inside this derivation's sandbox, and Nix 2.35 waits
+          # there for exclusive access to the Nix store, which the build
+          # itself holds, so the probe never finishes within its 60s limit
+          # ("waiting for exclusive access to the Nix store..."). Nix 2.34
+          # does not take that lock for an evaluation. Revisit the pin when
+          # a Nix release fixes the sandboxed evaluation, and re-probe then.
+          conformanceNix = pkgs.nixVersions.nix_2_34.out;
         in
         {
           inherit cupboard;
