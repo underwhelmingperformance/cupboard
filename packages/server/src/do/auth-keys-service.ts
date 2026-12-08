@@ -38,6 +38,13 @@ import {
 	type TenantIdentityService
 } from './tenant-identity-service.ts';
 
+// A JSON Web Key with its key identifier. @cloudflare/workers-types
+// declared this globally until 5.20261203.1; define it here now that the
+// global is gone.
+interface JsonWebKeyWithKid extends JsonWebKey {
+	readonly kid: string;
+}
+
 export interface AuthorizationServerMetadata {
 	issuer: string;
 	token_endpoint: string;
