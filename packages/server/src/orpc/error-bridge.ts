@@ -19,7 +19,7 @@ import {
 	cacheRemovedErrorCode,
 	uploadRequestLimitErrorCode
 } from '@cupboard/protocol/upload';
-import { ORPCError } from '@orpc/server';
+import { ORPCError, ValidationError } from '@orpc/server';
 import { StatusCodes } from 'http-status-codes';
 
 import { isControlDatabaseMigrationPending } from '../db/transient.ts';
@@ -90,9 +90,9 @@ Any other error is classified by `serverRefusal`: a typed error inside a
 Drizzle query error maps as if it had been thrown on its own, a D1 overload
 that is not inside a typed error becomes a `DatabaseOverloadedError` and is
 logged at `warn`, and a transient R2 failure becomes an `R2UnavailableError`.
-Existing `ORPCError` values pass through. Unexpected errors are logged with
-the request logger and returned unchanged so oRPC can mask them with its own
-500 response.
+An `ORPCError` that is not an input validation failure passes through.
+Unexpected errors are logged with the request logger and returned unchanged so
+oRPC can mask them with its own 500 response.
 
 `options.onOutcome` receives the {@link FaultOutcome} of the failure. The
 router's `onFaultOutcome` passes it to the Hono context, where `faultResponses`
@@ -373,6 +373,27 @@ export function bridgedError(
 			codeByStatus[error.status] ?? 'INTERNAL_SERVER_ERROR',
 			{ status: error.status, message: error.message, ...retryAfterData(error) }
 		);
+	}
+
+	// oRPC 1.17 narrows an input validation failure's `data.issues` to the
+	// Standard Schema public shape, which keeps only `message` and `path`.
+	// The contract's clients distinguish failures by the issue code (and, for
+	// a limit, its maximum), so restore the full issues that the validation
+	// error carries as its cause. Any other oRPC error passes through
+	// unchanged.
+	if (
+		error instanceof ORPCError &&
+		error.code === 'BAD_REQUEST' &&
+		error.cause instanceof ValidationError &&
+		Array.isArray(error.cause.issues)
+	) {
+		return new ORPCError(error.code, {
+			defined: error.defined,
+			status: error.status,
+			message: error.message,
+			data: { issues: error.cause.issues },
+			cause: error.cause
+		});
 	}
 
 	if (error instanceof ORPCError) {
