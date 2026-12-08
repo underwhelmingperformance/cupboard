@@ -697,7 +697,7 @@ class FakeReleaseApi {
 }
 
 function uploadRequest(name: string): string {
-	return `POST https://uploads.example.test/repos/acme/app/releases/1/assets?name=${name}&`;
+	return `POST https://uploads.example.test/repos/acme/app/releases/1/assets?name=${name}`;
 }
 
 it('publishes without preparation from the exact commit and preserves draft edits on retry', async () => {
