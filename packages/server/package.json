@@ -16,7 +16,7 @@
 		"@scure/base": "^2.4.0",
 		"aws4fetch": "catalog:",
 		"drizzle-orm": "^0.45.2",
-		"hono": "^4.12.23",
+		"hono": "^5.0.0",
 		"http-status-codes": "catalog:",
 		"jose": "^6.2.3",
 		"zod": "catalog:"
