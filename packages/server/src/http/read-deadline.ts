@@ -1,6 +1,6 @@
 import { getLogger } from '@cupboard/logger';
 import { type Env as HonoEnv, type Next } from 'hono';
-import { createMiddleware } from 'hono/factory';
+import { defineMiddleware } from 'hono/handler';
 
 import {
 	type DeadlineClock,
@@ -19,7 +19,7 @@ Starts the deadline of a read whose response body is bounded in this Worker.
 The reads that select the object and the response body share one budget of
 {@link readRequestBudgetMs}, so a quick `get()` leaves the body the rest.
 */
-export const readDeadline = createMiddleware<HonoEnv>(async (_context, next) =>
+export const readDeadline = defineMiddleware<HonoEnv>(async (_context, next) =>
 	withReadDeadline(readRequestBudgetMs, next, 'read.request')
 );
 
@@ -33,7 +33,7 @@ logs `tenant Worker NAR budget passed`. The scope ends when the handler
 returns, so it does not cover the NAR body.
 */
 export function narReadDeadline(clock: DeadlineClock) {
-	return createMiddleware<HonoEnv>(async (_context, next) =>
+	return defineMiddleware<HonoEnv>(async (_context, next) =>
 		withReadDeadline(tenantWorkerNarBudgetMs, next, 'read.nar', {
 			clock,
 			onBudgetPassed: () => {
