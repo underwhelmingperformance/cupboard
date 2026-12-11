@@ -25,7 +25,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import { type Context, Hono } from 'hono';
-import { createMiddleware } from 'hono/factory';
+import { defineMiddleware } from 'hono/handler';
 
 import { NarReadBufferPool } from '../blob/nar-read-buffers.ts';
 import { buildVersion } from '../build-info.generated.ts';
@@ -123,7 +123,7 @@ const strictTransportSecurity = 'max-age=31536000';
 
 const readAppMounts = ['/t/:tenant', '/t/:tenant/cache/:cacheName'] as const;
 
-const httpsOnly = createMiddleware<WorkerHonoEnv>(async (context, next) => {
+const httpsOnly = defineMiddleware<WorkerHonoEnv>(async (context, next) => {
 	if (new URL(context.req.url).protocol !== 'https:') {
 		if (!canUseLoopbackHttp(context.env)) {
 			throw new InsecureTransportError();
@@ -334,7 +334,7 @@ export function buildApp(
 
 	// Require the literal spelling for every method because admission parses the
 	// raw path while Hono uses decoded segments.
-	const requireLiteralCachePath = createMiddleware<WorkerHonoEnv>(
+	const requireLiteralCachePath = defineMiddleware<WorkerHonoEnv>(
 		async (context, next) => {
 			const name = cacheNameSchema.safeParse(context.req.param('cacheName'));
 

@@ -1,7 +1,7 @@
 import { configureLogging, type Logger, rootLogger } from '@cupboard/logger';
 import { cloudflareSink } from '@cupboard/logger/sinks';
 import { type Context } from 'hono';
-import { createMiddleware } from 'hono/factory';
+import { defineMiddleware } from 'hono/handler';
 import { matchedRoutes, routePath } from 'hono/route';
 import { METHOD_NAME_ALL } from 'hono/router';
 import { StatusCodes } from 'http-status-codes';
@@ -42,7 +42,7 @@ export function requestLogger(request: Request): Logger {
 	});
 }
 
-export const loggerMiddleware = createMiddleware<{
+export const loggerMiddleware = defineMiddleware<{
 	Variables: { logger: Logger };
 }>(async (context, next) => {
 	context.set('logger', requestLogger(context.req.raw));
@@ -111,7 +111,7 @@ that matches the request, so a request that a middleware refuses still
 reports the handler route that it addressed. A contract procedure records its
 own template, because Hono matches it through a catch-all middleware.
 */
-export const requestCostMiddleware = createMiddleware(async (context, next) => {
+export const requestCostMiddleware = defineMiddleware(async (context, next) => {
 	const logger = requestLogger(context.req.raw);
 	let status: number = StatusCodes.INTERNAL_SERVER_ERROR;
 	let recordedRoute: string | undefined;

@@ -83,7 +83,7 @@ import { SpanStatusCode } from '@opentelemetry/api';
 import { DurableObject } from 'cloudflare:workers';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
-import { createMiddleware } from 'hono/factory';
+import { defineMiddleware } from 'hono/handler';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
@@ -1041,7 +1041,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			context: Context<TenantHonoEnv>
 		) => Response | Promise<Response> = serverErrorHandler;
 
-		const uncachedReuseErrors = createMiddleware<TenantHonoEnv>(
+		const uncachedReuseErrors = defineMiddleware<TenantHonoEnv>(
 			async (context, next) => {
 				try {
 					await next();
@@ -2792,7 +2792,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	// Authorise the session for `upload:commit` in its selected cache. Each upload
 	// row is checked against the same cache before it can commit.
 	private commitSessionGuard() {
-		return createMiddleware<TenantHonoEnv>(async (context, next) => {
+		return defineMiddleware<TenantHonoEnv>(async (context, next) => {
 			refuseCrossSiteRequest(context.req.raw);
 			const principal = await this.authenticator.resolve(
 				context.get('logger'),

@@ -1,6 +1,6 @@
 import { type Logger, rootLogger } from '@cupboard/logger';
 import { type Context } from 'hono';
-import { createMiddleware } from 'hono/factory';
+import { defineMiddleware } from 'hono/handler';
 import { StatusCodes } from 'http-status-codes';
 
 import { type ServerHttpError } from '../errors.ts';
@@ -110,7 +110,7 @@ the status. A response with another outcome is not logged again.
 An app that another app mounts, such as the control app, does not register it
 again, because the mounting app's middleware already runs around the routes.
 */
-export const faultResponses = createMiddleware<FaultHonoEnv>(
+export const faultResponses = defineMiddleware<FaultHonoEnv>(
 	async (context, next) => {
 		await next();
 
