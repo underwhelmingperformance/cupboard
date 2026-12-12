@@ -7,7 +7,7 @@
 	"dependencies": {
 		"@aws-sdk/client-s3": "catalog:",
 		"@cloudflare/workers-auth": "^0.19.0",
-		"@cloudflare/workers-utils": "^0.61.0",
+		"@cloudflare/workers-utils": "^0.63.0",
 		"@cupboard/cli-ui": "workspace:*",
 		"@cupboard/logger": "workspace:*",
 		"@cupboard/nix": "workspace:*",
@@ -41,7 +41,7 @@
 		"@types/ws": "catalog:",
 		"esbuild": "catalog:",
 		"miniflare": "catalog:",
-		"msw": "3.0.9",
+		"msw": "3.0.10",
 		"typescript": "catalog:",
 		"undici": "8.14.1",
 		"vitest": "catalog:"
