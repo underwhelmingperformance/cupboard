@@ -185,7 +185,7 @@ catalogs:
   default:
     '@aws-sdk/client-s3':
       specifier: ^3.1075.0
-      version: 3.1185.0
+      version: 3.1187.0
     '@cloudflare/workers-types':
       specifier: ^5.20260705.1
       version: 5.20261203.1
@@ -449,7 +449,7 @@ importers:
     dependencies:
       '@aws-sdk/client-s3':
         specifier: 'catalog:'
-        version: 3.1185.0
+        version: 3.1187.0
       '@cloudflare/workers-auth':
         specifier: ^0.19.0
         version: 0.19.3(msw@3.0.9(@types/node@26.6.11)(supports-color@10.2.2)(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(msw@3.0.9(@types/node@26.6.11)(supports-color@10.2.2)(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))
@@ -937,8 +937,8 @@ packages:
     resolution: {integrity: sha512-ZyhZXsDqSDjJaOeg5w22mjeJK0bb9W2zWURxyDBCBxO1IoaAmKfZtbldEsjZn4TdCYojcfTP2Ei/4gBmma9RzA==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-s3@3.1185.0':
-    resolution: {integrity: sha512-bKxPVMUeCJjCp6laUWj31+cczGKNwSOOZ9Nmdcw5bkLRVo9nQ6XhLBNpypfgBIbF//Eta9xj9xQVKTNjRhF5Hw==}
+  '@aws-sdk/client-s3@3.1187.0':
+    resolution: {integrity: sha512-KGqpN9qpleEd/M5VgPfBdevubhOaXyHn+50KpNOMcoNty/VaCt4QCbrtvGlq10fmmuU55rm5HVSvbj+0k03s+Q==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/core@3.981.3':
@@ -5733,7 +5733,7 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-s3@3.1185.0':
+  '@aws-sdk/client-s3@3.1187.0':
     dependencies:
       '@aws-sdk/checksums': 3.1002.8
       '@aws-sdk/core': 3.981.3
