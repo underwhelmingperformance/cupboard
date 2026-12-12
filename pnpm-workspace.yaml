@@ -60,7 +60,7 @@ catalog:
   commander: ^15.0.0
   esbuild: ^0.28.1
   http-status-codes: ^2.3.0
-  miniflare: ^4.20260730.0
+  miniflare: ^5.0.0
   picocolors: ^1.1.1
   typescript: ^6.0.3
   vitest: ^4.1.8
