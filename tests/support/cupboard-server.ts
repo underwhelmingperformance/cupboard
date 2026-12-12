@@ -41,6 +41,7 @@ import { fixtureTenant } from '../../packages/server/src/routing/tenant-routing.
 import { sharedWorkerBundle, type TestWorkerBundle } from './e2e-artifacts.ts';
 import { FakeS3 } from './fake-s3.ts';
 import { withManualAlarmControl } from './manual-alarms.ts';
+import { bundleManifest, textEnv } from './miniflare-worker.ts';
 import { StubOidcIssuer } from './oidc-issuer.ts';
 import { signBound } from './subject-binding.ts';
 import {
@@ -204,88 +205,115 @@ export class CupboardTestServer {
 		try {
 			const bindingsScript = await bindingsWorkerScript();
 			const worker = new Miniflare({
+				// The harnesses are isolated instances; Miniflare 5 would otherwise
+				// register their Workers for cross-process discovery.
+				enableDevRegistry: false,
 				workers: [
 					{
-						name: 'cupboard',
-						compatibilityDate: '2026-05-15',
-						compatibilityFlags: ['nodejs_compat'],
-						modules: true,
-						modulesRoot: bundle.directory,
-						scriptPath: path.join(bundle.directory, bundle.controlEntrypoint),
-						bindings: controlBindings,
-						durableObjects: {
-							CUPBOARD_DO: {
-								className: 'CupboardServer',
-								scriptName: 'cupboard-tenant',
-								useSQLite: true
-							}
-						},
-						d1Databases: {
-							CUPBOARD_DB: 'cupboard-e2e',
-							CONTROL_DB: 'cupboard-control-e2e'
-						},
-						r2Buckets: { BLOBS: r2Credentials.bucketName },
-						kvNamespaces: { TENANT_CACHE: 'tenant-cache' },
-						// The maintenance queue, consumed by the control Worker as in
-						// production, so a deferred commit's verification request is
-						// processed.
-						queueProducers: {
-							MAINTENANCE_QUEUE: { queueName: 'cupboard-maintenance' }
-						},
-						...(options.isMaintenanceQueueCaptured !== true && {
-							queueConsumers: {
-								'cupboard-maintenance': { maxBatchSize: 1, maxBatchTimeout: 0 }
-							}
-						}),
-						ratelimits: {
-							TOKEN_RATE_LIMITER: {
-								namespace_id: '1',
-								simple: {
-									limit: tokenRateLimit.limit,
-									period: tokenRateLimit.periodSeconds
+						config: {
+							name: 'cupboard',
+							compatibilityDate: '2026-05-15',
+							compatibilityFlags: ['nodejs_compat'],
+							manifest: bundleManifest(
+								bundle.directory,
+								bundle.controlEntrypoint
+							),
+							env: {
+								...textEnv(controlBindings),
+								CUPBOARD_DO: {
+									type: 'durable-object',
+									worker: 'cupboard-tenant',
+									exportName: 'CupboardServer'
+								},
+								CUPBOARD_DB: { type: 'd1', id: 'cupboard-e2e' },
+								CONTROL_DB: {
+									type: 'd1',
+									id: 'cupboard-control-e2e'
+								},
+								BLOBS: { type: 'r2', name: r2Credentials.bucketName },
+								TENANT_CACHE: { type: 'kv', id: 'tenant-cache' },
+								// The maintenance queue, consumed by the control Worker as
+								// in production, so a deferred commit's verification
+								// request is processed.
+								MAINTENANCE_QUEUE: {
+									type: 'queue',
+									name: 'cupboard-maintenance'
+								},
+								TOKEN_RATE_LIMITER: {
+									type: 'rate-limit',
+									namespace: '1',
+									simple: {
+										limit: tokenRateLimit.limit,
+										period: tokenRateLimit.periodSeconds
+									}
+								}
+							},
+							...(options.isMaintenanceQueueCaptured !== true && {
+								triggers: [
+									{
+										type: 'queue' as const,
+										name: 'cupboard-maintenance',
+										maxBatchSize: 1,
+										maxBatchTimeout: 0
+									}
+								]
+							})
+						}
+					},
+					{
+						config: {
+							name: 'cupboard-tenant',
+							compatibilityDate: '2026-05-15',
+							compatibilityFlags: ['nodejs_compat'],
+							manifest: bundleManifest(
+								bundle.directory,
+								bundle.tenantEntrypoint
+							),
+							env: {
+								...textEnv(tenantBindings),
+								CUPBOARD_DO: {
+									type: 'durable-object',
+									worker: 'cupboard-tenant',
+									exportName: 'CupboardServer'
+								},
+								CUPBOARD_DB: { type: 'd1', id: 'cupboard-e2e' },
+								BLOBS: { type: 'r2', name: r2Credentials.bucketName },
+								MAINTENANCE_QUEUE: {
+									type: 'queue',
+									name: 'cupboard-maintenance'
+								}
+							},
+							exports: {
+								CupboardServer: {
+									type: 'durable-object',
+									storage: 'sqlite'
 								}
 							}
 						}
 					},
-					{
-						name: 'cupboard-tenant',
-						compatibilityDate: '2026-05-15',
-						compatibilityFlags: ['nodejs_compat'],
-						modules: true,
-						modulesRoot: bundle.directory,
-						scriptPath: path.join(bundle.directory, bundle.tenantEntrypoint),
-						bindings: tenantBindings,
-						durableObjects: {
+					bindingsWorker(
+						bindingsScript,
+						{
+							CUPBOARD_DB: { type: 'd1', id: 'cupboard-e2e' },
+							CONTROL_DB: { type: 'd1', id: 'cupboard-control-e2e' },
+							BLOBS: { type: 'r2', name: r2Credentials.bucketName },
 							CUPBOARD_DO: {
-								className: 'CupboardServer',
-								useSQLite: true
+								type: 'durable-object',
+								worker: 'cupboard-tenant',
+								exportName: 'CupboardServer'
 							}
 						},
-						d1Databases: { CUPBOARD_DB: 'cupboard-e2e' },
-						r2Buckets: { BLOBS: r2Credentials.bucketName },
-						queueProducers: {
-							MAINTENANCE_QUEUE: { queueName: 'cupboard-maintenance' }
-						}
-					},
-					bindingsWorker(bindingsScript, {
-						...(options.isMaintenanceQueueCaptured === true && {
-							queueConsumers: {
-								'cupboard-maintenance': { maxBatchSize: 1, maxBatchTimeout: 0 }
-							}
-						}),
-						d1Databases: {
-							CUPBOARD_DB: 'cupboard-e2e',
-							CONTROL_DB: 'cupboard-control-e2e'
-						},
-						r2Buckets: { BLOBS: r2Credentials.bucketName },
-						durableObjects: {
-							CUPBOARD_DO: {
-								className: 'CupboardServer',
-								scriptName: 'cupboard-tenant',
-								useSQLite: true
-							}
-						}
-					})
+						options.isMaintenanceQueueCaptured === true
+							? [
+									{
+										type: 'queue',
+										name: 'cupboard-maintenance',
+										maxBatchSize: 1,
+										maxBatchTimeout: 0
+									}
+								]
+							: undefined
+					)
 				]
 			});
 			cleanupWorker = worker;
