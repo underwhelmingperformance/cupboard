@@ -1,4 +1,4 @@
-import { Miniflare } from 'miniflare';
+import { Miniflare, type WorkerOptions } from 'miniflare';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -31,6 +31,18 @@ function activeMiniflare(): Miniflare {
 	}
 
 	return state.miniflare;
+}
+
+type WorkerEnv = NonNullable<WorkerOptions['config']['env']>;
+
+// Plain string bindings as Miniflare 5 text `env` entries.
+function textEnv(bindings: Readonly<Record<string, string>>): WorkerEnv {
+	return Object.fromEntries(
+		Object.entries(bindings).map(([name, value]) => [
+			name,
+			{ type: 'text', value }
+		])
+	);
 }
 
 beforeAll(async () => {
@@ -85,35 +97,74 @@ beforeAll(async () => {
 		);
 
 	state.miniflare = new Miniflare({
+		// The harnesses are isolated instances; Miniflare 5 would otherwise
+		// register their Workers for cross-process discovery.
+		enableDevRegistry: false,
 		workers: [
 			{
-				name: 'cupboard',
-				modules: true,
-				script: artifact.controlBundle.code,
-				compatibilityDate: artifact.config.control.compatibilityDate,
-				compatibilityFlags: [...artifact.config.control.compatibilityFlags],
-				durableObjects: {
-					CUPBOARD_DO: {
-						className: 'CupboardServer',
-						scriptName: 'cupboard-tenant'
+				config: {
+					name: 'cupboard',
+					compatibilityDate: artifact.config.control.compatibilityDate,
+					compatibilityFlags: [...artifact.config.control.compatibilityFlags],
+					manifest: {
+						mainModule: 'worker.mjs',
+						modules: {
+							'worker.mjs': {
+								type: 'esm',
+								contents: artifact.controlBundle.code
+							}
+						}
+					},
+					env: {
+						...textEnv(artifact.config.control.vars),
+						CUPBOARD_DO: {
+							type: 'durable-object',
+							worker: 'cupboard-tenant',
+							exportName: 'CupboardServer'
+						},
+						BLOBS: { type: 'r2', name: 'BLOBS' },
+						TENANT_CACHE: { type: 'kv', id: 'TENANT_CACHE' },
+						CRON_STATE: { type: 'kv', id: 'CRON_STATE' },
+						CUPBOARD_DB: { type: 'd1', id: 'CUPBOARD_DB' },
+						CONTROL_DB: { type: 'd1', id: 'CONTROL_DB' },
+						MAINTENANCE_QUEUE: {
+							type: 'queue',
+							name: 'cupboard-maintenance'
+						}
 					}
-				},
-				r2Buckets: ['BLOBS'],
-				kvNamespaces: ['TENANT_CACHE', 'CRON_STATE'],
-				d1Databases: ['CUPBOARD_DB', 'CONTROL_DB'],
-				queueProducers: { MAINTENANCE_QUEUE: 'cupboard-maintenance' },
-				bindings: { ...artifact.config.control.vars }
+				}
 			},
 			{
-				name: 'cupboard-tenant',
-				modules: true,
-				script: artifact.tenantBundle.code,
-				compatibilityDate: artifact.config.tenant.compatibilityDate,
-				compatibilityFlags: [...artifact.config.tenant.compatibilityFlags],
-				durableObjects: { CUPBOARD_DO: 'CupboardServer' },
-				r2Buckets: ['BLOBS'],
-				d1Databases: ['CUPBOARD_DB'],
-				bindings: { ...artifact.config.tenant.vars }
+				config: {
+					name: 'cupboard-tenant',
+					compatibilityDate: artifact.config.tenant.compatibilityDate,
+					compatibilityFlags: [...artifact.config.tenant.compatibilityFlags],
+					manifest: {
+						mainModule: 'worker.mjs',
+						modules: {
+							'worker.mjs': {
+								type: 'esm',
+								contents: artifact.tenantBundle.code
+							}
+						}
+					},
+					env: {
+						...textEnv(artifact.config.tenant.vars),
+						CUPBOARD_DO: {
+							type: 'durable-object',
+							worker: 'cupboard-tenant',
+							exportName: 'CupboardServer'
+						},
+						BLOBS: { type: 'r2', name: 'BLOBS' },
+						CUPBOARD_DB: { type: 'd1', id: 'CUPBOARD_DB' }
+					},
+					exports: {
+						CupboardServer: {
+							type: 'durable-object',
+							storage: 'sqlite'
+						}
+					}
+				}
 			}
 		]
 	});

@@ -12,13 +12,12 @@ async function withBindings(
 	use: (bindings: WorkerBindings) => Promise<void>
 ): Promise<void> {
 	const worker = new Miniflare({
+		enableDevRegistry: false,
 		workers: [
 			bindingsWorker(await bindingsWorkerScript(), {
-				d1Databases: {
-					CUPBOARD_DB: 'bindings-test',
-					CONTROL_DB: 'bindings-test-control'
-				},
-				r2Buckets: { BLOBS: 'bindings-test' }
+				CUPBOARD_DB: { type: 'd1', id: 'bindings-test' },
+				CONTROL_DB: { type: 'd1', id: 'bindings-test-control' },
+				BLOBS: { type: 'r2', name: 'bindings-test' }
 			})
 		]
 	});
