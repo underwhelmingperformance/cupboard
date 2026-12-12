@@ -59,6 +59,7 @@ import {
 	intermediateArtifact,
 	intermediateTransitions
 } from './intermediate-deployment.ts';
+import { scriptManifest, textEnv } from './miniflare-worker.ts';
 import { StubOidcIssuer } from './oidc-issuer.ts';
 import { signBound } from './subject-binding.ts';
 import {
@@ -210,9 +211,6 @@ class ArtifactD1MigrationMissingError extends Error {
 
 export interface StagedDeploymentPaths {
 	readonly root: string;
-	readonly d1: string;
-	readonly durableObjects: string;
-	readonly r2: string;
 }
 
 export interface PredecessorSnapshot {
@@ -314,13 +312,16 @@ function d1Api(
 	};
 }
 
+// Miniflare 5 persists every resource under one root, in a subdirectory per
+// plugin, where Miniflare 4 took a path per resource. The harness is an
+// isolated instance, so its Workers are not registered for cross-process
+// discovery either.
 function persistenceOptions(
 	paths: StagedDeploymentPaths
-): Pick<MiniflareOptions, 'd1Persist' | 'durableObjectsPersist' | 'r2Persist'> {
+): Pick<MiniflareOptions, 'enableDevRegistry' | 'resourcePersistencePath'> {
 	return {
-		d1Persist: paths.d1,
-		durableObjectsPersist: paths.durableObjects,
-		r2Persist: paths.r2
+		enableDevRegistry: false,
+		resourcePersistencePath: paths.root
 	};
 }
 
@@ -353,12 +354,10 @@ export async function buildPredecessorBundles(
 
 function stagedBindingsWorker(script: string): WorkerOptions {
 	return bindingsWorker(script, {
-		d1Databases: {
-			[databaseBinding]: databaseName,
-			[controlDatabaseBinding]: controlDatabaseName
-		},
-		r2Buckets: { [blobsBinding]: blobsBucket },
-		kvNamespaces: { [tenantCacheBinding]: tenantCacheNamespace }
+		[databaseBinding]: { type: 'd1', id: databaseName },
+		[controlDatabaseBinding]: { type: 'd1', id: controlDatabaseName },
+		[blobsBinding]: { type: 'r2', name: blobsBucket },
+		[tenantCacheBinding]: { type: 'kv', id: tenantCacheNamespace }
 	});
 }
 
@@ -371,39 +370,48 @@ function predecessorOptions(
 		...persistenceOptions(paths),
 		workers: [
 			{
-				name: controlScript,
-				modules: true,
-				script: bundles.control,
-				compatibilityDate: '2026-05-15',
-				compatibilityFlags: ['nodejs_compat'],
-				durableObjects: {
-					CUPBOARD_DO: {
-						className: 'CupboardServer',
-						scriptName: tenantScript,
-						useSQLite: true
+				config: {
+					name: controlScript,
+					compatibilityDate: '2026-05-15',
+					compatibilityFlags: ['nodejs_compat'],
+					manifest: scriptManifest(bundles.control),
+					env: {
+						CUPBOARD_DO: {
+							type: 'durable-object',
+							worker: tenantScript,
+							exportName: 'CupboardServer'
+						},
+						CUPBOARD_TENANT: { type: 'worker', worker: tenantScript },
+						[databaseBinding]: { type: 'd1', id: databaseName },
+						[blobsBinding]: { type: 'r2', name: blobsBucket }
 					}
-				},
-				serviceBindings: { CUPBOARD_TENANT: tenantScript },
-				d1Databases: { [databaseBinding]: databaseName },
-				r2Buckets: { [blobsBinding]: blobsBucket }
+				}
 			},
 			{
-				name: tenantScript,
-				modules: true,
-				script: bundles.tenant,
-				compatibilityDate: '2026-05-15',
-				compatibilityFlags: ['nodejs_compat'],
-				durableObjects: {
-					CUPBOARD_DO: {
-						className: 'CupboardServer',
-						useSQLite: true
+				config: {
+					name: tenantScript,
+					compatibilityDate: '2026-05-15',
+					compatibilityFlags: ['nodejs_compat'],
+					manifest: scriptManifest(bundles.tenant),
+					env: {
+						...textEnv({
+							CUPBOARD_AUTH_ISSUER: 'cupboard',
+							CUPBOARD_AUTH_AUDIENCE: 'cupboard'
+						}),
+						CUPBOARD_DO: {
+							type: 'durable-object',
+							worker: tenantScript,
+							exportName: 'CupboardServer'
+						},
+						[databaseBinding]: { type: 'd1', id: databaseName },
+						[blobsBinding]: { type: 'r2', name: blobsBucket }
+					},
+					exports: {
+						CupboardServer: {
+							type: 'durable-object',
+							storage: 'sqlite'
+						}
 					}
-				},
-				d1Databases: { [databaseBinding]: databaseName },
-				r2Buckets: { [blobsBinding]: blobsBucket },
-				bindings: {
-					CUPBOARD_AUTH_ISSUER: 'cupboard',
-					CUPBOARD_AUTH_AUDIENCE: 'cupboard'
 				}
 			},
 			stagedBindingsWorker(bindingsScript)
@@ -429,84 +437,102 @@ function currentOptions(
 		...persistenceOptions(paths),
 		workers: [
 			{
-				name: controlScript,
-				modules: true,
-				script: artifact.controlBundle.code,
-				compatibilityDate: artifact.config.control.compatibilityDate,
-				compatibilityFlags: [...artifact.config.control.compatibilityFlags],
-				versionMetadata: 'WORKER_VERSION',
-				durableObjects: {
-					CUPBOARD_DO: {
-						className: 'CupboardServer',
-						scriptName: tenantScript,
-						useSQLite: true
-					}
-				},
-				serviceBindings: {
-					CUPBOARD_TENANT: {
-						name: tenantScript,
-						entrypoint: 'CachedTenantReads'
-					}
-				},
-				d1Databases: Object.fromEntries(
-					artifact.config.control.d1Databases.map((binding) => [
-						binding.binding,
-						binding.binding === controlDatabaseBinding
-							? controlDatabaseName
-							: databaseName
-					])
-				),
-				r2Buckets: {
-					[blobsBinding]: blobsBucket,
-					DEPLOYMENT_RECOVERY: recoveryBucket
-				},
-				kvNamespaces: {
-					[tenantCacheBinding]: tenantCacheNamespace,
-					CRON_STATE: 'cupboard-upgrade-cron-state'
-				},
-				queueProducers: {
-					MAINTENANCE_QUEUE: { queueName: maintenanceQueue }
-				},
-				ratelimits: Object.fromEntries(
-					artifact.config.control.rateLimits.map((rateLimit) => [
-						rateLimit.binding,
+				config: {
+					name: controlScript,
+					compatibilityDate: artifact.config.control.compatibilityDate,
+					compatibilityFlags: [...artifact.config.control.compatibilityFlags],
+					manifest: scriptManifest(artifact.controlBundle.code),
+					env: {
+						...textEnv(controlBindings),
+						WORKER_VERSION: { type: 'version-metadata' },
+						CUPBOARD_DO: {
+							type: 'durable-object',
+							worker: tenantScript,
+							exportName: 'CupboardServer'
+						},
+						CUPBOARD_TENANT: {
+							type: 'worker',
+							worker: tenantScript,
+							exportName: 'CachedTenantReads'
+						},
+						...Object.fromEntries(
+							artifact.config.control.d1Databases.map((binding) => [
+								binding.binding,
+								{
+									type: 'd1',
+									id:
+										binding.binding === controlDatabaseBinding
+											? controlDatabaseName
+											: databaseName
+								}
+							])
+						),
+						[blobsBinding]: { type: 'r2', name: blobsBucket },
+						DEPLOYMENT_RECOVERY: { type: 'r2', name: recoveryBucket },
+						[tenantCacheBinding]: {
+							type: 'kv',
+							id: tenantCacheNamespace
+						},
+						CRON_STATE: {
+							type: 'kv',
+							id: 'cupboard-upgrade-cron-state'
+						},
+						MAINTENANCE_QUEUE: { type: 'queue', name: maintenanceQueue },
+						...Object.fromEntries(
+							artifact.config.control.rateLimits.map((rateLimit) => [
+								rateLimit.binding,
+								{
+									type: 'rate-limit',
+									namespace: rateLimit.namespaceId,
+									simple: {
+										limit: rateLimit.limit,
+										period: rateLimit.period
+									}
+								}
+							])
+						)
+					},
+					// The control Worker consumes the maintenance queue, so a wake
+					// reaches the tenant objects as it does in production.
+					triggers: [
 						{
-							namespace_id: rateLimit.namespaceId,
-							simple: { limit: rateLimit.limit, period: rateLimit.period }
+							type: 'queue',
+							name: maintenanceQueue,
+							maxBatchSize: 1,
+							maxBatchTimeout: 1,
+							maxRetries: 3
 						}
-					])
-				),
-				// The control Worker consumes the maintenance queue, so a wake
-				// reaches the tenant objects as it does in production.
-				queueConsumers: {
-					[maintenanceQueue]: {
-						maxBatchSize: 1,
-						maxBatchTimeout: 1,
-						maxRetries: 3
-					}
-				},
-				bindings: controlBindings
+					]
+				}
 			},
 			{
-				name: tenantScript,
-				modules: true,
-				script: artifact.tenantBundle.code,
-				compatibilityDate: artifact.config.tenant.compatibilityDate,
-				compatibilityFlags: [...artifact.config.tenant.compatibilityFlags],
-				versionMetadata: 'WORKER_VERSION',
-				unsafeDirectSockets: [{ entrypoint: 'CachedTenantReads' }],
-				durableObjects: {
-					CUPBOARD_DO: {
-						className: 'CupboardServer',
-						useSQLite: true
+				config: {
+					name: tenantScript,
+					compatibilityDate: artifact.config.tenant.compatibilityDate,
+					compatibilityFlags: [...artifact.config.tenant.compatibilityFlags],
+					manifest: scriptManifest(artifact.tenantBundle.code),
+					env: {
+						...textEnv(tenantBindings),
+						WORKER_VERSION: { type: 'version-metadata' },
+						CUPBOARD_DO: {
+							type: 'durable-object',
+							worker: tenantScript,
+							exportName: 'CupboardServer'
+						},
+						[databaseBinding]: { type: 'd1', id: databaseName },
+						[blobsBinding]: { type: 'r2', name: blobsBucket },
+						MAINTENANCE_QUEUE: { type: 'queue', name: maintenanceQueue }
+					},
+					exports: {
+						CupboardServer: {
+							type: 'durable-object',
+							storage: 'sqlite'
+						}
 					}
 				},
-				d1Databases: { [databaseBinding]: databaseName },
-				r2Buckets: { [blobsBinding]: blobsBucket },
-				queueProducers: {
-					MAINTENANCE_QUEUE: { queueName: maintenanceQueue }
-				},
-				bindings: tenantBindings
+				dev: {
+					unsafeDirectSockets: [{ entrypoint: 'CachedTenantReads' }]
+				}
 			},
 			stagedBindingsWorker(bindingsScript)
 		]
@@ -528,12 +554,7 @@ async function persistencePaths(): Promise<StagedDeploymentPaths> {
 		path.join(tmpdir(), 'cupboard-staged-deployment-')
 	);
 
-	return {
-		root,
-		d1: path.join(root, 'd1'),
-		durableObjects: path.join(root, 'durable-objects'),
-		r2: path.join(root, 'r2')
-	};
+	return { root };
 }
 
 export class StagedDeploymentServer {

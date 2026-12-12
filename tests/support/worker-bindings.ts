@@ -16,6 +16,11 @@ import {
 	type TestDatabase
 } from './bindings-protocol.ts';
 import type { ManualAlarmControl } from './manual-alarms.ts';
+import {
+	scriptManifest,
+	type WorkerEnv,
+	type WorkerTriggers
+} from './miniflare-worker.ts';
 
 // The name of the Worker that gives the harnesses access to storage.
 // `bindingsWorker` adds it to a Miniflare instance.
@@ -29,17 +34,6 @@ const routeOverrideHeader = 'MF-Route-Override';
 const bindingsOrigin = 'http://bindings.invalid';
 
 type MiniflareResponse = Awaited<ReturnType<Miniflare['dispatchFetch']>>;
-
-type BindingsWorkerBindings = Partial<
-	Pick<
-		WorkerOptions,
-		| 'd1Databases'
-		| 'durableObjects'
-		| 'kvNamespaces'
-		| 'queueConsumers'
-		| 'r2Buckets'
-	>
->;
 
 async function bundleBindingsWorker(): Promise<string> {
 	const bundle = await createEsbuildBundler().bundle(
@@ -89,14 +83,17 @@ export function bindingsWorkerScript(): Promise<string> {
 
 export function bindingsWorker(
 	script: string,
-	bindings: BindingsWorkerBindings
+	env: WorkerEnv,
+	triggers?: WorkerTriggers
 ): WorkerOptions {
 	return {
-		name: bindingsWorkerName,
-		modules: true,
-		script,
-		compatibilityDate: '2026-05-15',
-		...bindings
+		config: {
+			name: bindingsWorkerName,
+			compatibilityDate: '2026-05-15',
+			manifest: scriptManifest(script),
+			env,
+			...(triggers !== undefined && { triggers })
+		}
 	};
 }
 
