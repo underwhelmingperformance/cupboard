@@ -218,7 +218,7 @@ catalogs:
       version: 5.0.1
     '@sigstore/verify':
       specifier: ^4.0.0
-      version: 4.1.4
+      version: 4.1.5
     '@types/node':
       specifier: ^26.0.0
       version: 26.6.11
@@ -254,7 +254,7 @@ catalogs:
       version: 4.1.12
     ws:
       specifier: ^8.21.3
-      version: 8.23.1
+      version: 8.23.2
     yaml:
       specifier: ^2.9.0
       version: 2.9.1
@@ -370,7 +370,7 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(msw@3.0.10(@types/node@26.6.11)(supports-color@10.2.2)(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       ws:
         specifier: 'catalog:'
-        version: 8.23.1
+        version: 8.23.2
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
@@ -418,7 +418,7 @@ importers:
         version: 5.0.1
       '@sigstore/sign':
         specifier: ^5.0.0
-        version: 5.1.1(supports-color@10.2.2)
+        version: 5.1.2(supports-color@10.2.2)
       age-encryption:
         specifier: ^0.3.1
         version: 0.3.1
@@ -494,7 +494,7 @@ importers:
         version: 1.17.3(@opentelemetry/api@1.10.0)
       '@sigstore/verify':
         specifier: 'catalog:'
-        version: 4.1.4
+        version: 4.1.5
       aws4fetch:
         specifier: 'catalog:'
         version: 1.0.20
@@ -524,7 +524,7 @@ importers:
         version: 7.6.6
       ws:
         specifier: 'catalog:'
-        version: 8.23.1
+        version: 8.23.2
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
@@ -792,7 +792,7 @@ importers:
         version: 1.17.3(@opentelemetry/api@1.10.0)(@orpc/contract@1.17.3(@opentelemetry/api@1.10.0))(@orpc/server@1.17.3(@opentelemetry/api@1.10.0)(ws@8.23.1))(ws@8.23.1)(zod@4.6.7)
       '@scure/base':
         specifier: ^2.4.0
-        version: 2.4.0
+        version: 2.5.1
       aws4fetch:
         specifier: 'catalog:'
         version: 1.0.20
@@ -886,7 +886,7 @@ importers:
         version: 5.0.2(supports-color@10.2.2)
       '@sigstore/verify':
         specifier: 'catalog:'
-        version: 4.1.4
+        version: 4.1.5
       http-status-codes:
         specifier: 'catalog:'
         version: 2.3.0
@@ -2699,8 +2699,8 @@ packages:
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
 
-  '@scure/base@2.4.0':
-    resolution: {integrity: sha512-thZ1TuJwFwBblOhgsjDKvvGirBxNp+wSvY/DR6tJBJOTDhdAAcHJ8Vbr2eFnqaxeca4+t0i9KBf+uHYGWwZORg==}
+  '@scure/base@2.5.1':
+    resolution: {integrity: sha512-pi38Cjk4fPUzffos11L3gf7w5WQMcY1PUG96T7FNb7OOdUxpvJaKg/SCSU/O8xaDqoJdcfDj1w3bz75wYW6fqQ==}
 
   '@sigstore/bundle@3.1.0':
     resolution: {integrity: sha512-Mm1E3/CmDDCz3nDhFKTuYdB47EdRFRQMOE/EAbiG1MJW77/w1b3P7Qx7JSrVJs8PfwOLOVcKQCHErIwCTyPbag==}
@@ -2730,16 +2730,16 @@ packages:
     resolution: {integrity: sha512-knzjmaOHOov1Ur7N/z4B1oPqZ0QX5geUfhrVaqVlu+hl0EAoL4o+l0MSULINcD5GCWe3Z0+YJO8ues6vFlW0Yw==}
     engines: {node: ^18.17.0 || >=20.5.0}
 
-  '@sigstore/sign@5.1.1':
-    resolution: {integrity: sha512-tgD4c5DwUf7fuqyT7lCdn0Hf+GNfspBQgYvVc4kOyuPhMWvwpq1b3ttqkE0zj1lOnJFHxrbG3b61O87RAJD6gw==}
+  '@sigstore/sign@5.1.2':
+    resolution: {integrity: sha512-K3LcaG7jdk7JqP7Fd5LHnT/C1Q6irXLVLRA+IaifPrkol+t5U5vtlHV9zkTLebgbV3KEYwQG3dCp9e7dbMAfbg==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
 
   '@sigstore/tuf@5.0.2':
     resolution: {integrity: sha512-mGXsLzJyzm2fq7q7nM9BqISes8kPZpuGvheQ7QEgGb+G0h8+rNyzMAEqxlLy3vYv7Xdf1+Pp9myRVoz+wNxLiQ==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
 
-  '@sigstore/verify@4.1.4':
-    resolution: {integrity: sha512-5QPG+E4Lakpqy2IBNTiz7Bf/rVtu8J/z6B6p6QGzjTVnDTwHECAAz/9s9p8DweX4iZ6tvNG3EeQETJZZco4M1A==}
+  '@sigstore/verify@4.1.5':
+    resolution: {integrity: sha512-GssxV7495zrTbCud6fGqrhODBndKNpN/pgDzzvJYkPmoBQSpHGID1G3kcqNnXkstV8jlvrU9aPIZ/Ht/6YSM9A==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
 
   '@sindresorhus/is@7.2.0':
@@ -5369,6 +5369,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   xml-naming@0.3.1:
     resolution: {integrity: sha512-EJ9yNAfjrIz2z7chbVlj4CD3HkPxXNPD6U6LzhKEfIFlRmEHtl7CN6C0qdPGL4hplTuj2wePPgIZN8aklE/2Og==}
     engines: {node: '>=16.0.0'}
@@ -7105,7 +7117,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.1': {}
 
-  '@scure/base@2.4.0': {}
+  '@scure/base@2.5.1': {}
 
   '@sigstore/bundle@3.1.0':
     dependencies:
@@ -7134,7 +7146,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@sigstore/sign@5.1.1(supports-color@10.2.2)':
+  '@sigstore/sign@5.1.2(supports-color@10.2.2)':
     dependencies:
       '@gar/promise-retry': 1.0.3
       '@sigstore/bundle': 5.0.1
@@ -7153,7 +7165,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@sigstore/verify@4.1.4':
+  '@sigstore/verify@4.1.5':
     dependencies:
       '@sigstore/bundle': 5.0.1
       '@sigstore/core': 4.0.2
@@ -7466,7 +7478,7 @@ snapshots:
       '@noble/curves': 2.5.0
       '@noble/hashes': 2.5.0
       '@noble/post-quantum': 0.5.4
-      '@scure/base': 2.4.0
+      '@scure/base': 2.5.1
 
   agent-base@7.1.4: {}
 
@@ -10202,6 +10214,8 @@ snapshots:
   wrappy@1.0.2: {}
 
   ws@8.23.1: {}
+
+  ws@8.23.2: {}
 
   xml-naming@0.3.1: {}
 
