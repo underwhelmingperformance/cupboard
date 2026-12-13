@@ -9,6 +9,10 @@ const ecdsaWithSha256 = '1.2.840.10045.4.3.2';
 const sha256 = '2.16.840.1.101.3.4.2.1';
 const commonName = '2.5.4.3';
 const basicConstraints = '2.5.29.19';
+const keyUsage = '2.5.29.15';
+const extendedKeyUsage = '2.5.29.37';
+const codeSigning = '1.3.6.1.5.5.7.3.3';
+const timeStamping = '1.3.6.1.5.5.7.3.8';
 const subjectAlternativeName = '2.5.29.17';
 const fulcioIssuerV2 = '1.3.6.1.4.1.57264.1.8';
 const signedCertificateTimestampList = '1.3.6.1.4.1.11129.2.4.2';
@@ -328,6 +332,31 @@ function certificateAuthorityExtension(): Uint8Array {
 	return extension(basicConstraints, true, sequence(derBoolean()));
 }
 
+/**
+The key usage extension for a leaf certificate that signs: the
+digitalSignature bit (bit 0), so seven of the byte's bits are unused.
+*/
+function digitalSignatureKeyUsageExtension(): Uint8Array {
+	return extension(keyUsage, true, tagged(0x03, Uint8Array.of(7, 0x80)));
+}
+
+/**
+The extended key usage extension naming the one purpose a leaf
+certificate is issued for. A timestamp authority's certificate carries
+it as a critical extension whose only usage is timeStamping, as
+RFC 3161 requires; a Fulcio signing certificate names codeSigning.
+*/
+function extendedKeyUsageExtension(
+	purpose: string,
+	isCritical: boolean
+): Uint8Array {
+	return extension(
+		extendedKeyUsage,
+		isCritical,
+		sequence(objectIdentifier(purpose))
+	);
+}
+
 function certificateAuthority(
 	name: string,
 	key: KeyPair,
@@ -492,6 +521,8 @@ export function githubInstanceBundle(
 		subjectKey: signingKey.publicKey,
 		issuerKey: fulcioRoot.privateKey,
 		extensions: [
+			digitalSignatureKeyUsageExtension(),
+			extendedKeyUsageExtension(codeSigning, false),
 			extension(subjectAlternativeName, true, generalNames),
 			extension(fulcioIssuerV2, false, utf8String(signerIssuer))
 		]
@@ -518,7 +549,10 @@ export function githubInstanceBundle(
 		serialNumber: timestampLeafSerialNumber,
 		subjectKey: timestampLeafKey.publicKey,
 		issuerKey: timestampRoot.privateKey,
-		extensions: []
+		extensions: [
+			digitalSignatureKeyUsageExtension(),
+			extendedKeyUsageExtension(timeStamping, true)
+		]
 	});
 	const timestamp = timestampResponse(signature, {
 		name: timestampRootName,
