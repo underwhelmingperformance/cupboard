@@ -226,7 +226,7 @@ it('trials the pinned NixOS installer independently of the production installer'
 		installer: {
 			id: 'install',
 			name: 'Install candidate Nix',
-			uses: 'NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e',
+			uses: 'NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78',
 			with: { 'installer-version': '2.35.3', 'enable-kvm': 'false' }
 		},
 		installsBeforeDependencies: true,
