@@ -12,18 +12,28 @@
 	// change how existing code prints, so a version bump alone leaves the tree
 	// failing `prettier --check`. Reprint it in place with `pnpm fix:format`.
 	//
+	// The actions are committed as esbuild bundles of their TypeScript
+	// entrypoints and the dependencies they import, so a bump to a bundled
+	// dependency leaves the bundles stale and `check:action-bundles` failing.
+	// Regenerate them with `pnpm update:action-bundles`.
+	//
 	// The flake builds from a pnpm store pinned by the fixed-output hash in
 	// pnpm-deps-hash.json, so a bare pnpm-lock.yaml bump leaves the hash stale
 	// and every flake build failing. Refresh the recorded pair with
 	// `pnpm update:flake-deps`; it builds the flake, so it needs Nix, which the
 	// Renovate workflow in underwhelmingperformance/.github installs into the
-	// container. Both commands are permitted through `allowedCommands` there.
+	// container. All three commands are permitted through `allowedCommands`
+	// there.
 	//
-	// Formatting ignores pnpm-lock.yaml, so the two tasks are independent; the
-	// hash refresh runs last so the recorded hash always matches the committed
-	// lockfile.
+	// Formatting ignores pnpm-lock.yaml and the bundle output, so the tasks
+	// are independent; the hash refresh runs last so the recorded hash always
+	// matches the committed lockfile.
 	postUpgradeTasks: {
-		commands: ['pnpm fix:format', 'pnpm update:flake-deps'],
+		commands: [
+			'pnpm fix:format',
+			'pnpm update:action-bundles',
+			'pnpm update:flake-deps'
+		],
 		fileFilters: ['**'],
 		executionMode: 'branch'
 	},
