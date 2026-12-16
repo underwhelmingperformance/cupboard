@@ -80,7 +80,7 @@ const barriers = [
 ];
 
 const migrationSource = (bundle: MigrationBundle, index: number): string => {
-	const source = bundle.migrations[`m${index.toString().padStart(4, '0')}`];
+	const source = bundle.migrations[`m${String(index).padStart(4, '0')}`];
 
 	if (source === undefined) {
 		throw new Error(`No migration source at index ${String(index)}`);

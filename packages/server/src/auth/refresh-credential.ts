@@ -336,9 +336,9 @@ export async function openRefreshSuccessor(
 	context: RefreshKeyContext,
 	presented: RefreshCredential,
 	successorId: string,
-	envelope: string | null
+	envelope: string | undefined
 ): Promise<string | undefined> {
-	if (envelope === null) {
+	if (envelope === undefined) {
 		return undefined;
 	}
 

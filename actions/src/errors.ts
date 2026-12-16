@@ -61,7 +61,7 @@ export class PrivateSubstituterInvalidError extends UsageError {
 	public readonly entry: number;
 	constructor(entry: number) {
 		super(
-			`private-substituters entry ${entry.toString()} must be an authenticated HTTP(S) URL without a query or fragment`
+			`private-substituters entry ${String(entry)} must be an authenticated HTTP(S) URL without a query or fragment`
 		);
 		this.entry = entry;
 		this.name = 'PrivateSubstituterInvalidError';

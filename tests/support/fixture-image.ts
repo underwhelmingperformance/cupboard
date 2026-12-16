@@ -262,7 +262,7 @@ export class FixtureImagePullError extends Error {
 
 function reportRetry({ attempt, delayMs, error }: PullRetry): void {
 	process.stderr.write(
-		`Pull of the Nix fixture base image failed on attempt ${attempt.toString()} of ${maxPullAttempts.toString()}, retrying in ${Math.round(delayMs).toString()} ms: ${errorMessage(error)}\n`
+		`Pull of the Nix fixture base image failed on attempt ${String(attempt)} of ${String(maxPullAttempts)}, retrying in ${String(Math.round(delayMs))} ms: ${errorMessage(error)}\n`
 	);
 }
 

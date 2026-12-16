@@ -854,7 +854,7 @@ export class TokenExchangeService {
 			this.refreshKeyContext(),
 			presented,
 			successor.id,
-			spent.successorEnvelope
+			spent.successorEnvelope ?? undefined
 		);
 		const credential =
 			value === undefined ? undefined : RefreshCredential.parse(value);

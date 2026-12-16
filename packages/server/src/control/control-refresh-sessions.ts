@@ -155,7 +155,7 @@ export class ControlRefreshSessions {
 			this.#dependencies.keys,
 			presented,
 			successor.id,
-			spent.successorEnvelope
+			spent.successorEnvelope ?? undefined
 		);
 		const credential =
 			value === undefined ? undefined : RefreshCredential.parse(value);

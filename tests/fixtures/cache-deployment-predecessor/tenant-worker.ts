@@ -49,7 +49,7 @@ class FixtureMigrationError extends Error {
 }
 
 function migrationKey(index: number): string {
-	return `m${index.toString().padStart(4, '0')}`;
+	return `m${String(index).padStart(4, '0')}`;
 }
 
 function applyHistoricalMigrations(

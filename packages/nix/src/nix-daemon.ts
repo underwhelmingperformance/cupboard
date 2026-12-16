@@ -2741,7 +2741,7 @@ function decodeInteger(bytes: Uint8Array): number {
 
 	if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
 		throw new NixDaemonRemoteError(
-			`integer too large for JavaScript number: ${value.toString()}`
+			`integer too large for JavaScript number: ${String(value)}`
 		);
 	}
 

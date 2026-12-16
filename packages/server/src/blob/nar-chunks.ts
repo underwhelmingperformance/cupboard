@@ -124,6 +124,8 @@ function abortReason(signal: AbortSignal): unknown {
 }
 
 async function cancelObjectBody(
+	// R2 reports a missing object as null.
+	// eslint-disable-next-line unicorn/no-null
 	object: R2ObjectBody | R2Object | null,
 	reason: unknown
 ): Promise<void> {

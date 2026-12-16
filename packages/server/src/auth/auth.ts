@@ -230,9 +230,9 @@ export function issueAccessJwt(
 	options: IssueAccessJwtOptions,
 	now: Date
 ): Promise<string> {
-	const { auditClaims, ...signing } = options;
+	const { auditClaims = {}, ...signing } = options;
 
-	return signAccessJwt(privateJwk, signing, auditClaims ?? {}, now);
+	return signAccessJwt(privateJwk, signing, auditClaims, now);
 }
 
 async function signAccessJwt(
