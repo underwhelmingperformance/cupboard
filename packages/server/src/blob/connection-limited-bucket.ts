@@ -8,18 +8,23 @@ import { type R2ObjectKey } from '../http/http.ts';
 
 /**
 The R2 operations that NAR verification uses. A get with options returns
-only the object's metadata when its `onlyIf` condition fails.
+only the object's metadata when its `onlyIf` condition fails. R2 reports a
+missing object, and a put that stored nothing, as null, so these signatures
+keep null where the R2 API mandates it.
 */
 export interface R2ObjectStore {
+	// eslint-disable-next-line unicorn/no-null
 	get(key: R2ObjectKey): Promise<R2ObjectBody | null>;
 	get(
 		key: R2ObjectKey,
 		options: R2GetOptions
+		// eslint-disable-next-line unicorn/no-null
 	): Promise<R2ObjectBody | R2Object | null>;
 	put(
 		key: R2ObjectKey,
 		value: ReadableStream,
 		options: R2PutOptions
+		// eslint-disable-next-line unicorn/no-null
 	): Promise<R2Object | null>;
 }
 
@@ -67,14 +72,17 @@ export class ConnectionLimitedBucket implements R2ObjectStore {
 		});
 	}
 
+	// eslint-disable-next-line unicorn/no-null
 	get(key: R2ObjectKey): Promise<R2ObjectBody | null>;
 	get(
 		key: R2ObjectKey,
 		options: R2GetOptions
+		// eslint-disable-next-line unicorn/no-null
 	): Promise<R2ObjectBody | R2Object | null>;
 	get(
 		key: R2ObjectKey,
 		options?: R2GetOptions
+		// eslint-disable-next-line unicorn/no-null
 	): Promise<R2ObjectBody | R2Object | null> {
 		const admitted = holdSubrequests(1);
 
@@ -89,6 +97,7 @@ export class ConnectionLimitedBucket implements R2ObjectStore {
 		key: R2ObjectKey,
 		value: ReadableStream,
 		options: R2PutOptions
+		// eslint-disable-next-line unicorn/no-null
 	): Promise<R2Object | null> {
 		const admitted = holdSubrequests(1);
 
