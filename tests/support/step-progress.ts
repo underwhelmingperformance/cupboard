@@ -40,7 +40,7 @@ export class StepProgress {
 	}
 
 	private elapsed(startedAt: number): string {
-		return Math.round(this.now() - startedAt).toString();
+		return String(Math.round(this.now() - startedAt));
 	}
 
 	/**

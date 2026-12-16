@@ -178,7 +178,7 @@ async function advanceRules(
 		maximumLegacyRetentionRules
 	) {
 		throw new CacheRetentionMigrationError(
-			`The tenant has more than ${maximumLegacyRetentionRules.toString()} legacy retention rules`
+			`The tenant has more than ${String(maximumLegacyRetentionRules)} legacy retention rules`
 		);
 	}
 
@@ -264,7 +264,7 @@ function advanceCaches(
 
 	if (gracePolicies.length > maximumLegacyRetentionRules) {
 		throw new CacheRetentionMigrationError(
-			`The tenant has more than ${maximumLegacyRetentionRules.toString()} legacy grace rules`
+			`The tenant has more than ${String(maximumLegacyRetentionRules)} legacy grace rules`
 		);
 	}
 

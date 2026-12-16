@@ -295,7 +295,7 @@ describe('resolveSubstitutableClosure', () => {
 
 	it('verifies a closure above ten thousand paths in bounded query pages', async () => {
 		const dependencies = Array.from({ length: 10_001 }, (_, index) =>
-			path(`${index.toString().padStart(32, '0')}-dependency`)
+			path(`${String(index).padStart(32, '0')}-dependency`)
 		);
 		const local = new Map([
 			[appPath, held(appPath, dependencies)],

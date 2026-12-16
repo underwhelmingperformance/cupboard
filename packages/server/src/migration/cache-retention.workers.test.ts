@@ -26,7 +26,7 @@ const seededRuleCount = maximumLegacyRetentionRules + 1;
 
 const seedLegacyRules = `
 	WITH RECURSIVE counter(n) AS (
-		SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < ${seededRuleCount.toString()}
+		SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < ${String(seededRuleCount)}
 	)
 	INSERT INTO retention_policy (
 		id, kind, cache_id, root_name_prefix, default_ttl_seconds, created_at
