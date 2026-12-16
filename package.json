@@ -24,7 +24,7 @@
 		"globals": "17.15.0",
 		"http-status-codes": "catalog:",
 		"jiti": "2.7.0",
-		"knip": "6.55.0",
+		"knip": "6.56.0",
 		"mdast-util-from-markdown": "2.1.0",
 		"miniflare": "catalog:",
 		"parse5": "8.1.1",
