@@ -354,8 +354,8 @@ importers:
         specifier: 15.5.0
         version: 15.5.0
       testcontainers:
-        specifier: 12.2.2
-        version: 12.2.2(bare-buffer@3.7.4)(supports-color@10.2.2)
+        specifier: 12.2.3
+        version: 12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -5027,8 +5027,8 @@ packages:
   teex@1.0.1:
     resolution: {integrity: sha512-eYE6iEI62Ni1H8oIa7KlDU6uQBtqr4Eajni3wX7rpfXD8ysFx8z0+dri+KWEPWpBsxXfxu58x/0jvTVT1ekOSg==}
 
-  testcontainers@12.2.2:
-    resolution: {integrity: sha512-ndmRB+wQnCd7YkelXoUtLVUFUQ3CrbIPmldSWzY8p1pXy09lBC/Hm99RYRCL2brHve/xNWCJX35173peMj5LUg==}
+  testcontainers@12.2.3:
+    resolution: {integrity: sha512-Ajh9tYyO7NAV8b56YawJp5O8xW9YQ34oPyhe1z5IkR4XbWalwDB6MzjGyDNsGnk2cywDOp4VTES0WLjCZ1RA9w==}
     engines: {node: '>= 22.22'}
 
   text-decoder@1.2.7:
@@ -9836,11 +9836,10 @@ snapshots:
       - bare-abort-controller
       - react-native-b4a
 
-  testcontainers@12.2.2(bare-buffer@3.7.4)(supports-color@10.2.2):
+  testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2):
     dependencies:
       '@balena/dockerignore': 1.0.2
       '@types/dockerode': 4.0.2
-      archiver: 7.0.1(bare-buffer@3.7.4)
       async-lock: 1.5.0
       byline: 5.0.0
       debug: 4.4.3(supports-color@10.2.2)
@@ -9851,6 +9850,7 @@ snapshots:
       properties-reader: 3.0.1(supports-color@10.2.2)
       ssh2: 1.17.0
       tar-fs: 3.1.4(bare-buffer@3.7.4)
+      tar-stream: 3.3.0(bare-buffer@3.7.4)
       tmp: 0.2.7
       undici: 8.14.1
     transitivePeerDependencies:
