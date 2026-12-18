@@ -41,7 +41,7 @@
 		"@types/ws": "catalog:",
 		"esbuild": "catalog:",
 		"miniflare": "catalog:",
-		"msw": "3.0.10",
+		"msw": "3.0.11",
 		"typescript": "catalog:",
 		"undici": "8.14.1",
 		"vitest": "catalog:"
