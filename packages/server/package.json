@@ -24,8 +24,8 @@
 	"devDependencies": {
 		"@cloudflare/vitest-plugin": "1.12.1",
 		"@cloudflare/workers-types": "catalog:",
-		"@opentelemetry/context-async-hooks": "3.1.2",
-		"@opentelemetry/sdk-trace": "3.1.2",
+		"@opentelemetry/context-async-hooks": "3.2.0",
+		"@opentelemetry/sdk-trace": "3.2.0",
 		"@orpc/client": "catalog:",
 		"@orpc/contract": "catalog:",
 		"@orpc/openapi-client": "catalog:",
