@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -150,8 +150,8 @@ describe('NarInfo', () => {
 	});
 
 	// Rows without a repeat must keep the fingerprint that was signed for them.
-	it('keeps the fingerprint of distinct references unchanged', () => {
-		fc.assert(
+	it('keeps the fingerprint of distinct references unchanged', async () => {
+		await fc.assert(
 			fc.property(
 				fc.uniqueArray(storePathBasenameArbitrary, { maxLength: 8 }),
 				(references) => {
@@ -528,8 +528,8 @@ describe('NarInfo', () => {
 		]);
 	});
 
-	it('round-trips generated valid narinfos through the text format', () => {
-		fc.assert(
+	it('round-trips generated valid narinfos through the text format', async () => {
+		await fc.assert(
 			fc.property(narInfoFieldsArbitrary, (fields) => {
 				const info = NarInfo.fromFields(fields);
 
@@ -541,8 +541,8 @@ describe('NarInfo', () => {
 		);
 	});
 
-	it('parses generated narinfos with reordered fields', () => {
-		fc.assert(
+	it('parses generated narinfos with reordered fields', async () => {
+		await fc.assert(
 			fc.property(
 				narInfoFieldsArbitrary,
 				narInfoFieldOrderArbitrary,
@@ -557,8 +557,8 @@ describe('NarInfo', () => {
 		);
 	});
 
-	it('refuses a generated narinfo with a blank line anywhere', () => {
-		fc.assert(
+	it('refuses a generated narinfo with a blank line anywhere', async () => {
+		await fc.assert(
 			fc.property(
 				narInfoFieldsArbitrary,
 				narInfoFieldOrderArbitrary,
