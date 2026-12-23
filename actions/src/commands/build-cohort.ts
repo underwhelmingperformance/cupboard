@@ -186,6 +186,7 @@ import { buildActivities } from './build.ts';
 import {
 	type CachedClosureReference,
 	type CachedClosureSource,
+	cachedRuntimeReferences,
 	type LocalStoreUri,
 	materialiseCachedClosure
 } from './materialise-cached-closure.ts';
@@ -931,43 +932,56 @@ function warnAboutSkippedCleanup(
 	);
 }
 
+function cohortCaches(
+	inputs: BuildCohortInputs,
+	paths: {
+		readonly destination: readonly StorePathString[];
+		readonly reference: readonly StorePathString[];
+	}
+): {
+	readonly destination: CachedClosureSource;
+	readonly reference?: CachedClosureSource;
+} {
+	const destination: CachedClosureSource = {
+		url: cacheUrlFor(inputs.url, inputs.cache),
+		paths: paths.destination,
+		...(inputs.accessKey !== '' && {
+			credential: basicCredentialForAccessKey(inputs.accessKey)
+		})
+	};
+	const source = cohortReferenceSource(inputs);
+	if (source === '') {
+		return { destination };
+	}
+	return {
+		destination,
+		reference: {
+			url: new URL(source),
+			paths: paths.reference,
+			...(inputs.viewAccessKey !== '' && {
+				credential: basicCredentialForAccessKey(inputs.viewAccessKey)
+			})
+		}
+	};
+}
+
 function cachedClosureSources(
 	inputs: BuildCohortInputs,
 	partition: PartitionData | undefined
 ): readonly CachedClosureSource[] {
 	const targets = new Set<string>(partition?.closureTargets);
-	if (targets.size === 0) {
+	if (partition === undefined || targets.size === 0) {
 		return [];
 	}
-	const destination = (partition?.attachOnly ?? [])
-		.filter((storePath) => targets.has(storePath))
-		.map((storePath) => storePathSchema.parse(storePath));
-	const view = (partition?.publishByReference ?? [])
-		.filter((storePath) => targets.has(storePath))
-		.map((storePath) => storePathSchema.parse(storePath));
-	const sources: CachedClosureSource[] = [];
-
-	if (targets.size > 0) {
-		sources.push({
-			url: cacheUrlFor(inputs.url, inputs.cache),
-			paths: destination,
-			...(inputs.accessKey !== '' && {
-				credential: basicCredentialForAccessKey(inputs.accessKey)
-			})
-		});
-	}
-
-	if (cohortReferenceSource(inputs) !== '') {
-		sources.push({
-			url: new URL(cohortReferenceSource(inputs)),
-			paths: view,
-			...(inputs.viewAccessKey !== '' && {
-				credential: basicCredentialForAccessKey(inputs.viewAccessKey)
-			})
-		});
-	}
-
-	return sources;
+	const selected = (paths: readonly string[]) =>
+		paths
+			.filter((storePath) => targets.has(storePath))
+			.map((storePath) => storePathSchema.parse(storePath));
+	const { destination, reference } = cohortCaches(inputs, {
+		destination: selected(partition.attachOnly),
+		reference: selected(partition.publishByReference)
+	});
+	return reference === undefined ? [destination] : [destination, reference];
 }
 
 export async function buildCohortAction(
@@ -2088,28 +2102,13 @@ async function keepDependencies(
 		return;
 	}
 
+	const { destination, reference } = cohortCaches(inputs, {
+		destination: [],
+		reference: []
+	});
 	const sources = tenantReferenceSources(
 		parseTenantCacheUrl(inputs.url).tenantUrl,
-		[
-			{
-				url: cacheUrlFor(inputs.url, inputs.cache),
-				paths: [],
-				...(inputs.accessKey !== '' && {
-					credential: basicCredentialForAccessKey(inputs.accessKey)
-				})
-			},
-			...(cohortReferenceSource(inputs) === ''
-				? []
-				: [
-						{
-							url: new URL(cohortReferenceSource(inputs)),
-							paths: [],
-							...(inputs.viewAccessKey !== '' && {
-								credential: basicCredentialForAccessKey(inputs.viewAccessKey)
-							})
-						}
-					])
-		]
+		reference === undefined ? [destination] : [destination, reference]
 	);
 	const signal = context.cupboardRunDependencies?.signal;
 	const references = await context.reporter.phase(
@@ -2143,6 +2142,47 @@ async function keepDependencies(
 			...entries
 		]);
 	}
+}
+
+async function keepRuntimeReferences(
+	context: SettleCohortBuildContext,
+	published: ReadonlySet<string>
+): Promise<void> {
+	const { inputs, partition, closureReferences, signal, fetcher } = context;
+	if (partition === undefined || partition.publishByReference.length === 0) {
+		return;
+	}
+
+	const { destination, reference } = cohortCaches(inputs, {
+		destination: [],
+		reference: partition.publishByReference.map((storePath) =>
+			storePathSchema.parse(storePath)
+		)
+	});
+	if (reference === undefined) {
+		throw new ReuseViewRequiredError();
+	}
+
+	const references = await cachedRuntimeReferences({
+		destination,
+		reference,
+		...(fetcher !== undefined && { fetch: fetcher }),
+		...(signal !== undefined && { signal })
+	});
+	const selected = new Set([
+		...published,
+		...partition.attachOnly,
+		...closureReferences
+			.values()
+			.flatMap((entries) => entries.map((entry) => entry.storePath))
+	]);
+	const extra = references.filter((entry) => !selected.has(entry.storePath));
+	if (extra.length === 0) {
+		return;
+	}
+
+	const key = canonicalHref(reference.url);
+	closureReferences.set(key, [...(closureReferences.get(key) ?? []), ...extra]);
 }
 
 // Complete every operation that reads realised paths before returning. Remote
@@ -2254,19 +2294,19 @@ async function settleCohortBuild(
 					})
 				});
 
-	if (
-		inputs.push &&
-		inputs.publish === 'built' &&
-		context.dependencyOutputs.length > 0
-	) {
-		await keepDependencies(context, {
-			published: cohortPublishedPaths(
-				[...(streamedReceipt?.paths ?? []), ...publicationPaths],
-				selection.leftUpstream
-			),
-			publishedTargets: selection.published,
-			localBuilds
-		});
+	if (inputs.push && inputs.publish === 'built') {
+		const published = cohortPublishedPaths(
+			[...(streamedReceipt?.paths ?? []), ...publicationPaths],
+			selection.leftUpstream
+		);
+		if (context.dependencyOutputs.length > 0) {
+			await keepDependencies(context, {
+				published,
+				publishedTargets: selection.published,
+				localBuilds
+			});
+		}
+		await keepRuntimeReferences(context, published);
 	}
 	const selectedTargets = selection.published;
 	const excludedTargets = new Set(selection.leftUpstream);

@@ -346,7 +346,10 @@ async function parsePushWithRealCli(
 	await program.parseAsync(['node', 'cupboard', ...arguments_]);
 }
 
-function cacheNarInfo(storePath: StorePathString): string {
+function cacheNarInfo(
+	storePath: StorePathString,
+	references: readonly StorePathString[] = []
+): string {
 	return NarInfo.fromFields({
 		storePath,
 		url: 'nar/fixture.nar.zst',
@@ -355,7 +358,7 @@ function cacheNarInfo(storePath: StorePathString): string {
 		fileSize: 1,
 		narHash: NixSha256Hash.fromDigest(Buffer.alloc(32, 0xaa)).toString(),
 		narSize: 1,
-		references: [],
+		references: references.map((reference) => StorePath.basename(reference)),
 		sigs: []
 	}).render();
 }
@@ -6958,6 +6961,7 @@ if (args.includes('--help')) {
 		readonly documentVersions?: DocumentVersions;
 		readonly buildPushOptions?: readonly string[];
 		readonly dependencyPass?: Record<string, unknown>;
+		readonly metadata?: ReadonlyMap<string, string>;
 	}
 
 	async function runPublicationFlow(
@@ -7510,6 +7514,18 @@ if (args.includes('--help')) {
 								)
 							)
 					}),
+					fetcher: (input) => {
+						const url = input instanceof Request ? input.url : input.toString();
+						const app = storePathSchema.parse(appPath);
+						const info =
+							flowPlan.metadata === undefined &&
+							url.endsWith(`/${StorePath.hash(app)}.narinfo`)
+								? cacheNarInfo(app)
+								: flowPlan.metadata?.get(url);
+						return Promise.resolve(
+							new Response(info, { status: info === undefined ? 404 : 200 })
+						);
+					},
 					tenantDependencyReferences: (paths, referenceOptions) => {
 						flowPlan.inspectDependencySources?.(
 							paths,
@@ -8155,6 +8171,7 @@ if (args.includes('--help')) {
 				readonly documentVersions?: DocumentVersions;
 				readonly buildPushOptions?: readonly string[];
 				readonly dependencyPass?: Record<string, unknown>;
+				readonly metadata?: ReadonlyMap<string, string>;
 				readonly streamedLeftUpstream?: readonly string[];
 				readonly environment?: Environment;
 			}
@@ -8183,6 +8200,72 @@ if (args.includes('--help')) {
 
 			return { run, probePaths };
 		}
+
+		it('promotes a runtime-only sibling through a dependency already in the destination', async () => {
+			const source = `${destination}/reuse/prs`;
+			const app = storePathSchema.parse(appPath);
+			const library = storePathSchema.parse(referencePath);
+			const sibling = storePathSchema.parse(libraryBuiltPath);
+			const upstream = storePathSchema.parse(floatingBuiltPath);
+			const siblingInfo = cacheNarInfo(sibling, [library, upstream]);
+			const metadata = new Map([
+				[
+					`${source}/${StorePath.hash(app)}.narinfo`,
+					cacheNarInfo(app, [library])
+				],
+				[
+					`${destination}/${StorePath.hash(library)}.narinfo`,
+					cacheNarInfo(library, [sibling])
+				],
+				[`${source}/${StorePath.hash(library)}.narinfo`, cacheNarInfo(library)],
+				[`${source}/${StorePath.hash(sibling)}.narinfo`, siblingInfo]
+			]);
+			const { run } = await runWithPass('reuse', cohortOptions(), {
+				documentVersions: passVersions,
+				metadata
+			});
+			const receipt = buildReceiptV3Schema.parse(
+				await readJsonFile(path.join(directory, 'cupboard-cohort-receipt.json'))
+			);
+			const manifests = await Promise.all(
+				run.calls
+					.filter((call) => call.includes('--reference-manifest'))
+					.map(async (call) =>
+						referencePublicationManifestSchema.parse(
+							await readJsonFile(
+								argumentValue(call, '--reference-manifest') ?? ''
+							)
+						)
+					)
+			);
+			expect({
+				error: run.actionError,
+				paths: receipt.paths,
+				manifests,
+				builds: run.nixBuilds,
+				localIntermediates: await readPathManifest(
+					path.join(directory, 'cupboard-cohort-intermediate-paths.txt')
+				)
+			}).toStrictEqual({
+				error: undefined,
+				paths: [app, sibling],
+				manifests: [
+					{
+						version: 1,
+						paths: [
+							{
+								storePath: sibling,
+								source,
+								narinfo: siblingInfo,
+								kind: 'intermediate'
+							}
+						]
+					}
+				],
+				builds: [],
+				localIntermediates: []
+			});
+		});
 
 		it.each([
 			{ source: 'destination', record: 'false' },
