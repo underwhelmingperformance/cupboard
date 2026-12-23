@@ -140,6 +140,12 @@ async function copyReferences(
 	);
 }
 
+interface ResolvedPath {
+	readonly source: CachedClosureSource;
+	readonly storePath: StorePathString;
+	readonly offer: CachedClosureOffer;
+}
+
 async function readCachedClosure(
 	options: CachedClosureOptions,
 	order: 'source-first' | 'destination-first'
@@ -148,11 +154,6 @@ async function readCachedClosure(
 		readonly storePath: StorePathString;
 		readonly source: CachedClosureSource;
 		readonly target: boolean;
-	}
-	interface ResolvedPath {
-		readonly source: CachedClosureSource;
-		readonly storePath: StorePathString;
-		readonly offer: CachedClosureOffer;
 	}
 	interface ReadAttempt {
 		readonly entry: PendingPath;
@@ -190,14 +191,15 @@ async function readCachedClosure(
 		let attempts: ReadAttempt[] = batch.map((entry, index) => ({
 			entry,
 			index,
-			sources: entry.target
-				? [entry.source]
-				: order === 'destination-first'
+			sources:
+				order === 'destination-first'
 					? options.sources
-					: [
-							entry.source,
-							...options.sources.filter((source) => source !== entry.source)
-						],
+					: entry.target
+						? [entry.source]
+						: [
+								entry.source,
+								...options.sources.filter((source) => source !== entry.source)
+							],
 			sourceIndex: 0
 		}));
 		while (attempts.length > 0) {
@@ -240,15 +242,16 @@ async function readCachedClosure(
 						};
 						continue;
 					}
+					if (attempt.sourceIndex + 1 < attempt.sources.length) {
+						attempts.push({ ...attempt, sourceIndex: attempt.sourceIndex + 1 });
+						continue;
+					}
 					if (attempt.entry.target) {
 						throw new CachedClosureSourceUnavailableError(
 							attempt.entry.storePath,
 							source.url,
 							404
 						);
-					}
-					if (attempt.sourceIndex + 1 < attempt.sources.length) {
-						attempts.push({ ...attempt, sourceIndex: attempt.sourceIndex + 1 });
 					}
 				}
 			}
@@ -271,29 +274,47 @@ async function readCachedClosure(
 	return { known, missing };
 }
 
+function reportReferences(
+	paths: Iterable<ResolvedPath>,
+	onReferenced: MaterialiseCachedClosureOptions['onReferenced']
+): void {
+	const grouped = Map.groupBy(paths, (entry) => entry.source);
+	for (const [source, entries] of grouped) {
+		onReferenced(
+			source.url,
+			entries.map(({ storePath, offer }) => ({
+				storePath,
+				narinfo: offer.narinfo
+			}))
+		);
+	}
+}
+
 /**
-Follow cached references through the destination and return only paths
-that still need copying from the reference source.
+Capture the target metadata that determines which runtime references to
+publish. A target may already be in the destination by the time we read it.
 */
 export async function cachedRuntimeReferences(options: {
 	readonly destination: CachedClosureSource;
 	readonly reference: CachedClosureSource;
 	readonly fetch?: typeof fetch;
 	readonly signal?: AbortSignal;
-}): Promise<readonly CachedClosureReference[]> {
-	const { destination, reference, ...rest } = options;
+	readonly onReferenced: MaterialiseCachedClosureOptions['onReferenced'];
+}): Promise<void> {
+	const { destination, reference, onReferenced, ...rest } = options;
 	const { known } = await readCachedClosure(
 		{ ...rest, sources: [destination, reference] },
 		'destination-first'
 	);
 	const targets = new Set(reference.paths);
-	return known
-		.values()
-		.filter(
-			(entry) => entry.source === reference && !targets.has(entry.storePath)
-		)
-		.map(({ storePath, offer }) => ({ storePath, narinfo: offer.narinfo }))
-		.toArray();
+	reportReferences(
+		known
+			.values()
+			.filter(
+				(entry) => entry.source === reference || targets.has(entry.storePath)
+			),
+		onReferenced
+	);
 }
 
 /**
@@ -345,15 +366,6 @@ export async function materialiseCachedClosure(
 			paths.push(info.storePath);
 		}
 	}
-	const grouped = Map.groupBy(known.values(), (entry) => entry.source);
-	for (const [source, entries] of grouped) {
-		options.onReferenced(
-			source.url,
-			entries.map(({ storePath, offer }) => ({
-				storePath,
-				narinfo: offer.narinfo
-			}))
-		);
-	}
+	reportReferences(known.values(), options.onReferenced);
 	return [...new Set(paths)].toSorted(byCodeUnit);
 }

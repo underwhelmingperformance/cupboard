@@ -23,7 +23,10 @@ import {
 	type NixDerivedPathString,
 	type NixValidPathInfo
 } from '@cupboard/nix';
-import type { CachedClosureSource } from '@cupboard/nix/cache-metadata';
+import {
+	type CachedClosureSource,
+	CachedClosureSourceUnavailableError
+} from '@cupboard/nix/cache-metadata';
 import { Derivation } from '@cupboard/nix-store/derivation';
 import { NixSha256Hash } from '@cupboard/nix-store/hash';
 import { NarInfo } from '@cupboard/nix-store/narinfo';
@@ -7515,13 +7518,17 @@ if (args.includes('--help')) {
 							)
 					}),
 					fetcher: (input) => {
-						const url = input instanceof Request ? input.url : input.toString();
+						const requestUrl =
+							input instanceof Request ? input.url : input.toString();
 						const app = storePathSchema.parse(appPath);
+						const source =
+							options.referenceSource ??
+							`${url}/reuse/${options.reuseView ?? ''}`;
 						const info =
 							flowPlan.metadata === undefined &&
-							url.endsWith(`/${StorePath.hash(app)}.narinfo`)
+							requestUrl === `${source}/${StorePath.hash(app)}.narinfo`
 								? cacheNarInfo(app)
-								: flowPlan.metadata?.get(url);
+								: flowPlan.metadata?.get(requestUrl);
 						return Promise.resolve(
 							new Response(info, { status: info === undefined ? 404 : 200 })
 						);
@@ -8201,69 +8208,137 @@ if (args.includes('--help')) {
 			return { run, probePaths };
 		}
 
-		it('promotes a runtime-only sibling through a dependency already in the destination', async () => {
-			const source = `${destination}/reuse/prs`;
-			const app = storePathSchema.parse(appPath);
-			const library = storePathSchema.parse(referencePath);
-			const sibling = storePathSchema.parse(libraryBuiltPath);
-			const upstream = storePathSchema.parse(floatingBuiltPath);
-			const siblingInfo = cacheNarInfo(sibling, [library, upstream]);
-			const metadata = new Map([
-				[
-					`${source}/${StorePath.hash(app)}.narinfo`,
-					cacheNarInfo(app, [library])
-				],
-				[
-					`${destination}/${StorePath.hash(library)}.narinfo`,
-					cacheNarInfo(library, [sibling])
-				],
-				[`${source}/${StorePath.hash(library)}.narinfo`, cacheNarInfo(library)],
-				[`${source}/${StorePath.hash(sibling)}.narinfo`, siblingInfo]
-			]);
-			const { run } = await runWithPass('reuse', cohortOptions(), {
-				documentVersions: passVersions,
-				metadata
-			});
-			const receipt = buildReceiptV3Schema.parse(
-				await readJsonFile(path.join(directory, 'cupboard-cohort-receipt.json'))
-			);
-			const manifests = await Promise.all(
-				run.calls
-					.filter((call) => call.includes('--reference-manifest'))
-					.map(async (call) =>
-						referencePublicationManifestSchema.parse(
-							await readJsonFile(
-								argumentValue(call, '--reference-manifest') ?? ''
+		it.each([destination, `${destination}/reuse/prs`])(
+			'publishes the target snapshot from %s and its runtime-only sibling',
+			async (targetSource) => {
+				const source = `${destination}/reuse/prs`;
+				const app = storePathSchema.parse(appPath);
+				const library = storePathSchema.parse(referencePath);
+				const sibling = storePathSchema.parse(libraryBuiltPath);
+				const upstream = storePathSchema.parse(floatingBuiltPath);
+				const siblingInfo = cacheNarInfo(sibling, [library, upstream]);
+				const targetInfo = cacheNarInfo(app, [library]);
+				const metadata = new Map([
+					[`${targetSource}/${StorePath.hash(app)}.narinfo`, targetInfo],
+					[
+						`${destination}/${StorePath.hash(library)}.narinfo`,
+						cacheNarInfo(library, [sibling])
+					],
+					[
+						`${source}/${StorePath.hash(library)}.narinfo`,
+						cacheNarInfo(library)
+					],
+					[`${source}/${StorePath.hash(sibling)}.narinfo`, siblingInfo]
+				]);
+				const { run } = await runWithPass('reuse', cohortOptions(), {
+					documentVersions: passVersions,
+					metadata
+				});
+				expect(run.actionError).toBeUndefined();
+				const receipt = buildReceiptV3Schema.parse(
+					await readJsonFile(
+						path.join(directory, 'cupboard-cohort-receipt.json')
+					)
+				);
+				const manifests = await Promise.all(
+					run.calls
+						.filter((call) => call.includes('--reference-manifest'))
+						.map(async (call) =>
+							referencePublicationManifestSchema.parse(
+								await readJsonFile(
+									argumentValue(call, '--reference-manifest') ?? ''
+								)
 							)
 						)
+				);
+				expect({
+					paths: receipt.paths,
+					manifests,
+					builds: run.nixBuilds,
+					localIntermediates: await readPathManifest(
+						path.join(directory, 'cupboard-cohort-intermediate-paths.txt')
 					)
+				}).toStrictEqual({
+					paths: [app, sibling],
+					manifests: [
+						{
+							version: 1,
+							paths: [
+								{
+									storePath: sibling,
+									source,
+									narinfo: siblingInfo,
+									kind: 'intermediate'
+								}
+							]
+						},
+						{
+							version: 1,
+							paths: [
+								{
+									storePath: app,
+									source: targetSource,
+									narinfo: targetInfo,
+									kind: 'target'
+								}
+							]
+						}
+					],
+					builds: [],
+					localIntermediates: []
+				});
+			}
+		);
+
+		it('fails if neither cache still serves the planned reference target', async () => {
+			await expect(
+				runWithPass('reuse', cohortOptions(), {
+					documentVersions: passVersions,
+					metadata: new Map()
+				})
+			).rejects.toBeInstanceOf(CachedClosureSourceUnavailableError);
+		});
+
+		it('keeps destination targets remote when they share a root with a captured target', async () => {
+			const root = 'github:owner/repo/main';
+			const probes: (readonly StorePathString[])[] = [];
+			const run = await runPublicationFlow(
+				cohortOptions({
+					cohortJson: remotelyQueryableCohortJson({
+						remote: false,
+						expectedPaths: [appPath, libraryBuiltPath, floatingBuiltPath],
+						roots: [root, root, root]
+					})
+				}),
+				{
+					builtPaths: [],
+					results: [],
+					plannedBuildSet: [],
+					flowPlan: {
+						dependencyReferences: [storePathSchema.parse(appPath)],
+						inspectDependencySources(paths) {
+							probes.push(paths);
+						},
+						publishByReference: [appPath],
+						attachOnly: [libraryBuiltPath, floatingBuiltPath]
+					}
+				}
 			);
+			const push =
+				run.calls.find((call) => call.includes('--reference-manifest')) ?? [];
+			const file = argumentValue(push, '--reference-paths-file');
 			expect({
 				error: run.actionError,
-				paths: receipt.paths,
-				manifests,
-				builds: run.nixBuilds,
-				localIntermediates: await readPathManifest(
-					path.join(directory, 'cupboard-cohort-intermediate-paths.txt')
-				)
+				probes,
+				local: argumentValue(push, '--paths-file'),
+				source: argumentValue(push, '--reference-source'),
+				paths: file === undefined ? [] : await readPathManifest(file)
 			}).toStrictEqual({
 				error: undefined,
-				paths: [app, sibling],
-				manifests: [
-					{
-						version: 1,
-						paths: [
-							{
-								storePath: sibling,
-								source,
-								narinfo: siblingInfo,
-								kind: 'intermediate'
-							}
-						]
-					}
-				],
-				builds: [],
-				localIntermediates: []
+				probes: [],
+				local: undefined,
+				source: destination,
+				paths: [libraryBuiltPath, floatingBuiltPath]
 			});
 		});
 
@@ -8307,7 +8382,7 @@ if (args.includes('--help')) {
 					probePaths,
 					manifestPushes: run.calls.filter((call) =>
 						call.includes('--reference-manifest')
-					),
+					).length,
 					error: run.actionError
 				}).toStrictEqual({
 					passCalls: [
@@ -8340,7 +8415,7 @@ if (args.includes('--help')) {
 						]
 					},
 					probePaths: [],
-					manifestPushes: [],
+					manifestPushes: source === 'reuse' ? 1 : 0,
 					error: undefined
 				});
 			}

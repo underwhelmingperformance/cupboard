@@ -206,7 +206,8 @@ Each cohort job goes through these steps:
    reused paths to the destination, which sets no root. A cohort usually needs
    one push. A cupboard release that reads another version of the roots
    document, as `cupboard document-versions` reports, runs one push for each
-   root group, and two for a group with both reused and attach-only paths.
+   root group. With `publish: outputs`, a group with both reused and attach-only
+   paths needs two pushes.
 8. With `attest: true`, it signs build provenance for builds observed on the
    runner plus an attribute report for successful local verification rebuilds,
    and attaches those bundles to the published paths. Signing and attachment
