@@ -27,6 +27,7 @@ import {
 	latestMigrationIndex,
 	migrateThrough,
 	recordTransition,
+	runAlarmPass,
 	takeStalledMaintenancePasses,
 	testBase,
 	testServerFor,
@@ -135,7 +136,7 @@ async function withRecordedAlarm<T>(
 			armed,
 			deliver: async () => {
 				scheduled = Infinity;
-				await runInDurableObject(server, (instance) => instance.alarm());
+				await runInDurableObject(server, (instance) => runAlarmPass(instance));
 			},
 			refuseArmingAt: (time) => {
 				refused = time;

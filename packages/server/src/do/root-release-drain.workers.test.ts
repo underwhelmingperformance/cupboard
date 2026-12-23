@@ -26,6 +26,7 @@ import {
 	removeRoot,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	setRoot,
 	testPushId,
 	underOneUnitOfWork,
@@ -160,7 +161,9 @@ describe('root release drain', () => {
 			]);
 
 			await withoutAlarmArming(() =>
-				runInDurableObject(currentServer(), (instance) => instance.alarm())
+				runInDurableObject(currentServer(), (instance) =>
+					runAlarmPass(instance)
+				)
 			);
 
 			expect(await storedState()).toStrictEqual({

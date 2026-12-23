@@ -7,7 +7,11 @@ wrapper on the instance's storage, and the wrapper decides each time that it
 is called whether the object may arm an alarm. Three controls apply:
 
 - A fence disables arming on one object while a test needs to run alarm
-  passes itself.
+  passes itself, and skips an alarm that workerd delivers to the object
+  while the fence is open. An alarm armed before the fence opened can
+  become due inside it, and deleting it does not cancel a delivery that
+  workerd has already dispatched. A test runs a pass itself with the test
+  worker's `runAlarmPass`, which bypasses the delivery entry point.
 - Stopping disables arming and skips the alarm handler on the objects that a
   test used, from the end of that test until the next test starts.
 - A call that started in an earlier test cannot arm an alarm. The test
@@ -216,9 +220,9 @@ export function runInTestGeneration<T>(call: () => T): T {
 
 /**
 Runs the object's alarm handler unless a test has ignored deliveries to the
-object or stopped its alarms. A skipped handler returns at once. The handler
-runs in the current test generation, and {@link drainAlarms} waits for it
-until it finishes.
+object, stopped its alarms, or fenced it. A skipped handler returns at
+once. The handler runs in the current test
+generation, and {@link drainAlarms} waits for it until it finishes.
 */
 export async function runAlarmHandler(
 	state: DurableObjectState,
@@ -226,7 +230,11 @@ export async function runAlarmHandler(
 ): Promise<void> {
 	const id = state.id.toString();
 
-	if (controls.ignoredDeliveries.has(id) || controls.stoppedObjects.has(id)) {
+	if (
+		controls.ignoredDeliveries.has(id) ||
+		controls.stoppedObjects.has(id) ||
+		controls.fenceDepths.has(id)
+	) {
 		return;
 	}
 

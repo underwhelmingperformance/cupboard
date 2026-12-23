@@ -45,6 +45,7 @@ import {
 	putNarBytes,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	syntheticNarHash,
 	syntheticStorePathHash,
 	testServerFor,
@@ -315,7 +316,7 @@ describe('named caches', () => {
 				};
 
 				await driveToCompletion(
-					() => instance.alarm(),
+					() => runAlarmPass(instance),
 					async () =>
 						(await state.storage.get(gcContinuationKey)) === undefined,
 					30

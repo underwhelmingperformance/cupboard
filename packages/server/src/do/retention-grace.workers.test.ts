@@ -105,6 +105,7 @@ import {
 	removeRoot,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	setRoot,
 	singleDecision,
 	syntheticStorePathHash,
@@ -480,7 +481,9 @@ describe('retention grace deadlines in garbage collection', () => {
 			);
 		let progress = await continuation();
 		while (progress !== undefined) {
-			await runInDurableObject(currentServer(), (instance) => instance.alarm());
+			await runInDurableObject(currentServer(), (instance) =>
+				runAlarmPass(instance)
+			);
 			progress = await continuation();
 		}
 		expect({
@@ -929,8 +932,8 @@ describe('retention grace transitions', () => {
 					// The maintenance passes take turns: the first alarm drains the
 					// releases of the expired roots, and the second resumes the
 					// collection.
-					await instance.alarm();
-					await instance.alarm();
+					await runAlarmPass(instance);
+					await runAlarmPass(instance);
 
 					await state.storage.deleteAlarm();
 
@@ -986,9 +989,8 @@ describe('retention grace transitions', () => {
 		// leaves some of its released targets outstanding.
 		const targetCount = phaseStepSize + 2;
 
-		const observed = await runInDurableObject(
-			currentServer(),
-			async (instance, state) => {
+		const observed = await withoutAlarmArming(() =>
+			runInDurableObject(currentServer(), async (instance, state) => {
 				const cache = resolvedCache(instance.context);
 
 				instance.context.db
@@ -1012,16 +1014,16 @@ describe('retention grace transitions', () => {
 					.run();
 				state.storage.sql.exec(
 					`WITH RECURSIVE numbers(value) AS (
-						VALUES (1)
-						UNION ALL
-						SELECT value + 1 FROM numbers WHERE value < ?
-					)
-					INSERT INTO retention_root_target (
-						cache_id, root_name, store_path_hash, store_path
-					)
-					SELECT ?, ?, printf('%032d', value),
-						'/nix/store/' || printf('%032d', value) || '-target'
-					FROM numbers`,
+							VALUES (1)
+							UNION ALL
+							SELECT value + 1 FROM numbers WHERE value < ?
+						)
+						INSERT INTO retention_root_target (
+							cache_id, root_name, store_path_hash, store_path
+						)
+						SELECT ?, ?, printf('%032d', value),
+							'/nix/store/' || printf('%032d', value) || '-target'
+						FROM numbers`,
 					targetCount - 1,
 					cache.id,
 					rootName
@@ -1065,8 +1067,8 @@ describe('retention grace transitions', () => {
 				await state.storage.deleteAlarm();
 				// The maintenance passes take turns: the first alarm drains the rest
 				// of the release, and the second resumes the collection.
-				await instance.alarm();
-				await instance.alarm();
+				await runAlarmPass(instance);
+				await runAlarmPass(instance);
 				await state.storage.deleteAlarm();
 
 				return {
@@ -1076,7 +1078,7 @@ describe('retention grace transitions', () => {
 						continuation: await state.storage.get(gcContinuationKey)
 					}
 				};
-			}
+			})
 		);
 
 		expect(observed).toStrictEqual({

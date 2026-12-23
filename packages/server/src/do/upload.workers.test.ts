@@ -106,6 +106,7 @@ import {
 	removeRoot,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	runBlobReaperToCompletion as runBlobReaper,
 	runGcFromInternalOrigin,
 	runGcResult,
@@ -200,7 +201,9 @@ function publicKeyShape(publicKey: string): {
 // The test pool does not dispatch request-armed alarms, so invoke the Durable
 // Object alarm directly to run negotiated reconciliation.
 async function fireReconcile(): Promise<void> {
-	await runInDurableObject(currentServer(), (instance) => instance.alarm());
+	await runInDurableObject(currentServer(), (instance) =>
+		runAlarmPass(instance)
+	);
 }
 
 type ErrorConstructor<T extends Error> = abstract new (
@@ -4062,7 +4065,7 @@ describe('upload flow', () => {
 		const drainQueuedPurges = async (): Promise<string[]> => {
 			for (let pass = 0; pass < 4; pass += 1) {
 				await runInDurableObject(currentServer(), (instance) =>
-					instance.alarm()
+					runAlarmPass(instance)
 				);
 			}
 

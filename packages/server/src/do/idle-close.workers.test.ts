@@ -15,6 +15,7 @@ import {
 	migrateThroughConvertedCatalogue,
 	namedCache,
 	resetTestServer,
+	runAlarmPass,
 	testBase
 } from '../test-support.ts';
 
@@ -113,7 +114,7 @@ function setDueAt(dueAt: Date | undefined) {
 function runIdleClosePass() {
 	return runInDurableObject(currentServer(), async (instance, state) => {
 		await state.storage.put(maintenancePassCursorKey, 'managed-retirement');
-		await instance.alarm();
+		await runAlarmPass(instance);
 	});
 }
 

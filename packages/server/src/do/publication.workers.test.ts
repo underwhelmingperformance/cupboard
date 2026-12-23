@@ -107,6 +107,7 @@ import {
 	resetTestServer,
 	resolvedCache,
 	restartTestServers,
+	runAlarmPass,
 	seedBlobStates,
 	suspendTenant,
 	syntheticNarHash,
@@ -121,7 +122,6 @@ import {
 	verifyCurrentTenant,
 	withoutAlarmArming
 } from '../test-support.ts';
-import { CupboardServer as TestCupboardServer } from '../test-worker.ts';
 
 import { AttestationsService } from './attestations-service.ts';
 import {
@@ -3468,13 +3468,10 @@ async function claimState(uploadId: UploadId) {
 	);
 }
 
-function runAlarmPass() {
-	return runInDurableObject(currentServer(), (instance) => {
-		if (!(instance instanceof TestCupboardServer)) {
-			throw new TypeError('The object must run the test worker class.');
-		}
-		return instance.runAlarmPass();
-	});
+function runAlarmPassOnCurrentServer() {
+	return runInDurableObject(currentServer(), (instance) =>
+		runAlarmPass(instance)
+	);
 }
 
 // Each alarm runs at most one due maintenance pass. Run alarms, as workerd
@@ -3483,7 +3480,7 @@ function runAlarmPass() {
 // room to spare.
 async function runAlarmPasses() {
 	for (let attempt = 0; attempt < 30; attempt += 1) {
-		await runAlarmPass();
+		await runAlarmPassOnCurrentServer();
 		const alarm = await runInDurableObject(
 			currentServer(),
 			(_instance, state) => state.storage.getAlarm()
@@ -10644,7 +10641,7 @@ class ExpiryAbortReason extends Error {}
 it.each([
 	{
 		pass: 'alarm',
-		run: (instance: CupboardServer) => instance.alarm(),
+		run: (instance: CupboardServer) => runAlarmPass(instance),
 		laterStep: () =>
 			vi.spyOn(CommitReuseGrantsService.prototype, 'cleanupExpired')
 	},

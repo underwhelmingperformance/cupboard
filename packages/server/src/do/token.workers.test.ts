@@ -127,6 +127,7 @@ import {
 	putTestCache,
 	readFetch,
 	resetTestServer,
+	runAlarmPass,
 	suspendTenant,
 	tenantTestIssuer,
 	testPushId,
@@ -4666,7 +4667,9 @@ describe('refresh grant', () => {
 				continuation: [{ scope: 'tenant' }]
 			});
 
-			await runInDurableObject(currentServer(), (instance) => instance.alarm());
+			await runInDurableObject(currentServer(), (instance) =>
+				runAlarmPass(instance)
+			);
 
 			const drained = await runInDurableObject(
 				currentServer(),
@@ -4809,7 +4812,7 @@ describe('refresh grant', () => {
 		const drained = await runInDurableObject(
 			currentServer(),
 			async (instance, state) => {
-				await instance.alarm();
+				await runAlarmPass(instance);
 				const database = drizzle(state.storage, {
 					schema: { refreshTokenFamilies, refreshTokenMembers }
 				});

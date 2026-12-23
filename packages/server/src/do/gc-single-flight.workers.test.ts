@@ -11,7 +11,8 @@ import {
 	currentServer,
 	initialise,
 	namedCache,
-	resetTestServer
+	resetTestServer,
+	runAlarmPass
 } from '../test-support.ts';
 
 import { GarbageCollectionService } from './garbage-collection-service.ts';
@@ -207,7 +208,7 @@ describe('garbage-collection maintenance serialisation', () => {
 					// A later pass will rediscover the backlog represented by this unsupported
 					// marker, so alarm recovery can discard it.
 					await state.storage.put(gcContinuationKey, [{ scope: 'cache' }]);
-					await instance.alarm();
+					await runAlarmPass(instance);
 
 					const continuation = await state.storage.get(gcContinuationKey);
 					await state.storage.deleteAlarm();
@@ -257,7 +258,7 @@ describe('garbage-collection maintenance serialisation', () => {
 						alarmArmed: (await state.storage.getAlarm()) !== null
 					};
 
-					await instance.alarm();
+					await runAlarmPass(instance);
 					await state.storage.deleteAlarm();
 
 					return {
@@ -366,9 +367,9 @@ describe('garbage-collection maintenance serialisation', () => {
 					const response = await instance.fetch(request);
 					const queued = await state.storage.get(gcContinuationKey);
 
-					await instance.alarm();
+					await runAlarmPass(instance);
 					const afterA = await state.storage.get(gcContinuationKey);
-					await instance.alarm();
+					await runAlarmPass(instance);
 					const afterB = await state.storage.get(gcContinuationKey);
 					await state.storage.deleteAlarm();
 
@@ -457,7 +458,7 @@ describe('garbage-collection maintenance serialisation', () => {
 				async (instance, state) => {
 					await state.storage.put(gcContinuationKey, [tenantWideContinuation]);
 
-					await expect(instance.alarm()).rejects.toBeInstanceOf(
+					await expect(runAlarmPass(instance)).rejects.toBeInstanceOf(
 						InjectedContinuationError
 					);
 
@@ -506,7 +507,7 @@ describe('garbage-collection maintenance serialisation', () => {
 					// The alarm reads the marker before waiting behind the active collection.
 					// It must read the marker again after acquiring the chain because the active
 					// collection can remove it while the alarm waits.
-					const alarm = instance.alarm();
+					const alarm = runAlarmPass(instance);
 
 					blocked.resolve(true);
 					await Promise.all([cron, alarm]);

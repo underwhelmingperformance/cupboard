@@ -37,6 +37,7 @@ import {
 	openCommitSession,
 	putNarBytes,
 	resetTestServer,
+	runAlarmPass,
 	verifiablePath,
 	verifyCurrentTenant
 } from '../test-support.ts';
@@ -199,7 +200,7 @@ async function firstFrameOrClose(session: CommitConversation): Promise<string> {
 function doesAlarmRearm(): Promise<boolean> {
 	return runInDurableObject(currentServer(), async (instance, state) => {
 		await state.storage.deleteAlarm();
-		await instance.alarm();
+		await runAlarmPass(instance);
 
 		return typeof (await state.storage.getAlarm()) === 'number';
 	});
@@ -302,7 +303,7 @@ function runIdleClose(
 			}
 		}
 
-		await instance.alarm();
+		await runAlarmPass(instance);
 	});
 }
 
@@ -502,7 +503,7 @@ describe('commit session credit', () => {
 		const outcome = await runInDurableObject(
 			currentServer(),
 			async (instance, state) => {
-				await instance.alarm();
+				await runAlarmPass(instance);
 
 				return { sockets: state.getWebSockets().length, alarm: 'ran' };
 			}
@@ -1250,7 +1251,7 @@ describe('commit session credit', () => {
 			trickling.admitMessage(socket, attachment, 1, now);
 			trickling.release(attachment.sessionId, now);
 
-			await instance.alarm();
+			await runAlarmPass(instance);
 		});
 
 		expect({
@@ -1717,7 +1718,7 @@ describe('commit session credit', () => {
 				}
 
 				expireAuthentication(socket);
-				await instance.alarm();
+				await runAlarmPass(instance);
 			});
 
 			await expect(closed).resolves.toStrictEqual({

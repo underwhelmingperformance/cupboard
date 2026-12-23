@@ -14,6 +14,7 @@ import {
 	putTestCache,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	syntheticNarHash,
 	syntheticStorePathHash,
 	testBase,
@@ -556,7 +557,9 @@ describe('garbage collection cost', () => {
 				await state.storage.delete(maintenancePassCursorKey);
 			});
 			const cost = await withInvocationCost(noCost, () =>
-				runInDurableObject(currentServer(), (instance) => instance.alarm())
+				runInDurableObject(currentServer(), (instance) =>
+					runAlarmPass(instance)
+				)
 			);
 
 			expect({

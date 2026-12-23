@@ -1013,8 +1013,11 @@ it returns.
 Workerd schedules alarms with the real clock even when the test pool isolates
 storage. An immediate alarm can therefore run before a test inspects the state
 produced by the method that armed it. Deleting an alarm after it becomes due
-does not cancel delivery. This function disables `setAlarm`, and the test
-calls `alarm()` explicitly at the required point.
+does not cancel delivery. This function disables `setAlarm`, deletes any
+alarm armed before the fence opened, and skips a delivery that workerd had
+already dispatched. The test runs passes itself at the required point with
+{@link runAlarmPass}; a direct `alarm()` call is the delivery entry point
+and is skipped while the fence is open.
 
 The fence also applies to an instance that replaces the object while `body`
 runs (see `alarm-fence.test-support.ts`). Overlapping fences share a
@@ -1025,14 +1028,46 @@ export async function withoutAlarmArming<T>(
 	body: () => Promise<T>,
 	stub: DurableObjectStub<CupboardServer> = currentServer()
 ): Promise<T> {
-	await runInDurableObject(stub, (_instance, state) => {
+	await runInDurableObject(stub, async (_instance, state) => {
 		openAlarmFence(state);
+		await state.storage.deleteAlarm();
 	});
 
 	return withCleanup(body, () =>
 		runInDurableObject(stub, (_instance, state) => {
 			closeAlarmFence(state);
 		})
+	);
+}
+
+/**
+Runs one alarm pass on `instance`, as a test driving maintenance itself.
+
+`instance.alarm()` is the entry point that workerd delivers to, so the alarm
+controls skip it while a fence is open, while deliveries are ignored, or
+after the object's alarms have stopped. The test worker's class adds
+`runAlarmPass`, which runs the same handler without those controls. This
+module cannot import that class, because node tests import this module and
+the test worker imports `cloudflare:workers`, so the method is checked
+structurally.
+*/
+export function runAlarmPass(instance: CupboardServer): Promise<void> {
+	if (!hasRunAlarmPass(instance)) {
+		throw new TypeError('The object must run the test worker class.');
+	}
+
+	return instance.runAlarmPass();
+}
+
+interface AlarmPassInstance {
+	runAlarmPass(): Promise<void>;
+}
+
+function hasRunAlarmPass(
+	instance: CupboardServer
+): instance is CupboardServer & AlarmPassInstance {
+	return (
+		'runAlarmPass' in instance && typeof instance.runAlarmPass === 'function'
 	);
 }
 

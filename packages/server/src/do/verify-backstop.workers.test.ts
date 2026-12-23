@@ -20,6 +20,7 @@ import {
 	negotiateUploads,
 	pendingUploadVerdict,
 	resetTestServer,
+	runAlarmPass,
 	uploadMetadata,
 	verifiableNar
 } from '../test-support.ts';
@@ -42,7 +43,9 @@ async function backstopState(): Promise<{
 }
 
 function fireAlarm(): Promise<void> {
-	return runInDurableObject(currentServer(), (instance) => instance.alarm());
+	return runInDurableObject(currentServer(), (instance) =>
+		runAlarmPass(instance)
+	);
 }
 
 describe('verify alarm backstop', () => {

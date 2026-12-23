@@ -61,6 +61,7 @@ import {
 	pushPath,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	syntheticStorePathHash,
 	testServerFor,
 	uploadMetadata,
@@ -312,12 +313,16 @@ function continuationIds(context: ServerContext): { id: string }[] {
 // a retry deadline for it. Runs the alarm after that deadline.
 async function alarmAfterBackfillRetry(): Promise<void> {
 	vi.setSystemTime(Date.now() + noProgressRetryMs);
-	await runInDurableObject(currentServer(), (instance) => instance.alarm());
+	await runInDurableObject(currentServer(), (instance) =>
+		runAlarmPass(instance)
+	);
 }
 
 async function drainKeyBackfill(): Promise<void> {
 	for (let pass = 0; pass < 3; pass += 1) {
-		await runInDurableObject(currentServer(), (instance) => instance.alarm());
+		await runInDurableObject(currentServer(), (instance) =>
+			runAlarmPass(instance)
+		);
 	}
 }
 
@@ -916,7 +921,9 @@ describe('signing key rotation', () => {
 		});
 
 		const rotation = await rotate(init.token);
-		await runInDurableObject(currentServer(), (instance) => instance.alarm());
+		await runInDurableObject(currentServer(), (instance) =>
+			runAlarmPass(instance)
+		);
 		const aborted = await abort(init.token, rotation.body.rotated.key.id);
 		const listedResponse = await authorisedFetch('/keys', init.token);
 		const listed = keyListResponseSchema.parse(await listedResponse.json());
@@ -1640,7 +1647,7 @@ describe('signing key rotation', () => {
 					publications: publish.mock.calls.length
 				};
 				alarm.clear();
-				await instance.alarm();
+				await runAlarmPass(instance);
 
 				return {
 					beforeAlarm,

@@ -21,6 +21,7 @@ import {
 	initialise,
 	pendingUploadVerdict,
 	resetTestServer,
+	runAlarmPass,
 	verifyCurrentTenant,
 	withoutAlarmArming
 } from '../test-support.ts';
@@ -817,7 +818,7 @@ describe('verification pass recording', () => {
 						})
 						.get();
 					await state.storage.deleteAlarm();
-					await instance.alarm();
+					await runAlarmPass(instance);
 
 					return {
 						verdict: row.verdict,

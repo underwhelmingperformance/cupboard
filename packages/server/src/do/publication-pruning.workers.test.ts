@@ -9,6 +9,7 @@ import {
 	currentServer,
 	initialise,
 	resetTestServer,
+	runAlarmPass,
 	testPushId,
 	verificationOf
 } from '../test-support.ts';
@@ -136,7 +137,7 @@ describe('publication pruning alarms', () => {
 			async (instance, state) => {
 				insertOperations(instance, terminalBurst(Date.now(), 1001, 0));
 				await state.storage.deleteAlarm();
-				await instance.alarm();
+				await runAlarmPass(instance);
 				const next = await state.storage.getAlarm();
 				return {
 					remaining: remainingOperations(instance),

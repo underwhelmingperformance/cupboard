@@ -33,6 +33,7 @@ import {
 	provisionNamedTenant,
 	pushPathToTenant,
 	resetTestServer,
+	runAlarmPass,
 	seedCasObjects,
 	storedObjectVersion,
 	testBase,
@@ -293,7 +294,7 @@ describe('missing blob demotion', () => {
 			secondMessage
 		);
 		await runInDurableObject(testServerFor(secondTenant), (instance) =>
-			instance.alarm()
+			runAlarmPass(instance)
 		);
 		const after = await env.BLOBS.get(key);
 		const newUrl =
@@ -357,7 +358,7 @@ describe('missing blob demotion', () => {
 			secondMessage
 		);
 		await runInDurableObject(testServerFor(secondTenant), (instance) =>
-			instance.alarm()
+			runAlarmPass(instance)
 		);
 		const restored = await env.BLOBS.get(key);
 		const body = new Uint8Array((await restored?.arrayBuffer()) ?? []);

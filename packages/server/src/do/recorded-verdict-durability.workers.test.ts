@@ -26,6 +26,7 @@ import {
 	flakyD1,
 	initialise,
 	resetTestServer,
+	runAlarmPass,
 	syntheticStorePathHash,
 	testServerFor,
 	useTestServer,
@@ -271,7 +272,7 @@ async function driveInterruptedVerdict(server: string): Promise<{
 			put.mockRestore();
 			advanceToRetryDeadline();
 			await state.storage.deleteAlarm();
-			await instance.alarm();
+			await runAlarmPass(instance);
 
 			const heldAfterDrain = heldVerdicts();
 			const pendingAfterDrain = local
@@ -282,7 +283,7 @@ async function driveInterruptedVerdict(server: string): Promise<{
 			const edgesAfterDrain = await edgeCount();
 
 			await state.storage.deleteAlarm();
-			await instance.alarm();
+			await runAlarmPass(instance);
 
 			return {
 				heldAfterRecord,
@@ -1138,13 +1139,13 @@ async function driveMalformedVerdict(server: string): Promise<{
 		// drain rather than resuming after it.
 		await state.storage.delete(maintenancePassCursorKey);
 		await state.storage.deleteAlarm();
-		await instance.alarm();
+		await runAlarmPass(instance);
 
 		const heldAfterFirstAlarm = heldRows().length;
 
 		await state.storage.delete(maintenancePassCursorKey);
 		await state.storage.deleteAlarm();
-		await instance.alarm();
+		await runAlarmPass(instance);
 
 		return {
 			heldAfterRecord: held.length,

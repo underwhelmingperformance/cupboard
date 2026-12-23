@@ -24,6 +24,7 @@ import {
 	pushPath,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	uploadMetadata,
 	useTestServer,
 	withDeployedSubrequestAllowance,
@@ -68,9 +69,7 @@ function indexedMetadata(index: number): UploadPathMetadata {
 	});
 }
 
-async function publishCommittedPaths(server: string): Promise<void> {
-	await useTestServer(server);
-
+async function publishCommittedPaths(): Promise<void> {
 	await withoutAlarmArming(async () => {
 		const { token } = await bootstrap({ caches: [{ scope: buildsCache }] });
 
@@ -88,17 +87,14 @@ maintenance pass ran and how many deletions remain.
 
 The alarms are complete handler calls, measured under the input gate.
 */
-async function driveAlarms(
-	server: string,
-	maxAlarms: number
-): Promise<{
+async function driveAlarms(maxAlarms: number): Promise<{
 	readonly alarms: readonly AlarmObservation[];
 	readonly teardownPending: unknown;
 	readonly collectionPending: unknown;
 	readonly queuedDeletions: number;
 	readonly subrequestAllowance: number;
 }> {
-	await publishCommittedPaths(server);
+	await publishCommittedPaths();
 
 	const counting = countingD1(env.CUPBOARD_DB);
 
@@ -143,7 +139,7 @@ async function driveAlarms(
 							(await state.storage.get(gcContinuationKey)) !== undefined,
 						run: async () => {
 							const teardownBacklog = narInfoCount() + queueDepth();
-							await instance.alarm();
+							await runAlarmPass(instance);
 
 							return {
 								pass: await currentMaintenancePass(state),
@@ -178,9 +174,8 @@ describe('alarm continuation', () => {
 	beforeEach(resetTestServer);
 
 	it('finishes both the teardown backlog and the collection continuation across successive alarms', async () => {
-		const driven = await withoutAlarmArming(() =>
-			driveAlarms('alarm-fairness', 12)
-		);
+		await useTestServer('alarm-fairness');
+		const driven = await withoutAlarmArming(() => driveAlarms(12));
 
 		expect({
 			teardownBacklogAtFirstAlarm: driven.alarms[0]?.teardownBacklog,
@@ -229,17 +224,12 @@ The queueing, the removal and both alarm handler calls happen under the input
 gate. A negotiation would also arm an alarm, which could reconcile the targets
 before the fixture removes the object that the pass must repair.
 */
-async function driveReconcileWithFault(
-	server: string,
-	fault: ReconcileFault
-): Promise<{
+async function driveReconcileWithFault(fault: ReconcileFault): Promise<{
 	readonly alarms: readonly ReconcileFaultObservation[];
 	readonly narInfoPublications: number;
 	readonly unusedProbeFaults: number;
 	readonly queueKey: string;
 }> {
-	await useTestServer(server);
-
 	const { token } = await bootstrap({ caches: [{ scope: buildsCache }] });
 	const paths = Array.from({ length: faultyReconcilePaths }, (_, index) =>
 		indexedMetadata(index)
@@ -302,7 +292,14 @@ async function driveReconcileWithFault(
 						}
 					},
 					run: async () => {
-						await instance.alarm();
+						// Resume the pass rotation at reconcile, the pass before
+						// which the cursor names, so each driven alarm runs a
+						// reconcile pass rather than whichever pass is due next.
+						await state.storage.put(
+							maintenancePassCursorKey,
+							'cache-listing-projection'
+						);
+						await runAlarmPass(instance);
 
 						return {
 							keys: await queuedKeys(),
@@ -343,8 +340,9 @@ describe('reconcile queue retention', () => {
 	])(
 		'keeps a target queued when its $fault fails, and repairs it on the next alarm',
 		async ({ fault, narInfoPublications }) => {
+			await useTestServer(`alarm-reconcile-${fault}`);
 			const driven = await withoutAlarmArming(() =>
-				driveReconcileWithFault(`alarm-reconcile-${fault}`, fault)
+				driveReconcileWithFault(fault)
 			);
 			const queueKey = driven.queueKey;
 

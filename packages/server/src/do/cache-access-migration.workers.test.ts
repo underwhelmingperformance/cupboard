@@ -28,6 +28,7 @@ import {
 	flakyD1,
 	latestMigrationIndex,
 	migrateThrough,
+	runAlarmPass,
 	testServerFor,
 	withoutAlarmArming
 } from '../test-support.ts';
@@ -218,7 +219,7 @@ describe('cache access migration', () => {
 					};
 				}
 
-				await instance.alarm();
+				await runAlarmPass(instance);
 				const alarmAt = await state.storage.getAlarm();
 				const progress = state.storage.sql
 					.exec(

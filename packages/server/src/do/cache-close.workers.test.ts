@@ -20,6 +20,7 @@ import {
 	putNarBytes,
 	readFetch,
 	resetTestServer,
+	runAlarmPass,
 	singleDecision,
 	testBase,
 	testPushId,
@@ -766,7 +767,7 @@ describe('cache close', () => {
 			for (let pass = 0; pass < 8; pass += 1) {
 				await currentServer().runGarbageCollection();
 				await runInDurableObject(currentServer(), (instance) =>
-					instance.alarm()
+					runAlarmPass(instance)
 				);
 			}
 		});
@@ -788,7 +789,7 @@ describe('cache close', () => {
 			for (let pass = 0; pass < 8; pass += 1) {
 				await currentServer().runGarbageCollection();
 				await runInDurableObject(currentServer(), (instance) =>
-					instance.alarm()
+					runAlarmPass(instance)
 				);
 			}
 		});
