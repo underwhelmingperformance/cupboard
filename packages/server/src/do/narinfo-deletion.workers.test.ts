@@ -70,6 +70,7 @@ import {
 	recordTransition,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	singleDecision,
 	syntheticNarHash,
 	syntheticStorePathHash,
@@ -111,6 +112,33 @@ import {
 	ProtectedInheritanceService
 } from './protected-inheritance-service.ts';
 import { gcContinuationKey, maintenancePassCursorKey } from './server.ts';
+
+/**
+Measures the rows that `body` reads and writes, from the object's cost meter.
+*/
+function measureCost<T>(
+	meter: ServerContext['dbCost'],
+	body: () => T
+): {
+	readonly value: T;
+	readonly cost: { readonly rowsRead: number; readonly rowsWritten: number };
+} {
+	meter.recordOutstanding();
+	const before = {
+		rowsRead: meter.rowsRead,
+		rowsWritten: meter.rowsWritten
+	};
+	const value = body();
+	meter.recordOutstanding();
+
+	return {
+		value,
+		cost: {
+			rowsRead: meter.rowsRead - before.rowsRead,
+			rowsWritten: meter.rowsWritten - before.rowsWritten
+		}
+	};
+}
 
 const selectDeletions =
 	'SELECT cache_id, store_path_hash FROM narinfo_deletion';
@@ -307,7 +335,7 @@ async function runMaintenanceAlarms(count = 6): Promise<void> {
 	for (let alarm = 0; alarm < count; alarm += 1) {
 		await runInDurableObject(currentServer(), async (instance, state) => {
 			await state.storage.delete(maintenancePassCursorKey);
-			await instance.alarm();
+			await runAlarmPass(instance);
 		});
 	}
 }
@@ -751,7 +779,7 @@ describe('narinfo deletion queue', () => {
 								async (instance, state) => {
 									// Start each rotation at the first pass.
 									await state.storage.delete(maintenancePassCursorKey);
-									await instance.alarm();
+									await runAlarmPass(instance);
 								}
 							);
 						}
@@ -947,7 +975,7 @@ describe('narinfo deletion queue', () => {
 							maintenancePassCursorKey,
 							'garbage-collection'
 						);
-						await instance.alarm();
+						await runAlarmPass(instance);
 						return state.storage.get(gcContinuationKey);
 					});
 				const firstContinuation = await drainAlarm();
@@ -1724,221 +1752,226 @@ describe('narinfo deletion queue', () => {
 	});
 
 	it('bounds authority revocation across 25,000 retained generations', async () => {
-		const token = await initialise();
-		const nar = await verifiableNar('revocation-generations-scale');
-		const metadata = uploadMetadata({
-			storePathHash: syntheticStorePathHash(79),
-			narHash: nar.narHash,
-			narSize: nar.narSize,
-			fileHash: nar.fileHash,
-			fileSize: nar.narBytes.byteLength
-		});
-		await commitPath(token, metadata, nar);
-		await env.CUPBOARD_DB.prepare(
-			`WITH RECURSIVE source(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM source WHERE n < 24999)
-			INSERT INTO blob_ref_storage(tenant, cache_kind, store_path_hash, generation, nar_hash, cache_generation)
-			SELECT ?, 'default', ?, n, ?, 1 FROM source`
-		)
-			.bind(fixtureTenant, metadata.storePathHash, nar.narHash)
-			.run();
-
-		await env.CUPBOARD_DB.prepare(
-			`WITH RECURSIVE source(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM source WHERE n < 25000)
-   INSERT INTO attestation_ref_storage(tenant,cache_kind,store_path_hash,generation,predicate_type,digest)
-   SELECT ?, 'default', ?, 0, 'https://example.com/predicate', printf('%064x',n) FROM source`
-		)
-			.bind(fixtureTenant, metadata.storePathHash)
-			.run();
-
-		await env.CUPBOARD_DB.prepare(
-			`WITH RECURSIVE source(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM source WHERE n < 25000)
-			INSERT INTO cache_lifecycle_storage(tenant,cache_kind,cache_name,access,generation,updated_at)
-			SELECT ?, 'named', printf('migration-cache-%08d',n), 'public', 1, '2026-01-01T00:00:00.000Z' FROM source`
-		)
-			.bind(fixtureTenant)
-			.run();
-
-		await env.CUPBOARD_DB.batch(
-			[
-				'DROP VIEW attestation_ref',
-				'DROP VIEW blob_ref',
-				'ALTER TABLE blob_ref_storage RENAME TO blob_ref',
-				'ALTER TABLE attestation_ref_storage RENAME TO attestation_ref',
-				'CREATE VIEW blob_ref_storage AS SELECT * FROM blob_ref',
-				'CREATE VIEW attestation_ref_storage AS SELECT * FROM attestation_ref',
-				'DROP VIEW cache_lifecycle',
-				'ALTER TABLE cache_lifecycle_storage RENAME TO cache_lifecycle',
-				'CREATE VIEW cache_lifecycle_storage AS SELECT * FROM cache_lifecycle'
-			].map((query) => env.CUPBOARD_DB.prepare(query))
-		);
-		const contract = env.TEST_MIGRATIONS.find(
-			(migration) => migration.name === '0036_path_read_authority_contract.sql'
-		);
-		if (contract === undefined) {
-			throw new Error('The path read authority contract migration is missing.');
-		}
-		const contractResults = await env.CUPBOARD_DB.batch(
-			contract.queries.map((query) => env.CUPBOARD_DB.prepare(query))
-		);
-		// DDL counters include sqlite_schema scans and rewrites, so unrelated
-		// schema additions change these counts.
-		expect(
-			contractResults.map((result) => ({
-				rows: result.results,
-				read: result.meta.rows_read,
-				written: result.meta.rows_written
-			}))
-		).toStrictEqual([
-			{ rows: [], read: 117, written: 0 },
-			{ rows: [], read: 116, written: 0 },
-			{ rows: [], read: 492, written: 71 },
-			{ rows: [], read: 488, written: 69 },
-			{ rows: [], read: 1, written: 2 },
-			{ rows: [], read: 1, written: 2 },
-			{ rows: [], read: 117, written: 0 },
-			{ rows: [], read: 481, written: 64 },
-			{ rows: [], read: 1, written: 2 }
-		]);
-
-		const precedingAdmission = await env.CUPBOARD_DB.prepare(
-			'SELECT count(*) AS admitted FROM cache_lifecycle WHERE tenant = ?'
-		)
-			.bind(fixtureTenant)
-			.all();
-		expect({
-			rows: precedingAdmission.results,
-			read: precedingAdmission.meta.rows_read,
-			written: precedingAdmission.meta.rows_written
-		}).toStrictEqual({ rows: [{ admitted: 0 }], read: 0, written: 0 });
-
-		const costs: { read: number; written: number }[] = [];
-		const binding = fakeD1Database({
-			prepare: (query) => env.CUPBOARD_DB.prepare(query),
-			async batch<T>(statements: D1PreparedStatement[]) {
-				const results = await env.CUPBOARD_DB.batch<T>(statements);
-				costs.push(
-					...results.map((result) => ({
-						read: result.meta.rows_read,
-						written: result.meta.rows_written
-					}))
-				);
-				return results;
-			},
-			exec: (query) => env.CUPBOARD_DB.exec(query),
-			withSession: (constraint) => env.CUPBOARD_DB.withSession(constraint),
-			dump: () =>
-				Promise.reject(new Error('The scale fixture does not dump D1.'))
-		});
-		await runInDurableObject(currentServer(), async (instance, state) => {
-			const context = new ServerContext(state, {
-				...instance.context.env,
-				CUPBOARD_DB: binding
+		await withoutAlarmArming(async () => {
+			const token = await initialise();
+			const nar = await verifiableNar('revocation-generations-scale');
+			const metadata = uploadMetadata({
+				storePathHash: syntheticStorePathHash(79),
+				narHash: nar.narHash,
+				narSize: nar.narSize,
+				fileHash: nar.fileHash,
+				fileSize: nar.narBytes.byteLength
 			});
-			const cache = resolvedCache(context);
-			context.db
-				.update(narInfos)
-				.set({ generation: narInfoGenerationSchema.parse(24_999) })
-				.where(eq(narInfos.storePathHash, metadata.storePathHash))
+			await commitPath(token, metadata, nar);
+			await env.CUPBOARD_DB.prepare(
+				`WITH RECURSIVE source(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM source WHERE n < 24999)
+				INSERT INTO blob_ref_storage(tenant, cache_kind, store_path_hash, generation, nar_hash, cache_generation)
+				SELECT ?, 'default', ?, n, ?, 1 FROM source`
+			)
+				.bind(fixtureTenant, metadata.storePathHash, nar.narHash)
 				.run();
-			context.db
-				.insert(attestationInheritances)
-				.values({
-					cacheId: cache.id,
-					storePathHash: metadata.storePathHash,
-					generation: narInfoGenerationSchema.parse(25_000),
-					narHash: nar.narHash,
-					notBefore: isoTimestamp(new Date())
-				})
+
+			await env.CUPBOARD_DB.prepare(
+				`WITH RECURSIVE source(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM source WHERE n < 25000)
+	   INSERT INTO attestation_ref_storage(tenant,cache_kind,store_path_hash,generation,predicate_type,digest)
+	   SELECT ?, 'default', ?, 0, 'https://example.com/predicate', printf('%064x',n) FROM source`
+			)
+				.bind(fixtureTenant, metadata.storePathHash)
 				.run();
-			await buildDeletionQueue(context).deleteStorePath(
-				defaultCache(),
-				metadata.storePathHash,
-				internalOrigin
+
+			await env.CUPBOARD_DB.prepare(
+				`WITH RECURSIVE source(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM source WHERE n < 25000)
+				INSERT INTO cache_lifecycle_storage(tenant,cache_kind,cache_name,access,generation,updated_at)
+				SELECT ?, 'named', printf('migration-cache-%08d',n), 'public', 1, '2026-01-01T00:00:00.000Z' FROM source`
+			)
+				.bind(fixtureTenant)
+				.run();
+
+			await env.CUPBOARD_DB.batch(
+				[
+					'DROP VIEW attestation_ref',
+					'DROP VIEW blob_ref',
+					'ALTER TABLE blob_ref_storage RENAME TO blob_ref',
+					'ALTER TABLE attestation_ref_storage RENAME TO attestation_ref',
+					'CREATE VIEW blob_ref_storage AS SELECT * FROM blob_ref',
+					'CREATE VIEW attestation_ref_storage AS SELECT * FROM attestation_ref',
+					'DROP VIEW cache_lifecycle',
+					'ALTER TABLE cache_lifecycle_storage RENAME TO cache_lifecycle',
+					'CREATE VIEW cache_lifecycle_storage AS SELECT * FROM cache_lifecycle'
+				].map((query) => env.CUPBOARD_DB.prepare(query))
 			);
-		});
-		const revocationCosts = [...costs];
-		costs.length = 0;
-		await runInDurableObject(currentServer(), async (instance, state) => {
-			const context = new ServerContext(state, {
-				...instance.context.env,
-				CUPBOARD_DB: binding
-			});
-			const service = new PathReadAuthorityService(context);
-			for (let page = 0; page < 250; page++) {
-				await service.drain();
+			const contract = env.TEST_MIGRATIONS.find(
+				(migration) =>
+					migration.name === '0036_path_read_authority_contract.sql'
+			);
+			if (contract === undefined) {
+				throw new Error(
+					'The path read authority contract migration is missing.'
+				);
 			}
-			await service.drain();
-			expect(await service.hasPending()).toBe(false);
-		});
-		const retained = await env.CUPBOARD_DB.prepare(
-			'SELECT count(*) AS total, sum(readable) AS readable FROM blob_ref_storage WHERE tenant = ? AND store_path_hash = ?'
-		)
-			.bind(fixtureTenant, metadata.storePathHash)
-			.first();
-		const bundles = await env.CUPBOARD_DB.prepare(
-			'SELECT count(*) AS total, sum(readable) AS readable FROM attestation_ref_storage WHERE tenant = ? AND store_path_hash = ?'
-		)
-			.bind(fixtureTenant, metadata.storePathHash)
-			.first();
-		expect({
-			revocationCosts,
-			maxRead: Math.max(...costs.map((row) => row.read)),
-			maxWritten: Math.max(...costs.map((row) => row.written)),
-			retained,
-			bundles
-		}).toStrictEqual({
-			revocationCosts: [{ read: 0, written: 4 }],
-			maxRead: 600,
-			maxWritten: 100,
-			retained: { total: 25_000, readable: 0 },
-			bundles: { total: 25_000, readable: 0 }
-		});
-		const database = drizzleD1(env.CUPBOARD_DB, { schema: d1Schema });
-		const reclaim = reclaimPathReadFence(
-			database,
-			fixtureTenant,
-			defaultCache(),
-			jsonRowList([{ storePathHash: metadata.storePathHash }])
-		).toSQL();
-		const kept = await env.CUPBOARD_DB.prepare(reclaim.sql)
-			.bind(...reclaim.params)
-			.run();
-		await env.CUPBOARD_DB.prepare(
-			'DELETE FROM blob_ref_storage WHERE tenant = ? AND store_path_hash = ?'
-		)
-			.bind(fixtureTenant, metadata.storePathHash)
-			.run();
-		await env.CUPBOARD_DB.prepare(
-			'DELETE FROM attestation_ref_storage WHERE tenant = ? AND store_path_hash = ?'
-		)
-			.bind(fixtureTenant, metadata.storePathHash)
-			.run();
-		await database.insert(d1Schema.blobReference).values({
-			tenant: fixtureTenant,
-			cacheKind: 'default',
-			storePathHash: metadata.storePathHash,
-			generation: narInfoGenerationSchema.parse(25_000),
-			narHash: metadata.narHash,
-			cacheGeneration: firstCacheGeneration
-		});
-		const reclaimed = await env.CUPBOARD_DB.prepare(reclaim.sql)
-			.bind(...reclaim.params)
-			.run();
-		const fences = await database
-			.select()
-			.from(d1Schema.pathReadRevocation)
-			.where(eq(d1Schema.pathReadRevocation.tenant, fixtureTenant));
-		expect({
-			kept: { read: kept.meta.rows_read, written: kept.meta.rows_written },
-			reclaimed: {
-				read: reclaimed.meta.rows_read,
-				written: reclaimed.meta.rows_written
-			},
-			fences
-		}).toStrictEqual({
-			kept: { read: 4, written: 0 },
-			reclaimed: { read: 6, written: 1 },
-			fences: []
+			const contractResults = await env.CUPBOARD_DB.batch(
+				contract.queries.map((query) => env.CUPBOARD_DB.prepare(query))
+			);
+			// DDL counters include sqlite_schema scans and rewrites, so unrelated
+			// schema additions change these counts.
+			expect(
+				contractResults.map((result) => ({
+					rows: result.results,
+					read: result.meta.rows_read,
+					written: result.meta.rows_written
+				}))
+			).toStrictEqual([
+				{ rows: [], read: 117, written: 0 },
+				{ rows: [], read: 116, written: 0 },
+				{ rows: [], read: 492, written: 71 },
+				{ rows: [], read: 488, written: 69 },
+				{ rows: [], read: 1, written: 2 },
+				{ rows: [], read: 1, written: 2 },
+				{ rows: [], read: 117, written: 0 },
+				{ rows: [], read: 481, written: 64 },
+				{ rows: [], read: 1, written: 2 }
+			]);
+
+			const precedingAdmission = await env.CUPBOARD_DB.prepare(
+				'SELECT count(*) AS admitted FROM cache_lifecycle WHERE tenant = ?'
+			)
+				.bind(fixtureTenant)
+				.all();
+			expect({
+				rows: precedingAdmission.results,
+				read: precedingAdmission.meta.rows_read,
+				written: precedingAdmission.meta.rows_written
+			}).toStrictEqual({ rows: [{ admitted: 0 }], read: 0, written: 0 });
+
+			const costs: { read: number; written: number }[] = [];
+			const binding = fakeD1Database({
+				prepare: (query) => env.CUPBOARD_DB.prepare(query),
+				async batch<T>(statements: D1PreparedStatement[]) {
+					const results = await env.CUPBOARD_DB.batch<T>(statements);
+					costs.push(
+						...results.map((result) => ({
+							read: result.meta.rows_read,
+							written: result.meta.rows_written
+						}))
+					);
+					return results;
+				},
+				exec: (query) => env.CUPBOARD_DB.exec(query),
+				withSession: (constraint) => env.CUPBOARD_DB.withSession(constraint),
+				dump: () =>
+					Promise.reject(new Error('The scale fixture does not dump D1.'))
+			});
+			await runInDurableObject(currentServer(), async (instance, state) => {
+				const context = new ServerContext(state, {
+					...instance.context.env,
+					CUPBOARD_DB: binding
+				});
+				const cache = resolvedCache(context);
+				context.db
+					.update(narInfos)
+					.set({ generation: narInfoGenerationSchema.parse(24_999) })
+					.where(eq(narInfos.storePathHash, metadata.storePathHash))
+					.run();
+				context.db
+					.insert(attestationInheritances)
+					.values({
+						cacheId: cache.id,
+						storePathHash: metadata.storePathHash,
+						generation: narInfoGenerationSchema.parse(25_000),
+						narHash: nar.narHash,
+						notBefore: isoTimestamp(new Date())
+					})
+					.run();
+				await buildDeletionQueue(context).deleteStorePath(
+					defaultCache(),
+					metadata.storePathHash,
+					internalOrigin
+				);
+			});
+			const revocationCosts = [...costs];
+			costs.length = 0;
+			await runInDurableObject(currentServer(), async (instance, state) => {
+				const context = new ServerContext(state, {
+					...instance.context.env,
+					CUPBOARD_DB: binding
+				});
+				const service = new PathReadAuthorityService(context);
+				for (let page = 0; page < 250; page++) {
+					await service.drain();
+				}
+				await service.drain();
+				expect(await service.hasPending()).toBe(false);
+			});
+			const retained = await env.CUPBOARD_DB.prepare(
+				'SELECT count(*) AS total, sum(readable) AS readable FROM blob_ref_storage WHERE tenant = ? AND store_path_hash = ?'
+			)
+				.bind(fixtureTenant, metadata.storePathHash)
+				.first();
+			const bundles = await env.CUPBOARD_DB.prepare(
+				'SELECT count(*) AS total, sum(readable) AS readable FROM attestation_ref_storage WHERE tenant = ? AND store_path_hash = ?'
+			)
+				.bind(fixtureTenant, metadata.storePathHash)
+				.first();
+			expect({
+				revocationCosts,
+				maxRead: Math.max(...costs.map((row) => row.read)),
+				maxWritten: Math.max(...costs.map((row) => row.written)),
+				retained,
+				bundles
+			}).toStrictEqual({
+				revocationCosts: [{ read: 0, written: 4 }],
+				maxRead: 600,
+				maxWritten: 100,
+				retained: { total: 25_000, readable: 0 },
+				bundles: { total: 25_000, readable: 0 }
+			});
+			const database = drizzleD1(env.CUPBOARD_DB, { schema: d1Schema });
+			const reclaim = reclaimPathReadFence(
+				database,
+				fixtureTenant,
+				defaultCache(),
+				jsonRowList([{ storePathHash: metadata.storePathHash }])
+			).toSQL();
+			const kept = await env.CUPBOARD_DB.prepare(reclaim.sql)
+				.bind(...reclaim.params)
+				.run();
+			await env.CUPBOARD_DB.prepare(
+				'DELETE FROM blob_ref_storage WHERE tenant = ? AND store_path_hash = ?'
+			)
+				.bind(fixtureTenant, metadata.storePathHash)
+				.run();
+			await env.CUPBOARD_DB.prepare(
+				'DELETE FROM attestation_ref_storage WHERE tenant = ? AND store_path_hash = ?'
+			)
+				.bind(fixtureTenant, metadata.storePathHash)
+				.run();
+			await database.insert(d1Schema.blobReference).values({
+				tenant: fixtureTenant,
+				cacheKind: 'default',
+				storePathHash: metadata.storePathHash,
+				generation: narInfoGenerationSchema.parse(25_000),
+				narHash: metadata.narHash,
+				cacheGeneration: firstCacheGeneration
+			});
+			const reclaimed = await env.CUPBOARD_DB.prepare(reclaim.sql)
+				.bind(...reclaim.params)
+				.run();
+			const fences = await database
+				.select()
+				.from(d1Schema.pathReadRevocation)
+				.where(eq(d1Schema.pathReadRevocation.tenant, fixtureTenant));
+			expect({
+				kept: { read: kept.meta.rows_read, written: kept.meta.rows_written },
+				reclaimed: {
+					read: reclaimed.meta.rows_read,
+					written: reclaimed.meta.rows_written
+				},
+				fences
+			}).toStrictEqual({
+				kept: { read: 4, written: 0 },
+				reclaimed: { read: 6, written: 1 },
+				fences: []
+			});
 		});
 	});
 
@@ -2025,184 +2058,221 @@ describe('narinfo deletion queue', () => {
 
 	it('bounds source lookup and mutation costs with 25,000 source and destination generations', async () => {
 		await initialise();
-		const result = await withoutAlarmArming(() =>
-			runInDurableObject(currentServer(), async (instance, state) => {
-				const context = instance.context;
-				const cache = resolvedCache(context);
-				const path = storePathHashSchema.parse('a'.repeat(32));
-				const narHash = syntheticNarHash(1);
-				const generation = narInfoGenerationSchema.parse(1);
-				const now = isoTimestamp(testBase);
-				state.storage.sql.exec(
-					`WITH RECURSIVE rows(value) AS (VALUES(100) UNION ALL SELECT value + 1 FROM rows WHERE value < 25_099)
-			INSERT INTO cache_identity(id, kind, name, access, priority, created_at) SELECT value, 'named', printf('source-%08d', value), 'public', 40, ? FROM rows`,
-					now
-				);
-				state.storage.sql.exec(
-					`WITH RECURSIVE rows(value) AS (VALUES(100) UNION ALL SELECT value + 1 FROM rows WHERE value < 25_099)
-			INSERT INTO narinfo_deletion(cache_id, store_path_hash, nar_hash, generation, created_at, explicit, protection_cutoff, protection_captured_at) SELECT value, ?, ?, 0, ?, 1, 10, ? FROM rows`,
-					path,
-					narHash,
-					now,
-					now
-				);
-				state.storage.sql.exec(
-					`WITH RECURSIVE rows(value) AS (VALUES(100) UNION ALL SELECT value + 1 FROM rows WHERE value < 25_099)
-			INSERT INTO attestation_inheritance(cache_id, store_path_hash, nar_hash, generation, not_before) SELECT value, ?, ?, 1, ? FROM rows`,
-					path,
-					narHash,
-					now
-				);
-				state.storage.sql.exec(
-					'INSERT INTO attestation_inheritance(cache_id, store_path_hash, nar_hash, generation, not_before) VALUES (?, ?, ?, 1, ?)',
-					cache.id,
-					path,
-					narHash,
-					now
-				);
-				state.storage.sql.exec(
-					'INSERT INTO narinfo_deletion(cache_id, store_path_hash, nar_hash, generation, created_at) VALUES (?, ?, ?, 0, ?)',
-					cache.id,
-					path,
-					narHash,
-					now
-				);
-				state.storage.sql.exec(
-					'UPDATE work_sequence SET value = 10 WHERE id = 1'
-				);
-				const service = new ProtectedInheritanceService(context);
-				const meter = context.dbCost;
-				const measure = <T>(body: () => T) => {
+		const path = storePathHashSchema.parse('a'.repeat(32));
+		const narHash = syntheticNarHash(1);
+		const generation = narInfoGenerationSchema.parse(1);
+		const now = isoTimestamp(testBase);
+		const result = await withoutAlarmArming(async () => {
+			const capture = await runInDurableObject(
+				currentServer(),
+				(instance, state) => {
+					const context = instance.context;
+					const cache = resolvedCache(context);
+					state.storage.sql.exec(
+						`WITH RECURSIVE rows(value) AS (VALUES(100) UNION ALL SELECT value + 1 FROM rows WHERE value < 25_099)
+					INSERT INTO cache_identity(id, kind, name, access, priority, created_at) SELECT value, 'named', printf('source-%08d', value), 'public', 40, ? FROM rows`,
+						now
+					);
+					state.storage.sql.exec(
+						`WITH RECURSIVE rows(value) AS (VALUES(100) UNION ALL SELECT value + 1 FROM rows WHERE value < 25_099)
+					INSERT INTO narinfo_deletion(cache_id, store_path_hash, nar_hash, generation, created_at, explicit, protection_cutoff, protection_captured_at) SELECT value, ?, ?, 0, ?, 1, 10, ? FROM rows`,
+						path,
+						narHash,
+						now,
+						now
+					);
+					state.storage.sql.exec(
+						`WITH RECURSIVE rows(value) AS (VALUES(100) UNION ALL SELECT value + 1 FROM rows WHERE value < 25_099)
+					INSERT INTO attestation_inheritance(cache_id, store_path_hash, nar_hash, generation, not_before) SELECT value, ?, ?, 1, ? FROM rows`,
+						path,
+						narHash,
+						now
+					);
+					state.storage.sql.exec(
+						'INSERT INTO attestation_inheritance(cache_id, store_path_hash, nar_hash, generation, not_before) VALUES (?, ?, ?, 1, ?)',
+						cache.id,
+						path,
+						narHash,
+						now
+					);
+					state.storage.sql.exec(
+						'INSERT INTO narinfo_deletion(cache_id, store_path_hash, nar_hash, generation, created_at) VALUES (?, ?, ?, 0, ?)',
+						cache.id,
+						path,
+						narHash,
+						now
+					);
+					state.storage.sql.exec(
+						'UPDATE work_sequence SET value = 10 WHERE id = 1'
+					);
+					const service = new ProtectedInheritanceService(context);
+
+					return measureCost(context.dbCost, () => {
+						service.capture(
+							context.db,
+							cache,
+							{
+								storePathHash: path,
+								generation: narInfoGenerationSchema.parse(0)
+							},
+							now
+						);
+					}).cost;
+				}
+			);
+			const names: string[] = [];
+			let pages = 0;
+			let maxRead = 0;
+			let maxWrite = 0;
+
+			// Walk the sources in chunks. One call holding the input gate for
+			// all 25,001 sources runs into the Durable Object storage
+			// operation timeout on a loaded machine.
+			for (;;) {
+				const chunk = await runInDurableObject(currentServer(), (instance) => {
+					const context = instance.context;
+					const cache = resolvedCache(context);
+					const service = new ProtectedInheritanceService(context);
+					const cursor = InheritanceCursor.read(
+						context.db,
+						destinationQueueFilter(cache, path, generation)
+					);
+					if (cursor === undefined) {
+						throw new Error('The destination must be queued.');
+					}
+					const chunkNames: string[] = [];
+					let chunkPages = 0;
+					let chunkMaxRead = 0;
+					let chunkMaxWrite = 0;
+					let isDone = false;
+
+					for (let visited = 0; visited < 2500; visited += 1) {
+						const { cost, value: source } = measureCost(context.dbCost, () => {
+							const source = service.nextSource(
+								cache,
+								path,
+								narHash,
+								generation,
+								cursor
+							);
+							if (source === undefined) {
+								return;
+							}
+							if (
+								source.scope !== undefined &&
+								service.isReferenceProtected(
+									cache,
+									path,
+									generation,
+									source.cacheId,
+									source.generation
+								)
+							) {
+								chunkNames.push(source.cache?.name ?? '');
+							}
+							service.advanceSource(cursor, source);
+							cursor.save();
+							return source;
+						});
+						if (source === undefined) {
+							isDone = true;
+							break;
+						}
+						chunkPages += 1;
+						chunkMaxRead = Math.max(chunkMaxRead, cost.rowsRead);
+						chunkMaxWrite = Math.max(chunkMaxWrite, cost.rowsWritten);
+					}
+
+					return {
+						names: chunkNames,
+						pages: chunkPages,
+						maxRead: chunkMaxRead,
+						maxWrite: chunkMaxWrite,
+						done: isDone
+					};
+				});
+				names.push(...chunk.names);
+				pages += chunk.pages;
+				maxRead = Math.max(maxRead, chunk.maxRead);
+				maxWrite = Math.max(maxWrite, chunk.maxWrite);
+
+				if (chunk.done) {
+					break;
+				}
+			}
+
+			const { transfer, release, retire } = await runInDurableObject(
+				currentServer(),
+				async (instance, state) => {
+					const context = instance.context;
+					const cache = resolvedCache(context);
+					const service = new ProtectedInheritanceService(context);
+					const meter = context.dbCost;
+					const expiresAt = isoTimestamp(new Date(testBase.getTime() + 60_000));
+					const uploadId = uploadIdSchema.parse(
+						'00000000-0000-4000-8000-000000000001'
+					);
+					state.storage.sql.exec(
+						'INSERT INTO pending_upload(id, cache_id, nar_hash, r2_key, metadata_json, created_at, expires_at, accepted_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, 10)',
+						uploadId,
+						cache.id,
+						narHash,
+						'staging/test',
+						JSON.stringify({ storePathHash: path }),
+						now,
+						expiresAt
+					);
 					meter.recordOutstanding();
-					const before = {
+					const beforeTransfer = {
 						rowsRead: meter.rowsRead,
 						rowsWritten: meter.rowsWritten
 					};
-					const value = body();
-					meter.recordOutstanding();
-					return {
-						value,
-						cost: {
-							rowsRead: meter.rowsRead - before.rowsRead,
-							rowsWritten: meter.rowsWritten - before.rowsWritten
-						}
-					};
-				};
-				const capture = measure(() => {
-					service.capture(
-						context.db,
+					await buildAttestations(context).queueInheritance(
 						cache,
-						{
-							storePathHash: path,
-							generation: narInfoGenerationSchema.parse(0)
-						},
-						now
+						path,
+						narInfoGenerationSchema.parse(2),
+						narHash,
+						uploadId
 					);
-				});
-				const cursor = InheritanceCursor.read(
-					context.db,
-					destinationQueueFilter(cache, path, generation)
-				);
-				if (cursor === undefined) {
-					throw new Error('The destination must be queued.');
-				}
-				const names: string[] = [];
-				let pages = 0;
-				let maxRead = 0;
-				let maxWrite = 0;
-				for (let visited = 0; visited <= 25_001; visited += 1) {
-					const { cost, value: source } = measure(() => {
-						const source = service.nextSource(
-							cache,
-							path,
-							narHash,
-							generation,
-							cursor
-						);
-						if (source === undefined) {
-							return;
-						}
-						if (
-							source.scope !== undefined &&
-							service.isReferenceProtected(
-								cache,
-								path,
-								generation,
-								source.cacheId,
-								source.generation
-							)
-						) {
-							names.push(source.cache?.name ?? '');
-						}
-						service.advanceSource(cursor, source);
-						cursor.save();
-						return source;
+					meter.recordOutstanding();
+					const transfer = {
+						rowsRead: meter.rowsRead - beforeTransfer.rowsRead,
+						rowsWritten: meter.rowsWritten - beforeTransfer.rowsWritten
+					};
+					const release = measureCost(meter, () => {
+						service.releaseDestination(cache.id, path, generation);
 					});
-					if (source === undefined) {
-						break;
-					}
-					pages += 1;
-					maxRead = Math.max(maxRead, cost.rowsRead);
-					maxWrite = Math.max(maxWrite, cost.rowsWritten);
-				}
-
-				const expiresAt = isoTimestamp(new Date(testBase.getTime() + 60_000));
-				const uploadId = uploadIdSchema.parse(
-					'00000000-0000-4000-8000-000000000001'
-				);
-				state.storage.sql.exec(
-					'INSERT INTO pending_upload(id, cache_id, nar_hash, r2_key, metadata_json, created_at, expires_at, accepted_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, 10)',
-					uploadId,
-					cache.id,
-					narHash,
-					'staging/test',
-					JSON.stringify({ storePathHash: path }),
-					now,
-					expiresAt
-				);
-				meter.recordOutstanding();
-				const beforeTransfer = {
-					rowsRead: meter.rowsRead,
-					rowsWritten: meter.rowsWritten
-				};
-				await buildAttestations(context).queueInheritance(
-					cache,
-					path,
-					narInfoGenerationSchema.parse(2),
-					narHash,
-					uploadId
-				);
-				meter.recordOutstanding();
-				const transfer = {
-					rowsRead: meter.rowsRead - beforeTransfer.rowsRead,
-					rowsWritten: meter.rowsWritten - beforeTransfer.rowsWritten
-				};
-				const release = measure(() => {
-					service.releaseDestination(cache.id, path, generation);
-				});
-				const retire = measure(() =>
-					context.db
-						.delete(narInfoDeletions)
-						.where(
-							and(
-								eq(narInfoDeletions.cacheId, cache.id),
-								eq(narInfoDeletions.storePathHash, path)
+					const retire = measureCost(meter, () =>
+						context.db
+							.delete(narInfoDeletions)
+							.where(
+								and(
+									eq(narInfoDeletions.cacheId, cache.id),
+									eq(narInfoDeletions.storePathHash, path)
+								)
 							)
-						)
-						.run()
-				);
-				return {
-					names,
-					pages,
-					maxRead,
-					maxWrite,
-					capture: capture.cost,
-					transfer,
-					release: release.cost,
-					retire: retire.cost
-				};
-			})
-		);
+							.run()
+					);
+
+					return {
+						transfer,
+						release: release.cost,
+						retire: retire.cost
+					};
+				}
+			);
+
+			return {
+				names,
+				pages,
+				maxRead,
+				maxWrite,
+				capture,
+				transfer,
+				release,
+				retire
+			};
+		});
 		expect(result).toStrictEqual({
 			names: [
 				'',

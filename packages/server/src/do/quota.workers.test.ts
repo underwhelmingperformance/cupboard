@@ -42,6 +42,7 @@ import {
 	provisionFixtureTenant,
 	putNarBytes,
 	resetTestServer,
+	runAlarmPass,
 	seedCanonicalBlob,
 	suspendTenant,
 	takeStalledMaintenancePasses,
@@ -397,7 +398,9 @@ describe('per-tenant quota', () => {
 		await dropFixtureTenantUsage();
 		await withoutAlarmArming(async () => {
 			await verifyCurrentTenant();
-			await runInDurableObject(currentServer(), (instance) => instance.alarm());
+			await runInDurableObject(currentServer(), (instance) =>
+				runAlarmPass(instance)
+			);
 		});
 		const retry = await runInDurableObject(currentServer(), (instance) =>
 			instance.context.db

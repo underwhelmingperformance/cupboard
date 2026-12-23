@@ -48,6 +48,7 @@ import {
 	putTestCache,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	setRoot,
 	syntheticNarHash,
 	syntheticStorePathHash,
@@ -107,7 +108,7 @@ async function fireAlarm(): Promise<void> {
 	// The test pool does not deliver alarms predictably, so invoke the same handler
 	// directly.
 	await runInDurableObject(currentServer(), (instance) =>
-		underOneUnitOfWork(() => instance.alarm())
+		underOneUnitOfWork(() => runAlarmPass(instance))
 	);
 }
 

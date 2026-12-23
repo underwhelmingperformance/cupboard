@@ -35,6 +35,7 @@ import {
 	readStoredNarInfo,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	suspendTenant,
 	syntheticStorePathHash,
 	takeStalledMaintenancePasses,
@@ -216,7 +217,7 @@ async function driveStalledPasses(server: string): Promise<StalledPassRun> {
 				const setAlarm = vi.spyOn(state.storage, 'setAlarm');
 
 				try {
-					await instance.alarm();
+					await runAlarmPass(instance);
 				} finally {
 					if (attempt === 2) {
 						retryAlarmsSetByIdlePass = setAlarm.mock.calls
@@ -323,7 +324,7 @@ async function driveDrainDuringCommit(
 
 		try {
 			await state.storage.delete(maintenancePassCursorKey);
-			await instance.alarm();
+			await runAlarmPass(instance);
 		} finally {
 			Object.defineProperty(state.storage, 'put', {
 				configurable: true,
@@ -512,7 +513,7 @@ async function observeAlarm(
 	const verdictDrainDueInMs =
 		dueAt === undefined ? undefined : dueAt - Date.now();
 	await storage.delete(maintenancePassCursorKey);
-	await instance.alarm();
+	await runAlarmPass(instance);
 
 	const notBefore = await storage.get<number>(
 		maintenanceRetryKey('verdict-drain')
@@ -737,7 +738,7 @@ async function driveDrainDecision(
 
 		try {
 			await state.storage.delete(maintenancePassCursorKey);
-			await instance.alarm();
+			await runAlarmPass(instance);
 		} finally {
 			applySpy.mockRestore();
 		}
@@ -1344,7 +1345,7 @@ describe('retry resumption after suspension', () => {
 				);
 				for (let pass = 0; pass < 8; pass += 1) {
 					await runInDurableObject(currentServer(), (instance) =>
-						instance.alarm()
+						runAlarmPass(instance)
 					);
 				}
 				const observed = await runInDurableObject(

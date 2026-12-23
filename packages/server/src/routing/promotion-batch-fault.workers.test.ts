@@ -28,6 +28,7 @@ import {
 	negotiateUploads,
 	pendingUploadVerdict,
 	resetTestServer,
+	runAlarmPass,
 	testBase,
 	uploadMetadata,
 	verifiableNar,
@@ -325,13 +326,17 @@ describe('promotion followed by a persistent D1 fault', () => {
 				pending: await pendingState(),
 				edges: await referenceEdgesFor(fresh.metadata.narHash)
 			};
-			await runInDurableObject(currentServer(), (instance) => instance.alarm());
+			await runInDurableObject(currentServer(), (instance) =>
+				runAlarmPass(instance)
+			);
 			const beforeDeadline = {
 				pending: await pendingState(),
 				edges: await referenceEdgesFor(fresh.metadata.narHash)
 			};
 			vi.setSystemTime(new Date(pendingAfterFault.retryAfter));
-			await runInDurableObject(currentServer(), (instance) => instance.alarm());
+			await runInDurableObject(currentServer(), (instance) =>
+				runAlarmPass(instance)
+			);
 			const afterDeadline = {
 				pending: await pendingState(),
 				edges: await referenceEdgesFor(fresh.metadata.narHash)

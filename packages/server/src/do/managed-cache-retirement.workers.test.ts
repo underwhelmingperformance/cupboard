@@ -29,6 +29,7 @@ import {
 	negotiateViaInstance,
 	pushPath,
 	resetTestServer,
+	runAlarmPass,
 	uploadMetadata,
 	useTestServer,
 	withoutAlarmArming
@@ -194,7 +195,9 @@ async function scheduleRetirement(): Promise<void> {
 }
 
 function runAlarm(): Promise<void> {
-	return runInDurableObject(currentServer(), (instance) => instance.alarm());
+	return runInDurableObject(currentServer(), (instance) =>
+		runAlarmPass(instance)
+	);
 }
 
 async function driveRetirementPasses(): Promise<void> {
@@ -564,7 +567,7 @@ describe('managed cache retirement', () => {
 
 					await lookupStarted.promise;
 					await state.storage.put(maintenancePassCursorKey, 'teardown');
-					await instance.alarm();
+					await runAlarmPass(instance);
 					releaseLookup.resolve(undefined);
 
 					const response = await negotiation;
@@ -1345,7 +1348,7 @@ describe('managed cache retirement', () => {
 					const results: string[] = [];
 					for (let attempt = 0; attempt < 2; attempt += 1) {
 						try {
-							await instance.alarm();
+							await runAlarmPass(instance);
 							results.push('succeeded');
 						} catch {
 							results.push('failed');
@@ -1415,7 +1418,7 @@ describe('managed cache retirement', () => {
 			firstAttempt = await withoutAlarmArming(() =>
 				runInDurableObject(currentServer(), async (instance) => {
 					try {
-						await instance.alarm();
+						await runAlarmPass(instance);
 						return 'succeeded';
 					} catch {
 						return 'failed';
@@ -1479,7 +1482,7 @@ describe('managed cache retirement', () => {
 			firstAttempt = await withoutAlarmArming(() =>
 				runInDurableObject(currentServer(), async (instance) => {
 					try {
-						await instance.alarm();
+						await runAlarmPass(instance);
 						return 'succeeded';
 					} catch {
 						return 'failed';
@@ -1541,7 +1544,7 @@ describe('managed cache retirement', () => {
 				});
 
 				try {
-					await instance.alarm();
+					await runAlarmPass(instance);
 					return 'succeeded';
 				} catch {
 					return 'failed';

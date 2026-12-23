@@ -23,6 +23,7 @@ import {
 	putTestCache,
 	resetTestServer,
 	restartTestServers,
+	runAlarmPass,
 	uploadMetadata,
 	verifiablePath
 } from '../test-support.ts';
@@ -224,7 +225,7 @@ describe('commit session reuse grants', () => {
 						switch (event) {
 							case 'authentication-expiry': {
 								vi.setSystemTime(attachment.authenticatedUntil);
-								await instance.alarm();
+								await runAlarmPass(instance);
 								break;
 							}
 							case 'close': {
@@ -244,7 +245,7 @@ describe('commit session reuse grants', () => {
 										unspentSince: Date.now() - commitSocketIdleMs - 1
 									}
 								});
-								await instance.alarm();
+								await runAlarmPass(instance);
 								break;
 							}
 						}

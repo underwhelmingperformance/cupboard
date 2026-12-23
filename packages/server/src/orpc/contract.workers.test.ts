@@ -79,6 +79,7 @@ import {
 	recordTransition,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	sigstoreBundleBytes,
 	testBase,
 	testPushId,
@@ -434,7 +435,9 @@ describe('tenant contract round trip', () => {
 		const client = tenantClient(init.token);
 
 		const rotated = await client.keys.signing.rotate();
-		await runInDurableObject(currentServer(), (instance) => instance.alarm());
+		await runInDurableObject(currentServer(), (instance) =>
+			runAlarmPass(instance)
+		);
 		const retired = await client.keys.signing.retire({
 			id: rotated.rotated.key.id
 		});

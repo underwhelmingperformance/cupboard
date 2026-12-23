@@ -29,6 +29,7 @@ import {
 	pushPath,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	setRoot,
 	testPushId,
 	testServerFor,
@@ -611,7 +612,7 @@ describe('root target counts', () => {
 		const armedAtStart = [...armed];
 		deliverAlarms(stub.id);
 		const counts = await runInDurableObject(stub, async (instance) => {
-			await instance.alarm();
+			await runAlarmPass(instance);
 
 			return storedCountsIn(instance.context.db);
 		});

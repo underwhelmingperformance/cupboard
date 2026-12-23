@@ -52,6 +52,7 @@ import {
 	recordTransition,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	testServerFor,
 	uploadMetadata
 } from '../test-support.ts';
@@ -226,7 +227,7 @@ describe('cache availability query', () => {
 				await pushPath(token, metadata, { cache: sharedCache });
 				// The negotiation queues reconciliation, which the alarm runs.
 				await runInDurableObject(currentServer(), (instance) =>
-					instance.alarm()
+					runAlarmPass(instance)
 				);
 			}
 		},
@@ -299,7 +300,7 @@ describe('cache availability query', () => {
 			try {
 				await repairPath(token, metadata);
 				await runInDurableObject(currentServer(), (instance) =>
-					instance.alarm()
+					runAlarmPass(instance)
 				);
 
 				expect({

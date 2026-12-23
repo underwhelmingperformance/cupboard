@@ -35,6 +35,7 @@ import {
 	pendingUploadVerdict,
 	putNarBytes,
 	resetTestServer,
+	runAlarmPass,
 	seedReservedNarInfo,
 	takeStalledMaintenancePasses,
 	uploadMetadata,
@@ -155,7 +156,7 @@ async function drainRecordedVerdicts(attempts: number): Promise<void> {
 	for (let attempt = 0; attempt < attempts; attempt += 1) {
 		await runInDurableObject(currentServer(), async (instance, state) => {
 			await state.storage.deleteAlarm();
-			await instance.alarm();
+			await runAlarmPass(instance);
 		});
 	}
 }

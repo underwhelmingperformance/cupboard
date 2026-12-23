@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
 	abandonAlarmHandlers,
+	closeAlarmFence,
+	openAlarmFence,
 	runAlarmHandler
 } from './alarm-fence.test-support.ts';
 import {
@@ -42,6 +44,27 @@ describe('withoutAlarmArming', () => {
 			inFence: 'unarmed',
 			afterFence: 'armed'
 		});
+	});
+
+	// An alarm armed before the fence opened can become due inside it, and
+	// deleting it does not cancel a delivery that workerd has already
+	// dispatched. The fence therefore skips the delivered handler.
+	it('skips a delivered alarm while fenced', async () => {
+		const events: string[] = [];
+
+		await runInDurableObject(currentServer(), async (_instance, state) => {
+			openAlarmFence(state);
+			await runAlarmHandler(state, () => {
+				events.push('delivered');
+				return Promise.resolve();
+			});
+			closeAlarmFence(state);
+			await runAlarmHandler(state, () => {
+				events.push('after fence');
+				return Promise.resolve();
+			});
+		});
+		expect(events).toStrictEqual(['after fence']);
 	});
 });
 

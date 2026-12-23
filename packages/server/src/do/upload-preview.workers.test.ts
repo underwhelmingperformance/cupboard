@@ -36,6 +36,7 @@ import {
 	pushPath,
 	resetTestServer,
 	resolvedCache,
+	runAlarmPass,
 	syntheticNarHash,
 	testPushId,
 	uploadMetadata,
@@ -48,7 +49,9 @@ const repeated = (character: string): string => character.repeat(32);
 const dayGraceSeconds = 86_400;
 
 async function fireReconcile(): Promise<void> {
-	await runInDurableObject(currentServer(), (instance) => instance.alarm());
+	await runInDurableObject(currentServer(), (instance) =>
+		runAlarmPass(instance)
+	);
 }
 
 function previewOnlyGrants(
