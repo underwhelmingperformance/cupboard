@@ -442,7 +442,13 @@ outputs, intermediates reported by the post-build hook, and required dependency
 outputs already available from the destination, configured tenant read caches or
 reuse views. This selection includes transitive build-only dependencies and
 applies when the target is reused without a build. Dependencies absent from
-those tenant sources cause no additional build or download. Other substituted
+those tenant sources cause no additional build or download.
+
+When publishing a target by reference, the cohort follows runtime references
+through the destination cache and the reference source. It publishes paths that
+only the reference source serves, including sibling outputs of the same
+derivation. If neither cache serves a reference, the cohort stops following that
+branch without building or downloading the missing path. Other substituted
 intermediates are excluded. The run root protects the published intermediates;
 only requested outputs enter target roots. A remote store or an untrusted local
 daemon cannot report and protect every intermediate, so select

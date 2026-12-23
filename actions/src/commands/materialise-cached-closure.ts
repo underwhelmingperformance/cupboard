@@ -11,7 +11,6 @@ import {
 	type CachedClosureReference,
 	CachedClosureReferenceUnavailableError,
 	type CachedClosureSource,
-	CachedClosureSourceInvalidError,
 	CachedClosureSourceUnavailableError,
 	requireSourceUrl
 } from '@cupboard/nix/cache-metadata';
@@ -38,8 +37,13 @@ export {
 
 export type LocalStoreUri = 'daemon' | 'local';
 
-export interface MaterialiseCachedClosureOptions {
+interface CachedClosureOptions {
 	readonly sources: readonly CachedClosureSource[];
+	readonly signal?: AbortSignal;
+	readonly fetch?: typeof fetch;
+}
+
+export interface MaterialiseCachedClosureOptions extends CachedClosureOptions {
 	readonly store: string;
 	readonly localStore: LocalStoreUri;
 	readonly nix: Pick<
@@ -51,8 +55,6 @@ export interface MaterialiseCachedClosureOptions {
 		NixDaemonSession,
 		'addTempRoot' | 'buildPathsWithResults'
 	>;
-	readonly signal?: AbortSignal;
-	readonly fetch?: typeof fetch;
 	readonly runCopy?: (
 		options: NixCopyOptions,
 		signal?: AbortSignal
@@ -138,10 +140,10 @@ async function copyReferences(
 	);
 }
 
-async function resolveReferenceClosure(
-	options: MaterialiseCachedClosureOptions,
-	fetcherFor: (source: CachedClosureSource) => typeof fetch
-): Promise<readonly StorePathString[]> {
+async function readCachedClosure(
+	options: CachedClosureOptions,
+	order: 'source-first' | 'destination-first'
+) {
 	interface PendingPath {
 		readonly storePath: StorePathString;
 		readonly source: CachedClosureSource;
@@ -159,11 +161,7 @@ async function resolveReferenceClosure(
 		readonly sourceIndex: number;
 	}
 	const readers = new Map<CachedClosureSource, CachedClosureReader>();
-	const referenced = new Map<CachedClosureSource, StorePathString[]>();
-	const known = new Map<
-		StorePathString,
-		{ source: CachedClosureSource; offer: CachedClosureOffer }
-	>();
+	const known = new Map<StorePathString, ResolvedPath>();
 	const missing: StorePathString[] = [];
 	const seen = new Set<StorePathString>();
 	let pending: PendingPath[] = [];
@@ -194,10 +192,12 @@ async function resolveReferenceClosure(
 			index,
 			sources: entry.target
 				? [entry.source]
-				: [
-						entry.source,
-						...options.sources.filter((source) => source !== entry.source)
-					],
+				: order === 'destination-first'
+					? options.sources
+					: [
+							entry.source,
+							...options.sources.filter((source) => source !== entry.source)
+						],
 			sourceIndex: 0
 		}));
 		while (attempts.length > 0) {
@@ -215,7 +215,14 @@ async function resolveReferenceClosure(
 			for (const [source, entries] of groups) {
 				let reader = readers.get(source);
 				if (reader === undefined) {
-					reader = new CachedClosureReader(source, fetcherFor(source), {
+					const fetcher = retryingFetcher(
+						withReadAuthentication(options.fetch ?? fetch, {
+							tenantUrl: source.url
+						}),
+						'replay-safe',
+						{ trustedOrigin: source.url.origin }
+					);
+					reader = new CachedClosureReader(source, fetcher, {
 						signal: options.signal
 					});
 					readers.set(source, reader);
@@ -255,15 +262,47 @@ async function resolveReferenceClosure(
 				continue;
 			}
 			known.set(entry.storePath, entry);
-			const paths = referenced.get(entry.source) ?? [];
-			paths.push(entry.storePath);
-			referenced.set(entry.source, paths);
 			for (const storePath of entry.offer.references) {
 				enqueue({ source: entry.source, storePath, target: false });
 			}
 		}
 	}
 
+	return { known, missing };
+}
+
+/**
+Follow cached references through the destination and return only paths
+that still need copying from the reference source.
+*/
+export async function cachedRuntimeReferences(options: {
+	readonly destination: CachedClosureSource;
+	readonly reference: CachedClosureSource;
+	readonly fetch?: typeof fetch;
+	readonly signal?: AbortSignal;
+}): Promise<readonly CachedClosureReference[]> {
+	const { destination, reference, ...rest } = options;
+	const { known } = await readCachedClosure(
+		{ ...rest, sources: [destination, reference] },
+		'destination-first'
+	);
+	const targets = new Set(reference.paths);
+	return known
+		.values()
+		.filter(
+			(entry) => entry.source === reference && !targets.has(entry.storePath)
+		)
+		.map(({ storePath, offer }) => ({ storePath, narinfo: offer.narinfo }))
+		.toArray();
+}
+
+/**
+The caller keeps the session and temporary roots live through publication.
+*/
+export async function materialiseCachedClosure(
+	options: MaterialiseCachedClosureOptions
+): Promise<readonly StorePathString[]> {
+	const { known, missing } = await readCachedClosure(options, 'source-first');
 	const paths: StorePathString[] = [];
 	if (missing.length > 0) {
 		for (const storePath of missing) {
@@ -306,46 +345,15 @@ async function resolveReferenceClosure(
 			paths.push(info.storePath);
 		}
 	}
-	for (const [source, paths] of referenced) {
+	const grouped = Map.groupBy(known.values(), (entry) => entry.source);
+	for (const [source, entries] of grouped) {
 		options.onReferenced(
 			source.url,
-			paths.map((storePath) => {
-				const entry = known.get(storePath);
-				if (entry === undefined) {
-					throw new CachedClosureSourceInvalidError(
-						source.url,
-						`missing metadata for ${storePath}`
-					);
-				}
-				return { storePath, narinfo: entry.offer.narinfo };
-			})
+			entries.map(({ storePath, offer }) => ({
+				storePath,
+				narinfo: offer.narinfo
+			}))
 		);
 	}
 	return [...new Set(paths)].toSorted(byCodeUnit);
-}
-
-/**
-The caller keeps the session and temporary roots live through publication.
-*/
-export async function materialiseCachedClosure(
-	options: MaterialiseCachedClosureOptions
-): Promise<readonly StorePathString[]> {
-	const sourceFetchers = new Map<CachedClosureSource, typeof fetch>();
-	const sourceFetcher = (source: CachedClosureSource): typeof fetch => {
-		let fetcher = sourceFetchers.get(source);
-
-		if (fetcher === undefined) {
-			fetcher = retryingFetcher(
-				withReadAuthentication(options.fetch ?? fetch, {
-					tenantUrl: source.url
-				}),
-				'replay-safe',
-				{ trustedOrigin: new URL(source.url).origin }
-			);
-			sourceFetchers.set(source, fetcher);
-		}
-
-		return fetcher;
-	};
-	return resolveReferenceClosure(options, sourceFetcher);
 }
