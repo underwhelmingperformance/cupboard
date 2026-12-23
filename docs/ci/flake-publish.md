@@ -444,13 +444,15 @@ reuse views. This selection includes transitive build-only dependencies and
 applies when the target is reused without a build. Dependencies absent from
 those tenant sources cause no additional build or download.
 
-When publishing a target by reference, the cohort follows runtime references
-through the destination cache and the reference source. It publishes paths that
-only the reference source serves, including sibling outputs of the same
-derivation. If neither cache serves a reference, the cohort stops following that
-branch without building or downloading the missing path. Other substituted
-intermediates are excluded. The run root protects the published intermediates;
-only requested outputs enter target roots. A remote store or an untrusted local
+When publishing a target by reference, the cohort checks the destination first
+for the target and each runtime reference, then tries the reference source on a
+miss. If neither cache serves the target, the cohort fails. It uses the same
+target metadata for discovery and publication. It publishes paths that only the
+reference source serves, including sibling outputs of the same derivation. If
+neither cache serves a runtime reference, the cohort stops following that branch
+without building or downloading the missing path. Other substituted
+intermediates are excluded. The run root protects the published intermediates.
+Only requested outputs enter target roots. A remote store or an untrusted local
 daemon cannot report and protect every intermediate, so select
 `publish: outputs` or `publish: closure` for those stores. To build each
 requested output again and publish its runtime closure, set:

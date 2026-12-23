@@ -2094,7 +2094,7 @@ async function keepDependencies(
 		.filter(
 			(dependency) =>
 				dependency.requiredBy.some((root) => requiredRoots.has(root)) &&
-				!settled.published.has(dependency.storePath)
+				!published.has(dependency.storePath)
 		)
 		.map((dependency) => dependency.storePath);
 
@@ -2163,12 +2163,6 @@ async function keepRuntimeReferences(
 		throw new ReuseViewRequiredError();
 	}
 
-	const references = await cachedRuntimeReferences({
-		destination,
-		reference,
-		...(fetcher !== undefined && { fetch: fetcher }),
-		...(signal !== undefined && { signal })
-	});
 	const selected = new Set([
 		...published,
 		...partition.attachOnly,
@@ -2176,13 +2170,26 @@ async function keepRuntimeReferences(
 			.values()
 			.flatMap((entries) => entries.map((entry) => entry.storePath))
 	]);
-	const extra = references.filter((entry) => !selected.has(entry.storePath));
-	if (extra.length === 0) {
-		return;
-	}
+	await cachedRuntimeReferences({
+		destination,
+		reference,
+		...(fetcher !== undefined && { fetch: fetcher }),
+		...(signal !== undefined && { signal }),
+		onReferenced(source, references) {
+			const extra = references.filter(
+				(entry) => !selected.has(entry.storePath)
+			);
+			if (extra.length === 0) {
+				return;
+			}
 
-	const key = canonicalHref(reference.url);
-	closureReferences.set(key, [...(closureReferences.get(key) ?? []), ...extra]);
+			const key = canonicalHref(source);
+			closureReferences.set(key, [
+				...(closureReferences.get(key) ?? []),
+				...extra
+			]);
+		}
+	});
 }
 
 // Complete every operation that reads realised paths before returning. Remote
@@ -3263,9 +3270,10 @@ interface PlannedPushContents {
 One `cupboard push` that the cohort needs: for a root group, or for the
 intermediate references of a cached closure. The kind decides where the push
 reads its references: `main` and `reuse` read reference paths from the reuse
-view or reference source, `destination` reads them from the destination, and
-`manifest` and `closure` read the source of each entry from its reference
-manifest.
+view or reference source. `destination` reads them from the destination.
+`manifest` and `closure` use the source of each entry in the reference
+manifest. A `manifest` push can also read attach-only paths from the
+destination.
 */
 export type PlannedCohortPush = PlannedPushContents &
 	(
@@ -3372,17 +3380,32 @@ function plannedCohortPushes(
 
 		if (cachedTargets.length > 0) {
 			const cached = new Set(cachedTargets.map((entry) => entry.storePath));
+			const remaining = group.paths.filter(
+				(storePath) => !cached.has(storePath)
+			);
+			const destinationPaths = remaining.filter((storePath) =>
+				attachOnly.has(storePath)
+			);
+			const localPaths = remaining.filter(
+				(storePath) => !attachOnly.has(storePath)
+			);
 			pushes.push({
 				kind: 'manifest',
 				index,
 				group,
-				localPaths: group.paths.filter((storePath) => !cached.has(storePath)),
+				localPaths,
 				hasIntermediates: isFirstGroupWithIntermediates,
-				referencePaths: [],
-				referenceSource: '',
+				referencePaths: destinationPaths,
+				referenceSource: destinationPaths.length === 0 ? '' : destinationSource,
 				manifest: cachedTargets,
-				receipt: 'full',
-				sources: manifestSources(cachedTargets)
+				receipt:
+					inputs.publish === 'built'
+						? receiptFor(localPaths, true, isFirstGroupWithIntermediates)
+						: 'full',
+				sources: new Map([
+					...manifestSources(cachedTargets),
+					...sourcesOf(destinationPaths, destinationSource)
+				])
 			});
 			continue;
 		}
