@@ -34,7 +34,7 @@
 		"testcontainers": "12.2.3",
 		"typescript": "catalog:",
 		"typescript-eslint": "8.76.0",
-		"vite": "8.4.4",
+		"vite": "8.4.5",
 		"vitest": "catalog:",
 		"ws": "catalog:",
 		"yaml": "catalog:",
