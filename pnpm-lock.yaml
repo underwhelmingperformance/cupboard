@@ -420,8 +420,8 @@ importers:
         specifier: ^5.0.0
         version: 5.1.3(supports-color@10.2.2)
       age-encryption:
-        specifier: ^0.3.1
-        version: 0.3.1
+        specifier: ^0.4.0
+        version: 0.4.0
       commander:
         specifier: 'catalog:'
         version: 15.1.0
@@ -693,8 +693,8 @@ importers:
         specifier: 'catalog:'
         version: 26.6.12
       fast-check:
-        specifier: 5.0.0
-        version: 5.0.0
+        specifier: 5.0.1
+        version: 5.0.1
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -834,8 +834,8 @@ importers:
         specifier: 'catalog:'
         version: 1.17.4(@opentelemetry/api@1.10.0)
       age-encryption:
-        specifier: 0.3.1
-        version: 0.3.1
+        specifier: 0.4.0
+        version: 0.4.0
       drizzle-kit:
         specifier: 0.31.11
         version: 0.31.11
@@ -1974,24 +1974,20 @@ packages:
     resolution: {integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/curves@2.0.1':
-    resolution: {integrity: sha512-vs1Az2OOTBiP4q0pwjW5aF0xp9n4MxVrmkFBxc6EKZc6ddYx5gaZiAsZoq0uRRXWbi3AT/sBqn05eRPtn1JCPw==}
-    engines: {node: '>= 20.19.0'}
-
   '@noble/curves@2.5.1':
     resolution: {integrity: sha512-1FShlPp+nntgIrpGmAShGLiF/hOJGFV7oP99Wckc1VQEXnt9NURZQqXwdAe9f/1lC3tbYs30ca3tiGI/Kg0wdQ==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/hashes@2.0.1':
-    resolution: {integrity: sha512-XlOlEbQcE9fmuXxrVTXCTlG2nlRXa9Rj3rr5Ue/+tX+nmkgbX720YHh0VR3hBF9xDvwnb8D2shVGOwNx+ulArw==}
+  '@noble/curves@2.5.2':
+    resolution: {integrity: sha512-3bU/EFdhd0MOqZOtnbY3LleUMT4ZFoGJxSWo8vZkmDnsxcQ3iUPHJ0F9PV6nQHo3RAaAG9VGy/OJYQUCk93meQ==}
     engines: {node: '>= 20.19.0'}
 
   '@noble/hashes@2.5.1':
     resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/post-quantum@0.5.4':
-    resolution: {integrity: sha512-leww0zzIirrvwaYMPI9fj6aRIlA/c6Y0/lifQQ1YOOyHEr0MNH3yYpjXeiVG+tWdPps4XxGclFWX2INPO3Yo5w==}
+  '@noble/post-quantum@0.8.1':
+    resolution: {integrity: sha512-Z0xcFaLfURnLVOv5cr2a++ISaHxYd8a61lJAYjwMYfEWZvhC6tdaacSK5mIuLTnDEjVNq63CHJv9Y4Xm4rDdvg==}
     engines: {node: '>= 20.19.0'}
 
   '@nodable/entities@3.1.0':
@@ -2983,8 +2979,8 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
-  age-encryption@0.3.1:
-    resolution: {integrity: sha512-bYgd7lxM7tEANmb9bXf7xTFB3Qpq+JGKinVSdFh5MV+t2fJJZSTdKhWkvXTFJQGysZd+K9Dt3F+n+4DKazXlnQ==}
+  age-encryption@0.4.0:
+    resolution: {integrity: sha512-lFC6t/wbMgCUxViNJH20ew7Arzobw/iSNHQUE3mlcQMqo5spdLY0/rWgeeERIAnfOZ/TAc4+nAGjGlClEEFTrg==}
 
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
@@ -3685,8 +3681,8 @@ packages:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
 
-  fast-check@5.0.0:
-    resolution: {integrity: sha512-n1fW0ywNtHeH4A7rUkDSooxnefNGPLq0zXfg85njjkPcVwY7O4xc8fZcawxRs6sseIbyaP9XZyD+iIF4tz1K4Q==}
+  fast-check@5.0.1:
+    resolution: {integrity: sha512-QhqzI5HwDBlYie0+RelgFvb/M8vadSaq23nAGsVU8KDYrVAog+2xMJ7OOLLhQEsCR4hjQ+UMSNMXaBBnKjZ7fA==}
     engines: {node: '>=22.12.0'}
 
   fast-deep-equal@3.1.3:
@@ -6426,22 +6422,20 @@ snapshots:
 
   '@noble/ciphers@2.5.0': {}
 
-  '@noble/curves@2.0.1':
-    dependencies:
-      '@noble/hashes': 2.0.1
-
   '@noble/curves@2.5.1':
     dependencies:
       '@noble/hashes': 2.5.1
 
-  '@noble/hashes@2.0.1': {}
+  '@noble/curves@2.5.2':
+    dependencies:
+      '@noble/hashes': 2.5.1
 
   '@noble/hashes@2.5.1': {}
 
-  '@noble/post-quantum@0.5.4':
+  '@noble/post-quantum@0.8.1':
     dependencies:
-      '@noble/curves': 2.0.1
-      '@noble/hashes': 2.0.1
+      '@noble/curves': 2.5.2
+      '@noble/hashes': 2.5.1
 
   '@nodable/entities@3.1.0': {}
 
@@ -7483,12 +7477,12 @@ snapshots:
 
   acorn@8.19.2: {}
 
-  age-encryption@0.3.1:
+  age-encryption@0.4.0:
     dependencies:
       '@noble/ciphers': 2.5.0
       '@noble/curves': 2.5.1
       '@noble/hashes': 2.5.1
-      '@noble/post-quantum': 0.5.4
+      '@noble/post-quantum': 0.8.1
       '@scure/base': 2.5.1
 
   agent-base@7.1.4: {}
@@ -8269,7 +8263,7 @@ snapshots:
 
   expect-type@1.4.0: {}
 
-  fast-check@5.0.0:
+  fast-check@5.0.1:
     dependencies:
       pure-rand: 8.4.2
 

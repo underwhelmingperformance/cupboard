@@ -29,7 +29,7 @@
 		"@orpc/client": "catalog:",
 		"@orpc/contract": "catalog:",
 		"@orpc/openapi-client": "catalog:",
-		"age-encryption": "0.3.1",
+		"age-encryption": "0.4.0",
 		"drizzle-kit": "0.31.11",
 		"typescript": "catalog:",
 		"vitest": "catalog:",
