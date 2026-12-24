@@ -22,7 +22,7 @@
 		"zod": "catalog:"
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-plugin": "1.13.0",
+		"@cloudflare/vitest-plugin": "1.13.1",
 		"@cloudflare/workers-types": "catalog:",
 		"@opentelemetry/context-async-hooks": "3.2.0",
 		"@opentelemetry/sdk-trace": "3.2.0",
@@ -33,7 +33,7 @@
 		"drizzle-kit": "0.31.11",
 		"typescript": "catalog:",
 		"vitest": "catalog:",
-		"wrangler": "4.176.0"
+		"wrangler": "4.176.1"
 	},
 	"license": "AGPL-3.0-or-later",
 	"main": "src/worker.ts",
