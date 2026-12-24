@@ -6471,6 +6471,7 @@ describe('plan archive key exchange', () => {
 			capture.stop();
 		}
 		expect(ticket.ticket).toMatch(/^v1\.[\da-f]{64}$/u);
+		expect(ticket.recipient).toMatch(/^age1pq1[a-z0-9]{1952}$/u);
 		const digest = await sha256Hex(ticket.ticket);
 		const properties = {
 			method: 'POST',

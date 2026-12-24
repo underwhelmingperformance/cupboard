@@ -31,13 +31,17 @@ export type PlanArchiveGrantRequest = z.output<
 	typeof planArchiveGrantRequestSchema
 >;
 
+// The server issues post-quantum hybrid (ML-KEM-768 + X25519) identities.
+// The X25519 forms stay accepted so that a ticket issued before the server
+// was upgraded can still be redeemed, and its archive decrypted, until the
+// ticket expires 24 hours after issue.
 export const planArchiveRecipientSchema = z.strictObject({
 	ticket: planArchiveTicketSchema,
-	recipient: z.string().regex(/^age1[a-z0-9]{58}$/u)
+	recipient: z.string().regex(/^(?:age1[a-z0-9]{58}|age1pq1[a-z0-9]{1952})$/u)
 });
 
 export const planArchiveIdentitySchema = z.strictObject({
-	identity: z.string().regex(/^AGE-SECRET-KEY-1[A-Z0-9]{58}$/u)
+	identity: z.string().regex(/^AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{58}$/u)
 });
 
 export type PlanArchiveIdentity = z.output<typeof planArchiveIdentitySchema>;

@@ -5,7 +5,7 @@ import type {
 	PlanArchiveRecipient
 } from '@cupboard/protocol/plan-archive';
 import { type IsoTimestamp, isoTimestamp } from '@cupboard/protocol/scalars';
-import { x25519 } from '@noble/curves/ed25519.js';
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
 import { bech32 } from '@scure/base';
 import { eq, inArray, lte } from 'drizzle-orm';
 
@@ -71,13 +71,18 @@ export class PlanArchiveStore {
 		const expiry = this.#now() + lifetimeMs;
 		const ticket =
 			'v1.' + bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
-		const secret = x25519.utils.randomSecretKey();
+		// A post-quantum hybrid identity is a 32-byte seed from which the
+		// ML-KEM-768 + X25519 key pair is derived, as in age-encryption's
+		// generateIdentity. The recipient encoding disables bech32's
+		// 90-character limit, which the 1216-byte public key exceeds.
+		const seed = crypto.getRandomValues(new Uint8Array(32));
 		const identity = bech32
-			.encodeFromBytes('age-secret-key-', secret)
+			.encodeFromBytes('age-secret-key-pq-', seed)
 			.toUpperCase();
-		const recipient = bech32.encodeFromBytes(
-			'age',
-			x25519.getPublicKey(secret)
+		const recipient = bech32.encode(
+			'age1pq',
+			bech32.toWords(ml_kem768_x25519.getPublicKey(seed)),
+			false
 		);
 		transaction
 			.insert(planArchiveIdentities)

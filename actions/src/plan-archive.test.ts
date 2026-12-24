@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { maxTransientRetries } from '@cupboard/shared/retry';
-import { generateX25519Identity, identityToRecipient } from 'age-encryption';
+import { generateIdentity, identityToRecipient } from 'age-encryption';
 import { expect, it, vi } from 'vitest';
 
 import { derivationArchiveName } from './derivation-closure.ts';
@@ -239,11 +239,7 @@ it.each([false, true])(
 		const privateSource = Buffer.from(
 			'private-evaluation-product\n'.repeat(10_000)
 		);
-		// The server issues X25519 plan-archive identities and the
-		// protocol schemas only accept that format, so the test must
-		// generate the same kind rather than a post-quantum identity.
-		// eslint-disable-next-line @typescript-eslint/no-deprecated
-		const identity = await generateX25519Identity();
+		const identity = await generateIdentity();
 		const recipient = await identityToRecipient(identity);
 		const requests: string[][] = [];
 		const requestToken = vi.fn(getToken);

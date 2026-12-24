@@ -58,7 +58,7 @@ it.each(['redemption', 'maintenance'] as const)(
 			);
 			now = expiry - 1;
 			expect(store.redeem(binding, archive.ticket).identity).toMatch(
-				/^AGE-SECRET-KEY-/u
+				/^AGE-SECRET-KEY-PQ-1[A-Z0-9]{58}$/u
 			);
 			now = expiry;
 			if (operation === 'maintenance') {
