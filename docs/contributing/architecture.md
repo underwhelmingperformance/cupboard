@@ -2669,11 +2669,12 @@ The tenant token endpoint implements
 `urn:cupboard:params:oauth:grant-type:plan-archive` for GitHub Actions,
 including enterprise-specific issuers on GitHub.com and GHE.com. Both issue and
 redemption select the ordinary push upload actions for the exact destination
-cache against the current OIDC trust policy. The tenant stores a fresh X25519
-identity, an opaque random ticket, the run binding and the expiry in
-`plan_archive_identity`. The binding includes the tenant and its issuer, the
-verified GitHub issuer, owner and repository IDs, run ID, job workflow ref and
-SHA, and cache. A retry in the same run can redeem the ticket.
+cache against the current OIDC trust policy. The tenant stores a fresh
+post-quantum hybrid (ML-KEM-768 + X25519) identity, an opaque random ticket, the
+run binding and the expiry in `plan_archive_identity`. The binding includes the
+tenant and its issuer, the verified GitHub issuer, owner and repository IDs, run
+ID, job workflow ref and SHA, and cache. A retry in the same run can redeem the
+ticket.
 
 The tenant logs issuance after committing the identity and before scheduling
 maintenance. Issuance, release and failed redemption attempts with a valid
