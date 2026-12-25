@@ -33,7 +33,7 @@
 		"drizzle-kit": "0.31.11",
 		"typescript": "catalog:",
 		"vitest": "catalog:",
-		"wrangler": "4.176.2"
+		"wrangler": "4.177.0"
 	},
 	"license": "AGPL-3.0-or-later",
 	"main": "src/worker.ts",
