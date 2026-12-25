@@ -21,7 +21,7 @@
 		"eslint-config-prettier": "10.2.0",
 		"eslint-plugin-simple-import-sort": "14.0.0",
 		"eslint-plugin-unicorn": "80.0.0",
-		"globals": "17.15.0",
+		"globals": "17.15.1",
 		"http-status-codes": "catalog:",
 		"jiti": "2.7.0",
 		"knip": "6.57.0",
