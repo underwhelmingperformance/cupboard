@@ -124,11 +124,6 @@ const defaultIdentity = {
 	deleted: false
 };
 
-/**
-Tears the cache down, drains its rows into the deletion queue and reads the
-queue in the same object visit. The teardown's alarm passes would otherwise
-retire the rows first.
-*/
 async function tearDownAndReadQueue(
 	cache: CacheScope
 ): Promise<{ cacheId: CacheId }[]> {
@@ -1226,7 +1221,10 @@ describe('cache registry admin', () => {
 			{ cache: buildsCache }
 		);
 
-		const narInfoDeletions = await tearDownAndReadQueue(buildsCache);
+		// The teardown alarm can empty the queue while the helper awaits I/O.
+		const narInfoDeletions = await withoutAlarmArming(() =>
+			tearDownAndReadQueue(buildsCache)
+		);
 		const identities = await cacheIdentities();
 
 		expect({ identities, narInfoDeletions }).toStrictEqual({
