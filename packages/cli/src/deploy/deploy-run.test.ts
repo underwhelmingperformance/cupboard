@@ -648,7 +648,37 @@ describe('collectResources', () => {
 });
 
 describe('hasMatchingBindings', () => {
-	const planned = [{ type: 'd1', name: 'DB', database_id: 'db-id' }];
+	const database = { type: 'd1', name: 'DB', database_id: 'db-id' } as const;
+	const variable = (text: string) =>
+		({ type: 'plain_text', name: 'EXAMPLE', text }) as const;
+
+	it.each([
+		{ configured: undefined, live: 'custom', matches: true },
+		{ configured: '', live: 'custom', matches: false },
+		{ configured: '0', live: 'custom', matches: false },
+		{ configured: 'custom', live: 'custom', matches: true },
+		{ configured: 'custom', live: undefined, matches: false }
+	])(
+		'compares a variable configured as $configured with live value $live',
+		({ configured, live, matches }) => {
+			const planned = configured === undefined ? [] : [variable(configured)];
+			const deployed = live === undefined ? [] : [variable(live)];
+
+			expect(
+				hasMatchingBindings([database, ...planned], [database, ...deployed])
+			).toBe(matches);
+		}
+	);
+
+	it('still detects an extra resource alongside an unmanaged variable', () => {
+		const live = [
+			database,
+			variable('custom'),
+			{ type: 'kv_namespace', name: 'EXTRA', namespace_id: 'kv-id' }
+		];
+
+		expect(hasMatchingBindings([database], live)).toBe(false);
+	});
 
 	it.each<[string, unknown, boolean]>([
 		[
@@ -667,7 +697,7 @@ describe('hasMatchingBindings', () => {
 			false
 		]
 	])('%s', (_name, live, expected) => {
-		expect(hasMatchingBindings(planned, [live])).toBe(expected);
+		expect(hasMatchingBindings([database], [live])).toBe(expected);
 	});
 });
 

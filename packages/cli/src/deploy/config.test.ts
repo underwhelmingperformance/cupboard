@@ -63,6 +63,17 @@ const tenantSource = `{
 }`;
 
 describe('parseDeploymentConfig', () => {
+	it('leaves the production collection interval to the operator', async () => {
+		const config = parseDeploymentConfig(
+			await readServerConfig('wrangler.jsonc'),
+			await readServerConfig('wrangler.tenant.jsonc')
+		);
+
+		expect(config.tenant.vars).not.toHaveProperty(
+			'CUPBOARD_GC_MIN_SCAN_INTERVAL_SECONDS'
+		);
+	});
+
 	it('limits production maintenance batches to one subrequest-budgeted operation', async () => {
 		const productionControlSource = await readFile(
 			new URL('../../../server/wrangler.jsonc', import.meta.url),

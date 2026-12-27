@@ -61,6 +61,7 @@ import {
 	isAllowedIssuerTransport
 } from '../oidc/issuer-policy.ts';
 import { OidcDiscoveryStore } from '../oidc/oidc.ts';
+import type { GarbageCollectionEnv } from '../policy/garbage-collection.ts';
 import { subrequestsPerInvocation } from '../policy/subrequests.ts';
 
 import { AccessKeyStore } from './access-key-store.ts';
@@ -97,7 +98,7 @@ type WidenStringBindings<T> = {
 
 // Keep this environment narrower than the control plane's environment. Tenant
 // Durable Objects cannot access control-plane secrets or bindings.
-export type RuntimeEnv = WidenStringBindings<TenantEnv>;
+export type RuntimeEnv = WidenStringBindings<TenantEnv> & GarbageCollectionEnv;
 
 export type SchemaDatabase = DrizzleSqliteDODatabase<typeof schema>;
 
