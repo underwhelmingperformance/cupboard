@@ -36,7 +36,7 @@ const controlConfig: WorkerConfig = {
 	logSamplingRate: 1,
 	tracing: true,
 	traceSamplingRate: 0.05,
-	vars: { CUPBOARD_AUTH_ISSUER: 'cupboard' },
+	vars: { CUPBOARD_AUTH_ISSUER: 'cupboard', CUPBOARD_LOCAL_DEV: '' },
 	durableObjects: [
 		{
 			binding: 'CUPBOARD_DO',
@@ -168,7 +168,8 @@ describe('buildScriptMetadata', () => {
 					service: 'cupboard-tenant',
 					entrypoint: 'CachedTenantReads'
 				},
-				{ type: 'plain_text', name: 'CUPBOARD_AUTH_ISSUER', text: 'cupboard' }
+				{ type: 'plain_text', name: 'CUPBOARD_AUTH_ISSUER', text: 'cupboard' },
+				{ type: 'plain_text', name: 'CUPBOARD_LOCAL_DEV', text: '' }
 			]
 		});
 	});

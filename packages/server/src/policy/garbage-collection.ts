@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 import { MinScanIntervalInvalidError } from '../errors.ts';
 
-interface GarbageCollectionEnv {
-	readonly CUPBOARD_GC_MIN_SCAN_INTERVAL_SECONDS: string;
+export interface GarbageCollectionEnv {
+	readonly CUPBOARD_GC_MIN_SCAN_INTERVAL_SECONDS?: string;
 }
 
 export const defaultMinScanIntervalSeconds = 6 * 60 * 60;
@@ -19,8 +19,8 @@ const intervalSecondsSchema = z
 /**
 Parses `CUPBOARD_GC_MIN_SCAN_INTERVAL_SECONDS`, the shortest time between
 the completion of one garbage-collection scan of a cache and the start of
-the next. An empty setting selects six hours. Any other setting must consist
-of decimal digits only, giving a whole number of seconds of at most 30 days.
+the next. An absent or empty setting selects six hours. Any other setting must
+contain only decimal digits and specify at most 30 days in seconds.
 */
 export function minScanIntervalMs(env: GarbageCollectionEnv): number {
 	const raw = env.CUPBOARD_GC_MIN_SCAN_INTERVAL_SECONDS;

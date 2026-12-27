@@ -37,17 +37,21 @@ maintenance failures can delay completion. Suspended tenants are skipped.
 The tenant Worker's `CUPBOARD_GC_MIN_SCAN_INTERVAL_SECONDS` variable sets the
 collection interval: the shortest time from the end of one garbage collection of
 a cache to the start of the next automatic one. It's a whole number of seconds
-from 0 to 2592000 (30 days). An empty value selects six hours.
+from 0 to 2592000 (30 days). If the variable is absent or empty, the interval is
+six hours.
 
 Any other value is an error once a cache of the tenant needs collection.
 Automatic garbage collection of the tenant then fails, and the tenant Worker
 logs the error each time it updates the tenant's maintenance eligibility. The
 tenant stays due for maintenance until the value is corrected.
 
-`cupboard init` deploys the variable empty on every run, so a value that you set
-in the Cloudflare dashboard lasts only until the next deploy. A longer interval
-leaves unretained store paths in storage for longer, and it delays the
-retirement of empty caches.
+Set the interval on the tenant Worker in the Cloudflare dashboard.
+`cupboard deploy` and `cupboard init` preserve this setting. Clear the variable
+to restore the six-hour default. If you deploy from source, an explicit value in
+`packages/server/wrangler.tenant.jsonc` overrides the dashboard setting.
+
+A longer interval leaves unretained store paths in storage for longer and delays
+the retirement of empty caches.
 
 ## Maintenance and the queues
 

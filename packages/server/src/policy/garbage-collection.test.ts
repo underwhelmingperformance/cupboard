@@ -22,6 +22,10 @@ function thrownBy(run: () => unknown): unknown {
 }
 
 describe('minScanIntervalMs', () => {
+	it('uses the built-in interval when the binding is absent', () => {
+		expect(minScanIntervalMs({})).toBe(defaultMinScanIntervalSeconds * 1000);
+	});
+
 	it.each([
 		{
 			name: 'returns the built-in interval for an empty setting',

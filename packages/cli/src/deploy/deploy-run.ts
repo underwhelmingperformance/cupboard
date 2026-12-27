@@ -631,26 +631,38 @@ function hasMatchingLogAndTraceSettings(
 	);
 }
 
+const plainTextBinding = z.object({
+	type: z.literal('plain_text'),
+	name: z.string(),
+	text: z.string()
+});
+
 /**
 Whether the bindings that a deployed script reports match the bindings that
-this deploy would upload. The live bindings include the script's secrets,
-which persist across uploads, so `secret_text` entries are left out of the
-comparison. A live D1 binding can have its database id in `id`, so D1
+this deploy would upload. Cloudflare preserves secrets and any plain-text
+variables that the upload omits, so exclude those from the comparison.
+A live D1 binding can have its database id in `id`, so D1
 bindings are compared by their normalised `database_id`. Any other difference
 counts as a mismatch, including a field that the API adds. Treating such a
 difference as a mismatch costs one redundant upload on each deploy while the
 difference persists.
 */
 export function hasMatchingBindings(
-	planned: readonly unknown[] | undefined,
+	planned: ScriptMetadata['bindings'],
 	live: readonly unknown[] | undefined
 ): boolean {
 	if (planned === undefined || live === undefined) {
 		return false;
 	}
 
+	const plannedNames = new Set(planned.map((binding) => binding.name));
 	const keptLive = live
 		.filter((binding) => !isSecretBinding(binding))
+		.filter((binding) => {
+			const variable = plainTextBinding.safeParse(binding);
+
+			return !variable.success || plannedNames.has(variable.data.name);
+		})
 		.map((binding) => normaliseD1Binding(binding));
 
 	if (keptLive.length !== planned.length) {
