@@ -9,7 +9,7 @@ import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { setView } from '../do/reuse-view-read.test-support.ts';
-import { narCacheTag } from '../http/cache-tags.ts';
+import { cacheTagHeader, narCacheTag } from '../http/cache-tags.ts';
 import { narCacheControl } from '../http/http.ts';
 import { fixtureTenant } from '../routing/tenant-routing.test-support.ts';
 import {
@@ -203,7 +203,11 @@ describe('NAR byte ranges', () => {
 			etag,
 			'strict-transport-security': hsts,
 			...(route.hasPublicCachePolicy && {
-				'cache-tag': narCacheTag(fixtureTenant, defaultCache(), narHash)
+				'cache-tag': cacheTagHeader(
+					fixtureTenant,
+					defaultCache(),
+					narCacheTag(fixtureTenant, defaultCache(), narHash)
+				)
 			})
 		};
 		const full = {
@@ -275,6 +279,11 @@ describe('NAR byte ranges', () => {
 			},
 			body: narBytes
 		};
+		const cacheTag = cacheTagHeader(
+			fixtureTenant,
+			defaultCache(),
+			narCacheTag(fixtureTenant, defaultCache(), narHash)
+		);
 
 		expect({
 			outcomes,
@@ -290,7 +299,7 @@ describe('NAR byte ranges', () => {
 					headers: {
 						'accept-ranges': 'bytes',
 						'cache-control': narCacheControl,
-						'cache-tag': narCacheTag(fixtureTenant, defaultCache(), narHash),
+						'cache-tag': cacheTag,
 						'content-length': String(size - 100),
 						'content-range': `bytes 100-${String(size - 1)}/${String(size)}`,
 						'content-type': 'application/zstd',

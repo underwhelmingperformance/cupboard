@@ -346,17 +346,17 @@ describe('cache teardown drain', () => {
 		// second also deletes the staged objects. Each pass then retires at most
 		// four chunks of narinfo rows. The scan state follows the last chunk.
 		const retirement = {
-			d1Calls: 17,
+			d1Calls: 13,
 			r2Delete: 8,
-			rowsRead: 3100,
-			rowsWritten: 204
+			rowsRead: 3096,
+			rowsWritten: 180
 		};
 		expect({ passes, state: await finalState(seeded) }).toStrictEqual({
 			passes: [
 				{ d1Calls: 3, r2Delete: 0, rowsRead: 20_919, rowsWritten: 4196 },
-				{ d1Calls: 18, r2Delete: 9, rowsRead: 12_395, rowsWritten: 2060 },
+				{ d1Calls: 14, r2Delete: 9, rowsRead: 12_391, rowsWritten: 2036 },
 				...Array.from({ length: 15 }, () => retirement),
-				{ d1Calls: 13, r2Delete: 6, rowsRead: 20_764, rowsWritten: 4802 },
+				{ d1Calls: 10, r2Delete: 6, rowsRead: 20_761, rowsWritten: 4784 },
 				{ d1Calls: 2, r2Delete: 0, rowsRead: 5373, rowsWritten: 1338 }
 			],
 			state: expectedFinalState

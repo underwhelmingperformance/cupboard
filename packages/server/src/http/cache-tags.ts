@@ -4,15 +4,37 @@ import {
 	type StorePathHash
 } from '@cupboard/nix-store/scalars';
 
+function cacheIdentity(cache: CacheScope): string {
+	return cache.kind === 'default' ? 'default' : `named:${cache.name}`;
+}
+
+/**
+The tag that every public response of one cache has. A single purge of this tag
+invalidates all of the cache's responses, so removing a cache does not need a
+purge for each of its paths.
+*/
+export function cacheScopeTag(tenant: string, cache: CacheScope): string {
+	return `cache:${tenant}:${cacheIdentity(cache)}`;
+}
+
+/**
+The `Cache-Tag` header of a cache's public response: `tag`, which identifies the
+narinfo or NAR, and the cache's own tag.
+*/
+export function cacheTagHeader(
+	tenant: string,
+	cache: CacheScope,
+	tag: string
+): string {
+	return [tag, cacheScopeTag(tenant, cache)].join(',');
+}
+
 export function narInfoCacheTag(
 	tenant: string,
 	cache: CacheScope,
 	storePathHash: StorePathHash
 ): string {
-	const cacheIdentity =
-		cache.kind === 'default' ? 'default' : `named:${cache.name}`;
-
-	return `narinfo:${tenant}:${cacheIdentity}:${storePathHash}`;
+	return `narinfo:${tenant}:${cacheIdentity(cache)}:${storePathHash}`;
 }
 
 /**
@@ -26,10 +48,7 @@ export function narCacheTag(
 	cache: CacheScope,
 	narHash: NixSha256HashString
 ): string {
-	const cacheIdentity =
-		cache.kind === 'default' ? 'default' : `named:${cache.name}`;
-
-	return `nar:${tenant}:${cacheIdentity}:${narHash}`;
+	return `nar:${tenant}:${cacheIdentity(cache)}:${narHash}`;
 }
 
 /**

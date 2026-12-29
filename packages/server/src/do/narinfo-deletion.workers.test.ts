@@ -2445,8 +2445,8 @@ describe('narinfo deletion queue', () => {
 		const withUploads = await flushRowsRead(entries.slice(4));
 
 		expect({ withoutUploads, withUploads }).toStrictEqual({
-			withoutUploads: 84,
-			withUploads: 84
+			withoutUploads: 86,
+			withUploads: 86
 		});
 	});
 

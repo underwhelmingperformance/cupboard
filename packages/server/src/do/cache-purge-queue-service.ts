@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { ResolvedCache } from '../db/cache.ts';
 import * as schema from '../db/schema.ts';
 import {
+	cacheScopeTag,
 	legacyNarCacheTag,
 	narCacheTag,
 	narInfoCacheTag
@@ -19,7 +20,11 @@ import { armAlarmNoLaterThan } from './alarm.ts';
 import { chunk } from './bulk.ts';
 import { CachePurgeBackoff } from './cache-purge-backoff.ts';
 import { CachePurgeRetryPolicy } from './cache-purge-retry.ts';
-import { type ServerContext, tagsPerPurgeRequest } from './context.ts';
+import {
+	type SchemaWriter,
+	type ServerContext,
+	tagsPerPurgeRequest
+} from './context.ts';
 import { jsonValueList } from './json-list.ts';
 
 // Do not bound the length: see `purgeEntriesSchema` in
@@ -81,27 +86,37 @@ export class CachePurgeQueueService {
 	// A queued purge is abandoned once the response it invalidates has expired
 	// on its own, so each kind of tag carries the lifetime of the responses it
 	// covers.
+	private insertTags(
+		handle: SchemaWriter,
+		tags: readonly string[],
+		ttlSeconds: number,
+		priority: CachePurgePriority
+	): void {
+		const createdAt = isoTimestamp(new Date());
+		const expiresAt = isoTimestamp(new Date(Date.now() + ttlSeconds * 1000));
+
+		for (const batch of chunk(tags, tagsPerPurgeRequest)) {
+			handle
+				.insert(schema.cachePurgeContinuations)
+				.values({
+					id: crypto.randomUUID(),
+					kind: 'mutation',
+					entriesJson: JSON.stringify(batch),
+					createdAt,
+					expiresAt,
+					priority: priorityValues[priority]
+				})
+				.run();
+		}
+	}
+
 	private async enqueueTags(
 		tags: readonly string[],
 		ttlSeconds: number,
 		priority: CachePurgePriority
 	): Promise<void> {
-		const createdAt = isoTimestamp(new Date());
-		const expiresAt = isoTimestamp(new Date(Date.now() + ttlSeconds * 1000));
-
 		this.#context.db.transaction((tx) => {
-			for (const batch of chunk(tags, tagsPerPurgeRequest)) {
-				tx.insert(schema.cachePurgeContinuations)
-					.values({
-						id: crypto.randomUUID(),
-						kind: 'mutation',
-						entriesJson: JSON.stringify(batch),
-						createdAt,
-						expiresAt,
-						priority: priorityValues[priority]
-					})
-					.run();
-			}
+			this.insertTags(tx, tags, ttlSeconds, priority);
 		});
 
 		await this.#context.ctx.storage.setAlarm(Date.now());
@@ -221,25 +236,48 @@ export class CachePurgeQueueService {
 	}
 
 	/**
-	Returns `cache` as a {@link PurgeableCache} when Workers Cache can contain
-	its responses, so that a purge of its tags can invalidate something, and
-	undefined otherwise. Workers Cache stores no response of a private cache.
-	Reads the access from storage, not from `cache`: the caller's copy can
-	predate a change to public, and skipping a purge would then leave a stale
-	public response.
+	Returns `cache` as a {@link PurgeableCache} when a change to one of its
+	paths needs a purge, and undefined otherwise. Workers Cache stores no
+	response of a private cache. A removed cache needs no purge for a path,
+	because its removal advanced the generation in the Workers Cache key, and
+	{@link enqueueCacheRemoval} purges all of its responses. Reads the access
+	from storage, not from `cache`: the caller's copy can predate a change to
+	public, and skipping a purge would then leave a stale public response.
 	*/
 	purgeableCache(cache: ResolvedCache): PurgeableCache | undefined {
 		const stored = this.#context.cacheRepository.resolvedForId(cache.id);
 
-		return stored.access === 'private'
+		return stored.access === 'private' ||
+			this.#context.cacheRepository.isRemoved(cache.id)
 			? undefined
 			: new PurgeableCache(purgeableCacheToken, stored);
 	}
 
 	/**
+	Queues one urgent purge that covers every response of a cache that is being
+	removed. Queues nothing for a private cache. Call it in the transaction that
+	removes the cache, and arm the alarm after that transaction.
+	*/
+	enqueueCacheRemoval(handle: SchemaWriter, cache: ResolvedCache): void {
+		const { access, scope } = this.#context.cacheRepository.resolvedForId(
+			cache.id
+		);
+
+		if (access === 'private') {
+			return;
+		}
+
+		this.insertTags(
+			handle,
+			[cacheScopeTag(this.#context.requireTenant(), scope)],
+			narCacheTtlSeconds,
+			'urgent'
+		);
+	}
+
+	/**
 	Queues exact narinfo invalidations and schedules the first attempt. Queues
-	nothing while the cache is private, because Workers Cache stores no private
-	response.
+	nothing for a cache that {@link purgeableCache} rejects.
 	*/
 	async enqueueNarInfos(
 		cache: ResolvedCache | PurgeableCache,
@@ -272,7 +310,8 @@ export class CachePurgeQueueService {
 	Queues the invalidation of this cache's responses for the NAR hashes and
 	schedules the first attempt. Call this once the cache stops referencing a
 	hash, so Workers Cache cannot serve a response after the exact reference
-	check would refuse the read. Queues nothing while the cache is private.
+	check would refuse the read. Queues nothing for a cache that
+	{@link purgeableCache} rejects.
 	*/
 	async enqueueNars(
 		cache: ResolvedCache | PurgeableCache,
@@ -385,10 +424,10 @@ type CachePurgeContinuation =
 	typeof schema.cachePurgeContinuations.$inferSelect;
 
 /**
-A cache that {@link CachePurgeQueueService.purgeableCache} found not to be
-private. The enqueue methods take it in place of a `ResolvedCache` and do not
-read the access again. The constructor requires a value private to this
-module, so no other code can create one.
+A cache that {@link CachePurgeQueueService.purgeableCache} found to be neither
+private nor removed. The enqueue methods take it in place of a `ResolvedCache`
+and do not read the cache's state again. The constructor requires a value
+private to this module, so no other code can create one.
 */
 export class PurgeableCache {
 	public readonly cache: ResolvedCache;

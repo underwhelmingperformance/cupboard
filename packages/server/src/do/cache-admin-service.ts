@@ -63,6 +63,7 @@ import {
 	projectedStorePathCount,
 	requireNarInfoCounts
 } from './cache-listing-projection.ts';
+import { CachePurgeQueueService } from './cache-purge-queue-service.ts';
 import {
 	cacheLifecycleFilter,
 	type CacheRegistrationService
@@ -140,6 +141,7 @@ export interface CacheCloseOutcome {
 }
 
 export class CacheAdminService {
+	private readonly cachePurges: CachePurgeQueueService;
 	private readonly retentionRules: RetentionRuleService;
 	readonly #context: ServerContext;
 	readonly #registration: CacheRegistrationService;
@@ -157,6 +159,7 @@ export class CacheAdminService {
 		this.#registration = registration;
 		this.#deletionQueue = deletionQueue;
 		this.#reconcileQueue = reconcileQueue;
+		this.cachePurges = new CachePurgeQueueService(context);
 		this.retentionRules = new RetentionRuleService(context);
 		this.idleClose = new IdleCloseService(context);
 	}
@@ -487,6 +490,7 @@ export class CacheAdminService {
 			tx.delete(schema.verificationCursor)
 				.where(eq(schema.verificationCursor.cacheId, cache.id))
 				.run();
+			this.cachePurges.enqueueCacheRemoval(tx, cache);
 		});
 
 		await this.#context.ctx.storage.put(this.teardownKey(cache), origin ?? {});

@@ -744,7 +744,7 @@ export class DeletionQueueService {
 
 	// Queues a cache-tag purge for each hash that this cache no longer
 	// references, urgent for the hashes in `urgentHashes`. The early return for
-	// a private cache also skips the D1 reference query.
+	// a private or removed cache also skips the D1 reference query.
 	private async purgeRetiredNars(
 		cache: ResolvedCache,
 		narHashes: readonly NixSha256HashString[],

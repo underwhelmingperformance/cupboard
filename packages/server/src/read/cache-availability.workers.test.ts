@@ -29,7 +29,7 @@ import {
 	RequestBodyTooLargeError,
 	SubrequestSliceExceededError
 } from '../errors.ts';
-import { narInfoCacheTag } from '../http/cache-tags.ts';
+import { cacheTagHeader, narInfoCacheTag } from '../http/cache-tags.ts';
 import { r2ObjectKeySchema } from '../http/http.ts';
 import { fixtureTenant } from '../routing/tenant-routing.test-support.ts';
 import {
@@ -169,6 +169,11 @@ describe('cache availability query', () => {
 				}
 			);
 			const narInfo = await readFetch(`/${metadata.storePathHash}.narinfo`);
+			const narInfoTag = narInfoCacheTag(
+				fixtureTenant,
+				defaultCache(),
+				metadata.storePathHash
+			);
 
 			expect({
 				status: response.status,
@@ -180,11 +185,7 @@ describe('cache availability query', () => {
 				status: StatusCodes.OK,
 				body: { missingStorePathHashes: [metadata.storePathHash] },
 				purged: [],
-				cacheTag: narInfoCacheTag(
-					fixtureTenant,
-					defaultCache(),
-					metadata.storePathHash
-				),
+				cacheTag: cacheTagHeader(fixtureTenant, defaultCache(), narInfoTag),
 				narInfo: StatusCodes.OK
 			});
 		} finally {

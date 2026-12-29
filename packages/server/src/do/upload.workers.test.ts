@@ -644,7 +644,7 @@ describe('upload flow', () => {
 			cacheTag: cachedNarInfo.headers.get('cache-tag')
 		}).toStrictEqual({
 			signatureVerified: true,
-			cacheTag: `narinfo:v1:default:${metadata.storePathHash}`
+			cacheTag: `narinfo:v1:default:${metadata.storePathHash},cache:v1:default`
 		});
 		const objectKey = narInfoObjectKey(fixtureTenant, metadata.storePathHash, {
 			kind: 'default'
