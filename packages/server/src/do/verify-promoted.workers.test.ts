@@ -224,6 +224,56 @@ describe('recording an older promoted verdict', () => {
 		});
 	});
 
+	it('reclaims a retained legacy refresh marker after direct row removal', async () => {
+		const token = await initialise();
+		const { metadata } = await verifiablePath('direct-removal-refresh-marker', {
+			storePathHash: 'b'.repeat(32),
+			name: 'direct-removal-refresh-marker'
+		});
+		const upload = expectSingleUploadDecision(
+			await negotiateUploads(token, [metadata]),
+			metadata
+		);
+		const result = await withoutAlarmArming(() =>
+			runInDurableObject(currentServer(), async (instance, state) => {
+				const uploads = new UploadStateService(instance.context);
+				const markerKey = `uploads:pending-nar-refresh:${upload.uploadId}`;
+
+				await uploads.markPendingNarRefresh(upload.uploadId);
+				await uploads.migratePendingNarRefreshMarkers();
+				const whileLive = await state.storage.get(markerKey);
+
+				// Simulate teardown or expiry deleting the row directly without
+				// calling `clearPendingUpload`.
+				state.storage.sql.exec(
+					'DELETE FROM pending_upload WHERE id = ?',
+					upload.uploadId
+				);
+
+				await uploads.migratePendingNarRefreshMarkers();
+				const afterRemoval = await state.storage.get(markerKey);
+
+				const list = vi.spyOn(state.storage, 'list');
+				try {
+					await uploads.migratePendingNarRefreshMarkers();
+					return {
+						whileLive,
+						afterRemoval,
+						steadyStateLists: list.mock.calls.length
+					};
+				} finally {
+					list.mockRestore();
+				}
+			})
+		);
+
+		expect(result).toStrictEqual({
+			whileLive: true,
+			afterRemoval: undefined,
+			steadyStateLists: 0
+		});
+	});
+
 	it('defers a contended reservation without charging or discarding its verdict', async () => {
 		const token = await initialise();
 		const upload = await deferFreshUpload(

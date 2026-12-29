@@ -336,6 +336,7 @@ export class UploadStateService {
 					})
 				: await this.#context.ctx.storage.get([key]);
 		const obsolete: string[] = [];
+		let retained = 0;
 		for (const [key, pending] of records) {
 			const parsedUploadId = uploadIdSchema.safeParse(
 				key.slice(pendingNarRefreshPrefix.length)
@@ -345,6 +346,7 @@ export class UploadStateService {
 				parsedUploadId.success &&
 				this.setPendingNarRefresh(parsedUploadId.data)
 			) {
+				retained += 1;
 				continue;
 			}
 			obsolete.push(key);
@@ -369,7 +371,10 @@ export class UploadStateService {
 				pendingNarRefreshMigrationCursorKey
 			);
 		}
-		this.hasImportedNarRefreshMarkers = true;
+		// Only skip future scans once a full pass from the start finds no live
+		// marker left in storage. Any live marker can outlive its row if a later
+		// teardown or expiry deletes the row directly.
+		this.hasImportedNarRefreshMarkers = cursor === undefined && retained === 0;
 	}
 
 	/**
