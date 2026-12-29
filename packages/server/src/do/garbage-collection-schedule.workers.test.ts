@@ -88,8 +88,6 @@ const selectInputRow =
 	'SELECT inputs_changed, scan_completed_at FROM garbage_collection_input WHERE cache_id = ?';
 const selectCloseEpochs =
 	'SELECT epoch FROM cache_close_event WHERE cache_id = ? ORDER BY epoch';
-const reopenGraceProjection =
-	'UPDATE cache_listing_projection_migration SET grace_complete = 0 WHERE id = 1';
 const backdateCompletion =
 	'UPDATE garbage_collection_input SET scan_completed_at = ? WHERE cache_id = ?';
 
@@ -1009,62 +1007,52 @@ describe('garbage collection schedule', () => {
 			});
 		}));
 
-	it.each([
-		{ name: 'is complete', isProjectionComplete: true },
-		{ name: 'is not yet complete', isProjectionComplete: false }
-	])(
-		'scans an unchanged cache once a grace deadline passes while the listing projection $name',
-		async ({ isProjectionComplete }) =>
-			withoutAlarmArming(async () => {
-				await initialise();
-				await seedKeptPath();
-				await runInDurableObject(currentServer(), (instance, state) => {
-					insertNarInfo(instance.context, released, 2);
-					instance.context.db
-						.insert(schema.retentionGrace)
-						.values({
-							cacheId: resolvedCache(instance.context).id,
-							storePathHash: released,
-							retainUntil: isoTimestamp(hoursAfterBase(2))
-						})
-						.run();
+	it('scans an unchanged cache once a grace deadline passes', async () =>
+		withoutAlarmArming(async () => {
+			await initialise();
+			await seedKeptPath();
+			await runInDurableObject(currentServer(), (instance) => {
+				insertNarInfo(instance.context, released, 2);
+				instance.context.db
+					.insert(schema.retentionGrace)
+					.values({
+						cacheId: resolvedCache(instance.context).id,
+						storePathHash: released,
+						retainUntil: isoTimestamp(hoursAfterBase(2))
+					})
+					.run();
+			});
 
-					if (!isProjectionComplete) {
-						state.storage.sql.exec(reopenGraceProjection);
+			at(0);
+			await collectTenant();
+			at(1);
+			await collectTenant();
+			const beforeDeadline = await stateOf();
+			at(3);
+			await collectTenant();
+
+			expect({
+				beforeDeadline,
+				afterDeadline: await stateOf()
+			}).toStrictEqual({
+				beforeDeadline: {
+					narInfos: [kept, released],
+					roots: ['live'],
+					inputs: {
+						inputsChanged: false,
+						scanCompletedAt: isoTimestamp(hoursAfterBase(0))
 					}
-				});
-
-				at(0);
-				await collectTenant();
-				at(1);
-				await collectTenant();
-				const beforeDeadline = await stateOf();
-				at(3);
-				await collectTenant();
-
-				expect({
-					beforeDeadline,
-					afterDeadline: await stateOf()
-				}).toStrictEqual({
-					beforeDeadline: {
-						narInfos: [kept, released],
-						roots: ['live'],
-						inputs: {
-							inputsChanged: false,
-							scanCompletedAt: isoTimestamp(hoursAfterBase(0))
-						}
-					},
-					afterDeadline: {
-						narInfos: [kept],
-						roots: ['live'],
-						inputs: {
-							inputsChanged: false,
-							scanCompletedAt: isoTimestamp(hoursAfterBase(3))
-						}
+				},
+				afterDeadline: {
+					narInfos: [kept],
+					roots: ['live'],
+					inputs: {
+						inputsChanged: false,
+						scanCompletedAt: isoTimestamp(hoursAfterBase(3))
 					}
-				});
-			})
-	);
+				}
+			});
+		}));
 
 	it('wakes the tenant when the cache with the earliest deadline can be scanned', async () =>
 		withoutAlarmArming(async () => {

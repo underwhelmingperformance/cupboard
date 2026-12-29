@@ -74,16 +74,15 @@ async function teardownRowsWritten(paths: number): Promise<number> {
 describe('rows written by high-churn tables', () => {
 	beforeEach(resetTestServer);
 
-	// A path costs ten rows. Deleting its root target, narinfo, mark, frontier
-	// row and queued deletion writes one row each. Deleting its grace row also
-	// deletes the matching deadline row, and queueing its deletion writes the
-	// row and two index entries. The other rows are the cost of the passes and
-	// of the uploads.
-	it('tears down a cache with ten rows written for each path', async () => {
+	// A path costs nine rows. Deleting its root target, narinfo, grace row,
+	// mark, frontier row and queued deletion writes one row each, and queueing
+	// its deletion writes the row and two index entries. The other rows are the
+	// cost of the passes and of the uploads.
+	it('tears down a cache with nine rows written for each path', async () => {
 		const small = await teardownRowsWritten(smallPaths);
 		const large = await teardownRowsWritten(largePaths);
 
-		expect({ small, large }).toStrictEqual({ small: 2084, large: 12_216 });
+		expect({ small, large }).toStrictEqual({ small: 1884, large: 11_016 });
 	});
 
 	it('writes only the index entries that an upload needs in each state', async () => {

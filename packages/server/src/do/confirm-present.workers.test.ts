@@ -362,8 +362,8 @@ describe('confirming already-present paths', () => {
 			status: StatusCodes.OK,
 			revisions: 1,
 			cost: {
-				rowsRead: 62,
-				rowsWritten: 7,
+				rowsRead: 59,
+				rowsWritten: 5,
 				d1Calls: 4,
 				d1RowsRead: 7,
 				d1RowsWritten: 2
@@ -631,8 +631,8 @@ describe('confirming already-present paths', () => {
 		}).toStrictEqual({
 			cost: {
 				...noCost,
-				rowsRead: 71,
-				rowsWritten: 26,
+				rowsRead: 65,
+				rowsWritten: 22,
 				d1Calls: 3,
 				d1CallsWithoutRows: 1,
 				d1RowsRead: 10,
@@ -698,7 +698,7 @@ describe('confirming already-present paths', () => {
 			r2Head: 201
 		};
 		expect({ first: first.cost, repeat: repeat.cost }).toStrictEqual({
-			first: { ...probes, rowsRead: 3812, rowsWritten: 1000 },
+			first: { ...probes, rowsRead: 3212, rowsWritten: 600 },
 			repeat: { ...probes, rowsRead: 3212 }
 		});
 	});
@@ -1119,8 +1119,8 @@ describe('confirming already-present paths', () => {
 			race: false,
 			cost: {
 				...noCost,
-				rowsRead: 148,
-				rowsWritten: 23,
+				rowsRead: 136,
+				rowsWritten: 15,
 				d1Calls: 11,
 				d1CallsWithoutRows: 9,
 				d1RowsRead: 69,
@@ -1132,8 +1132,8 @@ describe('confirming already-present paths', () => {
 			race: true,
 			cost: {
 				...noCost,
-				rowsRead: 164,
-				rowsWritten: 35,
+				rowsRead: 152,
+				rowsWritten: 23,
 				d1Calls: 19,
 				d1CallsWithoutRows: 17,
 				d1RowsRead: 69,

@@ -81,8 +81,6 @@ const countUploads = 'SELECT count(*) AS count FROM pending_upload';
 const insertDeletedCacheRows = `WITH RECURSIVE sequence(n) AS (SELECT ?1 UNION ALL SELECT n + 1 FROM sequence WHERE n < ?2)
 	INSERT INTO cache_identity (kind, name, access, priority, generation, created_at, deleted_at)
 	SELECT 'named', printf('gone-%d', n), 'public', 40, 1, ?3, ?3 FROM sequence`;
-const reopenGraceProjection =
-	'UPDATE cache_listing_projection_migration SET grace_complete = 0 WHERE id = 1';
 const insertFutureGraceRows = `WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < 2000)
 	INSERT INTO retention_grace (cache_id, store_path_hash, retain_until)
 	SELECT ?1, printf('f%031d', n), ?2 FROM sequence`;
@@ -492,12 +490,9 @@ describe('garbage collection cost', () => {
 			});
 		}));
 
-	it('skips a cache with many future grace deadlines before the listing projection is complete', async () =>
+	it('skips a cache with many future grace deadlines at constant cost', async () =>
 		withoutAlarmArming(async () => {
 			await seedRealisticTenant();
-			await runInDurableObject(currentServer(), (_instance, state) => {
-				state.storage.sql.exec(reopenGraceProjection);
-			});
 			await cronSweepCost();
 			const fewDeadlines = await cronSweepCost();
 
@@ -510,17 +505,14 @@ describe('garbage collection cost', () => {
 			const manyDeadlines = await cronSweepCost();
 
 			expect({ fewDeadlines, manyDeadlines }).toStrictEqual({
-				fewDeadlines: { invocations: 1, rowsRead: 323, rowsWritten: 5 },
-				manyDeadlines: { invocations: 1, rowsRead: 323, rowsWritten: 5 }
+				fewDeadlines: { invocations: 1, rowsRead: 319, rowsWritten: 5 },
+				manyDeadlines: { invocations: 1, rowsRead: 319, rowsWritten: 5 }
 			});
 		}));
 
-	it('bounds the grace read before the listing projection is complete when another cache has many passed deadlines', async () =>
+	it('reads one grace row of a waiting cache that has many passed deadlines', async () =>
 		withoutAlarmArming(async () => {
 			await seedRealisticTenant();
-			await runInDurableObject(currentServer(), (_instance, state) => {
-				state.storage.sql.exec(reopenGraceProjection);
-			});
 			await cronSweepCost();
 			await useMinScanInterval(6 * 60 * 60);
 			await runInDurableObject(currentServer(), (instance, state) => {
@@ -532,7 +524,7 @@ describe('garbage collection cost', () => {
 
 			expect(await cronSweepCost()).toStrictEqual({
 				invocations: 1,
-				rowsRead: 575,
+				rowsRead: 319,
 				rowsWritten: 5
 			});
 		}));
@@ -634,8 +626,8 @@ describe('garbage collection cost', () => {
 	it.each([
 		{
 			mode: 'in memory',
-			presentOnly: { invocations: 1, rowsRead: 334, rowsWritten: 4 },
-			withAbsent: { invocations: 1, rowsRead: 334, rowsWritten: 4 }
+			presentOnly: { invocations: 1, rowsRead: 335, rowsWritten: 4 },
+			withAbsent: { invocations: 1, rowsRead: 335, rowsWritten: 4 }
 		},
 		{
 			mode: 'resumable',
@@ -802,12 +794,12 @@ describe('garbage collection cost', () => {
 		{
 			mode: 'in memory',
 			unreachable: 0,
-			cost: { invocations: 1, rowsRead: 1714, rowsWritten: 4 }
+			cost: { invocations: 1, rowsRead: 1715, rowsWritten: 4 }
 		},
 		{
 			mode: 'in memory',
 			unreachable: 40,
-			cost: { invocations: 1, rowsRead: 3039, rowsWritten: 250 }
+			cost: { invocations: 1, rowsRead: 3040, rowsWritten: 250 }
 		},
 		{
 			mode: 'resumable',
@@ -877,7 +869,7 @@ describe('garbage collection cost', () => {
 			const unchanged = { inputsChanged: false, scanCompletedAt: firstSweepAt };
 
 			expect({ cost, caches }).toStrictEqual({
-				cost: { invocations: 2, rowsRead: 2168, rowsWritten: 19 },
+				cost: { invocations: 2, rowsRead: 2118, rowsWritten: 19 },
 				caches: {
 					isAddedPathKept: false,
 					completions: {

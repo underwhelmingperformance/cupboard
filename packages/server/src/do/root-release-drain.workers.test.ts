@@ -828,7 +828,7 @@ describe('one step of the release drain', () => {
 		const small = await stepCost(1000);
 		const large = await stepCost(10_000);
 		const expected = [
-			{ method: 'root-release', rowsRead: 1933, rowsWritten: 768 }
+			{ method: 'root-release', rowsRead: 1805, rowsWritten: 640 }
 		];
 
 		expect({ small, large }).toStrictEqual({

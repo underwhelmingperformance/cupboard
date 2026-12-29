@@ -473,12 +473,12 @@ describe('maintenance pass cost', () => {
 
 		expect({ smallBacklog, largeBacklog }).toStrictEqual({
 			smallBacklog: {
-				rowsRead: 284,
+				rowsRead: 283,
 				usesIndex: true,
 				sorts: false
 			},
 			largeBacklog: {
-				rowsRead: 284,
+				rowsRead: 283,
 				usesIndex: true,
 				sorts: false
 			}
@@ -515,8 +515,8 @@ describe('maintenance pass cost', () => {
 			smallBacklogCost: smallBacklog.rowsRead,
 			largeBacklogCost: largeBacklog.rowsRead
 		}).toStrictEqual({
-			smallBacklogCost: 310,
-			largeBacklogCost: 310
+			smallBacklogCost: 309,
+			largeBacklogCost: 309
 		});
 	});
 
@@ -547,8 +547,8 @@ describe('maintenance pass cost', () => {
 				rowsWritten: largeBacklog.rowsWritten
 			}
 		}).toStrictEqual({
-			smallBacklog: { rowsRead: 942, rowsWritten: 130 },
-			largeBacklog: { rowsRead: 942, rowsWritten: 130 }
+			smallBacklog: { rowsRead: 941, rowsWritten: 130 },
+			largeBacklog: { rowsRead: 941, rowsWritten: 130 }
 		});
 	});
 
@@ -574,8 +574,8 @@ describe('maintenance pass cost', () => {
 			smallBacklogCost: smallBacklog.rowsRead,
 			largeBacklogCost: largeBacklog.rowsRead
 		}).toStrictEqual({
-			smallBacklogCost: 319,
-			largeBacklogCost: 319
+			smallBacklogCost: 320,
+			largeBacklogCost: 320
 		});
 	});
 });

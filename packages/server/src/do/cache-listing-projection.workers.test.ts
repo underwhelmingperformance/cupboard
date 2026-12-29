@@ -17,7 +17,7 @@ import {
 describe('cache listing projection migration', () => {
 	beforeEach(resetTestServer);
 
-	it('backfills existing narinfo and grace rows in bounded passes', async () => {
+	it('backfills existing narinfo counts in bounded passes', async () => {
 		const observed = await runInDurableObject(
 			testServerFor('cache-listing-backfill'),
 			async (instance, state) => {
@@ -35,11 +35,6 @@ describe('cache listing projection migration', () => {
 					SELECT 1, printf('%032d', n), '/nix/store/path-' || n,
 						'sha256:hash', 1, '[]', '2026-01-01T00:00:00.000Z'
 					FROM seq
-				`);
-				state.storage.sql.exec(`
-					INSERT INTO retention_grace (cache_id, store_path_hash, retain_until)
-					SELECT cache_id, store_path_hash, '2099-01-01T00:00:00.000Z'
-					FROM narinfo
 				`);
 				await migrateThrough(
 					state,
@@ -83,26 +78,6 @@ describe('cache listing projection migration', () => {
 				projection.advance();
 				projection.advance();
 				projection.advance();
-				const firstGraceState = state.storage.sql
-					.exec(
-						'SELECT grace_cursor, grace_complete FROM cache_listing_projection_migration'
-					)
-					.one();
-				state.storage.sql.exec(
-					"DELETE FROM retention_grace WHERE store_path_hash IN (printf('%032d', 1), printf('%032d', 100))"
-				);
-				state.storage.sql.exec(
-					"UPDATE retention_grace SET retain_until = '2098-01-01T00:00:00.000Z' WHERE store_path_hash IN (printf('%032d', 2), printf('%032d', 99))"
-				);
-				state.storage.sql.exec(
-					"UPDATE retention_grace SET cache_id = 2 WHERE store_path_hash IN (printf('%032d', 2), printf('%032d', 99))"
-				);
-				state.storage.sql.exec(`
-					INSERT INTO retention_grace (cache_id, store_path_hash, retain_until)
-					VALUES (1, printf('%032d', 121), '2099-01-01T00:00:00.000Z')
-				`);
-				projection.advance();
-				projection.advance();
 				instance.context.dbCost.recordOutstanding();
 				const rowsReadBeforeReady = instance.context.dbCost.rowsRead;
 				const isReadyFirst = projection.isReady();
@@ -117,7 +92,6 @@ describe('cache listing projection migration', () => {
 					hasPendingBefore,
 					first,
 					firstState,
-					firstGraceState,
 					ready: {
 						first: isReadyFirst,
 						second: isReadySecond,
@@ -126,30 +100,12 @@ describe('cache listing projection migration', () => {
 					},
 					state: state.storage.sql
 						.exec(
-							'SELECT narinfo_cursor, narinfo_complete, grace_cursor, grace_complete FROM cache_listing_projection_migration'
+							'SELECT narinfo_cursor, narinfo_complete FROM cache_listing_projection_migration'
 						)
 						.one(),
 					counts: state.storage.sql
 						.exec('SELECT cache_id, count FROM cache_narinfo_count')
-						.toArray(),
-					grace: state.storage.sql
-						.exec<{ count: number }>(
-							'SELECT count(*) AS count FROM retention_grace_by_deadline'
-						)
-						.one(),
-					graceDifference: state.storage.sql
-						.exec<{ count: number }>(
-							`
-							SELECT count(*) AS count FROM (
-								SELECT cache_id, store_path_hash, retain_until
-								FROM retention_grace
-								EXCEPT
-								SELECT cache_id, store_path_hash, retain_until
-								FROM retention_grace_by_deadline
-							)
-						`
-						)
-						.one()
+						.toArray()
 				};
 			}
 		);
@@ -161,7 +117,6 @@ describe('cache listing projection migration', () => {
 			hasPendingBefore: true,
 			first: { count: cacheListingProjectionRowsPerPass },
 			firstState: { narinfo_cursor: 48, narinfo_complete: 0 },
-			firstGraceState: { grace_cursor: 48, grace_complete: 0 },
 			ready: {
 				first: true,
 				second: true,
@@ -170,16 +125,12 @@ describe('cache listing projection migration', () => {
 			},
 			state: {
 				narinfo_cursor: 120,
-				narinfo_complete: 1,
-				grace_cursor: 120,
-				grace_complete: 1
+				narinfo_complete: 1
 			},
 			counts: [
 				{ cache_id: 1, count: 117 },
 				{ cache_id: 2, count: 2 }
-			],
-			grace: { count: 119 },
-			graceDifference: { count: 0 }
+			]
 		});
 	});
 });

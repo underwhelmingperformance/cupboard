@@ -673,6 +673,13 @@
 			"when": 1798567321555,
 			"tag": "0095_prune_write_indexes",
 			"breakpoints": true
+		},
+		{
+			"idx": 96,
+			"version": "6",
+			"when": 1798617554744,
+			"tag": "0096_trim_grace_and_signature_indexes",
+			"breakpoints": true
 		}
 	]
 }

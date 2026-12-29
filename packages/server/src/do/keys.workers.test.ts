@@ -83,6 +83,10 @@ import { CachePurgeRetryPolicy } from './cache-purge-retry.ts';
 import { ServerContext, tagsPerPurgeRequest } from './context.ts';
 import { withDeadlineBudget } from './deadline.ts';
 import { NarInfoObjectsService } from './narinfo-objects-service.ts';
+import {
+	type OperationCostRecord,
+	withOperationCost
+} from './operation-cost.ts';
 import type { CupboardServer } from './server.ts';
 import {
 	backfillEntriesPerPass,
@@ -393,8 +397,9 @@ const malformedContentAddress = 'malformed\ncontent address';
 
 // Pushes one path, copies its narinfo row until the tenant has `count`
 // narinfos, and rotates the signing key. The copies have the hashes
-// `nixBase32Hash(1)` to `nixBase32Hash(count - 1)`, and staging takes them in
-// that order, before the pushed path. A copy whose hash is in `malformed` has
+// `nixBase32Hash(1)` to `nixBase32Hash(count - 1)`. Staging takes narinfos in
+// the order of their insertion: the pushed path, and then the copies in the
+// order of their index. A copy whose hash is in `malformed` has
 // a content address that does not render. `body` runs in the tenant object
 // with publication and narinfo building spied on, the purge stubbed and the
 // alarm faked.
@@ -1080,10 +1085,14 @@ describe('signing key rotation', () => {
 			expect(result).toStrictEqual({
 				afterStaging: {
 					rows: [
-						unfailedRow([...nixBase32Hashes(1, 4), ...nixBase32Hashes(6, 32)]),
-						unfailedRow(nixBase32Hashes(33, 64)),
-						unfailedRow(nixBase32Hashes(65, 96)),
-						unfailedRow([...nixBase32Hashes(97, 99), 'a'.repeat(32)]),
+						unfailedRow(nixBase32Hashes(32, 63)),
+						unfailedRow(nixBase32Hashes(64, 95)),
+						unfailedRow(nixBase32Hashes(96, 99)),
+						unfailedRow([
+							'a'.repeat(32),
+							...nixBase32Hashes(1, 4),
+							...nixBase32Hashes(6, 31)
+						]),
 						{ hashes: [bad], failedAttempts: 1, priority: 2 }
 					],
 					backfill: {
@@ -1899,7 +1908,10 @@ describe('signing key rotation', () => {
 		);
 		const plans = await runInDurableObject(currentServer(), (instance) => ({
 			staging: instance.context.db.all(
-				sql`EXPLAIN QUERY PLAN SELECT * FROM narinfo WHERE signature_generation < ${2} AND pending_signature_generation IS NULL AND ${unpublishableCondition} ORDER BY signature_generation, cache_id, store_path_hash LIMIT ${32}`
+				sql`EXPLAIN QUERY PLAN SELECT * FROM narinfo WHERE signature_generation < ${2} AND pending_signature_generation IS NULL AND ${unpublishableCondition} ORDER BY signature_generation, rowid LIMIT ${32}`
+			),
+			abort: instance.context.db.all(
+				sql`EXPLAIN QUERY PLAN UPDATE narinfo SET pending_signature_generation = null WHERE pending_signature_generation = ${2}`
 			),
 			setAsideLookup: instance.context.db.all(
 				sql`EXPLAIN QUERY PLAN SELECT count(*) FROM narinfo WHERE signature_generation < ${2} AND ${unpublishableCondition}`
@@ -1929,7 +1941,8 @@ describe('signing key rotation', () => {
 		const parsed = z.record(z.string(), z.array(planRowSchema)).parse(plans);
 		const continuationIndex = 'cache_purge_kind_priority_created_at_idx';
 		const planIndexes: Record<string, string> = {
-			staging: 'narinfo_pending_signature_generation_idx',
+			staging: 'narinfo_signature_generation_idx',
+			abort: 'narinfo_pending_signature_generation_idx',
 			setAsideLookup: 'sqlite_autoindex_backfill_unpublishable_narinfo_1'
 		};
 
@@ -1942,6 +1955,7 @@ describe('signing key rotation', () => {
 			)
 		).toStrictEqual({
 			staging: { usesIndex: true, sorts: false },
+			abort: { usesIndex: true, sorts: false },
 			setAsideLookup: { usesIndex: true, sorts: false },
 			oldestRow: { usesIndex: true, sorts: false },
 			oldestUnfailedRow: { usesIndex: true, sorts: false },
@@ -1952,6 +1966,42 @@ describe('signing key rotation', () => {
 			earlierFailedRows: { usesIndex: true, sorts: false }
 		});
 	});
+
+	it.each([{ count: 200 }, { count: 2000 }])(
+		'stages one request of narinfos at a constant cost when $count are unsigned',
+		async ({ count }) => {
+			const measured = await withNarInfoBackfill(
+				count,
+				new Set(),
+				async ({ context, service }) => {
+					let cost: OperationCostRecord | undefined;
+
+					await withOperationCost(
+						'stage',
+						() => service.runBackfillOnce(),
+						(recorded) => {
+							cost = recorded;
+						}
+					);
+
+					return {
+						rowsRead: cost?.rowsRead,
+						rowsWritten: cost?.rowsWritten,
+						staged: await context.db.$count(
+							schema.narInfos,
+							isNotNull(schema.narInfos.pendingSignatureGeneration)
+						)
+					};
+				}
+			);
+
+			expect(measured).toStrictEqual({
+				rowsRead: 1118,
+				rowsWritten: 272,
+				staged: 128
+			});
+		}
+	);
 
 	// A continuation row is written once and only shrinks, so a pass has to
 	// accept whatever length the staging wrote. This row is larger than any page
@@ -2566,10 +2616,10 @@ describe('signing key rotation', () => {
 			],
 			afterFailure: {
 				rows: [
-					unfailedRow(nixBase32Hashes(1, 32)),
-					unfailedRow(nixBase32Hashes(33, 64)),
-					unfailedRow(nixBase32Hashes(65, 96)),
-					unfailedRow(nixBase32Hashes(97, 128))
+					unfailedRow(nixBase32Hashes(32, 63)),
+					unfailedRow(nixBase32Hashes(64, 95)),
+					unfailedRow(nixBase32Hashes(96, 127)),
+					unfailedRow(['a'.repeat(32), ...nixBase32Hashes(1, 31)])
 				],
 				signed: [],
 				backfill: {
@@ -2581,12 +2631,12 @@ describe('signing key rotation', () => {
 			},
 			firstEntryWrites: 2,
 			rows: [
-				unfailedRow(nixBase32Hashes(101, 128)),
-				unfailedRow(nixBase32Hashes(129, 160)),
-				unfailedRow(nixBase32Hashes(161, 192)),
-				unfailedRow([...nixBase32Hashes(193, 199), 'a'.repeat(32)])
+				unfailedRow(nixBase32Hashes(100, 127)),
+				unfailedRow(nixBase32Hashes(128, 159)),
+				unfailedRow(nixBase32Hashes(160, 191)),
+				unfailedRow(nixBase32Hashes(192, 199))
 			],
-			signed: nixBase32Hashes(1, 100),
+			signed: [...nixBase32Hashes(1, 99), 'a'.repeat(32)],
 			backfill: {
 				state: 'running',
 				resigned: 100,
@@ -2696,21 +2746,26 @@ describe('signing key rotation', () => {
 		{
 			defect: 'ca' as const,
 			malformed: [5],
-			failingRows: [5],
-			reported: 5
+			failingRows: [nixBase32Hash(5)],
+			reported: nixBase32Hash(5)
 		},
 		{
 			defect: 'cacheIdentity' as const,
 			malformed: [],
-			failingRows: [1, 33, 65, 97],
-			reported: 97
+			failingRows: [
+				'a'.repeat(32),
+				nixBase32Hash(32),
+				nixBase32Hash(64),
+				nixBase32Hash(96)
+			],
+			reported: nixBase32Hash(96)
 		}
 	])(
 		'records the store path and the defect $defect of an entry that cannot be published',
 		async ({ defect, malformed, failingRows, reported }) => {
-			const message = (index: number): string =>
+			const message = (storePathHash: string): string =>
 				new BackfillEntryInvalidError(
-					storePathHashSchema.parse(nixBase32Hash(index)),
+					storePathHashSchema.parse(storePathHash),
 					defect
 				).message;
 
@@ -2747,7 +2802,7 @@ describe('signing key rotation', () => {
 
 			expect(result).toStrictEqual({
 				lastErrors: failingRows
-					.map((index) => message(index))
+					.map((storePathHash) => message(storePathHash))
 					.toSorted(byCodeUnit),
 				failureMessage: message(reported)
 			});
@@ -3317,10 +3372,10 @@ describe('signing key rotation', () => {
 		expect(result).toStrictEqual({
 			afterFirstRequest: {
 				rows: [
-					{ hashes: nixBase32Hashes(101, 128), failedAttempts: 0, priority: 1 },
-					{ hashes: nixBase32Hashes(129, 160), failedAttempts: 0, priority: 1 },
-					{ hashes: nixBase32Hashes(161, 192), failedAttempts: 0, priority: 1 },
-					{ hashes: nixBase32Hashes(193, 224), failedAttempts: 0, priority: 1 },
+					{ hashes: nixBase32Hashes(100, 127), failedAttempts: 0, priority: 1 },
+					{ hashes: nixBase32Hashes(128, 159), failedAttempts: 0, priority: 1 },
+					{ hashes: nixBase32Hashes(160, 191), failedAttempts: 0, priority: 1 },
+					{ hashes: nixBase32Hashes(192, 223), failedAttempts: 0, priority: 1 },
 					{ hashes: [bad[0]], failedAttempts: 1, priority: 2 },
 					{ hashes: [bad[1]], failedAttempts: 1, priority: 2 }
 				],
@@ -3358,10 +3413,9 @@ describe('signing key rotation', () => {
 		});
 	});
 
-	// The first 160 narinfos, five rows, cannot be rendered. Every entry of
-	// their pages fails, but each failure belongs to its entry, so the entries
-	// move to rows with failures and staging continues. Every narinfo after
-	// them is signed.
+	// The 160 narinfos after the pushed path cannot be rendered. Each failure
+	// belongs to its entry, so the entries move to rows with failures and
+	// staging continues. Every narinfo after them is signed.
 	it('signs the narinfos after a run of narinfos that cannot be rendered', async () => {
 		const bad = nixBase32Hashes(1, 160);
 
@@ -3386,12 +3440,13 @@ describe('signing key rotation', () => {
 			],
 			unsigned: bad,
 			rows: [
-				{ hashes: nixBase32Hashes(1, 32), failedAttempts: 2, priority: 2 },
-				{ hashes: nixBase32Hashes(33, 64), failedAttempts: 2, priority: 2 },
-				{ hashes: nixBase32Hashes(65, 96), failedAttempts: 2, priority: 2 },
-				{ hashes: nixBase32Hashes(97, 100), failedAttempts: 2, priority: 2 },
-				{ hashes: nixBase32Hashes(101, 128), failedAttempts: 1, priority: 2 },
-				{ hashes: nixBase32Hashes(129, 160), failedAttempts: 1, priority: 2 }
+				{ hashes: nixBase32Hashes(1, 31), failedAttempts: 2, priority: 2 },
+				{ hashes: nixBase32Hashes(32, 63), failedAttempts: 2, priority: 2 },
+				{ hashes: nixBase32Hashes(64, 95), failedAttempts: 2, priority: 2 },
+				{ hashes: nixBase32Hashes(96, 99), failedAttempts: 2, priority: 2 },
+				{ hashes: nixBase32Hashes(100, 127), failedAttempts: 1, priority: 2 },
+				{ hashes: nixBase32Hashes(128, 159), failedAttempts: 1, priority: 2 },
+				{ hashes: nixBase32Hashes(160, 160), failedAttempts: 1, priority: 2 }
 			],
 			backfill: {
 				state: 'retrying',
