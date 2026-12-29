@@ -1274,8 +1274,16 @@ export class GarbageCollectionService {
 			return true;
 		}
 
+		// Queue the page's children before marking and removing the page from the
+		// frontier. A lookup failure in `queueUnmarked` commits inside `advanceMark`
+		// without a per-path cursor, so removing the page first would orphan its
+		// unmarked children on the next pass.
+		const pageSet = new Set(page);
+		this.queueUnmarked(cache, run, {
+			references: references.filter((hash) => !pageSet.has(hash)),
+			buildInputs: buildInputs.filter((hash) => !pageSet.has(hash))
+		});
 		this.recordMarks(cache, run, page);
-		this.queueUnmarked(cache, run, { references, buildInputs });
 
 		return true;
 	}
@@ -1463,14 +1471,14 @@ export class GarbageCollectionService {
 	}
 
 	/**
-	Deletes the narinfo rows of the cache that meet every condition and have no
+	Deletes the narinfo rows of the cache that meet `condition` and have no
 	upload in flight, and queues exactly the deleted versions for deletion.
 	Returns their number.
 	*/
 	private deletePaths(
 		cache: ResolvedCache,
 		now: IsoTimestamp,
-		...conditions: readonly SQL[]
+		condition: SQL | undefined
 	): number {
 		return this.#context.db.transaction((tx) => {
 			const settled = notExists(
@@ -1478,9 +1486,7 @@ export class GarbageCollectionService {
 			);
 			const collected = tx
 				.delete(schema.narInfos)
-				.where(
-					and(eq(schema.narInfos.cacheId, cache.id), ...conditions, settled)
-				)
+				.where(and(eq(schema.narInfos.cacheId, cache.id), condition, settled))
 				.returning({
 					storePathHash: schema.narInfos.storePathHash,
 					narHash: schema.narInfos.narHash,
@@ -1674,17 +1680,18 @@ export class GarbageCollectionService {
 				.where(eq(schema.garbageCollectionFrontier.cacheId, cache.id))
 		);
 
+		const unmarked = notExists(this.markedPath(cache));
+
 		for (const paths of jsonRowLists(batch)) {
-			pathsCollected += this.deletePaths(
-				cache,
-				now,
+			const condition = and(
 				paths.matches({
 					storePathHash: schema.narInfos.storePathHash,
 					generation: schema.narInfos.generation
 				}),
-				notExists(this.markedPath(cache)),
+				unmarked,
 				markIsCurrent
 			);
+			pathsCollected += this.deletePaths(cache, now, condition);
 		}
 
 		if (rows.length > batch.length) {
