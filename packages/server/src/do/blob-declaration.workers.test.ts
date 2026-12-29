@@ -35,6 +35,10 @@ import {
 	verifyClaimLeaseMs,
 	verifyClaimMaxNarBytes
 } from '../http/http.ts';
+import {
+	finishedSpans,
+	recordSpans
+} from '../observability/span-recorder.test-support.ts';
 import { verifyTenant } from '../routing/scheduled.ts';
 import { fixtureTenant } from '../routing/tenant-routing.test-support.ts';
 import {
@@ -59,7 +63,7 @@ import {
 	withoutAlarmArming
 } from '../test-support.ts';
 
-import { CacheAdminService } from './cache-admin-service.ts';
+import { cacheAdminOf } from './cache-teardown.test-support.ts';
 import { type VerificationResult } from './verification-service.ts';
 
 interface NegotiatedUpload {
@@ -1083,7 +1087,21 @@ function narMismatchVerdict(claim: DeclaredClaim): VerificationResult {
 	};
 }
 
-function pathOf(upload: NegotiatedUpload): object {
+interface PromotionFacts {
+	readonly uploadId: string;
+	readonly storePathHash: string;
+	readonly narHash: string;
+	readonly mode: string;
+	readonly outcome: string;
+	readonly bytes?: number;
+	readonly durationMs?: number;
+	readonly r2ErrorCode?: number;
+	readonly commitToServableMs?: number;
+}
+
+function pathOf(
+	upload: NegotiatedUpload
+): Pick<PromotionFacts, 'uploadId' | 'storePathHash' | 'narHash'> {
 	return {
 		uploadId: upload.entry.uploadId,
 		storePathHash: upload.entry.storePathHash,
@@ -1091,11 +1109,12 @@ function pathOf(upload: NegotiatedUpload): object {
 	};
 }
 
-describe('logging each promotion', () => {
+describe('recording each promotion', () => {
 	beforeEach(async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		vi.setSystemTime(testBase);
 		await resetTestServer();
+		recordSpans();
 	});
 
 	it.each([
@@ -1181,38 +1200,31 @@ describe('logging each promotion', () => {
 				r2ErrorCode: r2BadDigestCode
 			})
 		}
-	])('logs one event for $promotion', async ({ seed, arrange, event }) => {
-		const upload = await stagedUpload(seed);
-		const capture = startCapture();
+	])(
+		'records one span and no log for $promotion',
+		async ({ seed, arrange, event }) => {
+			const upload = await stagedUpload(seed);
+			const capture = startCapture();
 
-		try {
-			await arrange(upload);
-		} finally {
-			capture.stop();
-		}
-
-		const events = capture.logs
-			.filter((record) => record.message === 'nar promotion finished')
-			.map((record) => ({
-				level: record.level,
-				properties: record.properties
-			}));
-
-		expect(events).toStrictEqual([
-			{
-				level: 'info',
-				properties: {
-					method: 'record-verifications',
-					uploadId: upload.entry.uploadId,
-					storePathHash: upload.entry.storePathHash,
-					narHash: upload.entry.narHash,
-					...event(upload)
-				}
+			try {
+				await arrange(upload);
+			} finally {
+				capture.stop();
 			}
-		]);
-	});
 
-	it('logs a failed write attempt and one event when a copy publishes the upload', async () => {
+			expect({
+				events: promotionEvents(),
+				logs: capture.logs.filter((record) =>
+					record.message.startsWith('nar promotion')
+				)
+			}).toStrictEqual({
+				events: [promotionAttributes({ ...pathOf(upload), ...event(upload) })],
+				logs: []
+			});
+		}
+	);
+
+	it('logs a failed write attempt and records one span when a copy publishes the upload', async () => {
 		const upload = await stagedUpload('promotion-write-failed');
 		const failure = new Error(
 			'put: We encountered an internal error. Please try again. (10001)'
@@ -1255,7 +1267,7 @@ describe('logging each promotion', () => {
 
 		expect({
 			attempts: attemptEvents(capture.logs),
-			events: promotionEvents(capture.logs),
+			events: promotionEvents(),
 			verdict: await pendingUploadVerdict(upload.entry.uploadId)
 		}).toStrictEqual({
 			attempts: [
@@ -1272,24 +1284,20 @@ describe('logging each promotion', () => {
 				}
 			],
 			events: [
-				{
-					level: 'info',
-					properties: {
-						method: 'record-verifications',
-						...path,
-						mode: 'copy',
-						outcome: 'servable',
-						bytes: upload.nar.narBytes.byteLength,
-						durationMs: 0,
-						commitToServableMs: 10 * 60 * 1000
-					}
-				}
+				promotionAttributes({
+					...path,
+					mode: 'copy',
+					outcome: 'servable',
+					bytes: upload.nar.narBytes.byteLength,
+					durationMs: 0,
+					commitToServableMs: 10 * 60 * 1000
+				})
 			],
 			verdict: undefined
 		});
 	});
 
-	it('logs a failed copy attempt and one event when a later copy publishes the upload', async () => {
+	it('logs a failed copy attempt and records one span when a later copy publishes the upload', async () => {
 		const upload = await stagedUpload('promotion-copy-retried');
 		const capture = startCapture();
 
@@ -1350,7 +1358,7 @@ describe('logging each promotion', () => {
 
 		expect({
 			attempts: attemptEvents(capture.logs),
-			events: promotionEvents(capture.logs)
+			events: promotionEvents()
 		}).toStrictEqual({
 			attempts: [
 				{
@@ -1359,19 +1367,16 @@ describe('logging each promotion', () => {
 				}
 			],
 			events: [
-				{
-					level: 'info',
-					properties: {
-						...promotion,
-						outcome: 'servable',
-						commitToServableMs: 10 * 60 * 1000
-					}
-				}
+				promotionAttributes({
+					...promotion,
+					outcome: 'servable',
+					commitToServableMs: 10 * 60 * 1000
+				})
 			]
 		});
 	});
 
-	it('logs a written object once when its promotion is retried', async () =>
+	it('records a written object once when its promotion is retried', async () =>
 		withoutAlarmArming(async () => {
 			const claim = await declaredClaim('promotion-retried');
 			const reservation = await currentServer().reserveCanonicalWrite(
@@ -1399,7 +1404,6 @@ describe('logging each promotion', () => {
 
 				return Promise.reject(new Error('head: internal error (10001)'));
 			});
-			const capture = startCapture();
 
 			try {
 				await currentServer().recordVerifications(claim.owner, [
@@ -1410,28 +1414,23 @@ describe('logging each promotion', () => {
 				await currentServer().recordVerifications(claim.owner, []);
 			} finally {
 				head.mockRestore();
-				capture.stop();
 			}
 
 			expect({
-				events: promotionEvents(capture.logs),
+				events: promotionEvents(),
 				verdict: await pendingUploadVerdict(claim.entry.uploadId)
 			}).toStrictEqual({
 				events: [
-					{
-						level: 'info',
-						properties: {
-							method: 'record-verifications',
-							uploadId: claim.entry.uploadId,
-							storePathHash: claim.entry.storePathHash,
-							narHash: claim.entry.narHash,
-							mode: 'fused',
-							outcome: 'servable',
-							bytes: claim.nar.narBytes.byteLength,
-							durationMs: 0,
-							commitToServableMs: 10 * 60 * 1000
-						}
-					}
+					promotionAttributes({
+						uploadId: claim.entry.uploadId,
+						storePathHash: claim.entry.storePathHash,
+						narHash: claim.entry.narHash,
+						mode: 'fused',
+						outcome: 'servable',
+						bytes: claim.nar.narBytes.byteLength,
+						durationMs: 0,
+						commitToServableMs: 10 * 60 * 1000
+					})
 				],
 				verdict: undefined
 			});
@@ -1461,7 +1460,7 @@ describe('logging each promotion', () => {
 			isWritten: false
 		}
 	])(
-		'logs no event yet for a written object that is not published when $change',
+		'records no span yet for a written object that is not published when $change',
 		async ({ change, arrange, isWritten }) =>
 			withoutAlarmArming(async () => {
 				const claim = await declaredClaim(
@@ -1481,18 +1480,13 @@ describe('logging each promotion', () => {
 				}
 
 				await arrange(claim);
-				const capture = startCapture();
 
-				try {
-					await currentServer().recordVerifications(claim.owner, [
-						writtenVerdict(claim, reservation.incarnation)
-					]);
-				} finally {
-					capture.stop();
-				}
+				await currentServer().recordVerifications(claim.owner, [
+					writtenVerdict(claim, reservation.incarnation)
+				]);
 
 				expect({
-					events: promotionEvents(capture.logs),
+					events: promotionEvents(),
 					verdict: await pendingUploadVerdict(claim.entry.uploadId)
 				}).toStrictEqual({ events: [], verdict: 'committing' });
 			})
@@ -1544,7 +1538,7 @@ describe('logging each promotion', () => {
 
 		expect({
 			attempts: attemptEvents(capture.logs),
-			events: promotionEvents(capture.logs)
+			events: promotionEvents()
 		}).toStrictEqual({
 			attempts: [
 				{
@@ -1564,7 +1558,7 @@ describe('logging each promotion', () => {
 		});
 	});
 
-	it('logs one event when a verdict arrives again after its upload became terminal', async () => {
+	it('records one span when a verdict arrives again after its upload became terminal', async () => {
 		const claim = await declaredClaim('promotion-resent');
 		const reservation = await reserveFor(claim);
 		const verdict: VerificationResult = {
@@ -1579,34 +1573,25 @@ describe('logging each promotion', () => {
 				}
 			}
 		};
-		const capture = startCapture();
 
-		try {
-			await withoutAlarmArming(async () => {
-				await currentServer().recordVerifications(claim.owner, [verdict]);
-				await currentServer().recordVerifications(claim.owner, [verdict]);
-			});
-		} finally {
-			capture.stop();
-		}
+		await withoutAlarmArming(async () => {
+			await currentServer().recordVerifications(claim.owner, [verdict]);
+			await currentServer().recordVerifications(claim.owner, [verdict]);
+		});
 
 		expect({
-			events: promotionEvents(capture.logs),
+			events: promotionEvents(),
 			verdict: await pendingUploadVerdict(claim.entry.uploadId)
 		}).toStrictEqual({
 			events: [
-				{
-					level: 'info',
-					properties: {
-						method: 'record-verifications',
-						...pathOf(claim),
-						mode: 'fused',
-						outcome: 'mismatch',
-						bytes: claim.nar.narBytes.byteLength,
-						durationMs: 0,
-						r2ErrorCode: r2BadDigestCode
-					}
-				}
+				promotionAttributes({
+					...pathOf(claim),
+					mode: 'fused',
+					outcome: 'mismatch',
+					bytes: claim.nar.narBytes.byteLength,
+					durationMs: 0,
+					r2ErrorCode: r2BadDigestCode
+				})
 			],
 			verdict: 'mismatch'
 		});
@@ -1638,7 +1623,7 @@ describe('logging each promotion', () => {
 			facts: () => ({})
 		}
 	])(
-		'logs one event and gives up a write $write when the upload then fails verification',
+		'records one span and gives up a write $write when the upload then fails verification',
 		async ({ write, arrange, facts }) =>
 			withoutAlarmArming(async () => {
 				const claim = await declaredClaim(
@@ -1649,33 +1634,24 @@ describe('logging each promotion', () => {
 				await arrange(claim, incarnation);
 				const owner = await claimAgain();
 				const abandonedAt = lateWriteDeadline();
-				const capture = startCapture();
 
-				try {
-					await currentServer().recordVerifications(owner, [
-						narMismatchVerdict(claim)
-					]);
-				} finally {
-					capture.stop();
-				}
+				await currentServer().recordVerifications(owner, [
+					narMismatchVerdict(claim)
+				]);
 
 				expect({
-					events: promotionEvents(capture.logs),
+					events: promotionEvents(),
 					verdict: await pendingUploadVerdict(claim.entry.uploadId),
 					registry: await registryRows(claim.entry.narHash),
 					deletions: await deletionRows(claim.entry.narHash)
 				}).toStrictEqual({
 					events: [
-						{
-							level: 'info',
-							properties: {
-								method: 'record-verifications',
-								...pathOf(claim),
-								mode: 'fused',
-								outcome: 'mismatch',
-								...facts(claim)
-							}
-						}
+						promotionAttributes({
+							...pathOf(claim),
+							mode: 'fused',
+							outcome: 'mismatch',
+							...facts(claim)
+						})
 					],
 					verdict: 'mismatch',
 					registry: [{ incarnation, state: 'absent' }],
@@ -1684,7 +1660,7 @@ describe('logging each promotion', () => {
 			})
 	);
 
-	it('logs one event and gives up the write when an upload with a held write runs out of retries', async () =>
+	it('records one span and gives up the write when an upload with a held write runs out of retries', async () =>
 		withoutAlarmArming(async () => {
 			const claim = await declaredClaim('promotion-exhausted');
 			const incarnation = await reserveFor(claim);
@@ -1704,32 +1680,23 @@ describe('logging each promotion', () => {
 					.run()
 			);
 			const abandonedAt = lateWriteDeadline();
-			const capture = startCapture();
 
-			try {
-				await currentServer().recordVerifications(claim.owner, []);
-			} finally {
-				capture.stop();
-			}
+			await currentServer().recordVerifications(claim.owner, []);
 
 			expect({
-				events: promotionEvents(capture.logs),
+				events: promotionEvents(),
 				verdict: await pendingUploadVerdict(claim.entry.uploadId),
 				registry: await registryRows(claim.entry.narHash),
 				deletions: await deletionRows(claim.entry.narHash)
 			}).toStrictEqual({
 				events: [
-					{
-						level: 'info',
-						properties: {
-							method: 'record-verifications',
-							...pathOf(claim),
-							mode: 'fused',
-							outcome: 'absent',
-							bytes: claim.nar.narBytes.byteLength,
-							durationMs: 0
-						}
-					}
+					promotionAttributes({
+						...pathOf(claim),
+						mode: 'fused',
+						outcome: 'absent',
+						bytes: claim.nar.narBytes.byteLength,
+						durationMs: 0
+					})
 				],
 				verdict: undefined,
 				registry: [{ incarnation, state: 'absent' }],
@@ -1737,50 +1704,36 @@ describe('logging each promotion', () => {
 			});
 		}));
 
-	it('logs one event and gives up the write when the cache is deleted while a write waits', async () =>
+	it('records one span and gives up the write when the cache is deleted while a write waits', async () =>
 		withoutAlarmArming(async () => {
 			const claim = await declaredClaim('promotion-cache-deleted');
 			const incarnation = await reserveFor(claim);
 			await writeCanonicalObject(claim.nar, incarnation);
 			await holdWrittenVerdict(claim, incarnation);
 			const abandonedAt = lateWriteDeadline();
-			const capture = startCapture();
 
-			try {
-				await runInDurableObject(currentServer(), async (instance) => {
-					const cacheAdmin: unknown = Reflect.get(instance, 'cacheAdmin');
-
-					if (!(cacheAdmin instanceof CacheAdminService)) {
-						throw new TypeError('The test server has no cache admin service.');
-					}
-
-					await cacheAdmin.tearDownCache(
-						instance.context.cacheRepository.require({ kind: 'default' }),
-						internalOrigin
-					);
-				});
-				await currentServer().resumeCacheTeardown();
-			} finally {
-				capture.stop();
-			}
+			await runInDurableObject(currentServer(), async (instance) => {
+				await cacheAdminOf(instance).tearDownCache(
+					instance.context.cacheRepository.require({ kind: 'default' }),
+					internalOrigin
+				);
+			});
+			await currentServer().resumeCacheTeardown();
 
 			expect({
-				events: promotionEvents(capture.logs),
+				events: promotionEvents(),
 				verdict: await pendingUploadVerdict(claim.entry.uploadId),
 				registry: await registryRows(claim.entry.narHash),
 				deletions: await deletionRows(claim.entry.narHash)
 			}).toStrictEqual({
 				events: [
-					{
-						level: 'info',
-						properties: {
-							...pathOf(claim),
-							mode: 'fused',
-							outcome: 'absent',
-							bytes: claim.nar.narBytes.byteLength,
-							durationMs: 0
-						}
-					}
+					promotionAttributes({
+						...pathOf(claim),
+						mode: 'fused',
+						outcome: 'absent',
+						bytes: claim.nar.narBytes.byteLength,
+						durationMs: 0
+					})
 				],
 				verdict: undefined,
 				registry: [{ incarnation, state: 'absent' }],
@@ -1810,8 +1763,29 @@ function eventsNamed(logs: readonly CapturedLog[], message: string): unknown[] {
 		.map((record) => ({ level: record.level, properties: record.properties }));
 }
 
-function promotionEvents(logs: readonly CapturedLog[]): unknown[] {
-	return eventsNamed(logs, 'nar promotion finished');
+// The attributes of each `nar-promotion` span since the test started.
+function promotionEvents(): unknown[] {
+	return finishedSpans()
+		.filter((span) => span.name === 'nar-promotion')
+		.map((span) => span.attributes);
+}
+
+function promotionAttributes(facts: PromotionFacts): object {
+	const attributes = {
+		'cupboard.promotion.upload_id': facts.uploadId,
+		'cupboard.promotion.store_path_hash': facts.storePathHash,
+		'cupboard.promotion.nar_hash': facts.narHash,
+		'cupboard.promotion.mode': facts.mode,
+		'cupboard.promotion.outcome': facts.outcome,
+		'cupboard.promotion.bytes': facts.bytes,
+		'cupboard.promotion.duration_ms': facts.durationMs,
+		'cupboard.promotion.r2_error_code': facts.r2ErrorCode,
+		'cupboard.promotion.commit_to_servable_ms': facts.commitToServableMs
+	};
+
+	return Object.fromEntries(
+		Object.entries(attributes).filter(([, value]) => value !== undefined)
+	);
 }
 
 function attemptEvents(logs: readonly CapturedLog[]): unknown[] {
