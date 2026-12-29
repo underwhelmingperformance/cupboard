@@ -209,6 +209,13 @@ export class UploadStateService {
 		}
 	}
 
+	private async deleteNarRefreshMarker(uploadId: UploadId): Promise<void> {
+		const key = `${pendingNarRefreshPrefix}${uploadId}`;
+		if ((await this.#context.ctx.storage.get(key)) !== undefined) {
+			await this.#context.ctx.storage.delete(key);
+		}
+	}
+
 	private async clearPendingUploadAndRefresh(
 		uploadId: UploadId,
 		conclusion: UploadConclusion,
@@ -218,9 +225,7 @@ export class UploadStateService {
 		if (cleared === undefined) {
 			return undefined;
 		}
-		await this.#context.ctx.storage.delete(
-			`${pendingNarRefreshPrefix}${uploadId}`
-		);
+		await this.deleteNarRefreshMarker(uploadId);
 		return cleared;
 	}
 
@@ -277,11 +282,14 @@ export class UploadStateService {
 		if (!this.setPendingNarRefresh(uploadId)) {
 			return;
 		}
-		// Older builds read this key after canonical activation.
+		// Older builds read this key after canonical activation. Re-enable the
+		// orphan sweep so a row removed outside `clearPendingUpload` (such as by
+		// expiry or teardown) still reclaims its marker on the next alarm.
 		await this.#context.ctx.storage.put(
 			`${pendingNarRefreshPrefix}${uploadId}`,
 			true
 		);
+		this.hasImportedNarRefreshMarkers = false;
 	}
 
 	hasPendingNarRefresh(uploadId: UploadId): boolean {
@@ -303,9 +311,7 @@ export class UploadStateService {
 	}
 
 	async clearDeliveredNarRefresh(uploadId: UploadId): Promise<void> {
-		await this.#context.ctx.storage.delete(
-			`${pendingNarRefreshPrefix}${uploadId}`
-		);
+		await this.deleteNarRefreshMarker(uploadId);
 		this.clearPendingNarRefresh(uploadId);
 	}
 
@@ -484,6 +490,9 @@ export class UploadStateService {
 			return undefined;
 		}
 		await this.concludeClearedUpload(deleted, conclusion);
+		if (deleted.narRefreshPending) {
+			await this.deleteNarRefreshMarker(uploadId);
+		}
 		return deleted;
 	}
 

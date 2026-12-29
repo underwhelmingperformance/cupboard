@@ -3923,13 +3923,23 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			maintenancePassCursorKey
 		);
 		const start = maintenancePassStart(passes, previous);
-		let retryAt: number | undefined;
+		let earliestKnown: number | undefined;
+		const noteKnownDeadline = (deadline: number | undefined): void => {
+			if (deadline === undefined) {
+				return;
+			}
+			earliestKnown =
+				earliestKnown === undefined
+					? deadline
+					: Math.min(earliestKnown, deadline);
+		};
 
 		for (const pass of [...passes.slice(start), ...passes.slice(0, start)]) {
 			const now = Date.now();
 			const dueAt = await this.maintenancePassDueAt(pass, now);
 
 			if (dueAt === undefined || dueAt > now) {
+				noteKnownDeadline(dueAt);
 				continue;
 			}
 
@@ -3955,18 +3965,21 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 						);
 					})
 			);
-			retryAt = await this.maintenanceRetry.record(
-				pass.key,
-				progress,
-				Date.now()
+			noteKnownDeadline(
+				await this.maintenanceRetry.record(pass.key, progress, Date.now())
 			);
 			break;
 		}
 
-		await armAlarmForEarliest(this.ctx.storage, [
-			retryAt,
-			await this.nextMaintenancePassAt(passes)
-		]);
+		let nextAt: number | undefined;
+		try {
+			nextAt = await this.nextMaintenancePassAt(passes);
+		} catch (error) {
+			await armAlarmForEarliest(this.ctx.storage, [earliestKnown]);
+			throw error;
+		}
+
+		await armAlarmForEarliest(this.ctx.storage, [earliestKnown, nextAt]);
 	}
 
 	// A pass that stalled waits out its retry deadline and arms the alarm for it,
@@ -4052,10 +4065,23 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		);
 		await this.verification.expirePublications(rootLogger());
 		await this.clearClosedSessionReuseGrants();
+		const grantCleanupAt = await this.commitReuseGrants.cleanupExpired(now);
+		const socketCloseAt = this.nextCommitSocketClose();
+		let backstopAt: number | undefined;
+		try {
+			backstopAt = await this.nextVerifyBackstopAt();
+		} catch (error) {
+			await armAlarmForEarliest(this.ctx.storage, [
+				grantCleanupAt,
+				socketCloseAt
+			]);
+			throw error;
+		}
+
 		await armAlarmForEarliest(this.ctx.storage, [
-			await this.commitReuseGrants.cleanupExpired(now),
-			this.nextCommitSocketClose(),
-			await this.nextVerifyBackstopAt()
+			grantCleanupAt,
+			socketCloseAt,
+			backstopAt
 		]);
 	}
 

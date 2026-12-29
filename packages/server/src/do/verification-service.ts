@@ -2241,7 +2241,7 @@ export class VerificationService {
 
 				if (activation === 'retired') {
 					if (this.ownsActiveClaim(owner, pending, signal)) {
-						this.uploadState.clearPendingNarRefresh(pending.id);
+						await this.uploadState.clearDeliveredNarRefresh(pending.id);
 					}
 					return { result: 'ignored' as const, wasActivated: false };
 				}
