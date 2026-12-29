@@ -7,10 +7,14 @@ import {
 } from '@cupboard/nix-store/scalars';
 import { type IsoTimestamp } from '@cupboard/protocol/scalars';
 import { type UploadId } from '@cupboard/protocol/upload';
-import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
-import { cacheScopeFromRow, type ResolvedCache } from '../db/cache.ts';
+import {
+	type CacheId,
+	cacheScopeFromRow,
+	type ResolvedCache
+} from '../db/cache.ts';
 import * as schema from '../db/schema.ts';
 
 import { type SchemaWriter, type ServerContext } from './context.ts';
@@ -27,6 +31,68 @@ export function inheritanceAcceptedBeforeDeletion(): SQL {
 	const queue = schema.attestationInheritances;
 	const deletion = schema.narInfoDeletions;
 	return sql`${queue.acceptedSequence} <= ${deletion.protectionCutoff} and (${queue.queuedSequence} <= ${deletion.protectionCutoff} or ${queue.acceptedExpiresAt} > ${deletion.protectionCapturedAt} or ${queue.commitStartedSequence} <= ${deletion.protectionCutoff})`;
+}
+
+/**
+Builds the queries that find a cache whose copy of a path and NAR may have
+attestations. They search the destination cache and every public cache. The
+last query finds a cache that still waits for its own inheritance. Its copy is
+not flagged yet, but it can gain attestations before the destination inherits.
+
+Each query selects a real column because this driver returns undefined for a
+projected SQL literal even when the query finds a row. The plan test imports
+this builder.
+*/
+export function attestedSourceQueries(
+	database: SchemaWriter,
+	destination: CacheId,
+	storePathHash: StorePathHash,
+	narHash: NixSha256HashString
+) {
+	const identity = schema.cacheIdentities;
+	const sourceIn = (
+		table:
+			| typeof schema.narInfos
+			| typeof schema.narInfoDeletions
+			| typeof schema.attestationInheritances,
+		flagged?: SQL
+	) => {
+		const publicIdentity = and(
+			eq(identity.id, table.cacheId),
+			eq(identity.access, 'public'),
+			isNull(identity.deletedAt)
+		);
+		const publicCache = database
+			.select({ id: identity.id })
+			.from(identity)
+			.where(publicIdentity);
+		const inEligibleCache = or(
+			eq(table.cacheId, destination),
+			exists(publicCache)
+		);
+
+		return database
+			.select({ cacheId: table.cacheId })
+			.from(table)
+			.where(
+				and(
+					eq(table.storePathHash, storePathHash),
+					eq(table.narHash, narHash),
+					flagged,
+					inEligibleCache
+				)
+			)
+			.limit(1);
+	};
+
+	return [
+		sourceIn(schema.narInfos, eq(schema.narInfos.hasAttestations, true)),
+		sourceIn(
+			schema.narInfoDeletions,
+			eq(schema.narInfoDeletions.hasAttestations, true)
+		),
+		sourceIn(schema.attestationInheritances)
+	] as const;
 }
 
 /**
@@ -385,6 +451,25 @@ export class ProtectedInheritanceService {
 			return { ...source, scope: undefined, queue };
 		}
 		return { ...source, scope: cacheScopeFromRow(identity), queue };
+	}
+
+	/**
+	Whether the path and NAR may have attestations in the destination cache or
+	in a public cache. It reads only this object's storage. A true result can be
+	wrong, because a path that was committed before the tenant recorded the flag
+	counts as attested.
+	*/
+	mayHaveAttestedSource(
+		destination: ResolvedCache,
+		storePathHash: StorePathHash,
+		narHash: NixSha256HashString
+	): boolean {
+		return attestedSourceQueries(
+			this.#context.db,
+			destination.id,
+			storePathHash,
+			narHash
+		).some((query) => query.get() !== undefined);
 	}
 
 	nextSource(

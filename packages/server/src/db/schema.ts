@@ -381,7 +381,12 @@ export const narInfos = sqliteTable(
 		buildInputsJson: text('build_inputs_json'),
 		// The version of the client's build-input algorithm that produced
 		// `build_inputs_json`. Null when no build inputs were recorded.
-		buildInputsVersion: integer('build_inputs_version')
+		buildInputsVersion: integer('build_inputs_version'),
+		// Whether this generation may have attestation references in D1. It is
+		// false only when no reference was ever reserved for the generation.
+		hasAttestations: integer('has_attestations', { mode: 'boolean' })
+			.notNull()
+			.default(true)
 	},
 	(table) => [
 		primaryKey({ columns: [table.cacheId, table.storePathHash] }),
@@ -689,7 +694,12 @@ export const narInfoDeletions = sqliteTable(
 		// entry as work until the deferral ends.
 		withdrawn: integer('withdrawn', { mode: 'boolean' })
 			.notNull()
-			.default(false)
+			.default(false),
+		// The value of the deleted narinfo row's `has_attestations`, or true when
+		// the deletion did not record it.
+		hasAttestations: integer('has_attestations', { mode: 'boolean' })
+			.notNull()
+			.default(true)
 	},
 	(table) => [
 		primaryKey({

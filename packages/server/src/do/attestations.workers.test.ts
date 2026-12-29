@@ -9,6 +9,7 @@ import {
 	type Sha256HexDigest,
 	sha256HexDigestSchema,
 	storePathHashSchema,
+	storePathSchema,
 	tenantIdSchema
 } from '@cupboard/nix-store/scalars';
 import { byCodeUnit } from '@cupboard/nix-store/store-path';
@@ -98,6 +99,7 @@ import {
 	interleaveBeforeInsert,
 	issueTokenForTenant,
 	loggedAtWarning,
+	markPathsAttested,
 	md5Etag,
 	namedCache,
 	narDigestHex,
@@ -152,6 +154,7 @@ import {
 	pathReadDemotionPendingKey
 } from './path-read-authority-service.ts';
 import {
+	attestedSourceQueries,
 	InheritanceCursor,
 	ProtectedInheritanceService
 } from './protected-inheritance-service.ts';
@@ -594,6 +597,7 @@ describe('attestation attach and reads', () => {
 							.bind(fixtureTenant, 'default')
 							.run();
 					}
+					await markPathsAttested(fixtureWorkerServer());
 					break;
 				}
 				case 'caches': {
@@ -1086,6 +1090,7 @@ describe('attestation attach and reads', () => {
 			fileSize: nar.narBytes.byteLength
 		});
 		await pushPathThroughTenant(fixtureTenant, token, metadata, nar);
+		await markPathsAttested(fixtureWorkerServer());
 		await pushPathThroughTenant(
 			fixtureTenant,
 			token,
@@ -1163,6 +1168,7 @@ describe('attestation attach and reads', () => {
 		const { token, metadata, nar } = await committedPathBundle();
 		const destination = namedCache('partly-inherited');
 		await putWorkerTestCache(token, destination);
+		await markPathsAttested(fixtureWorkerServer());
 		await pushPathThroughTenant(
 			fixtureTenant,
 			token,
@@ -1523,8 +1529,8 @@ describe('attestation attach and reads', () => {
 					method: 'attestation-inheritance',
 					durationMs: 'number',
 					...noCost,
-					rowsRead: 216,
-					rowsWritten: 16,
+					rowsRead: 219,
+					rowsWritten: 19,
 					d1Calls: 13,
 					d1RowsRead: 101,
 					d1RowsWritten: 18,
@@ -1572,8 +1578,8 @@ describe('attestation attach and reads', () => {
 		}).toStrictEqual({
 			cost: {
 				...noCost,
-				rowsRead: 90,
-				rowsWritten: 7,
+				rowsRead: 92,
+				rowsWritten: 8,
 				d1Calls: 7,
 				d1RowsRead: 64,
 				d1RowsWritten: 12,
@@ -1601,8 +1607,8 @@ describe('attestation attach and reads', () => {
 			state: 'every source has the bundle',
 			attached: 'sources',
 			cost: {
-				rowsRead: 142,
-				rowsWritten: 6,
+				rowsRead: 143,
+				rowsWritten: 7,
 				d1Calls: 9,
 				d1RowsRead: 77,
 				d1RowsWritten: 6,
@@ -1629,7 +1635,20 @@ describe('attestation attach and reads', () => {
 			const { token, sources, destination, metadata, nar } =
 				await pathInPublicCaches('five-public-sources', 5);
 			const bundle = sigstoreBundleBytes(narDigestHex(metadata.narHash));
-			if (attached !== 'none') {
+			if (attached === 'none') {
+				await runInDurableObject(fixtureWorkerServer(), (instance) => {
+					instance.context.db
+						.update(schema.narInfos)
+						.set({ hasAttestations: true })
+						.where(
+							eq(
+								schema.narInfos.storePathHash,
+								storePathHashSchema.parse(metadata.storePathHash)
+							)
+						)
+						.run();
+				});
+			} else {
 				for (const source of sources) {
 					await attachBundle(token, metadata.storePathHash, bundle, source);
 				}
@@ -1645,7 +1664,7 @@ describe('attestation attach and reads', () => {
 				await attachBundle(token, metadata.storePathHash, bundle, destination);
 			}
 
-			const drained = await drainInheritanceToCompletion(1);
+			const drained = await drainInheritanceToCompletion();
 			const list = await readFetch(
 				`/cache/${destination.name}/attestations/${metadata.storePathHash}`
 			);
@@ -1657,13 +1676,269 @@ describe('attestation attach and reads', () => {
 		}
 	);
 
+	it('commits a reused path without attestations and queues no inheritance', async () => {
+		const destination = namedCache('unattested-reuse');
+		const token = await initialiseViaWorker();
+		await putWorkerTestCache(token, destination);
+		const nar = await verifiableNar('unattested-reuse');
+		const metadata = uploadMetadata({
+			storePathHash: uniqueStorePathHash(),
+			narHash: nar.narHash,
+			narSize: nar.narSize,
+			fileHash: nar.fileHash,
+			fileSize: nar.narBytes.byteLength
+		});
+		await pushPathThroughTenant(fixtureTenant, token, metadata, nar);
+		await drainInheritance();
+		const capture = startCapture();
+		try {
+			await pushPathThroughTenant(
+				fixtureTenant,
+				token,
+				metadata,
+				nar,
+				destination
+			);
+		} finally {
+			capture.stop();
+		}
+		const commitRowsWritten = capture.logs
+			.filter(
+				(entry) =>
+					entry.message === 'method finished' &&
+					entry.properties.method === 'commit'
+			)
+			.map((entry) => entry.properties.rowsWritten);
+		const queuedByCommit = await queuedInheritances();
+		const drain = await drainInheritanceCost();
+
+		const queueing = await runInDurableObject(
+			fixtureWorkerServer(),
+			async (instance, state) => {
+				await state.storage.deleteAlarm();
+				let cost = noCost;
+				await withOperationCost(
+					'test-measurement',
+					() =>
+						attestationsFor(instance.context).queueInheritance(
+							resolvedCache(instance.context, destination),
+							metadata.storePathHash,
+							narInfoGenerationSchema.parse(0),
+							metadata.narHash
+						),
+					(recorded) => {
+						cost = recorded;
+					}
+				);
+
+				return {
+					cost,
+					isAlarmArmed: (await state.storage.getAlarm()) !== null
+				};
+			}
+		);
+
+		expect({
+			commitRowsWritten,
+			queuedByCommit,
+			drain,
+			queueing,
+			queued: await queuedInheritances()
+		}).toStrictEqual({
+			commitRowsWritten: [25],
+			queuedByCommit: [],
+			drain: { ...noCost, rowsRead: 3 },
+			queueing: { cost: { ...noCost, rowsRead: 6 }, isAlarmArmed: false },
+			queued: []
+		});
+	});
+
+	it.each<{
+		readonly source: string;
+		readonly table: 'narinfo' | 'deletion' | 'inheritance';
+		readonly cache: 'destination' | 'public' | 'private' | 'removed';
+		readonly hasAttestations: boolean;
+		readonly matchesNar: boolean;
+		readonly queues: boolean;
+	}>([
+		{
+			source: 'an attested path in a public cache',
+			table: 'narinfo',
+			cache: 'public',
+			hasAttestations: true,
+			matchesNar: true,
+			queues: true
+		},
+		{
+			source: 'an attested deletion in a public cache',
+			table: 'deletion',
+			cache: 'public',
+			hasAttestations: true,
+			matchesNar: true,
+			queues: true
+		},
+		{
+			source: 'an attested deletion in the same private cache',
+			table: 'deletion',
+			cache: 'destination',
+			hasAttestations: true,
+			matchesNar: true,
+			queues: true
+		},
+		{
+			source: 'a public cache that still waits for its own inheritance',
+			table: 'inheritance',
+			cache: 'public',
+			hasAttestations: false,
+			matchesNar: true,
+			queues: true
+		},
+		{
+			source: 'an unattested path in a public cache',
+			table: 'narinfo',
+			cache: 'public',
+			hasAttestations: false,
+			matchesNar: true,
+			queues: false
+		},
+		{
+			source: 'an unattested deletion in a public cache',
+			table: 'deletion',
+			cache: 'public',
+			hasAttestations: false,
+			matchesNar: true,
+			queues: false
+		},
+		{
+			source: 'an attested path in another private cache',
+			table: 'narinfo',
+			cache: 'private',
+			hasAttestations: true,
+			matchesNar: true,
+			queues: false
+		},
+		{
+			source: 'a private cache that still waits for its own inheritance',
+			table: 'inheritance',
+			cache: 'private',
+			hasAttestations: false,
+			matchesNar: true,
+			queues: false
+		},
+		{
+			source: 'an attested path in a removed public cache',
+			table: 'narinfo',
+			cache: 'removed',
+			hasAttestations: true,
+			matchesNar: true,
+			queues: false
+		},
+		{
+			source: 'an attested path with another NAR in a public cache',
+			table: 'narinfo',
+			cache: 'public',
+			hasAttestations: true,
+			matchesNar: false,
+			queues: false
+		}
+	])(
+		'decides whether a commit queues inheritance from $source: $queues',
+		async ({ table, cache, hasAttestations, matchesNar, queues }) => {
+			await initialiseViaWorker();
+			const storePathHash = storePathHashSchema.parse(uniqueStorePathHash());
+			const { narHash } = await verifiableNar('inheritance-decision');
+			const { narHash: otherNarHash } = await verifiableNar(
+				'inheritance-decision-other'
+			);
+			const generation = narInfoGenerationSchema.parse(1);
+
+			const decision = await runInDurableObject(
+				fixtureWorkerServer(),
+				async (instance, state) => {
+					const { context } = instance;
+					const destination = context.cacheRepository.resolveOrCreate(
+						namedCache('decision-destination'),
+						'private'
+					);
+					const source =
+						cache === 'destination'
+							? destination
+							: context.cacheRepository.resolveOrCreate(
+									namedCache('decision-source'),
+									cache === 'private' ? 'private' : 'public'
+								);
+					const now = isoTimestamp(new Date());
+					const path = {
+						cacheId: source.id,
+						storePathHash,
+						narHash: matchesNar ? narHash : otherNarHash
+					};
+
+					if (table === 'deletion') {
+						context.db
+							.insert(schema.narInfoDeletions)
+							.values({ ...path, createdAt: now, hasAttestations })
+							.run();
+					} else {
+						context.db
+							.insert(schema.narInfos)
+							.values({
+								...path,
+								storePath: storePathSchema.parse(
+									`/nix/store/${storePathHash}-decision`
+								),
+								narSize: 1,
+								referencesJson: '[]',
+								createdAt: now,
+								hasAttestations
+							})
+							.run();
+					}
+					if (table === 'inheritance') {
+						context.db
+							.insert(schema.attestationInheritances)
+							.values({ ...path, generation, notBefore: now })
+							.run();
+					}
+					if (cache === 'removed') {
+						context.db
+							.update(schema.cacheIdentities)
+							.set({ deletedAt: now })
+							.where(eq(schema.cacheIdentities.id, source.id))
+							.run();
+					}
+					await state.storage.deleteAlarm();
+					await attestationsFor(context).queueInheritance(
+						destination,
+						storePathHash,
+						generation,
+						narHash
+					);
+
+					return {
+						queued: context.db
+							.select({
+								storePathHash: schema.attestationInheritances.storePathHash
+							})
+							.from(schema.attestationInheritances)
+							.where(eq(schema.attestationInheritances.cacheId, destination.id))
+							.all(),
+						isAlarmArmed: (await state.storage.getAlarm()) !== null
+					};
+				}
+			);
+
+			expect(decision).toStrictEqual({
+				queued: queues ? [{ storePathHash }] : [],
+				isAlarmArmed: queues
+			});
+		}
+	);
+
 	it('continues at the next source when the row budget ends a pass', async () => {
 		const { digests } = await reusedPathWithTwoSources('row-budget');
 
-		const { passes } = await drainInheritanceToCompletion(
-			1,
-			underOneUnitOfWork
-		);
+		const { passes } = await drainInheritanceToCompletion(underOneUnitOfWork);
 		const references = await attestationReferenceRows();
 
 		// Each source takes one pass. The last pass finds that the destination
@@ -1755,6 +2030,172 @@ describe('attestation attach and reads', () => {
 				.toArray(),
 			queued: await queuedInheritances()
 		}).toStrictEqual({ pagesPerPosition: [16, 16, 9], queued: [] });
+	});
+
+	it('searches the source indexes to decide whether a path may inherit', async () => {
+		await initialiseViaWorker();
+		const { narHash } = await verifiableNar('inheritance-decision-plan');
+		const details = await runInDurableObject(
+			fixtureWorkerServer(),
+			(instance, state) => {
+				const { context } = instance;
+				const cache = context.cacheRepository.resolveOrCreate(
+					namedCache('decision-plan'),
+					'public'
+				);
+				const queries = attestedSourceQueries(
+					context.db,
+					cache.id,
+					storePathHashSchema.parse(uniqueStorePathHash()),
+					narHash
+				);
+
+				const planStep = z.object({ detail: z.string() });
+				const bindings = z.array(z.union([z.string(), z.number()]));
+
+				return queries.map((query) => {
+					const statement = query.toSQL();
+					const parameters = bindings.parse(statement.params);
+					const steps = state.storage.sql
+						.exec(`EXPLAIN QUERY PLAN ${statement.sql}`, ...parameters)
+						.toArray();
+
+					return steps.map((step) => planStep.parse(step).detail);
+				});
+			}
+		);
+
+		expect(details).toStrictEqual([
+			[
+				'SEARCH narinfo USING INDEX narinfo_inheritance_source_idx (store_path_hash=? AND nar_hash=?)',
+				'CORRELATED SCALAR SUBQUERY 1',
+				'SEARCH cache_identity USING INTEGER PRIMARY KEY (rowid=?)'
+			],
+			[
+				'SEARCH narinfo_deletion USING INDEX narinfo_deletion_inheritance_source_idx (store_path_hash=? AND nar_hash=?)',
+				'CORRELATED SCALAR SUBQUERY 1',
+				'SEARCH cache_identity USING INTEGER PRIMARY KEY (rowid=?)'
+			],
+			[
+				'SEARCH attestation_inheritance USING COVERING INDEX attestation_inheritance_path_nar_idx (store_path_hash=? AND nar_hash=?)',
+				'CORRELATED SCALAR SUBQUERY 1',
+				'SEARCH cache_identity USING INTEGER PRIMARY KEY (rowid=?)'
+			]
+		]);
+	});
+
+	it('flags the path when the write of its reference to D1 fails', async () => {
+		const { metadata, digest } = await committedPathBundle();
+		const committed = await attestationFlags();
+		const isRefused = await runInDurableObject(
+			fixtureWorkerServer(),
+			async (instance, state) => {
+				const context = new ServerContext(state, {
+					...instance.context.env,
+					CUPBOARD_DB: flakyD1(env.CUPBOARD_DB, {
+						failures: 1,
+						matches: (query) =>
+							query.startsWith('insert into "attestation_ref_storage"')
+					})
+				});
+
+				try {
+					await new AttestationCasService(context).reserveReferenceAndCharge(
+						{
+							cache: defaultCacheScope,
+							storePathHash: storePathHashSchema.parse(metadata.storePathHash),
+							generation: narInfoGenerationSchema.parse(0),
+							predicateType: predicateTypeSchema.parse(predicateType),
+							digest
+						},
+						1,
+						1
+					);
+
+					return false;
+				} catch {
+					return true;
+				}
+			}
+		);
+
+		expect({
+			committed,
+			isRefused,
+			references: await attestationReferenceRows(),
+			afterFailure: await attestationFlags()
+		}).toStrictEqual({
+			committed: { paths: [false], deletions: [] },
+			isRefused: true,
+			references: [],
+			afterFailure: { paths: [true], deletions: [] }
+		});
+	});
+
+	it('flags a destination that inherited and keeps the flag in its deletion', async () => {
+		const { destination, metadata } =
+			await reusedPathWithSourceBundle('inherited-flag');
+		const queued = await attestationFlags();
+		await drainInheritance();
+		const inherited = await attestationFlags();
+		await runInDurableObject(fixtureWorkerServer(), (instance) => {
+			const { context } = instance;
+			const cache = resolvedCache(context, destination);
+			const row = context.db
+				.select()
+				.from(schema.narInfos)
+				.where(eq(schema.narInfos.cacheId, cache.id))
+				.get();
+
+			if (row === undefined) {
+				throw new TypeError('The destination must have the path.');
+			}
+
+			// The caller can have read the row before an attach set the flag.
+			deletionQueueFor(context).removeNarInfoRow(context.db, {
+				...row,
+				hasAttestations: false
+			});
+		});
+
+		expect({
+			storePathHash: metadata.storePathHash,
+			queued,
+			inherited,
+			removed: await attestationFlags()
+		}).toStrictEqual({
+			storePathHash: metadata.storePathHash,
+			queued: { paths: [true, false], deletions: [] },
+			inherited: { paths: [true, true], deletions: [] },
+			removed: { paths: [true], deletions: [true] }
+		});
+	});
+
+	it('keeps an unattested path unflagged when it is deleted', async () => {
+		const { metadata } = await committedPathBundle();
+		const wasRemoved = await runInDurableObject(
+			fixtureWorkerServer(),
+			(instance) => {
+				const { context } = instance;
+				const row = context.db.select().from(schema.narInfos).get();
+
+				if (row === undefined) {
+					throw new TypeError('The path must be committed.');
+				}
+
+				return deletionQueueFor(context).removeNarInfoRow(context.db, row);
+			}
+		);
+
+		expect({
+			storePathHash: metadata.storePathHash,
+			wasRemoved,
+			flags: await attestationFlags()
+		}).toStrictEqual({
+			storePathHash: metadata.storePathHash,
+			wasRemoved: true,
+			flags: { paths: [], deletions: [false] }
+		});
 	});
 
 	it('inherits for the committed path, not for the identity in a batch entry', async () => {
@@ -5974,10 +6415,9 @@ async function drainInheritanceCost(
 	return cost;
 }
 
-// Drains the inheritance queue until `paths` paths have left it. Each pass runs
-// one second after the previous one, so a path that a pass put back is due.
+// Drains the inheritance queue until one path has left it. Each pass runs one
+// second after the previous one, so a path that a pass put back is due.
 async function drainInheritanceToCompletion(
-	paths: number,
 	drain: <T>(body: () => T) => T = asOneInvocation
 ): Promise<{
 	readonly passes: number;
@@ -5992,7 +6432,7 @@ async function drainInheritanceToCompletion(
 			'test-measurement',
 			async () => {
 				const service = attestationsFor(instance.context, () => clock.nowMs);
-				let remaining = paths;
+				let remaining = 1;
 
 				while (remaining > 0) {
 					const outcome = await drain(() =>
@@ -6071,7 +6511,7 @@ async function pathInPublicCaches(
 	for (const source of sources) {
 		await pushPathThroughTenant(fixtureTenant, token, metadata, nar, source);
 	}
-	await drainInheritanceToCompletion(sources.length);
+	await drainInheritance();
 
 	return { token, sources, destination, metadata, nar };
 }
@@ -6437,6 +6877,30 @@ async function queuedRetryCounts(): Promise<
 			.from(schema.attestationInheritances)
 			.all()
 	);
+}
+
+// The attestation flags of every path and queued deletion, in cache order.
+async function attestationFlags(): Promise<{
+	readonly paths: readonly boolean[];
+	readonly deletions: readonly boolean[];
+}> {
+	return runInDurableObject(fixtureWorkerServer(), (instance) => {
+		const { db } = instance.context;
+		const flagsOf = (
+			table: typeof schema.narInfos | typeof schema.narInfoDeletions
+		): boolean[] =>
+			db
+				.select({ hasAttestations: table.hasAttestations })
+				.from(table)
+				.orderBy(table.cacheId)
+				.all()
+				.map((row) => row.hasAttestations);
+
+		return {
+			paths: flagsOf(schema.narInfos),
+			deletions: flagsOf(schema.narInfoDeletions)
+		};
+	});
 }
 
 async function queuedInheritances(): Promise<

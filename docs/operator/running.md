@@ -823,6 +823,13 @@ receives `settled`. Durable cleanup queues publication repair and inheritance
 before removing its pending marker. Failed cleanup retries after ten minutes
 without another verification attempt.
 
+A commit queues inheritance only when the path may have attestations in the same
+cache or in a public cache of the tenant. A path that was committed before the
+tenant applied migration 0097 counts as one that may have attestations. An
+attestation that is attached to a source cache after the commit is inherited
+only if the commit queued inheritance and the queue has not read that source
+yet.
+
 Inheritance retries start after one minute and double up to one hour. When the
 CAS object of a source bundle is still being written, inheritance waits for it.
 The wait does not count as a failed attempt. Consecutive waits start at one

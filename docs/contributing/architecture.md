@@ -3320,13 +3320,21 @@ writer, and its contract migrations remove that compatibility. The tenant Worker
 upload is therefore the point after which a rollback can't recover: after an
 object contracts its SQLite schema, complete the deployment to recover.
 
-Every earlier build refuses a tenant that has applied migration 0084, 0085 or
-0088, because the migrator records each with the `verified-contraction` state.
-The [root incarnations][root-incarnations] section explains 0084 and 0085. After
-0088, the narinfo insert barrier marks paths that nothing retains, and the
-empty-cache guard of an earlier build counts any marked path with a narinfo row,
-so that build could empty a cache whose roots were all removed. See [collection
-scans][collection-scans].
+Every earlier build refuses a tenant that has applied migration 0084, 0085, 0088
+or 0097, because the migrator records each with the `verified-contraction`
+state. The [root incarnations][root-incarnations] section explains 0084
+and 0085. After 0088, the narinfo insert barrier marks paths that nothing
+retains, and the empty-cache guard of an earlier build counts any marked path
+with a narinfo row, so that build could empty a cache whose roots were all
+removed. See [collection scans][collection-scans].
+
+Migration 0097 adds a `has_attestations` column to `narinfo` and
+`narinfo_deletion`. A commit queues attestation inheritance for a path only when
+one of these rows shows that a source cache may have attestations for the same
+store path and NAR, or when a source cache still waits for its own inheritance
+of them. The tenant object sets the column before it files an attestation
+reference in D1. An earlier build files references without setting it, and a
+later commit would then not inherit those attestations.
 
 Migration 0096 replaced the tenant table `retention_grace_by_deadline` with the
 index `retention_grace_cache_deadline_idx` on `retention_grace`. Releases up to

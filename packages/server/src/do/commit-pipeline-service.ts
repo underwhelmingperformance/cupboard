@@ -2949,7 +2949,8 @@ export class CommitPipelineService {
 				generation,
 				signatureGeneration,
 				createdAt: isoTimestamp(now),
-				retentionEpoch: input.retentionEpoch
+				retentionEpoch: input.retentionEpoch,
+				hasAttestations: false
 			};
 			input.queueCleanup(tx, row, chargeDeadline);
 			return { lost: current, row, chargeDeadline };
@@ -3013,7 +3014,8 @@ export class CommitPipelineService {
 					generation,
 					signatureGeneration,
 					retentionEpoch,
-					createdAt: now
+					createdAt: now,
+					hasAttestations: false
 				} satisfies typeof schema.narInfos.$inferInsert)
 				.onConflictDoNothing()
 				.returning()

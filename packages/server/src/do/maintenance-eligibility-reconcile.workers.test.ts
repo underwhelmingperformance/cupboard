@@ -29,6 +29,7 @@ import {
 	putNarBytes,
 	resetTestServer,
 	resolvedCache,
+	testBase,
 	uploadMetadata,
 	verifiableNar,
 	withoutAlarmArming
@@ -184,7 +185,7 @@ describe('maintenance reconcile', () => {
 				tenant: fixtureTenant,
 				nextWakeAt: wakeImmediately,
 				advancedOffStale: true,
-				inheritance: [{ storePathHash: metadata.storePathHash, generation: 0 }]
+				inheritance: []
 			});
 		});
 	});
@@ -305,12 +306,9 @@ describe('coalesced maintenance reconcile', () => {
 				inheritance
 			}).toStrictEqual({
 				status: 'committed',
-				nextWakeAt: wakeImmediately,
+				nextWakeAt: isoTimestamp(testBase),
 				advancedOffStale: true,
-				inheritance: [
-					{ storePathHash: 'a'.repeat(32), generation: 0 },
-					{ storePathHash: 'b'.repeat(32), generation: 0 }
-				]
+				inheritance: []
 			});
 		});
 	});

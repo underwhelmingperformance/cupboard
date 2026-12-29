@@ -2288,7 +2288,8 @@ export class AttestationsService {
 
 	/**
 	Queues a committed path for attestation inheritance and arms the alarm
-	that drains the queue. The commit does not wait for inheritance.
+	that drains the queue. The commit does not wait for inheritance. A path is
+	not queued when no source cache can have attestations for it.
 	*/
 	async queueInheritance(
 		cache: ResolvedCache,
@@ -2304,6 +2305,14 @@ export class AttestationsService {
 			return;
 		}
 
+		const protectedInheritance = new ProtectedInheritanceService(this.#context);
+
+		if (
+			!protectedInheritance.mayHaveAttestedSource(cache, storePathHash, narHash)
+		) {
+			return;
+		}
+
 		const now = this.#now();
 		const notBefore = isoTimestamp(new Date(now));
 		this.#context.db.transaction((tx) => {
@@ -2314,10 +2323,7 @@ export class AttestationsService {
 					generation,
 					narHash,
 					notBefore,
-					...new ProtectedInheritanceService(this.#context).workFacts(
-						tx,
-						uploadId
-					)
+					...protectedInheritance.workFacts(tx, uploadId)
 				})
 				.onConflictDoNothing()
 				.run();

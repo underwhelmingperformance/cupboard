@@ -96,6 +96,7 @@ import m0093 from './0093_webhook_access_keys.sql';
 import m0094 from './0094_github_webhook_deliveries.sql';
 import m0095 from './0095_prune_write_indexes.sql';
 import m0096 from './0096_trim_grace_and_signature_indexes.sql';
+import m0097 from './0097_narinfo_has_attestations.sql';
 
 export default {
 	journal,
@@ -196,6 +197,7 @@ export default {
 		m0093,
 		m0094,
 		m0095,
-		m0096
+		m0096,
+		m0097
 	}
 };

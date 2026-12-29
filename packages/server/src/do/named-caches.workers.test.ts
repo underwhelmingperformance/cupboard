@@ -130,7 +130,7 @@ async function seedCollectablePaths(
 		});
 		const database = drizzle(state.storage, { schema: { narInfos } });
 
-		for (const batch of chunk(rows, 8)) {
+		for (const batch of chunk(rows, 7)) {
 			database.insert(narInfos).values(batch).run();
 		}
 	});
