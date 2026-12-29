@@ -213,6 +213,7 @@ import {
 import { serverRefusal } from '../server-refusal.ts';
 
 import {
+	armAlarmForEarliest,
 	armAlarmNoLaterThan,
 	type MaintenanceProgress,
 	MaintenanceRetrySchedule,
@@ -233,7 +234,10 @@ import {
 import { localMigrationBudget } from './bounded-migration.ts';
 import { BuildInputsService } from './build-inputs-service.ts';
 import { maxOutgoingConnections } from './bulk.ts';
-import { CacheAdminService } from './cache-admin-service.ts';
+import {
+	CacheAdminService,
+	managedRetirementEntryPrefix
+} from './cache-admin-service.ts';
 import { CacheListingProjection } from './cache-listing-projection.ts';
 import { CachePurgeQueueService } from './cache-purge-queue-service.ts';
 import { CachePurgeRetryPolicy } from './cache-purge-retry.ts';
@@ -511,6 +515,17 @@ interface MaintenancePass {
 	readonly run: () => Promise<MaintenanceProgress>;
 }
 
+// Resume after the pass that the previous alarm ran. An unrecognised or absent
+// cursor starts at the first pass.
+function maintenancePassStart(
+	passes: readonly MaintenancePass[],
+	previous: string | undefined
+): number {
+	const index = passes.findIndex((pass) => pass.key === previous);
+
+	return index === -1 ? 0 : (index + 1) % passes.length;
+}
+
 // Adapts a pass whose work is either ready now or absent.
 function readyWhen(
 	hasWork: () => Promise<boolean>
@@ -688,6 +703,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	private readonly offboarding: OffboardingService;
 	private readonly maintenanceEligibility: MaintenanceEligibilityService;
 	private readonly maintenanceRetry: MaintenanceRetrySchedule;
+	private readonly commitReuseGrants: CommitReuseGrantsService;
 	private readonly localStepRun: LocalStepRun;
 	private readonly localSchemaRun: LocalSchemaRun;
 	readonly context: ServerContext;
@@ -701,6 +717,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		super(ctx, env);
 		this.context = new ServerContext(ctx, env);
 		this.maintenanceRetry = new MaintenanceRetrySchedule(ctx.storage);
+		this.commitReuseGrants = new CommitReuseGrantsService(ctx.storage);
 		this.localStepRun = new LocalStepRun(this.context);
 		this.localSchemaRun = new LocalSchemaRun(this.context);
 		this.cacheListingProjection = new CacheListingProjection(this.context);
@@ -1395,7 +1412,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			new Date()
 		).getTime();
 
-		await new CommitReuseGrantsService(this.ctx.storage).save(
+		await this.commitReuseGrants.save(
 			sessionId,
 			authenticatedUntil,
 			principalGrants(principal),
@@ -1419,7 +1436,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			hasNegotiatedCredit,
 			Date.now()
 		);
-		await this.armCommitSocketClose();
+		await armAlarmForEarliest(this.ctx.storage, [this.nextCommitSocketClose()]);
 
 		// Advertise optional operations on the upgrade response. The credit token
 		// includes the opening grant so a negotiated client can commit immediately.
@@ -1453,45 +1470,34 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		}
 	}
 
-	// Arms the shared Durable Object alarm for the earliest access-token or idle
-	// deadline. Every authenticated session has a token deadline. A paced session
-	// also has an idle deadline so the alarm can reclaim its unused credit.
-	private async armCommitSocketClose(): Promise<void> {
+	// The earliest access-token or idle deadline of the open commit sessions.
+	// Every authenticated session has a token deadline. A paced session also has
+	// an idle deadline so the alarm can reclaim its unused credit.
+	private nextCommitSocketClose(): number | undefined {
 		const sockets = this.ctx.getWebSockets();
 		const authenticationExpiry = this.commitCredit.nextAuthenticationExpiry();
 		const idleExpiry = hasPacedSession(sockets)
 			? Date.now() + commitSocketIdleMs
 			: undefined;
-		let nextClose = authenticationExpiry;
 
-		if (
-			idleExpiry !== undefined &&
-			(nextClose === undefined || idleExpiry < nextClose)
-		) {
-			nextClose = idleExpiry;
+		if (authenticationExpiry === undefined || idleExpiry === undefined) {
+			return authenticationExpiry ?? idleExpiry;
 		}
 
-		if (nextClose === undefined) {
-			return;
-		}
-
-		await armAlarmNoLaterThan(this.ctx.storage, nextClose);
+		return Math.min(authenticationExpiry, idleExpiry);
 	}
 
 	private async sessionReuseAuthority(
 		cache: ResolvedCache,
 		attachment: CommitSessionAttachment
 	): Promise<ReuseAuthority> {
-		const grants = await new CommitReuseGrantsService(this.ctx.storage).read(
-			attachment,
-			Date.now()
-		);
+		const grants = await this.commitReuseGrants.read(attachment, Date.now());
 
 		return this.reuseLookup.reuseAuthority(cache.scope, grants);
 	}
 
 	private async clearClosedSessionReuseGrants(): Promise<void> {
-		const store = new CommitReuseGrantsService(this.ctx.storage);
+		const store = this.commitReuseGrants;
 
 		for (const socket of this.ctx.getWebSockets()) {
 			const attachment = readCommitSessionAttachment(socket);
@@ -1523,7 +1529,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			// protocol error, so close with 1002.
 			this.commitCredit.closeSession(sessionId, Date.now());
 			socket.close(1002, 'commit credit exceeded');
-			await new CommitReuseGrantsService(this.ctx.storage).clear(attachment);
+			await this.commitReuseGrants.clear(attachment);
 			return;
 		}
 
@@ -1532,7 +1538,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			// close code 1013 so the client reconnects and negotiates again.
 			this.commitCredit.closeSession(sessionId, Date.now());
 			socket.close(1013, 'too many unpaced commit sessions');
-			await new CommitReuseGrantsService(this.ctx.storage).clear(attachment);
+			await this.commitReuseGrants.clear(attachment);
 			return;
 		}
 
@@ -1628,10 +1634,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		}
 		let grants: AccessClaims['grants'];
 		try {
-			grants = await new CommitReuseGrantsService(this.ctx.storage).read(
-				attachment,
-				Date.now()
-			);
+			grants = await this.commitReuseGrants.read(attachment, Date.now());
 		} catch (error) {
 			const unavailable = new CommitSessionGrantsUnavailableError(error);
 			rootLogger().error('commit session grants could not be read', {
@@ -3376,9 +3379,13 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	private async clearGarbageContinuation(
 		continuation: GarbageCollectionContinuation
 	): Promise<void> {
-		const pending = parseGarbageCollectionContinuations(
-			await this.ctx.storage.get(gcContinuationKey)
-		);
+		const stored = await this.ctx.storage.get(gcContinuationKey);
+
+		if (stored === undefined) {
+			return;
+		}
+
+		const pending = parseGarbageCollectionContinuations(stored);
 		const remaining =
 			continuation.scope === 'tenant'
 				? []
@@ -3493,7 +3500,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			return 'stalled';
 		}
 
-		await this.ctx.storage.setAlarm(Date.now());
+		await armAlarmNoLaterThan(this.ctx.storage, Date.now());
 
 		return 'progressed';
 	}
@@ -3523,7 +3530,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	// Use this alarm when a verification queue request is lost. At the deadline,
 	// resolve a bounded set of reuse rows that need no decoding, then request the
 	// queue again. Fresh NAR decoding must stay off the Durable Object.
-	// {@link armVerifyBackstopAlarm} handles a deadline that has not arrived.
+	// {@link renewOwnedDeadlines} handles a deadline that has not arrived.
 	private async resumeVerifyBackstop(backstopLogger: Logger): Promise<void> {
 		const dueAt = new UploadRetrySchedule(this.context).freshAt(
 			this.commitPipeline.runningUploads()
@@ -3626,8 +3633,12 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 
 	private async armUploadRetries(): Promise<void> {
 		const schedule = new UploadRetrySchedule(this.context);
+		// Read the marker before the schedule. A read between the schedule and
+		// the delete would let another request store a deadline that this call
+		// then deletes.
+		const stored = await this.ctx.storage.get(verifyBackstopKey);
 		const freshAt = schedule.freshAt(this.commitPipeline.runningUploads());
-		if (freshAt === undefined) {
+		if (freshAt === undefined && stored !== undefined) {
 			await this.ctx.storage.delete(verifyBackstopKey);
 		}
 		if (freshAt !== undefined) {
@@ -3709,7 +3720,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			return 'stalled';
 		}
 
-		await this.ctx.storage.setAlarm(now);
+		await armAlarmNoLaterThan(this.ctx.storage, Date.now());
 
 		return 'progressed';
 	}
@@ -3774,9 +3785,11 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			},
 			{
 				key: 'managed-retirement',
-				workAt: readyWhen(() => this.cacheAdmin.hasPendingManagedRetirement()),
+				workAt: readyWhen(() => this.hasManagedRetirementEntry()),
 				run: async () => {
 					await this.cacheAdmin.resumeManagedRetirement();
+					// Deletes the retirement cursor when no entry is left.
+					await this.cacheAdmin.hasPendingManagedRetirement();
 					return 'progressed';
 				}
 			},
@@ -3906,7 +3919,11 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	*/
 	private async runOneMaintenancePass(logger: Logger): Promise<void> {
 		const passes = this.maintenancePasses(logger);
-		const start = await this.maintenancePassStart(passes);
+		const previous = await this.ctx.storage.get<string>(
+			maintenancePassCursorKey
+		);
+		const start = maintenancePassStart(passes, previous);
+		let retryAt: number | undefined;
 
 		for (const pass of [...passes.slice(start), ...passes.slice(0, start)]) {
 			const now = Date.now();
@@ -3916,7 +3933,10 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				continue;
 			}
 
-			await this.ctx.storage.put(maintenancePassCursorKey, pass.key);
+			if (pass.key !== previous) {
+				await this.ctx.storage.put(maintenancePassCursorKey, pass.key);
+			}
+
 			// Deployed Workers advance `Date.now()` only at I/O, so `durationMs`
 			// measures the time across the pass's I/O waits and excludes
 			// synchronous execution. A pass without I/O reports 0.
@@ -3935,11 +3955,18 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 						);
 					})
 			);
-			await this.recordMaintenanceProgress(pass.key, progress);
+			retryAt = await this.maintenanceRetry.record(
+				pass.key,
+				progress,
+				Date.now()
+			);
 			break;
 		}
 
-		await this.armForMaintenancePasses(passes);
+		await armAlarmForEarliest(this.ctx.storage, [
+			retryAt,
+			await this.nextMaintenancePassAt(passes)
+		]);
 	}
 
 	// A pass that stalled waits out its retry deadline and arms the alarm for it,
@@ -3949,25 +3976,12 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		key: MaintenancePassKey,
 		progress: MaintenanceProgress
 	): Promise<void> {
-		const now = Date.now();
-		await this.maintenanceRetry.record(key, progress, now);
-
-		if (progress === 'stalled') {
-			await armAlarmNoLaterThan(this.ctx.storage, now + noProgressRetryMs);
-		}
-	}
-
-	// Resume after the pass the previous alarm ran. An unrecognised or absent
-	// cursor starts at the first pass.
-	private async maintenancePassStart(
-		passes: readonly MaintenancePass[]
-	): Promise<number> {
-		const previous = await this.ctx.storage.get<string>(
-			maintenancePassCursorKey
+		const retryAt = await this.maintenanceRetry.record(
+			key,
+			progress,
+			Date.now()
 		);
-		const index = passes.findIndex((pass) => pass.key === previous);
-
-		return index === -1 ? 0 : (index + 1) % passes.length;
+		await armAlarmForEarliest(this.ctx.storage, [retryAt]);
 	}
 
 	// Returns when a pass with work may run. A pass without a retry deadline may
@@ -3989,16 +4003,16 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 	}
 
 	/**
-	Arms the shared alarm for the earliest maintenance pass that has work.
+	When the earliest maintenance pass that has work is due.
 
 	Durable Object storage holds one alarm. Delivery clears that deadline, so
 	a later deadline is not retained when an earlier alarm fires. Recompute the
 	next wake from the durable retry records after every handler. A pass that
 	is ready now takes precedence over every future deadline.
 	*/
-	private async armForMaintenancePasses(
+	private async nextMaintenancePassAt(
 		passes: readonly MaintenancePass[]
-	): Promise<void> {
+	): Promise<number | undefined> {
 		const now = Date.now();
 		let earliest: number | undefined;
 
@@ -4016,27 +4030,51 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			}
 		}
 
-		if (earliest !== undefined) {
-			await armAlarmNoLaterThan(this.ctx.storage, earliest);
-		}
+		return earliest;
 	}
 
-	// Preserve a future backstop deadline on every alarm. This uses durable
-	// storage and does not consume a maintenance pass turn.
-	private async armVerifyBackstopAlarm(): Promise<void> {
+	// The future backstop deadline. A deadline that has passed is work for the
+	// `verify-backstop` pass.
+	private async nextVerifyBackstopAt(): Promise<number | undefined> {
 		const dueAt = await this.ctx.storage.get<number>(verifyBackstopKey);
 
-		if (dueAt === undefined || Date.now() >= dueAt) {
-			return;
-		}
+		return dueAt === undefined || Date.now() >= dueAt ? undefined : dueAt;
+	}
 
-		await armAlarmNoLaterThan(this.ctx.storage, dueAt);
+	// Runs the work that every alarm does before its maintenance pass, then arms
+	// the alarm for the deadlines that no maintenance pass reports as work.
+	private async renewOwnedDeadlines(): Promise<void> {
+		await this.uploadState.migratePendingNarRefreshMarkers();
+		const now = Date.now();
+		this.commitCredit.closeExpiredSessions(now);
+		this.commitCredit.closeIdleSessions(now, () =>
+			this.uploadState.sessionsAwaitingVerdict()
+		);
+		await this.verification.expirePublications(rootLogger());
+		await this.clearClosedSessionReuseGrants();
+		await armAlarmForEarliest(this.ctx.storage, [
+			await this.commitReuseGrants.cleanupExpired(now),
+			this.nextCommitSocketClose(),
+			await this.nextVerifyBackstopAt()
+		]);
 	}
 
 	private async isVerifyBackstopDue(): Promise<boolean> {
 		const dueAt = await this.ctx.storage.get<number>(verifyBackstopKey);
 
 		return dueAt !== undefined && Date.now() >= dueAt;
+	}
+
+	// Every alarm checks every pass for work, so this check must not write.
+	// `hasPendingManagedRetirement` deletes the retirement cursor when it finds
+	// no entry.
+	private async hasManagedRetirementEntry(): Promise<boolean> {
+		const entries = await this.ctx.storage.list({
+			prefix: managedRetirementEntryPrefix,
+			limit: 1
+		});
+
+		return entries.size > 0;
 	}
 
 	private async hasGarbageCollectionContinuation(): Promise<boolean> {
@@ -4271,7 +4309,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 				Date.now()
 			)
 		) {
-			await new CommitReuseGrantsService(this.ctx.storage).clear(attachment);
+			await this.commitReuseGrants.clear(attachment);
 			return;
 		}
 
@@ -4607,7 +4645,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		socket.close();
 
 		if (attachment !== undefined) {
-			await new CommitReuseGrantsService(this.ctx.storage).clear(attachment);
+			await this.commitReuseGrants.clear(attachment);
 		}
 	}
 
@@ -4617,7 +4655,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		socket.close(1011, 'socket error');
 
 		if (attachment !== undefined) {
-			await new CommitReuseGrantsService(this.ctx.storage).clear(attachment);
+			await this.commitReuseGrants.clear(attachment);
 		}
 	}
 
@@ -4662,17 +4700,11 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			return;
 		}
 		const logger = rootLogger().with({ trigger: 'alarm' });
-		await this.uploadState.migratePendingNarRefreshMarkers();
-		const now = Date.now();
-		this.commitCredit.closeExpiredSessions(now);
-		this.commitCredit.closeIdleSessions(now, () =>
-			this.uploadState.sessionsAwaitingVerdict()
-		);
-		await this.verification.expirePublications(rootLogger());
-		await this.clearClosedSessionReuseGrants();
-		await new CommitReuseGrantsService(this.ctx.storage).cleanupExpired(now);
-		await this.armCommitSocketClose();
-		await this.armVerifyBackstopAlarm();
+
+		// Delivery cleared the stored deadline. Arm the owned deadlines before the
+		// purge and the pass call other services, so that they stay stored if
+		// every retry of this handler fails during those calls.
+		await this.renewOwnedDeadlines();
 		await new CachePurgeQueueService(
 			this.context,
 			this.cachePurgeRetry
@@ -4711,7 +4743,7 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 		);
 
 		if (await this.cacheAdmin.hasPendingTeardown()) {
-			await this.ctx.storage.setAlarm(Date.now());
+			await armAlarmNoLaterThan(this.ctx.storage, Date.now());
 		}
 	}
 
