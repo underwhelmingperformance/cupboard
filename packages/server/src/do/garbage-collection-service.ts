@@ -304,17 +304,20 @@ interface MarkEdge extends EdgePosition {
 }
 
 /**
-The edges of a narinfo row as store-path hashes. The value is `too-many` when
-the row has more edges than the reader accepts, and `invalid` when its stored
-columns are not lists of store path basenames.
+The edges of a narinfo row as store-path hashes. The value has kind `too-many`
+with the row's edge count when the row has more edges than the reader accepts,
+and is `invalid` when its stored columns are not lists of store path basenames.
 */
 type EdgeList =
-	| 'too-many'
 	| 'invalid'
+	| { readonly kind: 'too-many'; readonly edgeCount: number }
 	| {
+			readonly kind: 'edges';
 			readonly references: readonly StorePathHash[];
 			readonly buildInputs: readonly StorePathHash[];
 	  };
+
+type ResolvedEdgeList = Extract<EdgeList, { readonly kind: 'edges' }>;
 
 interface MarkWalkPosition {
 	markStorePathHash: StorePathHash | undefined;
@@ -1071,7 +1074,10 @@ export class GarbageCollectionService {
 				}
 
 				if (row.referencesJson === null) {
-					lists.set(row.storePathHash, 'too-many');
+					lists.set(row.storePathHash, {
+						kind: 'too-many',
+						edgeCount: row.edgeCount
+					});
 					continue;
 				}
 
@@ -1085,7 +1091,7 @@ export class GarbageCollectionService {
 					row.storePathHash,
 					references === undefined || buildInputs === undefined
 						? 'invalid'
-						: { references, buildInputs }
+						: { kind: 'edges', references, buildInputs }
 				);
 			}
 		}
@@ -1254,8 +1260,8 @@ export class GarbageCollectionService {
 			const edges = lists.get(storePathHash);
 
 			if (
-				edges === 'too-many' ||
 				edges === 'invalid' ||
+				edges?.kind === 'too-many' ||
 				references.length + buildInputs.length >= maxEdgesPerMarkStep
 			) {
 				break;
@@ -1500,6 +1506,33 @@ export class GarbageCollectionService {
 		});
 	}
 
+	private resolveInMemoryEdges(
+		cache: ResolvedCache,
+		storePathHash: StorePathHash,
+		listed: EdgeList | undefined,
+		remainingEdges: number
+	): ResolvedEdgeList | undefined {
+		if (listed === undefined || listed === 'invalid') {
+			return undefined;
+		}
+
+		if (listed.kind === 'edges') {
+			return listed;
+		}
+
+		if (listed.edgeCount > remainingEdges) {
+			return undefined;
+		}
+
+		const full = this.readEdgeLists(cache, [storePathHash], remainingEdges).get(
+			storePathHash
+		);
+
+		return full === undefined || full === 'invalid' || full.kind !== 'edges'
+			? undefined
+			: full;
+	}
+
 	/**
 	Selects the paths of the cache that nothing retains, or returns undefined
 	when memory is the wrong place to decide them: the cache has too many
@@ -1553,21 +1586,14 @@ export class GarbageCollectionService {
 			const lists = this.readEdgeLists(cache, page, maxEdgesPerMarkStep);
 
 			for (const storePathHash of page) {
-				const listed = lists.get(storePathHash);
-				const edges =
-					listed === 'too-many'
-						? this.readEdgeLists(
-								cache,
-								[storePathHash],
-								Number.MAX_SAFE_INTEGER
-							).get(storePathHash)
-						: listed;
+				const edges = this.resolveInMemoryEdges(
+					cache,
+					storePathHash,
+					lists.get(storePathHash),
+					maxInMemoryEdges - edgeCount
+				);
 
-				if (
-					edges === undefined ||
-					edges === 'too-many' ||
-					edges === 'invalid'
-				) {
+				if (edges === undefined) {
 					return undefined;
 				}
 
