@@ -1,6 +1,8 @@
 import { startCapture } from '@cupboard/logger/testing';
 import {
+	type GraceSeconds,
 	graceSecondsSchema,
+	narInfoGenerationSchema,
 	rootNameSchema,
 	storePathHashSchema,
 	storePathSchema
@@ -12,7 +14,7 @@ import {
 	uploadNegotiateResponseSchema
 } from '@cupboard/protocol/upload';
 import { runInDurableObject } from 'cloudflare:test';
-import { eq } from 'drizzle-orm';
+import { eq, type SQL, sql } from 'drizzle-orm';
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,6 +26,7 @@ import {
 	defaultCache,
 	initialise,
 	narBytes,
+	narInfoGeneration,
 	putNarBytes,
 	removeRoot,
 	resetTestServer,
@@ -191,13 +194,15 @@ async function seedRunRootTargets(token: string, count: number): Promise<void> {
 	});
 }
 
-async function setDefaultCacheGrace(): Promise<void> {
+async function setDefaultCacheGrace(
+	graceSeconds: GraceSeconds | SQL = graceSecondsSchema.parse(3600)
+): Promise<void> {
 	await runInDurableObject(currentServer(), (instance) => {
 		const cache = resolvedCache(instance.context, defaultCache());
 
 		instance.context.db
 			.update(schema.cacheIdentities)
-			.set({ graceSeconds: graceSecondsSchema.parse(3600) })
+			.set({ graceSeconds })
 			.where(eq(schema.cacheIdentities.id, cache.id))
 			.run();
 	});
@@ -524,6 +529,38 @@ describe('run root lifecycle', () => {
 			},
 			targets: [],
 			narInfoHashes: []
+		});
+	});
+
+	it('keeps a path until the grace captured at negotiation ends when its run root is removed first', async () => {
+		const token = await initialise();
+		await setDefaultCacheGrace();
+		const path = uploadMetadata({
+			fileSize: narBytes.byteLength,
+			name: 'graced',
+			storePathHash: 'a'.repeat(32)
+		});
+		await pushWithRoot(token, path, runRoot);
+
+		// The release of the root's targets reads the cache's current grace, which
+		// is now unset. Only the deadline stored by the commit keeps the path.
+		await setDefaultCacheGrace(sql`null`);
+		await removeRoot(token, 'ci/run-1');
+		vi.setSystemTime(new Date(testBase.getTime() + 30 * 60 * 1000));
+		await runGcResult();
+		const duringGrace = await narInfoGeneration(path.storePathHash);
+		vi.setSystemTime(new Date(testBase.getTime() + 3 * 3600 * 1000));
+		await runGcResult();
+		const afterGrace = await narInfoGeneration(path.storePathHash);
+
+		expect({
+			targets: await rootTargetRows(),
+			duringGrace,
+			afterGrace
+		}).toStrictEqual({
+			targets: [],
+			duringGrace: narInfoGenerationSchema.parse(0),
+			afterGrace: undefined
 		});
 	});
 
