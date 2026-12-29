@@ -574,8 +574,8 @@ describe('maintenance pass cost', () => {
 			smallBacklogCost: smallBacklog.rowsRead,
 			largeBacklogCost: largeBacklog.rowsRead
 		}).toStrictEqual({
-			smallBacklogCost: 342,
-			largeBacklogCost: 342
+			smallBacklogCost: 323,
+			largeBacklogCost: 323
 		});
 	});
 });

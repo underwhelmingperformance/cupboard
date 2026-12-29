@@ -31,9 +31,10 @@ when a cache needs a new collection scan.
 Triggers set `inputs_changed` on each write that can change which paths a
 scan keeps: to narinfos, root targets, grace rows, uploads in flight, cache
 closes and the grace-managed mark. Root and grace deadlines have no
-trigger; a pass reads them directly. A new scan clears the flag because
-it reads every input as it is then. The scan clears the flag again after
-its own writes, if the flag was clear when the invocation started. Only a
+trigger; a pass reads them directly. The invocation that starts a scan
+clears the flag, because the scan reads every input as it is then. A later
+invocation of the scan clears the flag that its own writes set, if the flag
+was clear when the invocation started. Only a
 deleted cache with nothing left to collect has no row, and the tenant-wide
 sweep does not visit it.
 */
@@ -196,8 +197,20 @@ export class GarbageCollectionInputs {
 		this.write(cache, { inputsChanged: false });
 	}
 
-	recordCompletion(cache: ResolvedCache, completedAt: IsoTimestamp): void {
-		this.write(cache, { scanCompletedAt: completedAt });
+	/**
+	Records when a scan of the cache completed. `shouldClearChanged` also clears the
+	input flag, in the same row write, for a scan that has accounted for every
+	change.
+	*/
+	recordCompletion(
+		cache: ResolvedCache,
+		completedAt: IsoTimestamp,
+		{ shouldClearChanged }: { readonly shouldClearChanged: boolean }
+	): void {
+		this.write(cache, {
+			...(shouldClearChanged && { inputsChanged: false }),
+			scanCompletedAt: completedAt
+		});
 	}
 
 	/**

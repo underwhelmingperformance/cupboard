@@ -411,16 +411,36 @@ the root again.
 
 ### Collection scans
 
-A collection scan decides which paths of one cache to keep. The scan row in
-`garbage_collection_scan` records its phase and cursor, so a scan continues
-across invocations. The `expire-roots` and `expire-grace` phases remove expired
-roots and passed grace deadlines, and then delete the marks and frontier that an
-earlier scan left. The `roots` and `grace` phases queue every root target and
-grace path in `garbage_collection_frontier`. The `mark` phase takes one path at
-a time from the frontier, records it in `garbage_collection_mark`, and queues
-the paths that its narinfo row refers to. The `collect` phase deletes the
-narinfo rows without a mark, and the `clear` phase deletes the scan's marks and
-frontier.
+A collection scan decides which paths of one cache to keep. The `expire-roots`
+and `expire-grace` phases remove expired roots and passed grace deadlines, and
+then delete the marks and frontier that an earlier scan left. The scan then
+decides the cache in memory when it can, and otherwise in resumable phases.
+
+A scan in memory reads the cache's narinfo rows, follows the edges of the
+retained paths in JavaScript, and deletes the paths that it did not reach. When
+it deletes nothing, it writes only the cache's row in
+`garbage_collection_input`. The whole scan is one synchronous step. No request
+can write to the cache during it, so it needs no write barrier, and it does not
+stop when the row budget is spent. Limits on the size of the cache bound the
+step: at most 20,000 paths, 1,000,000 references and build inputs of retained
+paths, and 2,000 paths to delete. A pass whose earlier work has already spent
+the row budget does not start one.
+
+A cache over one of these limits, or with stored edges that are not valid, goes
+to the resumable phases. The scan row in `garbage_collection_scan` records the
+phase and cursor, so the scan continues across invocations. The row also records
+a scan whose expiry phases do not finish in one invocation, and the next
+invocation can still decide that cache in memory. The `roots` and `grace` phases
+queue every root target and grace path in `garbage_collection_frontier`. The
+`mark` phase takes a page of paths at a time from the frontier, records them in
+`garbage_collection_mark`, and queues the paths that their narinfo rows refer
+to. The `collect` phase deletes the narinfo rows without a mark, and the `clear`
+phase deletes the scan's marks and frontier.
+
+The mark phase keeps the paths that it discovers in memory until the run of mark
+steps in an invocation stops, and then writes the ones that it has not marked to
+the frontier. A path that is discovered and marked in the same run therefore
+costs a mark and no frontier row.
 
 A narinfo row refers to other paths in two columns. Each column is a JSON array
 of store path basenames. `references_json` lists the path's runtime references.
@@ -453,24 +473,26 @@ reads them for one row. The mark phase walks the references and then the build
 inputs as one sequence. A retained path therefore also keeps the build inputs
 that the cache has. It also keeps the paths that those inputs keep in turn.
 
-The phase queues a referenced path whether or not the cache has a narinfo row
-for it, and it marks an absent one. It queues a build input only when the cache
-has a narinfo row for it. An absent build input therefore costs index reads and
-writes no rows. A build input that is published later is kept from then on,
-because the row of the path that needs it still lists it. Recording build inputs
-does not set `inputs_changed`, so it does not by itself make a scan due.
-Clearing a row's build inputs sets `inputs_changed`, because the paths that only
-those build inputs kept become collectable. A scan that marked such paths before
-the clear keeps them, and the next scan decides them.
+The mark phase queues a referenced path whether or not the cache has a narinfo
+row for it, and it marks an absent one. It queues a build input only when the
+cache has a narinfo row for it. An absent build input therefore costs index
+reads and writes no rows. A build input that is published later is kept from
+then on, because the row of the path that needs it still lists it. Recording
+build inputs does not set `inputs_changed`, so it does not by itself make a scan
+due. Clearing a row's build inputs sets `inputs_changed`, because the paths that
+only those build inputs kept become collectable. A scan that marked such paths
+before the clear keeps them, and the next scan decides them.
 
-Each mark step walks up to `phaseStepSize` entries of one path. The scan row's
+A mark step reads the arrays of up to `phaseStepSize` paths, one row for each. A
+path with more than `phaseStepSize` entries takes several steps of its own. Each
+of these steps walks up to `phaseStepSize` entries, and the scan row's
 `reference_cursor` records the position in the sequence of the last entry
 walked. A step reads only its own entries, with `json_extract`. The rows that a
 step reads therefore do not grow with the length of the arrays.
 
-Requests write to the cache between the invocations of a scan. Triggers on the
-retention and narinfo tables form the write barrier. They queue the paths that
-such a write can make reachable:
+Requests write to the cache between the invocations of a resumable scan.
+Triggers on the retention and narinfo tables form the write barrier. They queue
+the paths that such a write can make reachable:
 
 - An insert into `retention_root_target` or `retention_grace`, or a change of a
   row's path, queues the path while the cache's scan is in the `roots`, `grace`,
@@ -502,9 +524,10 @@ grows until the stored data is fixed.
 
 A scan ends without collecting when no root target or grace path of the cache
 has a narinfo row, unless the scan expired a root or the cache is grace-managed.
-This guard protects a cache whose roots were all removed by mistake. Each step
-of the `roots` and `grace` phases checks its own page of seeds for a narinfo
-row, until one page has one, and records that seed in the scan row's
+This guard protects a cache whose roots were all removed by mistake. A scan in
+memory checks it on the rows that it has read. In a resumable scan, each step of
+the `roots` and `grace` phases checks its own page of seeds for a narinfo row,
+until one page has one, and records that seed in the scan row's
 `present_seed_hash`. When the mark phase ends, the guard reads that seed's
 narinfo row by its key. A failed settle can delete a reserved row after its page
 was read. When the recorded seed has no row any more, the scan ends without
