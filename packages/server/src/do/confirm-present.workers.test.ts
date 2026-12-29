@@ -1119,7 +1119,7 @@ describe('confirming already-present paths', () => {
 			race: false,
 			cost: {
 				...noCost,
-				rowsRead: 136,
+				rowsRead: 137,
 				rowsWritten: 15,
 				d1Calls: 11,
 				d1CallsWithoutRows: 9,
@@ -1132,7 +1132,7 @@ describe('confirming already-present paths', () => {
 			race: true,
 			cost: {
 				...noCost,
-				rowsRead: 152,
+				rowsRead: 153,
 				rowsWritten: 23,
 				d1Calls: 19,
 				d1CallsWithoutRows: 17,

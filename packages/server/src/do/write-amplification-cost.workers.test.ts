@@ -82,7 +82,7 @@ describe('rows written by high-churn tables', () => {
 		const small = await teardownRowsWritten(smallPaths);
 		const large = await teardownRowsWritten(largePaths);
 
-		expect({ small, large }).toStrictEqual({ small: 1084, large: 6216 });
+		expect({ small, large }).toStrictEqual({ small: 1054, large: 6054 });
 	});
 
 	it('writes only the index entries that an upload needs in each state', async () => {

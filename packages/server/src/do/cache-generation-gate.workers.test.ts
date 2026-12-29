@@ -1662,11 +1662,11 @@ describe('cache generation gate', () => {
 					maxFencedRetireRows) *
 					perChunk
 		}).toStrictEqual({
-			oneChunk: 10,
-			twoChunks: 18,
-			perChunk: 8,
+			oneChunk: 9,
+			twoChunks: 16,
+			perChunk: 7,
 			perPass: 2,
-			worstCase: 34
+			worstCase: 30
 		});
 	});
 
@@ -1686,7 +1686,7 @@ describe('cache generation gate', () => {
 			references: await attestationReferenceRows(),
 			edges: await blobReferenceRows()
 		}).toStrictEqual({
-			perPass: [88, 42],
+			perPass: [88, 41],
 			worstPass: 88,
 			usable: 100,
 			references: [],

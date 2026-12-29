@@ -87,6 +87,23 @@ async function teardownPending(): Promise<unknown> {
 	});
 }
 
+async function queuedPurges(): Promise<unknown[]> {
+	return runInDurableObject(currentServer(), (instance) =>
+		instance.context.db
+			.select({
+				priority: schema.cachePurgeContinuations.priority,
+				entriesJson: schema.cachePurgeContinuations.entriesJson
+			})
+			.from(schema.cachePurgeContinuations)
+			.all()
+			.map(({ priority, entriesJson }) => {
+				const tags: unknown = JSON.parse(entriesJson);
+
+				return { priority, tags };
+			})
+	);
+}
+
 async function isNarInfoObjectPresent(
 	storePathHash: StorePathHash,
 	cache: CacheScope = defaultCache()
@@ -255,7 +272,7 @@ describe('cache teardown', () => {
 		});
 	});
 
-	it('retires a chunk-spanning teardown with correct accounting', async () => {
+	it('retires a chunk-spanning teardown with correct accounting and one purge', async () => {
 		await useTestServer('teardown-batch');
 
 		// Ninety-five distinct hashes span several 45-row retirement chunks.
@@ -343,16 +360,23 @@ describe('cache teardown', () => {
 			return initial;
 		});
 
-		const response = await authorisedFetch('/caches/builds?force=true', token, {
-			method: 'DELETE'
+		// An alarm would send the queued purges and delete their rows.
+		const { response, purges } = await withoutAlarmArming(async () => {
+			const response = await authorisedFetch(
+				'/caches/builds?force=true',
+				token,
+				{ method: 'DELETE' }
+			);
+
+			await driveToCompletion(
+				() => currentServer().resumeCacheTeardown(),
+				async () => (await teardownPending()) === undefined,
+				4
+			);
+
+			return { response, purges: await queuedPurges() };
 		});
 		const removed = cacheRemoveResponseSchema.parse(await response.json());
-
-		await driveToCompletion(
-			() => currentServer().resumeCacheTeardown(),
-			async () => (await teardownPending()) === undefined,
-			4
-		);
 
 		const usage = await tenantUsageRow();
 
@@ -363,6 +387,7 @@ describe('cache teardown', () => {
 			queued: await narInfoDeletionRows(),
 			edges: await blobReferenceRows(),
 			presence: await tenantBlobRows(),
+			purges,
 			usage: {
 				bytes: usage?.bytes,
 				narinfos: usage?.narinfos,
@@ -379,6 +404,7 @@ describe('cache teardown', () => {
 			queued: [],
 			edges: [],
 			presence: [],
+			purges: [{ priority: 0, tags: [`cache:${fixtureTenant}:named:builds`] }],
 			usage: { bytes: 0, narinfos: 0, blobs: 0 }
 		});
 	});
@@ -453,6 +479,34 @@ describe('cache teardown', () => {
 				edges: [otherCache],
 				narinfos: 1
 			}
+		});
+	});
+
+	it('queues no purge when a private cache is removed', async () => {
+		await useTestServer('teardown-private');
+		const { token } = await bootstrap({ caches: [{ scope: buildsCache }] });
+		await pushPath(token, buildMetadata('a'), { cache: buildsCache });
+
+		const purges = await withoutAlarmArming(async () => {
+			await runInDurableObject(currentServer(), (instance) => {
+				instance.context.cacheRepository.setAccess(
+					instance.context.cacheRepository.require(buildsCache),
+					'private'
+				);
+			});
+			await currentServer().runCacheTeardown(buildsCache, origin);
+			await driveToCompletion(
+				() => currentServer().resumeCacheTeardown(),
+				async () => (await teardownPending()) === undefined,
+				3
+			);
+
+			return queuedPurges();
+		});
+
+		expect({ purges, pending: await teardownPending() }).toStrictEqual({
+			purges: [],
+			pending: undefined
 		});
 	});
 

@@ -29,7 +29,7 @@ import {
 	SharedFactsUnavailableError
 } from '../errors.ts';
 import { type KeepAlive } from '../http/bounded-body.ts';
-import { narCacheTag } from '../http/cache-tags.ts';
+import { cacheTagHeader, narCacheTag } from '../http/cache-tags.ts';
 import {
 	narInfoObjectKey,
 	narObjectKey,
@@ -489,7 +489,11 @@ describe('NAR reference authorisation', () => {
 						status: StatusCodes.OK,
 						cacheTag:
 							authority.kind === 'cache'
-								? narCacheTag(tenant, authority.scope, narHash)
+								? cacheTagHeader(
+										tenant,
+										authority.scope,
+										narCacheTag(tenant, authority.scope, narHash)
+									)
 								: undefined,
 						body: narBytes
 					}

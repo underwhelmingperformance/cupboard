@@ -52,7 +52,11 @@ import {
 	type KeepAlive
 } from '../http/bounded-body.ts';
 import { ByteRangeRequest } from '../http/byte-range.ts';
-import { narCacheTag, narInfoCacheTag } from '../http/cache-tags.ts';
+import {
+	cacheTagHeader,
+	narCacheTag,
+	narInfoCacheTag
+} from '../http/cache-tags.ts';
 import {
 	isNotModified,
 	narCacheControl,
@@ -739,9 +743,9 @@ function privatise(headers: Headers, isPublicCache: boolean): Headers {
 	return headers;
 }
 
-// The tag lets a deletion invalidate a public cache's NAR response once that
-// cache stops referencing the hash. Private and reuse-view reads are no-store
-// and therefore need no tag.
+// The tags let a deletion invalidate a public cache's NAR response once that
+// cache stops referencing the hash or is removed. Private and reuse-view reads
+// are no-store and therefore need no tag.
 //
 // Every tenant that publishes the same NAR shares one R2 object. Its upload
 // time would tell a reader when some tenant stored the NAR, so the response
@@ -760,7 +764,10 @@ function narHeaders(
 	});
 
 	if (cache !== undefined) {
-		headers.set('cache-tag', narCacheTag(tenant, cache, narHash));
+		headers.set(
+			'cache-tag',
+			cacheTagHeader(tenant, cache, narCacheTag(tenant, cache, narHash))
+		);
 	}
 
 	headers.set('content-length', String(object.size));
@@ -782,7 +789,10 @@ function narInfoHeaders(
 	// them. Apply the current policy at the read boundary so an upgrade changes
 	// the policy for existing narinfos too.
 	headers.set('cache-control', narInfoCacheControl);
-	headers.set('cache-tag', narInfoCacheTag(tenant, cache, storePathHash));
+	headers.set(
+		'cache-tag',
+		cacheTagHeader(tenant, cache, narInfoCacheTag(tenant, cache, storePathHash))
+	);
 	headers.set('etag', objectEtag(object));
 	headers.set('content-length', String(object.size));
 

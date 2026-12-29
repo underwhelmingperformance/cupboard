@@ -1048,15 +1048,25 @@ of one priority only, so a routine row cannot make an urgent request fail. A
 `cupboard delete` therefore does not wait behind routine purges, although it
 still waits for the rate limit.
 
+Every cacheable response has two tags: one for its narinfo or NAR in its cache,
+and `cache:<tenant>:<cache>`, which every response of the cache has. The
+transaction that removes a cache queues one urgent purge of the second tag. The
+teardown passes queue no purge for a removed cache, however many paths they
+retire. The removal has already advanced the cache's generation, which is part
+of the Workers Cache key, so no later read can receive a response that was
+stored before the removal. That includes responses that an earlier release
+stored without the cache's tag. The purge evicts the stored responses before
+they expire.
+
 A row is dropped when the responses that it covers have expired, one hour after
-it was queued for narinfos and one year for NARs. A signing-key rotation queues
-its own rows, and the backfill maintenance pass purges them. Those rows remain
-until their purge succeeds. A backfill pass sends one request of up to 100 tags.
-The request takes the entries of several backfill rows, in the order that the
-following paragraphs describe, so the rows of 32 entries that staging writes
-share one request. The pass records the entries of each row as soon as the
-request succeeds and removes them from the row, so a retry after a refusal sends
-only the tags that no request has purged.
+it was queued for narinfos and one year for NARs and removed caches. A
+signing-key rotation queues its own rows, and the backfill maintenance pass
+purges them. Those rows remain until their purge succeeds. A backfill pass sends
+one request of up to 100 tags. The request takes the entries of several backfill
+rows, in the order that the following paragraphs describe, so the rows of 32
+entries that staging writes share one request. The pass records the entries of
+each row as soon as the request succeeds and removes them from the row, so a
+retry after a refusal sends only the tags that no request has purged.
 
 The backfill requests of all tenants in one deployment share one pace. The
 `backfill_purge_pace` table in `CUPBOARD_DB` has one row, and its `next_at` is
@@ -1267,10 +1277,10 @@ steps:
    Worker passes every public read, with or without a credential, to
    `CachedTenantReads` through the service binding. The request includes the
    cache generation and read revision that admission found. `CachedTenantReads`
-   serves the read through the Workers Cache, and tags each narinfo so that
-   exactly that narinfo can be purged later. A GET for a range of a NAR that
-   starts after byte 0 is the exception: the control Worker serves it from R2,
-   as described below.
+   serves the read through the Workers Cache, and tags each response so that a
+   purge can cover exactly that narinfo or NAR, or every response of the cache.
+   A GET for a range of a NAR that starts after byte 0 is the exception: the
+   control Worker serves it from R2, as described below.
 5. A narinfo is the R2 object at the tenant's narinfo key. An origin read checks
    the committed reference in D1 for both public and authenticated caches before
    fetching the object from R2. The check excludes references revoked by path

@@ -799,7 +799,7 @@ describe('garbage collection cost', () => {
 		{
 			mode: 'in memory',
 			unreachable: 40,
-			cost: { invocations: 1, rowsRead: 3040, rowsWritten: 250 }
+			cost: { invocations: 1, rowsRead: 3042, rowsWritten: 250 }
 		},
 		{
 			mode: 'resumable',
@@ -809,7 +809,7 @@ describe('garbage collection cost', () => {
 		{
 			mode: 'resumable',
 			unreachable: 40,
-			cost: { invocations: 1, rowsRead: 6939, rowsWritten: 1308 }
+			cost: { invocations: 1, rowsRead: 6941, rowsWritten: 1308 }
 		}
 	])(
 		'scans 350 reachable and $unreachable unreachable paths $mode',
@@ -869,7 +869,7 @@ describe('garbage collection cost', () => {
 			const unchanged = { inputsChanged: false, scanCompletedAt: firstSweepAt };
 
 			expect({ cost, caches }).toStrictEqual({
-				cost: { invocations: 2, rowsRead: 2118, rowsWritten: 19 },
+				cost: { invocations: 2, rowsRead: 2120, rowsWritten: 19 },
 				caches: {
 					isAddedPathKept: false,
 					completions: {

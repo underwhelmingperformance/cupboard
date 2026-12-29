@@ -1,5 +1,6 @@
 import { isoTimestamp } from '@cupboard/protocol/scalars';
 import { runInDurableObject } from 'cloudflare:test';
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedCache } from '../db/cache.ts';
@@ -140,56 +141,83 @@ describe('cache purge queue', () => {
 		]);
 	});
 
-	// Workers Cache never stores a private cache's responses, so a change to a
-	// private cache queues no purge.
+	// Workers Cache never stores a private cache's responses, and the removal of
+	// a cache queues one purge for all of its responses.
 	it.each([
 		{
 			kind: 'narinfos',
+			state: 'private' as const,
 			enqueue: (service: CachePurgeQueueService, cache: ResolvedCache) =>
 				service.enqueueNarInfos(cache, [syntheticStorePathHash(1)])
 		},
 		{
 			kind: 'NARs',
+			state: 'private' as const,
+			enqueue: (service: CachePurgeQueueService, cache: ResolvedCache) =>
+				service.enqueueNars(cache, [narHash])
+		},
+		{
+			kind: 'narinfos',
+			state: 'removed' as const,
+			enqueue: (service: CachePurgeQueueService, cache: ResolvedCache) =>
+				service.enqueueNarInfos(cache, [syntheticStorePathHash(1)])
+		},
+		{
+			kind: 'NARs',
+			state: 'removed' as const,
 			enqueue: (service: CachePurgeQueueService, cache: ResolvedCache) =>
 				service.enqueueNars(cache, [narHash])
 		}
-	])('queues no purge of $kind for a private cache', async ({ enqueue }) => {
-		await bootstrap();
+	])(
+		'queues no purge of $kind for a $state cache',
+		async ({ state: cacheState, enqueue }) => {
+			await bootstrap();
 
-		const result = await runInDurableObject(
-			currentServer(),
-			async (instance, state) => {
-				const service = new CachePurgeQueueService(
-					instance.context,
-					retryPolicy
-				);
-				const alarm = fakeAlarm(state.storage);
-				const purge = vi
-					.spyOn(instance.context, 'purgeCacheTags')
-					.mockResolvedValue(undefined);
-
-				try {
-					const cache = instance.context.cacheRepository.setAccess(
-						resolvedCache(instance.context),
-						'private'
+			const result = await runInDurableObject(
+				currentServer(),
+				async (instance, state) => {
+					const service = new CachePurgeQueueService(
+						instance.context,
+						retryPolicy
 					);
-					await enqueue(service, cache);
-					await service.runOnce();
+					const alarm = fakeAlarm(state.storage);
+					const purge = vi
+						.spyOn(instance.context, 'purgeCacheTags')
+						.mockResolvedValue(undefined);
 
-					return {
-						purgeCalls: purge.mock.calls,
-						rows: queuedRows(instance.context),
-						alarm: alarm.scheduled()
-					};
-				} finally {
-					purge.mockRestore();
-					alarm.restore();
+					try {
+						const cache = resolvedCache(instance.context);
+						instance.context.db
+							.update(schema.cacheIdentities)
+							.set(
+								cacheState === 'private'
+									? { access: 'private' }
+									: { deletedAt: isoTimestamp(new Date()) }
+							)
+							.where(eq(schema.cacheIdentities.id, cache.id))
+							.run();
+						await enqueue(service, cache);
+						await service.runOnce();
+
+						return {
+							purgeCalls: purge.mock.calls,
+							rows: queuedRows(instance.context),
+							alarm: alarm.scheduled()
+						};
+					} finally {
+						purge.mockRestore();
+						alarm.restore();
+					}
 				}
-			}
-		);
+			);
 
-		expect(result).toStrictEqual({ purgeCalls: [], rows: [], alarm: Infinity });
-	});
+			expect(result).toStrictEqual({
+				purgeCalls: [],
+				rows: [],
+				alarm: Infinity
+			});
+		}
+	);
 
 	// Each pass sends one request. The rows' tags fill it up to the platform's
 	// limit of 100 tags, oldest row first.
