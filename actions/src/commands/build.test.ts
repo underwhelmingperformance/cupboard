@@ -24,6 +24,7 @@ import {
 	storePathSchema,
 	type StorePathString
 } from '@cupboard/nix-store/scalars';
+import { StorePath } from '@cupboard/nix-store/store-path';
 import {
 	buildEventSchema,
 	buildReceiptSchema,
@@ -2377,6 +2378,98 @@ describe('built publication observation', () => {
 			});
 		}
 	);
+
+	it('leaves the targets and dependencies that the base cache serves out of the publication', async () => {
+		const directory = await mkdtemp(path.join(tmpdir(), 'cupboard-base-'));
+		temporaryDirectories.push(directory);
+		const base = 'https://cache.example/t/acme';
+		const appTool = `/nix/store/${'2'.repeat(32)}-app-tool`;
+		const looked: string[][] = [];
+		const outputs = new Map([
+			['.#app', app],
+			['.#library', library]
+		]);
+
+		await buildAction(
+			{
+				installables: ['.#app', '.#library'],
+				publish: 'built',
+				publicationUrl: base,
+				baseCache: base
+			},
+			{
+				environment: { RUNNER_TEMP: directory },
+				dependencies: {
+					nix: {
+						queryPathInfo: (storePath) =>
+							Promise.resolve(
+								pathInfo(storePathSchema.parse(storePath), `${storePath}.drv`)
+							)
+					},
+					graphNix: {
+						readDerivation: (derivation) =>
+							Promise.resolve(
+								Derivation.parse(
+									derivation === `${app}.drv`
+										? `Derive([],[("${library}.drv",["out"]),("${appTool}.drv",["out"])],[],"x86_64-linux","/bin/sh",[],[])`
+										: `Derive([("out","${derivation.slice(0, -'.drv'.length)}","","")],[],[],"x86_64-linux","/bin/sh",[],[])`
+								)
+							)
+					},
+					protection: { directory, protect: () => Promise.resolve() },
+					createObservation: () =>
+						Promise.resolve({
+							environment: {},
+							events: [],
+							flush: () => Promise.resolve(),
+							close: () => Promise.resolve()
+						}),
+					runNix: ({ arguments: arguments_ }) =>
+						Promise.resolve({
+							status: 0,
+							stdout: arguments_.includes('--dry-run')
+								? JSON.stringify(
+										outputs
+											.values()
+											.map((output) => ({
+												drvPath: `${output}.drv`,
+												outputs: { out: output }
+											}))
+											.toArray()
+									)
+								: `${app}\n${library}\n`
+						}),
+					fetcher: async (input, init) => {
+						const request = new Request(input, init);
+						const { storePathHashes } = z
+							.object({ storePathHashes: z.array(z.string()) })
+							.parse(await request.json());
+						const served = [library, appTool].map((storePath) =>
+							StorePath.hash(storePathSchema.parse(storePath))
+						);
+
+						return Response.json({
+							missingStorePathHashes: storePathHashes.filter((hash) =>
+								served.every((servedHash) => servedHash !== hash)
+							)
+						});
+					},
+					tenantDependencyReferences: (paths) => {
+						looked.push([...paths]);
+						return Promise.resolve([]);
+					}
+				}
+			}
+		);
+
+		expect({
+			published: await readFile(
+				path.join(directory, 'cupboard-publish-paths.txt'),
+				'utf8'
+			),
+			looked
+		}).toStrictEqual({ published: `${app}\n`, looked: [[]] });
+	});
 
 	it.each([false, true])(
 		'protects copied requested survivors before retry backoff (pre-existing: %s)',

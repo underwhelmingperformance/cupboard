@@ -27,6 +27,7 @@ import {
 	parseSshNgStoreUri,
 	readActivityLog,
 	selectPublicationPaths,
+	type ServedPathsLookup,
 	tenantDependencyReferences,
 	tenantReferenceSources
 } from '@cupboard/nix';
@@ -95,6 +96,11 @@ import type { Command } from 'commander';
 import { z } from 'zod';
 
 import {
+	hasBaseCacheSupport,
+	resolveBaseCache,
+	sourceServedPaths
+} from '../base-cache.ts';
+import {
 	addUploads,
 	attributedUploads,
 	cohortFailureResult,
@@ -128,6 +134,7 @@ import {
 } from '../disk-cleanup.ts';
 import { ReferenceSourceInvalidError } from '../errors.ts';
 import {
+	BaseCacheInvalidError,
 	BuildObservationMissingError,
 	BuildRebuildRemoteDispatchError,
 	BuiltPublicationObservationUnsupportedError,
@@ -333,6 +340,11 @@ const partitionSchema = z.object({
 	attachOnly: z.array(z.string()),
 	publishByReference: z.array(z.string()),
 	leftUpstream: z.array(z.string()),
+	/**
+	The entries of `leftUpstream` that the base cache serves. A cupboard without
+	base cache support omits the field.
+	*/
+	baseServed: z.array(z.string()).default([]),
 	alreadyValid: z.array(z.string()),
 	buildSet: z.array(nixDerivedPathSchema),
 	rebuildSet: z.array(nixDerivedPathSchema).default([]),
@@ -353,11 +365,11 @@ const partitionSchema = z.object({
 type PartitionData = z.output<typeof partitionSchema>;
 
 // A target removed from the build set by `cupboard plan reprobe`, classified by
-// whether the destination or reuse view now serves it.
+// which cache now serves it.
 const withdrawnTargetSchema = z.object({
 	installable: z.string().min(1),
 	storePath: storePathSchema,
-	outcome: z.enum(['attachOnly', 'publishByReference'])
+	outcome: z.enum(['attachOnly', 'baseServed', 'publishByReference'])
 });
 
 const planReprobeResultDataSchema = z.object({
@@ -453,6 +465,7 @@ export interface BuildCohortOptions {
 	readonly cache?: string;
 	readonly reuseView?: string;
 	readonly referenceSource?: string;
+	readonly baseCache?: string;
 	readonly ttl?: string;
 	readonly permanent?: string;
 	readonly audience?: string;
@@ -484,6 +497,11 @@ export interface BuildCohortInputs {
 	readonly cache: CacheScope;
 	readonly reuseView: string;
 	readonly referenceSource?: string;
+	/**
+	A cache that every consumer of the destination also reads. The cohort leaves
+	the paths that it serves out of the destination.
+	*/
+	readonly baseCache?: string;
 	readonly ttl: string;
 	readonly permanent: boolean;
 	readonly audience: string;
@@ -568,6 +586,23 @@ export function resolveBuildCohortInputs(
 			throw new ReferenceSourceInvalidError(error);
 		}
 	}
+	const cache = providedCacheSelection(options.cache);
+	const publish = providedChoice(
+		'publish',
+		options.publish,
+		['none', 'outputs', 'built', 'closure'],
+		'none'
+	);
+	const baseCache = resolveBaseCache(
+		options.baseCache,
+		cacheUrlFor(url, cache),
+		publish
+	);
+
+	if (baseCache !== undefined && provided(options.reuseView) !== undefined) {
+		throw new BaseCacheInvalidError();
+	}
+
 	const cupboardPath = provided(options.cupboardPath);
 
 	if (cupboardPath === undefined) {
@@ -586,7 +621,9 @@ export function resolveBuildCohortInputs(
 		environment.VIEW_ACCESS_KEY
 	);
 	const viewAccessKey =
-		referenceSource === undefined && provided(options.reuseView) === undefined
+		referenceSource === undefined &&
+		baseCache === undefined &&
+		provided(options.reuseView) === undefined
 			? inputViewAccessKey
 			: resolveAccessKey(inputViewAccessKey, environment, 'view');
 
@@ -642,12 +679,6 @@ export function resolveBuildCohortInputs(
 		);
 
 	const derivationCacheFile = provided(options.derivationCacheFile);
-	const publish = providedChoice(
-		'publish',
-		options.publish,
-		['none', 'outputs', 'built', 'closure'],
-		'none'
-	);
 	const isPushEnabled = publish !== 'none';
 	const build = providedChoice(
 		'build',
@@ -666,9 +697,10 @@ export function resolveBuildCohortInputs(
 		cohort: cohort.data,
 		url,
 		cupboardPath,
-		cache: providedCacheSelection(options.cache),
+		cache,
 		reuseView: provided(options.reuseView) ?? '',
 		...(referenceSource !== undefined && { referenceSource }),
+		...(baseCache !== undefined && { baseCache }),
 		ttl,
 		permanent: isPermanent,
 		audience: provided(options.audience) ?? '',
@@ -752,6 +784,10 @@ export function registerBuildCohortCommand(
 		.option(
 			'--reference-source <url>',
 			'cache URL to probe for publication by reference'
+		)
+		.option(
+			'--base-cache <url>',
+			'cache that every consumer of the destination also reads; the cohort does not publish the paths that it serves'
 		)
 		.option(
 			'--reuse-view <name>',
@@ -984,6 +1020,53 @@ function cachedClosureSources(
 	return reference === undefined ? [destination] : [destination, reference];
 }
 
+/**
+Keeps either the base cache or the reference source. The cohort uses the base
+cache when the installed cupboard supports it, and then publishes no path by
+reference.
+*/
+async function inputsWithPublicationSource(
+	inputs: BuildCohortInputs,
+	dependencies: BuildCohortDependencies
+): Promise<BuildCohortInputs> {
+	const { baseCache, referenceSource, ...rest } = inputs;
+
+	if (
+		baseCache !== undefined &&
+		(await hasBaseCacheSupport(
+			dependencies.inspectCommandOptions ?? inspectCommandOptions,
+			inputs.cupboardPath,
+			dependencies.signal
+		))
+	) {
+		return { ...rest, baseCache };
+	}
+
+	return {
+		...rest,
+		...(referenceSource !== undefined && { referenceSource })
+	};
+}
+
+/**
+Returns a lookup of the paths that the base cache serves, or `undefined`
+without a base cache.
+*/
+function baseServedLookup(
+	inputs: Pick<BuildCohortInputs, 'baseCache' | 'viewAccessKey'>,
+	fetcher: typeof fetch | undefined
+): ServedPathsLookup | undefined {
+	const { baseCache, viewAccessKey } = inputs;
+
+	return baseCache === undefined
+		? undefined
+		: (paths) =>
+				sourceServedPaths(baseCache, paths, {
+					accessKey: viewAccessKey,
+					...(fetcher !== undefined && { fetcher })
+				});
+}
+
 export async function buildCohortAction(
 	options: BuildCohortOptions,
 	injected: {
@@ -997,7 +1080,10 @@ export async function buildCohortAction(
 
 	const now = dependencies.now ?? (() => Date.now());
 	const startedAt = now();
-	const inputs = resolveBuildCohortInputs(options, environment);
+	const inputs = await inputsWithPublicationSource(
+		resolveBuildCohortInputs(options, environment),
+		dependencies
+	);
 	if (inputs.publish === 'built' && inputs.store !== '') {
 		throw new BuiltPublicationObservationUnsupportedError();
 	}
@@ -2090,13 +2176,17 @@ async function keepDependencies(
 		return;
 	}
 
-	const paths = context.dependencyOutputs
+	const requiredPaths = context.dependencyOutputs
 		.filter(
 			(dependency) =>
 				dependency.requiredBy.some((root) => requiredRoots.has(root)) &&
 				!published.has(dependency.storePath)
 		)
 		.map((dependency) => dependency.storePath);
+	const baseServed =
+		(await baseServedLookup(inputs, context.fetcher)?.(requiredPaths)) ??
+		new Set();
+	const paths = requiredPaths.filter((storePath) => !baseServed.has(storePath));
 
 	if (paths.length === 0) {
 		return;
@@ -2276,6 +2366,7 @@ async function settleCohortBuild(
 			'The build receipt excludes a path that is not a successfully realised selected output'
 		);
 	}
+	const baseServed = baseServedLookup(inputs, context.fetcher);
 	const remoteCandidates = built.map((storePath) => ({
 		storePath,
 		origin: claimable.includes(storePath)
@@ -2296,6 +2387,7 @@ async function settleCohortBuild(
 					substituter: inputs.build === 'rebuild' ? 'copy' : inputs.substituter,
 					tenantUrl: parseTenantCacheUrl(inputs.url).tenantUrl,
 					...(inputs.store !== '' && { storeUri: inputs.store }),
+					...(baseServed !== undefined && { baseServed }),
 					...(cupboardRunDependencies?.signal !== undefined && {
 						signal: cupboardRunDependencies.signal
 					})
@@ -2476,6 +2568,7 @@ async function settleCohortBuild(
 				attachOnly: new Set(partition?.attachOnly),
 				reference: new Set(referencePaths),
 				leftUpstream: new Set(leftUpstream),
+				baseServed: new Set(partition?.baseServed),
 				known: [...targetPaths, ...referencePaths, ...leftUpstream]
 			},
 			incompleteRoots,
@@ -2578,6 +2671,7 @@ interface CohortRootSummaryInputs {
 		readonly attachOnly: ReadonlySet<string>;
 		readonly reference: ReadonlySet<string>;
 		readonly leftUpstream: ReadonlySet<string>;
+		readonly baseServed: ReadonlySet<string>;
 		readonly known: readonly string[];
 	};
 	readonly incompleteRoots: ReadonlySet<string>;
@@ -2591,6 +2685,10 @@ function cohortRootSummaries(
 	const { inputs, paths, publication } = options;
 	const retention = rootRetention(inputs.ttl, inputs.permanent);
 	const outcomeOf = (storePath: string): TargetOutcome => {
+		if (paths.baseServed.has(storePath)) {
+			return 'base-served';
+		}
+
 		if (paths.leftUpstream.has(storePath)) {
 			return 'left-upstream';
 		}
@@ -2695,6 +2793,7 @@ export function cohortBuildPushArguments(
 		| 'publish'
 		| 'substituter'
 		| 'failOnDivergence'
+		| 'baseCache'
 	>,
 	cohortsFile: string,
 	buildInputsFile?: string
@@ -2722,6 +2821,7 @@ export function cohortBuildPushArguments(
 		...(inputs.runRootTtl === '' ? [] : ['--run-root-ttl', inputs.runRootTtl]),
 		...(inputs.runRootPermanent ? ['--run-root-permanent'] : []),
 		...(inputs.failOnDivergence ? ['--fail-on-divergence'] : []),
+		...baseCacheArguments(inputs),
 		...(buildInputsFile === undefined
 			? []
 			: ['--build-inputs-file', buildInputsFile])
@@ -2801,6 +2901,8 @@ async function runBuildPushCohort(
 		{
 			...environment,
 			...accessKeyInvocation(inputs.accessKey).environment,
+			...(inputs.baseCache !== undefined &&
+				viewAccessKeyInvocation(inputs).environment),
 			CUPBOARD_BUILD_CONTEXTS: JSON.stringify(buildContexts)
 		},
 		{
@@ -3141,9 +3243,20 @@ function cohortReferenceSource(
 	);
 }
 
+function baseCacheArguments(
+	inputs: Pick<BuildCohortInputs, 'baseCache'>
+): readonly string[] {
+	return inputs.baseCache === undefined
+		? []
+		: ['--base-cache', inputs.baseCache];
+}
+
 function referenceProbeArguments(
-	inputs: Pick<BuildCohortInputs, 'reuseView' | 'referenceSource'>
-): string[] {
+	inputs: Pick<BuildCohortInputs, 'reuseView' | 'referenceSource' | 'baseCache'>
+): readonly string[] {
+	if (inputs.baseCache !== undefined) {
+		return baseCacheArguments(inputs);
+	}
 	if (inputs.referenceSource !== undefined) {
 		return ['--reference-source', inputs.referenceSource];
 	}
@@ -3976,9 +4089,8 @@ function linesOf(paths: readonly string[]): string {
 The partition as the re-probe leaves it: every withdrawn target moves out of
 the build set and into the list the re-probe classified it under, so the
 target paths, the reference paths and the pushes that set the target roots
-all read one partition rather than two. The `leftUpstream` list keeps the
-plan's own entries, because the re-probe classifies a withdrawn target only
-as `attachOnly` or `publishByReference`.
+all read one partition rather than two. A target that the base cache now
+serves goes to `leftUpstream` as well as `baseServed`, as in the plan.
 */
 export function withdrawFromPartition(
 	partition: PartitionData,
@@ -4006,6 +4118,8 @@ export function withdrawFromPartition(
 			...partition.publishByReference,
 			...pathsOf('publishByReference')
 		],
+		leftUpstream: [...partition.leftUpstream, ...pathsOf('baseServed')],
+		baseServed: [...partition.baseServed, ...pathsOf('baseServed')],
 		closureTargets: shouldPublishClosure
 			? [
 					...new Set([
@@ -4117,8 +4231,8 @@ function reprobeTargets(
 /**
 The `cupboard plan reprobe` invocation for one cohort. The command reads cache
 endpoints without exchanging a token or opening a Nix store. It reads the
-destination with the destination's access key, and the reuse view or reference
-source with the view's access key.
+destination with the destination's access key, and the reuse view, reference
+source or base cache with the view's access key.
 */
 export function planReprobeInvocation(
 	inputs: Pick<
@@ -4127,6 +4241,7 @@ export function planReprobeInvocation(
 		| 'cache'
 		| 'reuseView'
 		| 'referenceSource'
+		| 'baseCache'
 		| 'accessKey'
 		| 'viewAccessKey'
 	>,
@@ -4143,9 +4258,7 @@ export function planReprobeInvocation(
 			canonicalHref(cacheUrlFor(inputs.url, inputs.cache)),
 			'--targets-file',
 			targetsFile,
-			...(cohortReferenceSource(inputs) === ''
-				? []
-				: referenceProbeArguments(inputs)),
+			...referenceProbeArguments(inputs),
 			...view.arguments,
 			...destination.arguments
 		],
@@ -4154,17 +4267,19 @@ export function planReprobeInvocation(
 }
 
 /**
-The access key for the reuse view or reference source that a `cupboard plan`
-command reads.
+The access key for the reuse view, reference source or base cache that a
+cupboard command reads.
 */
 function viewAccessKeyInvocation(
 	inputs: Pick<
 		BuildCohortInputs,
-		'url' | 'reuseView' | 'referenceSource' | 'viewAccessKey'
+		'url' | 'reuseView' | 'referenceSource' | 'baseCache' | 'viewAccessKey'
 	>
 ): CupboardInvocation {
 	return accessKeyInvocation(
-		cohortReferenceSource(inputs) === '' ? '' : inputs.viewAccessKey,
+		inputs.baseCache === undefined && cohortReferenceSource(inputs) === ''
+			? ''
+			: inputs.viewAccessKey,
 		'view'
 	);
 }
@@ -4366,7 +4481,8 @@ export function cohortDependencyGraph(
 
 /**
 The `cupboard plan dependencies` invocation for one cohort. It reads the
-destination and the reference source with the run's access keys. Without a
+destination, and the base cache or the reference source, with the run's access
+keys. Without a
 destination key, it exchanges the job's OIDC token for its own grants.
 */
 export function planDependenciesInvocation(
@@ -4377,6 +4493,7 @@ export function planDependenciesInvocation(
 		| 'audience'
 		| 'reuseView'
 		| 'referenceSource'
+		| 'baseCache'
 		| 'accessKey'
 		| 'viewAccessKey'
 		| 'runRoot'
@@ -4409,6 +4526,7 @@ export function planDependenciesInvocation(
 			...(referenceSource === ''
 				? []
 				: ['--reference-source', referenceSource]),
+			...baseCacheArguments(inputs),
 			...readCaches.flatMap((readCache) => ['--read-cache', readCache]),
 			...githubOidcArguments(inputs),
 			...view.arguments,
@@ -4421,13 +4539,13 @@ export function planDependenciesInvocation(
 /**
 The other caches of the tenant that the job's Nix configuration substitutes
 from, such as the flake workflow's `read-caches`: the tenant caches that the
-reference probe also asked, without the destination and the reference
-source.
+reference probe also asked, without the destination, the base cache and the
+reference source.
 */
 function tenantReadCaches(
 	inputs: Pick<
 		BuildCohortInputs,
-		'url' | 'cache' | 'reuseView' | 'referenceSource'
+		'url' | 'cache' | 'reuseView' | 'referenceSource' | 'baseCache'
 	>
 ): readonly string[] {
 	const destination = canonicalHref(cacheUrlFor(inputs.url, inputs.cache));
@@ -4438,6 +4556,7 @@ function tenantReadCaches(
 		.filter(
 			(source) =>
 				source !== destination &&
+				source !== inputs.baseCache &&
 				(referenceSource === '' ||
 					source !== canonicalHref(new URL(referenceSource)))
 		);

@@ -43,6 +43,7 @@ function target(
 function noProbes(): DestinationProbes {
 	return {
 		destinationServed: () => Promise.resolve(new Set()),
+		baseServed: () => Promise.resolve(new Set()),
 		viewServed: () => Promise.resolve(new Set())
 	};
 }
@@ -75,8 +76,9 @@ describe('reprobeAvailability', () => {
 		});
 	});
 
-	it('queries the destination and reuse view once for the complete build set', async () => {
+	it('queries the destination, base cache and reuse view once for the complete build set', async () => {
 		const destinationCalls: (readonly StorePathString[])[] = [];
+		const baseCalls: (readonly StorePathString[])[] = [];
 		const viewCalls: (readonly StorePathString[])[] = [];
 
 		await reprobeAvailability(
@@ -91,6 +93,11 @@ describe('reprobeAvailability', () => {
 
 						return Promise.resolve(new Set());
 					},
+					baseServed: (paths) => {
+						baseCalls.push(paths);
+
+						return Promise.resolve(new Set());
+					},
 					viewServed: (paths) => {
 						viewCalls.push(paths);
 
@@ -100,8 +107,9 @@ describe('reprobeAvailability', () => {
 			})
 		);
 
-		expect({ destinationCalls, viewCalls }).toStrictEqual({
+		expect({ destinationCalls, baseCalls, viewCalls }).toStrictEqual({
 			destinationCalls: [[appPath, otherPath]],
+			baseCalls: [[appPath, otherPath]],
 			viewCalls: [[appPath, otherPath]]
 		});
 	});
@@ -113,6 +121,15 @@ describe('reprobeAvailability', () => {
 			options: {
 				destinationProbes: probesFrom({
 					destinationServed: () => Promise.resolve(new Set([appPath]))
+				})
+			}
+		},
+		{
+			becameAvailable: 'in the base cache',
+			outcome: 'baseServed',
+			options: {
+				destinationProbes: probesFrom({
+					baseServed: () => Promise.resolve(new Set([appPath]))
 				})
 			}
 		},
@@ -171,13 +188,16 @@ describe('reprobeAvailability', () => {
 		});
 	});
 
-	it('skips both probes when no target has a predictable output', async () => {
+	it('skips every probe when no target has a predictable output', async () => {
 		const reprobe = await reprobeAvailability(
 			baseOptions({
 				targets: [target({ expectedPath: undefined })],
 				destinationProbes: {
 					destinationServed: () => {
 						throw new Error('the destination must not be asked here');
+					},
+					baseServed: () => {
+						throw new Error('the base cache must not be asked here');
 					},
 					viewServed: () => {
 						throw new Error('the reuse view must not be asked here');

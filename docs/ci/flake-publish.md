@@ -51,8 +51,9 @@ destination from the event. This is what [the quickstart](./quickstart.md) uses.
   `github:<repository>/pr-<number>/` and expire 14 days after the latest run.
   With `publish: none`, the run reads from the tenant's default cache and does
   not create a pull-request cache. Publishing PR runs also read the default
-  cache and publish matching targets by reference without downloading their
-  NARs. The preset does not add other PR caches as reference sources.
+  cache, and by default they publish only the paths that it does not serve. See
+  [What a pull-request cache contains](#what-a-pull-request-cache-contains). The
+  preset does not add other PR caches as reference sources.
 - A run on the branch that the `branch` input specifies (`main` by default)
   publishes to the tenant's default cache. It doesn't matter which event started
   the run. Roots are named under `github:<repository>/<branch>/` and are
@@ -80,6 +81,56 @@ The preset expects particular triggers and concurrency settings. See
 [step 4 of the quickstart](./quickstart.md#4-add-the-workflow). Never trigger it
 on `pull_request_target`, because the preset treats that as a run on the branch.
 
+### What a pull-request cache contains
+
+With `publish: outputs` or `publish: built`, a pull-request run uses the
+tenant's default cache as its **base cache**. The run publishes the paths that
+it builds. It does not copy the targets and dependency outputs that the default
+cache serves into the pull-request cache, and does not add them to the pull
+request's roots or to the run root. A target that the default cache serves gets
+an empty root. The cohort log lists these targets under "Left to the base
+cache".
+
+A consumer of a pull-request cache must therefore configure both caches as
+substituters:
+
+```sh
+cupboard config https://cupboard.example.workers.dev/t/acme \
+  "$(cupboard pubkey https://cupboard.example.workers.dev/t/acme)" \
+  gh-123456-pr-42 --include-default-cache
+```
+
+Here `123456` is the repository ID and `42` is the pull request number. In a
+workflow, pass `include-default-cache: true` to the `setup` action.
+
+The pull-request cache doesn't protect the paths that it leaves to the default
+cache. If garbage collection removes such a path from the default cache, the
+path is unavailable to consumers of the pull-request cache until another run
+builds and publishes it.
+
+A pull-request run publishes the paths that the default cache serves to the
+pull-request cache in these cases:
+
+- The default cache is private and the pull-request cache is public, for example
+  with `cache-access-mode: public`. Someone who reads the pull-request cache
+  without credentials can't read the default cache. The run copies the paths by
+  reference, without downloading their NARs, and `setup` logs the reason.
+- The run uses `publish: closure`. The pull-request cache then contains the
+  complete runtime closure of each published output, so a consumer needs no
+  other cache of the tenant.
+- The run uses a cupboard release whose `plan cohort` does not accept
+  `--base-cache`. The run then copies the paths by reference.
+
+With `build: rebuild`, the run builds each requested output again and publishes
+it even if the default cache serves it.
+
+If the run can't read the default cache, it builds and publishes what the
+pull-request cache and the other substituters don't serve.
+
+Branch runs have no base cache. The default cache contains every path that a
+branch run publishes, including the paths that the run
+[reuses from a merged pull request](#reusing-a-merged-pull-requests-outputs).
+
 ### Reusing a merged pull request's outputs
 
 Enable this only when you trust contributors to produce branch outputs. A PR
@@ -99,8 +150,9 @@ one merged PR from the same repository whose merge commit matches the push SHA
 and whose base branch matches `branch`. The selected cache is
 `gh-<repository-id>-pr-<number>`. If lookup fails or the match is absent or
 ambiguous, the branch run builds. If the selected cache lacks an output, the run
-builds that output. PR runs still use only the default cache as their reference
-source.
+builds that output. The run copies the merged pull request's outputs into the
+default cache by reference, because consumers of the default cache don't read PR
+caches. PR runs still read only the default cache.
 
 Reuse never stops a branch run. Setup requests the selected cache in the read
 session only if the trust rules permit it. If they don't, or the cache doesn't
@@ -363,14 +415,13 @@ view to Nix as a second substituter, after the destination cache.
 
 With `build: missing`, the run can use a target from the view instead of
 building it. If that target is selected for publication, the workflow publishes
-it to the destination
-[by reference](./how-it-works.md#the-four-groups-in-the-log), without uploading
-its NAR again. `build: rebuild` builds the requested output again in the
-selected Nix store. Its dependencies may still come from the view or another
-substituter.
+it to the destination [by reference](./how-it-works.md#the-groups-in-the-log),
+without uploading its NAR again. `build: rebuild` builds the requested output
+again in the selected Nix store. Its dependencies may still come from the view
+or another substituter.
 
 Without the preset, the view is used on every run. The preset ignores
-`reuse-view`: PR runs use the default cache and branch runs use no PR cache
+`reuse-view`: PR runs read the default cache and branch runs use no PR cache
 unless you enable trusted-contributor reuse.
 
 ## Choosing publication behaviour
@@ -442,7 +493,10 @@ outputs, intermediates reported by the post-build hook, and required dependency
 outputs already available from the destination, configured tenant read caches or
 reuse views. This selection includes transitive build-only dependencies and
 applies when the target is reused without a build. Dependencies absent from
-those tenant sources cause no additional build or download.
+those tenant sources cause no additional build or download. On a pull-request
+run with the preset, the workflow leaves out the paths that the default cache
+serves. See
+[What a pull-request cache contains](#what-a-pull-request-cache-contains).
 
 When publishing a target by reference, the cohort checks the destination first
 for the target and each runtime reference, then tries the reference source on a
@@ -525,15 +579,17 @@ With the preset and `publish: built` or `publish: closure`, the workflow checks
 the closure of every target root after all cohort jobs have finished. Each path
 in a root's closure must be available from the destination cache, an upstream
 substituter such as `https://cache.nixos.org`, or a cache listed in
-`read-caches`. The check also covers the roots that the plan retained without a
-build. The upstream substituters are the HTTP substituters in the run's Nix
-configuration, without their store parameters such as `?priority=41`. This list
-excludes the tenant's own caches, URLs with credentials, and hosts on loopback
-or private networks.
+`read-caches`. On a pull-request run whose cache leaves paths to the default
+cache, the check also searches the default cache. The check also covers the
+roots that the plan retained without a build. The upstream substituters are the
+HTTP substituters in the run's Nix configuration, without their store parameters
+such as `?priority=41`. This list excludes the tenant's own caches, URLs with
+credentials, and hosts on loopback or private networks.
 
 The check job requests its own OIDC read session for the tenant caches in
-`read-caches`. It counts the paths that those caches serve. Consumers need read
-access to any of those caches that supply paths in the published closure.
+`read-caches` and, on such a pull-request run, for the default cache. It counts
+the paths that those caches serve. Consumers need read access to any of those
+caches that supply paths in the published closure.
 
 A path that no cache serves is a gap: a consumer of the root would have to build
 it. On a branch run, which writes permanent roots, a gap fails the
@@ -661,15 +717,16 @@ configuration:
   before building, such as Xcode on macOS and language toolchains on Linux. This
   can't be undone, so only use it on ephemeral GitHub-hosted runners. With
   `build: missing`, a cohort job skips this step when the plan found the output
-  of every target in the destination cache or, under `publish: built`, the
-  reference source. A target that selects several outputs always counts as
-  needing a build. A cohort job never skips this step with `publish: closure` or
-  `publish: none`, or when the workflow builds cupboard from source or installs
-  a release whose `plan cohort` does not accept `--complete-targets`. A cohort
-  job that skips the step still evaluates its targets, so a flake that imports
-  from a derivation can still build or download paths during that evaluation. On
-  macOS, the removal runs in the background. See [how the removal overlaps with
-  setup][background-removal] for what runs while it frees space.
+  of every target in the destination cache, the base cache or, under
+  `publish: built`, the reference source. A target that selects several outputs
+  always counts as needing a build. A cohort job never skips this step with
+  `publish: closure` or `publish: none`, or when the workflow builds cupboard
+  from source or installs a release whose `plan cohort` does not accept
+  `--complete-targets`. A cohort job that skips the step still evaluates its
+  targets, so a flake that imports from a derivation can still build or download
+  paths during that evaluation. On macOS, the removal runs in the background.
+  See [how the removal overlaps with setup][background-removal] for what runs
+  while it frees space.
 - `enable-packing: true` packs small single-target cohorts into as few jobs as
   fit within `pack-capacity` bytes of disk. It uses measured closure sizes. If
   the measurement fails, the manifest's cohorts are used as they are.

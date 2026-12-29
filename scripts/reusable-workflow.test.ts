@@ -266,6 +266,54 @@ it('passes the same read caches to the build jobs and the closure check', async 
 	});
 });
 
+it('gives every reading job of the flake workflow the same base cache', async () => {
+	const workflow = await loadWorkflow(flakeWorkflow);
+	const configured = '${{ needs.configure.outputs.base-cache }}';
+	const usable = '${{ steps.setup.outputs.base-cache }}';
+
+	expect({
+		configured: workflow.jobs.configure?.outputs?.['base-cache'],
+		setups: stepsUsing(workflow, cupboardAction('setup')).map(
+			({ job, step }) => ({ job, baseCache: step.with?.['base-cache'] })
+		),
+		plan: inputsOf(workflow, cupboardAction('plan')).map(
+			(inputs) => inputs?.['base-cache']
+		),
+		cohort: inputsOf(workflow, cupboardAction('build-cohort')).map(
+			(inputs) => inputs?.['base-cache']
+		)
+	}).toStrictEqual({
+		configured: '${{ steps.resolve.outputs.base-cache }}',
+		setups: ['plan', 'cohort', 'closure-record', 'closure-check'].map(
+			(job) => ({ job, baseCache: configured })
+		),
+		plan: [usable],
+		cohort: [usable]
+	});
+});
+
+it('reads the default cache as the base of a managed pull-request cache', async () => {
+	const workflow = await loadWorkflow(publishWorkflow);
+	const setup = workflow.jobs.publish?.steps.find(
+		(step) => step.uses === cupboardAction('setup')
+	);
+	const build = workflow.jobs.publish?.steps.find(
+		(step) => step.uses === cupboardAction('build-paths')
+	);
+
+	expect({
+		includeDefaultCache: setup?.with?.['include-default-cache'],
+		setupBaseCache: setup?.with?.['base-cache'],
+		buildBaseCache: build?.with?.['base-cache']
+	}).toStrictEqual({
+		includeDefaultCache: "${{ inputs.manage-pr-cache && inputs.cache != '' }}",
+		setupBaseCache:
+			"${{ inputs.manage-pr-cache && inputs.cache != '' && inputs.url || '' }}",
+		buildBaseCache:
+			"${{ github.event_name == 'pull_request' && steps.setup.outputs.base-cache || '' }}"
+	});
+});
+
 describe('workflow action references', () => {
 	it.each(reusableWorkflows)(
 		'resolves its own actions from the called revision in $name',
@@ -510,6 +558,7 @@ describe('cupboard acquisition', () => {
 			setupInputs: setupInputs.map(() => ({
 				'read-caches': '${{ inputs.read-caches }}',
 				'reference-source': '${{ needs.configure.outputs.reference-source }}',
+				'base-cache': '${{ needs.configure.outputs.base-cache }}',
 				'cache-url': '${{ inputs.url }}',
 				audience: '${{ inputs.audience }}',
 				cache: '${{ needs.configure.outputs.cache }}',
@@ -622,6 +671,8 @@ describe('cupboard acquisition', () => {
 				build: '${{ inputs.build }}',
 				publish: '${{ inputs.publish }}',
 				substituter: '${{ inputs.substituter }}',
+				'base-cache':
+					"${{ github.event_name == 'pull_request' && steps.setup.outputs.base-cache || '' }}",
 				'cupboard-path': '${{ steps.setup.outputs.cupboard-path }}',
 				'read-session-target': '${{ steps.setup.outputs.read-session-target }}',
 				'read-session-view': '${{ steps.setup.outputs.read-session-view }}',
@@ -663,7 +714,11 @@ describe('cupboard acquisition', () => {
 					'checkout-dir': sourceCheckoutDirectory,
 					'provision-cache':
 						"${{ inputs.manage-pr-cache && github.event_name == 'pull_request' && inputs.publish != 'none' && inputs.cache || '' }}",
-					'provision-cache-ttl': '${{ inputs.ttl }}'
+					'provision-cache-ttl': '${{ inputs.ttl }}',
+					'include-default-cache':
+						"${{ inputs.manage-pr-cache && inputs.cache != '' }}",
+					'base-cache':
+						"${{ inputs.manage-pr-cache && inputs.cache != '' && inputs.url || '' }}"
 				},
 				{
 					cupboard: '${{ needs.configure.outputs.cupboard }}',
@@ -843,6 +898,7 @@ describe('cohort planning and publication', () => {
 				'read-session-caches': '${{ steps.setup.outputs.read-session-caches }}',
 				audience: '${{ steps.setup.outputs.read-session-audience }}',
 				'reference-source': '${{ steps.setup.outputs.reference-source }}',
+				'base-cache': '${{ steps.setup.outputs.base-cache }}',
 				'view-access-key': '${{ secrets.view_access_key }}',
 				cache: '${{ needs.configure.outputs.cache }}',
 				'root-prefix': '${{ needs.configure.outputs.root-prefix }}',
@@ -996,7 +1052,8 @@ describe('cohort planning and publication', () => {
 					mode: 'check',
 					url: '${{ inputs.url }}',
 					cache: '${{ needs.configure.outputs.cache }}',
-					'read-caches': '${{ inputs.read-caches }}',
+					'read-caches':
+						'${{ inputs.read-caches }}\n${{ steps.setup.outputs.base-cache }}\n',
 					'record-file':
 						'${{ runner.temp }}/closure/cupboard-closure-record.json',
 					enforce: "${{ needs.configure.outputs.permanent == 'true' }}",
@@ -1169,6 +1226,7 @@ describe('cohort planning and publication', () => {
 				cache: '${{ needs.configure.outputs.cache }}',
 				'reuse-view': '${{ needs.configure.outputs.reuse-view }}',
 				'reference-source': '${{ steps.setup.outputs.reference-source }}',
+				'base-cache': '${{ steps.setup.outputs.base-cache }}',
 				ttl: '${{ needs.configure.outputs.ttl }}',
 				permanent: '${{ needs.configure.outputs.permanent }}',
 				'access-key': '${{ secrets.access_key }}',
@@ -2463,7 +2521,7 @@ describe('simple publication cache lifecycle', () => {
 		}).toStrictEqual({
 			lifecycleInput: {
 				description:
-					'Create the named cache for pull requests from this repository, reopen it when the pull request reopens, and close it through its configured grace when the pull request closes. Requires cache. Closed pull requests skip publication.',
+					"Create the named cache for pull requests from this repository, reopen it when the pull request reopens, and close it through its configured grace when the pull request closes. Requires cache. Closed pull requests skip publication. Each job also reads the tenant's default cache. With `publish: outputs` or `publish: built`, a pull-request run leaves the paths that the default cache serves out of the named cache, so consumers must configure both caches. When the default cache is private and the named cache is public, the run publishes complete contents to the named cache.",
 				required: false,
 				type: 'boolean',
 				default: false
@@ -2503,7 +2561,8 @@ async function resolvePublicationEvent(event: {
 	readonly cache?: string;
 	readonly cacheAccessMode?: string;
 	readonly reuseView?: string;
-	readonly publish?: 'none' | 'outputs' | 'closure';
+	readonly publish?: 'none' | 'outputs' | 'built' | 'closure';
+	readonly mergedPullRequest?: string;
 	readonly push?: boolean;
 	readonly onOutput?: (stdout: string) => void;
 }): Promise<Record<string, string>> {
@@ -2548,6 +2607,7 @@ async function resolvePublicationEvent(event: {
 				REPOSITORY: 'acme/infra',
 				REPOSITORY_ID: '1234',
 				HEAD_REPOSITORY_ID: '1234',
+				MERGED_PULL_REQUEST: event.mergedPullRequest ?? '',
 				REF:
 					event.merged ||
 					(event.eventName !== undefined && event.eventName !== 'pull_request')
@@ -2605,6 +2665,7 @@ describe('pull-request cache lifecycle', () => {
 				permanent: 'false',
 				'reuse-view': '',
 				'reference-source': '',
+				'base-cache': '',
 				'provision-cache': '',
 				'provision-cache-ttl': '',
 				'provision-cache-idle-close': ''
@@ -2671,6 +2732,10 @@ describe('pull-request cache lifecycle', () => {
 					selection.eventName === 'pull_request'
 						? 'https://cupboard.example.workers.dev/t/acme'
 						: '',
+				'base-cache':
+					selection.eventName === 'pull_request' && selection.publish !== 'none'
+						? 'https://cupboard.example.workers.dev/t/acme'
+						: '',
 				'provision-cache': selection.cache,
 				'provision-cache-ttl': selection.ttl,
 				'provision-cache-idle-close': selection.idleClose
@@ -2713,6 +2778,7 @@ describe('pull-request cache lifecycle', () => {
 				permanent: 'false',
 				'reuse-view': '',
 				'reference-source': 'https://cupboard.example.workers.dev/t/acme',
+				'base-cache': '',
 				'provision-cache': '',
 				'provision-cache-ttl': '14d',
 				'provision-cache-idle-close': ''
@@ -2736,6 +2802,7 @@ describe('pull-request cache lifecycle', () => {
 				permanent: 'false',
 				'reuse-view': '',
 				'reference-source': 'https://cupboard.example.workers.dev/t/acme',
+				'base-cache': 'https://cupboard.example.workers.dev/t/acme',
 				'provision-cache': 'gh-1234-pr-7',
 				'provision-cache-ttl': '14d',
 				'provision-cache-idle-close': '14d'
@@ -2858,6 +2925,50 @@ it.each([flakeWorkflow, publishWorkflow])(
 		);
 	}
 );
+
+it.each([
+	{ publish: 'none', baseCache: '' },
+	{
+		publish: 'outputs',
+		baseCache: 'https://cupboard.example.workers.dev/t/acme'
+	},
+	{
+		publish: 'built',
+		baseCache: 'https://cupboard.example.workers.dev/t/acme'
+	},
+	{ publish: 'closure', baseCache: '' }
+] as const)(
+	'selects the base cache $baseCache for a PR run with publish=$publish',
+	async ({ publish, baseCache }) => {
+		const outputs = await resolvePublicationEvent({
+			action: 'opened',
+			merged: false,
+			publish
+		});
+
+		expect(outputs['base-cache']).toBe(baseCache);
+	}
+);
+
+it('copies a merged pull request into the default cache without a base cache', async () => {
+	const outputs = await resolvePublicationEvent({
+		action: 'opened',
+		merged: false,
+		eventName: 'push',
+		mergedPullRequest: '7'
+	});
+
+	expect({
+		cache: outputs.cache,
+		referenceSource: outputs['reference-source'],
+		baseCache: outputs['base-cache']
+	}).toStrictEqual({
+		cache: '',
+		referenceSource:
+			'https://cupboard.example.workers.dev/t/acme/cache/gh-1234-pr-7',
+		baseCache: ''
+	});
+});
 
 it('uses the default cache as the PR reference source and does not reuse PR outputs on branch runs', async () => {
 	const pr = await resolvePublicationEvent({ action: 'opened', merged: false });

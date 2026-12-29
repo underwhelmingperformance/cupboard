@@ -77,6 +77,14 @@ inputs:
       supplied, otherwise OIDC for private reads. A missing reference cache
       permits building the outputs.
     required: false
+  base-cache:
+    description:
+      Same-tenant cache that every consumer of the selected caches also uses as
+      a substituter, such as the tenant's default cache for a pull request
+      cache. Setup reads it like reference-source, and must be given the same
+      URL when both inputs are supplied. The base-cache output reports whether
+      later steps can leave its paths out of the destination.
+    required: false
   read-caches:
     description:
       Additional canonical cache URLs from the selected tenant, one per line.
@@ -199,6 +207,14 @@ outputs:
       rules do not permit reading the cache or it does not exist, so later steps
       build the outputs that it would have provided.
     value: ${{ steps.setup.outputs.reference-source }}
+  base-cache:
+    description:
+      The base-cache input when this run can read it and every consumer of the
+      selected caches can read it too. Empty when the trust rules do not permit
+      reading the cache, when it does not exist, or when it is private and a
+      selected cache is public. Without this output, later steps publish
+      complete contents to the destination.
+    value: ${{ steps.setup.outputs.base-cache }}
 runs:
   using: composite
   steps:
@@ -246,6 +262,7 @@ runs:
         CACHE_URL: ${{ inputs.cache-url }}
         CACHE: ${{ inputs.cache }}
         REFERENCE_SOURCE: ${{ inputs.reference-source }}
+        BASE_CACHE: ${{ inputs.base-cache }}
         READ_CACHES: ${{ inputs.read-caches }}
         INCLUDE_DEFAULT_CACHE: ${{ inputs.include-default-cache }}
         CACHE_ACCESS_KEYS: ${{ inputs.cache-access-keys }}
@@ -275,6 +292,7 @@ runs:
           --cache-url "$CACHE_URL"
           --cache "$CACHE"
           --reference-source "$REFERENCE_SOURCE"
+          --base-cache "$BASE_CACHE"
           --read-caches "$READ_CACHES"
           --include-default-cache "$INCLUDE_DEFAULT_CACHE"
           --provision-cache "$PROVISION_CACHE"

@@ -9,7 +9,8 @@ import { withReadAuthentication } from '@cupboard/nix';
 import { CacheInfo } from '@cupboard/nix-store/cache-info';
 import {
 	parseTenantCacheUrl,
-	publicKeyUrl
+	publicKeyUrl,
+	type TenantCacheUrl
 } from '@cupboard/nix-store/cache-url';
 import { InvalidTenantCacheUrlError } from '@cupboard/nix-store/errors';
 import { NixConfig, renderNetrc } from '@cupboard/nix-store/nix-config';
@@ -76,6 +77,7 @@ import {
 } from '../cupboard-run.ts';
 import {
 	AccessKeyRejectedError,
+	BaseCacheInvalidError,
 	CacheAccessProbeError,
 	CacheInfoFetchError,
 	CacheInfoInvalidError,
@@ -144,6 +146,7 @@ export interface SetupOptions {
 	readonly privateSubstituters?: string;
 	readonly readCaches?: string;
 	readonly referenceSource?: string;
+	readonly baseCache?: string;
 	readonly reuseView?: string;
 	readonly audience?: string;
 	readonly trustedPublicKey?: string;
@@ -175,6 +178,11 @@ export interface SetupInputs {
 	readonly privateSubstituters: readonly URL[];
 	readonly readCaches: readonly CacheScope[];
 	readonly referenceCache?: CacheScope;
+	/**
+	Whether every consumer of the destination also reads `referenceCache`, so a
+	run can leave the paths that it serves out of the destination.
+	*/
+	readonly hasBaseCache: boolean;
 	readonly provisionCache: ProvisionCache | undefined;
 	readonly cacheAccessMode: 'public' | 'private' | undefined;
 	readonly reuseView: string;
@@ -207,6 +215,7 @@ interface ConfigureNixInputs extends Pick<
 	| 'privateSubstituters'
 	| 'readCaches'
 	| 'referenceCache'
+	| 'hasBaseCache'
 	| 'reuseView'
 	| 'audience'
 	| 'trustedPublicKey'
@@ -229,7 +238,8 @@ interface ConfigureNixInputs extends Pick<
 // What setup-configure learnt inside the read session, for the outputs that
 // setup writes after it.
 const sessionResultSchema = z.object({
-	unavailableCaches: z.array(cacheScopeSchema)
+	unavailableCaches: z.array(cacheScopeSchema),
+	isBaseCacheUsable: z.boolean()
 });
 
 interface WriteNetrcOptions {
@@ -295,6 +305,10 @@ export function registerSetupCommand(
 		.option(
 			'--reference-source <url>',
 			'Same-tenant reference cache, read with the access key or OIDC.'
+		)
+		.option(
+			'--base-cache <url>',
+			'Same-tenant cache that every consumer of the destination also reads.'
 		)
 		.option(
 			'--read-caches <urls>',
@@ -409,7 +423,17 @@ export function resolveSetupInputs(
 	}
 	const provisionCache = resolveProvisionCache(options, cacheUrl);
 
-	const caches = resolveCaches({
+	const referenceSource = provided(options.referenceSource);
+	const baseCacheUrl = provided(options.baseCache);
+	const baseCache =
+		baseCacheUrl === undefined
+			? undefined
+			: sameTenantCache(baseCacheUrl, cacheUrl, BaseCacheInvalidError);
+	const referenceCache =
+		referenceSource === undefined
+			? baseCache
+			: sameTenantCache(referenceSource, cacheUrl, ReferenceSourceInvalidError);
+	const configuredCaches = resolveCaches({
 		...options,
 		cache:
 			readTarget?.cache.kind === 'named' &&
@@ -418,6 +442,25 @@ export function resolveSetupInputs(
 				: options.cache,
 		cacheAccessKeys: options.cacheAccessKeys ?? environment.CACHE_ACCESS_KEYS
 	});
+	// Setup requires every destination to be readable and to have the requested
+	// access. A base cache is only read, and the run can do without it.
+	const caches =
+		baseCache === undefined
+			? configuredCaches
+			: configuredCaches.filter(
+					({ cache, credential }) =>
+						credential !== undefined || !isSameCacheScope(cache, baseCache)
+				);
+	const isBaseCacheInvalid =
+		baseCache !== undefined &&
+		(caches.length === 0 ||
+			(referenceCache !== undefined &&
+				!isSameCacheScope(referenceCache, baseCache)));
+
+	if (isBaseCacheInvalid) {
+		throw new BaseCacheInvalidError();
+	}
+
 	const readCaches = resolveReadCaches(
 		options,
 		cacheUrl,
@@ -425,27 +468,6 @@ export function resolveSetupInputs(
 		accessKey,
 		privateSubstituters
 	);
-
-	let referenceCache: CacheScope | undefined;
-	const referenceSource = provided(options.referenceSource);
-	if (referenceSource !== undefined) {
-		try {
-			const source = parseTenantCacheUrl(new URL(referenceSource));
-			if (
-				cacheUrl === undefined ||
-				canonicalHref(source.tenantUrl) !==
-					canonicalHref(parseTenantCacheUrl(cacheUrl).tenantUrl)
-			) {
-				throw new ReferenceSourceInvalidError();
-			}
-			referenceCache = source.cache;
-		} catch (error) {
-			if (error instanceof ReferenceSourceInvalidError) {
-				throw error;
-			}
-			throw new ReferenceSourceInvalidError(error);
-		}
-	}
 
 	return {
 		cupboard,
@@ -472,6 +494,7 @@ export function resolveSetupInputs(
 		privateSubstituters,
 		readCaches,
 		...(referenceCache !== undefined && { referenceCache }),
+		hasBaseCache: baseCache !== undefined,
 		provisionCache,
 		cacheAccessMode: resolveCacheAccessMode(
 			options,
@@ -491,6 +514,30 @@ export function resolveSetupInputs(
 					)
 				: '')
 	};
+}
+
+function sameTenantCache(
+	value: string,
+	tenantUrl: URL | undefined,
+	InvalidError: new (cause?: unknown) => Error
+): CacheScope {
+	let source: TenantCacheUrl;
+
+	try {
+		source = parseTenantCacheUrl(new URL(value));
+	} catch (error) {
+		throw new InvalidError(error);
+	}
+
+	if (
+		tenantUrl === undefined ||
+		canonicalHref(source.tenantUrl) !==
+			canonicalHref(parseTenantCacheUrl(tenantUrl).tenantUrl)
+	) {
+		throw new InvalidError();
+	}
+
+	return source.cache;
 }
 
 function resolveReadCaches(
@@ -946,7 +993,8 @@ export async function setupAction(
 			readSessionView,
 			dependencies.signal
 		);
-		const { unavailableCaches } = await readSessionResult(sessionResultFile);
+		const { unavailableCaches, isBaseCacheUsable } =
+			await readSessionResult(sessionResultFile);
 		const isUnavailable = (cache: CacheScope): boolean =>
 			[...unavailableCaches, ...omittedCaches].some((unavailable) =>
 				isSameCacheScope(unavailable, cache)
@@ -998,6 +1046,10 @@ export async function setupAction(
 					? undefined
 					: cacheUrlFor(cacheUrl, referenceCache)
 			);
+			await setBaseCacheOutput(
+				environment,
+				isBaseCacheUsable ? cacheUrlFor(cacheUrl, referenceCache) : undefined
+			);
 		}
 
 		return;
@@ -1006,7 +1058,7 @@ export async function setupAction(
 	await setOutput(environment, 'read-session-target', '');
 	await setOutput(environment, 'read-session-view', '');
 	await setOutput(environment, 'read-session-caches', '[]');
-	await performSetupConfiguration(
+	const { isBaseCacheUsable } = await performSetupConfiguration(
 		{ ...configureInputs, omittedCaches },
 		reporter,
 		dependencies
@@ -1024,6 +1076,10 @@ export async function setupAction(
 	await setReferenceSourceOutput(
 		environment,
 		isOmitted ? undefined : cacheUrlFor(cacheUrl, referenceCache)
+	);
+	await setBaseCacheOutput(
+		environment,
+		isBaseCacheUsable ? cacheUrlFor(cacheUrl, referenceCache) : undefined
 	);
 }
 
@@ -1050,6 +1106,17 @@ async function setReferenceSourceOutput(
 	);
 }
 
+async function setBaseCacheOutput(
+	environment: Environment,
+	baseCache: URL | undefined
+): Promise<void> {
+	await setOutput(
+		environment,
+		'base-cache',
+		baseCache === undefined ? '' : canonicalHref(baseCache)
+	);
+}
+
 // A session that did not run setup-configure (a test double) leaves no
 // result, and then no cache was omitted.
 async function readSessionResult(
@@ -1060,18 +1127,26 @@ async function readSessionResult(
 		contents = await readFile(file, 'utf8');
 	} catch (error) {
 		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-			return { unavailableCaches: [] };
+			return { unavailableCaches: [], isBaseCacheUsable: false };
 		}
 		throw error;
 	}
 	return sessionResultSchema.parse(JSON.parse(contents));
 }
 
+interface SetupConfiguration {
+	/**
+	Whether every consumer that can read the destinations can also read the base
+	cache.
+	*/
+	readonly isBaseCacheUsable: boolean;
+}
+
 async function performSetupConfiguration(
 	inputs: ConfigureNixInputs,
 	reporter: Reporter,
 	dependencies: SetupActionDependencies
-): Promise<void> {
+): Promise<SetupConfiguration> {
 	const { cacheUrl, environment } = inputs;
 	const accessKeyBasicCredential = accessKeyCredential(inputs.accessKey);
 	const factsFile = environment[readAccessFileEnvironment];
@@ -1262,7 +1337,7 @@ async function performSetupConfiguration(
 		}
 	}
 
-	await Promise.all(
+	const destinationAccess = await Promise.all(
 		inputs.caches.map(async (selection) => {
 			const destination = cacheUrlFor(cacheUrl, selection.cache);
 			const credential = selection.credential ?? accessKeyBasicCredential;
@@ -1294,6 +1369,8 @@ async function performSetupConfiguration(
 					`Cache at ${canonicalHref(destination)} has ${pendingAccess} access; reuse view "${inputs.reuseView}" has ${viewAccess} access.`
 				);
 			}
+
+			return pendingAccess;
 		})
 	);
 
@@ -1301,14 +1378,31 @@ async function performSetupConfiguration(
 		inputs.readCaches.map((cache) => accessFor(cache, undefined))
 	);
 	const referenceCache = inputs.referenceCache;
-	if (
+	const isReferenceReadable =
 		referenceCache !== undefined &&
 		withheldCaches({ ...inputs, readFacts: facts }).every(
 			(withheld) => !isSameCacheScope(withheld, referenceCache)
-		)
+		);
+	const referenceAccess = isReferenceReadable
+		? await accessFor(referenceCache, accessKeyBasicCredential)
+		: undefined;
+	const isBaseCacheUsable =
+		inputs.hasBaseCache &&
+		(referenceAccess === 'public' ||
+			(referenceAccess === 'private' &&
+				destinationAccess.every((access) => access === 'private')));
+
+	if (
+		isReferenceReadable &&
+		referenceAccess === 'private' &&
+		!isBaseCacheUsable &&
+		inputs.hasBaseCache
 	) {
-		await accessFor(referenceCache, accessKeyBasicCredential);
+		reporter.info(
+			`The base cache ${canonicalHref(cacheUrlFor(cacheUrl, referenceCache))} is private and the destination is public, so unauthenticated consumers cannot read the base cache. This run also publishes the paths that the base cache serves.`
+		);
 	}
+
 	await configureNix({ ...inputs, readFacts: facts }, reporter, {
 		...(dependencies.fetch !== undefined && { fetch: dependencies.fetch }),
 		...(dependencies.signal !== undefined && { signal: dependencies.signal })
@@ -1316,10 +1410,15 @@ async function performSetupConfiguration(
 	if (inputs.sessionResultFile !== undefined) {
 		await writeFile(
 			inputs.sessionResultFile,
-			JSON.stringify({ unavailableCaches: unavailableCaches(facts) }),
+			JSON.stringify({
+				unavailableCaches: unavailableCaches(facts),
+				isBaseCacheUsable
+			}),
 			{ flag: 'wx', mode: 0o600 }
 		);
 	}
+
+	return { isBaseCacheUsable };
 }
 
 // Caches that this run does not read: those the read session omitted, and a
@@ -1357,6 +1456,7 @@ const configureNixPayloadSchema = z.object({
 	privateSubstituters: z.array(z.url()),
 	readCaches: z.array(cacheScopeSchema).default([]),
 	referenceCache: cacheScopeSchema.optional(),
+	hasBaseCache: z.boolean().default(false),
 	reuseView: z.string(),
 	trustedPublicKey: z.string(),
 	accessKey: z.union([z.literal(''), accessKeySecretSchema]),
@@ -1437,6 +1537,7 @@ async function configureWithReadAccess(
 			caches: inputs.caches,
 			readCaches: inputs.readCaches,
 			referenceCache: inputs.referenceCache,
+			hasBaseCache: inputs.hasBaseCache,
 			privateSubstituters: inputs.privateSubstituters.map((url) =>
 				canonicalHref(url)
 			),

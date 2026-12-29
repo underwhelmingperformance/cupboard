@@ -32,6 +32,9 @@ outputs:
   reference-source:
     description: Resolved reference-source value.
     value: ${{ steps.resolve.outputs.reference-source }}
+  base-cache:
+    description: Resolved base-cache value.
+    value: ${{ steps.resolve.outputs.base-cache }}
   pull-request:
     description: Unique merged pull request associated with the push commit.
     value: ${{ steps.resolve.outputs.pull-request }}

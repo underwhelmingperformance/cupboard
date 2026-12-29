@@ -78,6 +78,7 @@ async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
 function noProbes(): DestinationProbes {
 	return {
 		destinationServed: () => Promise.resolve(new Set()),
+		baseServed: () => Promise.resolve(new Set()),
 		viewServed: () => Promise.resolve(new Set())
 	};
 }
@@ -179,6 +180,7 @@ function expectedPartition(
 		attachOnly: [],
 		publishByReference: [],
 		leftUpstream: [],
+		baseServed: [],
 		leftUpstreamRejections: [],
 		buildSet: [],
 		rebuildSet: [],
@@ -429,6 +431,81 @@ describe('partitionAvailability', () => {
 			publishByReference: [appPath],
 			leftUpstream: []
 		});
+	});
+
+	it.each([
+		{
+			name: 'skips targets that the base cache serves, without an upstream confirmation',
+			policies: {},
+			expected: {
+				attachOnly: [appPath],
+				publishByReference: [],
+				leftUpstream: [otherPath],
+				baseServed: [otherPath],
+				buildSet: [missingPath],
+				missingCalls: [[missingPath]],
+				confirmations: []
+			}
+		},
+		{
+			name: 'skips targets that the base cache serves when upstream paths are copied',
+			policies: { substituter: 'copy' as const },
+			expected: {
+				attachOnly: [appPath],
+				publishByReference: [],
+				leftUpstream: [otherPath],
+				baseServed: [otherPath],
+				buildSet: [missingPath],
+				missingCalls: [[missingPath]],
+				confirmations: []
+			}
+		},
+		{
+			name: 'rebuilds targets that the base cache serves when every output is rebuilt',
+			policies: { build: 'rebuild' as const },
+			expected: {
+				attachOnly: [],
+				publishByReference: [],
+				leftUpstream: [],
+				baseServed: [],
+				buildSet: [appPath, otherPath, missingPath],
+				missingCalls: [[appPath, otherPath, missingPath]],
+				confirmations: []
+			}
+		}
+	])('$name', async ({ policies, expected }) => {
+		const confirmations: UpstreamAvailabilityCandidate[] = [];
+		const store = new RecordingStore(emptyMissing(), [otherPath], [otherPath]);
+		const partition = await partitionAvailability(
+			baseOptions({
+				...policies,
+				targets: [
+					target(),
+					target({ expectedPath: otherPath, installable: otherPath }),
+					target({ expectedPath: missingPath, installable: missingPath })
+				],
+				store,
+				confirmUpstreamAvailability: (candidate) => {
+					confirmations.push(candidate);
+
+					return Promise.resolve({ kind: 'confirmed' });
+				},
+				destinationProbes: probesFrom({
+					destinationServed: () => Promise.resolve(new Set([appPath])),
+					baseServed: () => Promise.resolve(new Set([appPath, otherPath]))
+				})
+			})
+		);
+
+		expect({
+			attachOnly: partition.attachOnly,
+			publishByReference: partition.publishByReference,
+			leftUpstream: partition.leftUpstream,
+			baseServed: partition.baseServed,
+			buildSet: partition.buildSet,
+			missingCalls: store.missingCalls,
+			confirmations
+		}).toStrictEqual(expected);
 	});
 
 	it('leaves a path upstream only once destination- and view-served paths are excluded from the substitutable answer', async () => {
@@ -2096,6 +2173,7 @@ describe('partitionAvailability', () => {
 				attachOnly: [],
 				publishByReference: [],
 				leftUpstream: [],
+				baseServed: [],
 				leftUpstreamRejections: [],
 				buildSet: [appInstallable, otherInstallable],
 				rebuildSet: [],
@@ -2188,6 +2266,7 @@ describe('partitionAvailability', () => {
 			attachOnly: [libraryOutput],
 			publishByReference: [],
 			leftUpstream: [],
+			baseServed: [],
 			leftUpstreamRejections: [],
 			buildSet: [appInstallable],
 			rebuildSet: [],

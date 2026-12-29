@@ -46,6 +46,13 @@ export interface DestinationProbes {
 	readonly destinationServed: (
 		paths: readonly StorePathString[]
 	) => Promise<ReadonlySet<StorePathString>>;
+	/**
+	The paths that the base cache serves. Consumers of the destination read the
+	base cache too, so the plan leaves these paths out of the destination.
+	*/
+	readonly baseServed: (
+		paths: readonly StorePathString[]
+	) => Promise<ReadonlySet<StorePathString>>;
 	readonly viewServed: (
 		paths: readonly StorePathString[]
 	) => Promise<ReadonlySet<StorePathString>>;
@@ -220,7 +227,15 @@ export interface AvailabilityPartitionOptions {
 export interface AvailabilityPartition {
 	readonly attachOnly: readonly StorePathString[];
 	readonly publishByReference: readonly StorePathString[];
+	/**
+	The targets that the run neither builds nor publishes, because consumers
+	obtain them from an upstream substituter or from the base cache.
+	*/
 	readonly leftUpstream: readonly StorePathString[];
+	/**
+	The paths in `leftUpstream` that the base cache serves.
+	*/
+	readonly baseServed: readonly StorePathString[];
 	/**
 	The candidates the confirmation refused, with the reason each was
 	refused. Every one of them joins `buildSet` instead.
@@ -370,26 +385,52 @@ function emptyMissingPartition(): NixMissingPartition {
 	};
 }
 
+/**
+The predictable target paths that each queried cache serves.
+*/
+export interface ServedPaths {
+	readonly destination: ReadonlySet<StorePathString>;
+	readonly base: ReadonlySet<StorePathString>;
+	readonly view: ReadonlySet<StorePathString>;
+}
+
+export async function probeServedPaths(
+	probes: DestinationProbes,
+	paths: readonly StorePathString[]
+): Promise<ServedPaths> {
+	const [destination, base, view] = await Promise.all([
+		probes.destinationServed(paths),
+		probes.baseServed(paths),
+		probes.viewServed(paths)
+	]);
+
+	return { destination, base, view };
+}
+
+function isServed(served: ServedPaths, path: StorePathString): boolean {
+	return (
+		served.destination.has(path) ||
+		served.base.has(path) ||
+		served.view.has(path)
+	);
+}
+
 function shouldQueryAvailabilityForTarget(
 	target: AvailabilityTarget,
-	destinationServedPaths: ReadonlySet<StorePathString>,
-	viewServedPaths: ReadonlySet<StorePathString>,
+	served: ServedPaths,
 	build: BuildPolicy
 ): boolean {
 	if (build === 'rebuild' || target.expectedPath === undefined) {
 		return true;
 	}
 
-	return (
-		!destinationServedPaths.has(target.expectedPath) &&
-		!viewServedPaths.has(target.expectedPath)
-	);
+	return !isServed(served, target.expectedPath);
 }
 
 /**
 Partitions a manifest's targets by what realising and publishing each one
-actually requires. Machine-independent facts (destination- and
-view-serving) come from the caller's HTTP probes. The selected store reports
+actually requires. The caller's HTTP probes report which paths the
+destination, the base cache and the reuse view serve. The selected store reports
 local validity, build work, and raw substitutability through batched daemon
 queries. Upstream confirmation then checks the exact offered closure and the
 consumer's signature policy.
@@ -419,22 +460,15 @@ export async function partitionAvailability(
 	const knownPaths = options.targets
 		.map((target) => target.expectedPath)
 		.filter((path): path is StorePathString => path !== undefined);
-	const [destinationServedPaths, viewServedPaths, validPaths] =
-		await Promise.all([
-			options.destinationProbes.destinationServed(knownPaths),
-			options.destinationProbes.viewServed(knownPaths),
-			options.store.queryValidPaths(knownPaths)
-		]);
+	const [served, validPaths] = await Promise.all([
+		probeServedPaths(options.destinationProbes, knownPaths),
+		options.store.queryValidPaths(knownPaths)
+	]);
 	const build = options.build ?? 'missing';
 	const substituter = options.substituter ?? 'leave';
 	const publish = options.publish ?? 'outputs';
 	const availabilityTargets = options.targets.filter((target) =>
-		shouldQueryAvailabilityForTarget(
-			target,
-			destinationServedPaths,
-			viewServedPaths,
-			build
-		)
+		shouldQueryAvailabilityForTarget(target, served, build)
 	);
 	const queriedMissing =
 		availabilityTargets.length === 0
@@ -465,10 +499,7 @@ export async function partitionAvailability(
 	const substitutableExternal = new Set(
 		substitutableRaw
 			.map((path) => storePathSchema.parse(path))
-			.filter(
-				(path) =>
-					!destinationServedPaths.has(path) && !viewServedPaths.has(path)
-			)
+			.filter((path) => !isServed(served, path))
 	);
 
 	const classifiedUnknowns = await classifyUnknowns(
@@ -502,14 +533,20 @@ export async function partitionAvailability(
 	const attachOnly: StorePathString[] = [];
 	const publishByReference: StorePathString[] = [];
 	const leftUpstream: StorePathString[] = [];
+	const baseServed: StorePathString[] = [];
 	const buildSet: NixDerivedPathString[] = [];
-	const buckets = { attachOnly, publishByReference, leftUpstream, buildSet };
+	const buckets = {
+		attachOnly,
+		publishByReference,
+		leftUpstream,
+		baseServed,
+		buildSet
+	};
 	const classified = options.targets.map((target) => ({
 		target,
 		classification: classify(
 			target,
-			destinationServedPaths,
-			viewServedPaths,
+			served,
 			substitutableExternal,
 			build,
 			substituter
@@ -531,6 +568,7 @@ export async function partitionAvailability(
 		attachOnly,
 		publishByReference,
 		leftUpstream,
+		baseServed,
 		leftUpstreamRejections: rejections,
 		buildSet,
 		rebuildSet: build === 'rebuild' ? [...buildSet] : [],
@@ -1104,7 +1142,8 @@ function accountForLocalDerivations(
 
 export type Classification =
 	| {
-			readonly bucket: 'attachOnly' | 'publishByReference' | 'leftUpstream';
+			readonly bucket:
+				'attachOnly' | 'baseServed' | 'publishByReference' | 'leftUpstream';
 			readonly path: StorePathString;
 	  }
 	| { readonly bucket: 'buildSet' };
@@ -1178,14 +1217,13 @@ function confirmed(
 }
 
 /**
-Classifies one target from the destination, view and substitutability
-answers under the selected build and substituter policies. Exported for a
-later re-probe over a subset of the same targets.
+Classifies one target from the cache and substitutability answers under the
+selected build and substituter policies. Exported for a later re-probe over a
+subset of the same targets.
 */
 export function classify(
 	target: AvailabilityTarget,
-	destinationServedPaths: ReadonlySet<StorePathString>,
-	viewServedPaths: ReadonlySet<StorePathString>,
+	served: ServedPaths,
 	substitutableExternal: ReadonlySet<StorePathString>,
 	build: BuildPolicy = 'missing',
 	substituter: SubstituterPolicy = 'leave'
@@ -1200,11 +1238,15 @@ export function classify(
 		return { bucket: 'buildSet' };
 	}
 
-	if (destinationServedPaths.has(path)) {
+	if (served.destination.has(path)) {
 		return { bucket: 'attachOnly', path };
 	}
 
-	if (viewServedPaths.has(path)) {
+	if (served.base.has(path)) {
+		return { bucket: 'baseServed', path };
+	}
+
+	if (served.view.has(path)) {
 		return { bucket: 'publishByReference', path };
 	}
 
@@ -1221,6 +1263,7 @@ interface Buckets {
 	readonly attachOnly: StorePathString[];
 	readonly publishByReference: StorePathString[];
 	readonly leftUpstream: StorePathString[];
+	readonly baseServed: StorePathString[];
 	readonly buildSet: NixDerivedPathString[];
 }
 
@@ -1235,6 +1278,10 @@ function addToBucket(
 	}
 
 	buckets[classification.bucket].push(classification.path);
+
+	if (classification.bucket === 'baseServed') {
+		buckets.leftUpstream.push(classification.path);
+	}
 }
 
 // The first query can classify a path as unknown from a cached narinfo miss.

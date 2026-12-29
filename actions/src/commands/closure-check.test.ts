@@ -204,6 +204,7 @@ interface CheckOptions {
 	readonly environment?: Record<string, string>;
 	readonly record?: string;
 	readonly readCaches?: string;
+	readonly cache?: string;
 }
 
 async function check(workspace: Workspace, options: CheckOptions) {
@@ -224,6 +225,7 @@ async function check(workspace: Workspace, options: CheckOptions) {
 				...(options.readCaches !== undefined && {
 					readCaches: options.readCaches
 				}),
+				...(options.cache !== undefined && { cache: options.cache }),
 				resultFile
 			},
 			{
@@ -584,6 +586,87 @@ describe('closureCheckAction', () => {
 			});
 		});
 	});
+
+	it.each<{
+		readonly name: string;
+		readonly environment: Record<string, string>;
+		readonly authorization: string;
+	}>([
+		{ name: 'without an access key', environment: {}, authorization: '' },
+		{
+			name: 'with an access key',
+			environment: { ACCESS_KEY: destinationAccessKey },
+			authorization: accessKeyAuthorization(destinationAccessKey)
+		}
+	])(
+		'finds the closure of a pull-request root in its cache, the base cache and an upstream $name',
+		async ({ environment, authorization }) => {
+			await withWorkspace(async (workspace) => {
+				const pullRequestUrl = `${tenantUrl}/cache/gh-1234-pr-7`;
+				const authorizations = new Map<string, Set<string>>();
+				const served = serving(
+					pullRequestUrl,
+					new Map([[appPath, [libraryPath]]]),
+					StatusCodes.NOT_FOUND,
+					caches(
+						new Map([
+							[libraryPath, [glibcPath]],
+							[toolPath, [glibcPath]]
+						]),
+						new Map([[glibcPath, []]])
+					)
+				);
+				const { outcome, result } = await check(workspace, {
+					isEnforced: true,
+					cache: 'gh-1234-pr-7',
+					readCaches: `\n${tenantUrl}\n`,
+					environment,
+					fetcher: (input, init) => {
+						const request = new Request(input, init);
+						const url = [pullRequestUrl, tenantUrl, upstreamUrl].find((base) =>
+							request.url.startsWith(`${base}/`)
+						);
+						const seen = authorizations.get(url ?? '') ?? new Set();
+
+						seen.add(request.headers.get('authorization') ?? '');
+						authorizations.set(url ?? '', seen);
+
+						return served(input, init);
+					}
+				});
+
+				expect({
+					outcome,
+					result,
+					authorizations: Object.fromEntries(
+						[...authorizations].map(([url, seen]) => [url, [...seen]])
+					)
+				}).toStrictEqual({
+					outcome: undefined,
+					result: {
+						mode: 'enforce',
+						checkedRoots: 2,
+						uncheckedRoots: [],
+						unpublishedRoots: [],
+						upstreamStatuses: [],
+						paths: {
+							destination: 1,
+							upstream: 3,
+							'local-build': 1,
+							'evaluation-source': 0,
+							missing: 0
+						},
+						gaps: []
+					},
+					authorizations: {
+						[pullRequestUrl]: [authorization],
+						[tenantUrl]: [authorization],
+						[upstreamUrl]: ['']
+					}
+				});
+			});
+		}
+	);
 
 	it('reads the destination through the metadata probe with the access key', async () => {
 		await withWorkspace(async (workspace) => {

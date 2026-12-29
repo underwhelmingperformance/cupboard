@@ -17,11 +17,23 @@ export interface PublicationCandidate {
 	readonly origin: 'built' | 'copied' | 'store-held';
 }
 
+/**
+Returns the paths among `paths` that a cache serves.
+*/
+export type ServedPathsLookup = (
+	paths: readonly StorePathString[]
+) => Promise<ReadonlySet<StorePathString>>;
+
 export interface PublicationSelectionOptions {
 	readonly substituter: 'leave' | 'copy';
 	readonly tenantUrl?: URL;
 	readonly storeUri?: string;
 	readonly signal?: AbortSignal;
+	/**
+	Looks up paths in the base cache, which every consumer of the destination
+	also reads.
+	*/
+	readonly baseServed?: ServedPathsLookup;
 	readonly settings?: Pick<NixStoreConfig, 'substitution' | 'signatures'>;
 	readonly store?: Pick<
 		Nix,
@@ -37,12 +49,41 @@ export interface PublicationSelection {
 }
 
 /**
-Selects realised outputs for publication. Observed builds are published.
+Selects realised outputs for publication. Observed builds are published. An
+output that the run did not build is excluded when the base cache serves it.
 Under `leave`, other outputs are excluded only when external consumers can
 obtain their complete matching closure under the configured signature policy.
 Tenant caches and reuse views do not establish external availability.
 */
 export async function selectPublicationPaths(
+	candidates: readonly PublicationCandidate[],
+	options: PublicationSelectionOptions
+): Promise<PublicationSelection> {
+	options.signal?.throwIfAborted();
+	const obtained = candidates
+		.filter((candidate) => candidate.origin !== 'built')
+		.map((candidate) => storePathSchema.parse(candidate.storePath));
+
+	if (options.baseServed === undefined || obtained.length === 0) {
+		return selectFromUpstream(candidates, options);
+	}
+
+	const served = await options.baseServed(obtained);
+	const inBase = new Set(obtained.filter((path) => served.has(path)));
+	const selection = await selectFromUpstream(
+		candidates.filter(
+			(candidate) => !inBase.has(storePathSchema.parse(candidate.storePath))
+		),
+		options
+	);
+
+	return {
+		published: selection.published,
+		leftUpstream: [...inBase, ...selection.leftUpstream]
+	};
+}
+
+async function selectFromUpstream(
 	candidates: readonly PublicationCandidate[],
 	options: PublicationSelectionOptions
 ): Promise<PublicationSelection> {

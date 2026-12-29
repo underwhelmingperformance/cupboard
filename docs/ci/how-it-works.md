@@ -42,13 +42,16 @@ reopening caches][cache-closure].
 
 [cache-closure]: ../admin/caches.md#closing-and-reopening-a-cache
 
-The preset uses the default cache as the reference source for PR runs. A
-matching target can be published to the PR cache by reference without
-downloading its NAR. Branch runs build outputs without reading PR caches by
-default. [Trusted-contributor reuse][trusted-reuse] selects only the cache of
-the merged PR whose merge commit matches the branch push SHA. A PR controls its
-own `nix-config` and builders, so this mode requires trust in contributors.
+The preset uses the default cache as the base cache for PR runs. The run leaves
+the paths that the default cache serves out of the PR cache, so consumers
+configure both caches. [What a pull-request cache contains][pr-contents] lists
+the cases in which the run copies those paths instead. Branch runs build outputs
+without reading PR caches by default. [Trusted-contributor reuse][trusted-reuse]
+selects only the cache of the merged PR whose merge commit matches the branch
+push SHA. A PR controls its own `nix-config` and builders, so this mode requires
+trust in contributors.
 
+[pr-contents]: ./flake-publish.md#what-a-pull-request-cache-contains
 [trusted-reuse]: ./flake-publish.md#reusing-a-merged-pull-requests-outputs
 
 Each job has a time limit:
@@ -119,6 +122,10 @@ then with the outputs of all the components. A cupboard release that reads a
 different plan version, as `cupboard document-versions` reports, gets one
 `cupboard root ensure` command per root instead.
 
+When the run has a base cache, the plan job publishes nothing from that cache.
+The cohort job leaves the targets that the base cache serves out of the
+destination and sets empty roots for them.
+
 When a reference source is configured, the plan job also probes predictable
 single-output targets in that cache. With `build: missing` and
 `publish: outputs`, it publishes available targets by reference, sets their
@@ -134,16 +141,18 @@ the reference source. The cohort job publishes those targets by reference,
 together with their dependency outputs. With `maximise-space: true`, the plan
 job also probes the reference source for single-output targets that the
 destination cache does not serve, and its summary marks each available target as
-"Published by reference in the cohort". If the probe fails, the plan job prints
-a warning, and the cohorts of those targets free disk space. Each cohort job
-checks the reference source itself either way.
+"Published by reference in the cohort". It probes a base cache in the same way,
+also with `publish: outputs`, and marks each available target as "Left to the
+base cache". If the probe fails, the plan job prints a warning, and the cohorts
+of those targets free disk space. Each cohort job checks the base cache or the
+reference source itself either way.
 
 The plan also tells each cohort job whether it may build. With `build: missing`,
 a cohort job builds no target when every target selects one output and the
-destination cache or the reference source serves that output. With
-`maximise-space: true`, such a cohort job skips freeing disk space. It frees
-disk space as usual with `publish: closure` or `publish: none`, where the plan
-probes neither cache, and when the workflow builds cupboard from source or
+destination cache, the base cache or the reference source serves that output.
+With `maximise-space: true`, such a cohort job skips freeing disk space. It
+frees disk space as usual with `publish: closure` or `publish: none`, where the
+plan probes neither cache, and when the workflow builds cupboard from source or
 installs a release whose `plan cohort` does not accept `--complete-targets`. A
 cohort job that skips the step still evaluates its targets. The cohort job also
 checks availability itself. If a path disappears between the two jobs, the
@@ -178,19 +187,19 @@ Each cohort job goes through these steps:
    `publish: outputs`, it publishes the selected outputs. With `publish: built`,
    it also publishes intermediates built during the run with their build inputs,
    and keeps the required dependency outputs of its targets in the cache. It
-   copies the dependency outputs that the destination cache doesn't have from
-   the reference source, the reuse view or the tenant read caches. When the
-   server lists `dependency-sources-v1`, the job copies from no other cache of
-   the tenant, and doesn't copy a path whose copies in these caches describe
-   different versions of it. An earlier server may choose any cache of the
-   tenant that the job's token may reuse NARs from, and the job warns that it
-   cannot restrict the sources. The job warns about the dependency outputs that
-   the destination doesn't have and that the job cannot copy from those caches,
-   including outputs whose copies disagree, and the step log shows their number
-   as "Absent without a usable source". The cache can't serve those outputs.
-   Outside pull requests, the job also records the build inputs of the paths
-   that the destination already has, including targets and intermediates from
-   earlier runs, so that a garbage collection keeps the dependency outputs
+   copies the dependency outputs that neither the destination cache nor the base
+   cache has from the reference source, the reuse view or the tenant read
+   caches. When the server lists `dependency-sources-v1`, the job copies from no
+   other cache of the tenant, and doesn't copy a path whose copies in these
+   caches describe different versions of it. An earlier server may choose any
+   cache of the tenant that the job's token may reuse NARs from, and the job
+   warns that it cannot restrict the sources. The job warns about the dependency
+   outputs that the destination doesn't have and that the job cannot copy from
+   those caches, including outputs whose copies disagree, and the step log shows
+   their number as "Absent without a usable source". The cache can't serve those
+   outputs. Outside pull requests, the job also records the build inputs of the
+   paths that the destination already has, including targets and intermediates
+   from earlier runs, so that a garbage collection keeps the dependency outputs
    through the targets. This needs the `build-inputs:record` grant in the trust
    rule. The run root keeps every dependency output that the recorded build
    inputs don't keep. With a cupboard release or a server from before build
@@ -233,17 +242,18 @@ foreground before the job installs Nix.
 
 [background-removal]: #how-a-macos-cohort-frees-disk-space-in-the-background
 
-### The four groups in the log
+### The groups in the log
 
 In step 5, each target ends up in one of these groups. The group names are the
 labels that you'll see in the job's log.
 
-| Log label                   | Which targets                                                                                         | What happens                                                                        |
-| --------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Already served by the cache | The destination cache already serves their outputs.                                                   | With `build: missing`, the run can set their roots without another build or upload. |
-| Reused from the tenant      | Another cache in the reuse view serves their outputs.                                                 | The run can publish them by reference (see below).                                  |
-| Left to upstream caches     | An external substituter serves their outputs and `substituter: leave` excludes them from publication. | Consumers need that substituter to fetch them.                                      |
-| To build                    | The selected build mode requires a build for these outputs.                                           | The run builds them and publishes the selected paths unless `publish: none`.        |
+| Log label                   | Which targets                                                                                          | What happens                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| Already served by the cache | The destination cache already serves their outputs.                                                    | With `build: missing`, the run can set their roots without another build or upload. |
+| Left to the base cache      | The base cache serves their outputs. On a pull-request run with the preset, this is the default cache. | Consumers need the base cache as a second substituter to fetch them.                |
+| Reused from the tenant      | Another cache in the reuse view serves their outputs.                                                  | The run can publish them by reference (see below).                                  |
+| Left to upstream caches     | An external substituter serves their outputs and `substituter: leave` excludes them from publication.  | Consumers need that substituter to fetch them.                                      |
+| To build                    | The selected build mode requires a build for these outputs.                                            | The run builds them and publishes the selected paths unless `publish: none`.        |
 
 Publishing by reference means the destination cache starts serving a store path
 that your tenant already stores in another cache. The bytes aren't uploaded

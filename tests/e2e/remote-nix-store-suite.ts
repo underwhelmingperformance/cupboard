@@ -2625,6 +2625,7 @@ function publicationPlanResults(
 					attachOnly: attached === undefined ? [] : [attached.output],
 					publishByReference: [],
 					leftUpstream: [],
+					baseServed: [],
 					leftUpstreamRejections: [],
 					closureTargets: [],
 					alreadyValid:
@@ -2670,6 +2671,7 @@ function publicationLocallyCopyablePlanResults(
 					attachOnly: [],
 					publishByReference: [],
 					leftUpstream: [],
+					baseServed: [],
 					leftUpstreamRejections: [],
 					closureTargets: [],
 					alreadyValid: [],

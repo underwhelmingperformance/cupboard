@@ -64,6 +64,7 @@ const otherTarget: CohortTarget = {
 function answers(served: readonly StorePathString[] = []): DestinationProbes {
 	return {
 		destinationServed: () => Promise.resolve(new Set(served)),
+		baseServed: () => Promise.resolve(new Set()),
 		viewServed: () => Promise.resolve(new Set())
 	};
 }

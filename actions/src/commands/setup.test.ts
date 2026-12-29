@@ -38,6 +38,7 @@ import {
 import {
 	AccessKeyInvalidError,
 	AccessKeyRejectedError,
+	BaseCacheInvalidError,
 	BooleanInputInvalidError,
 	CacheAccessProbeError,
 	CacheInfoFetchError,
@@ -309,6 +310,7 @@ describe('resolveSetupInputs', () => {
 		caches: [{ cache: defaultCache }],
 		privateSubstituters: [],
 		readCaches: [],
+		hasBaseCache: false,
 		provisionCache: undefined,
 		cacheAccessMode: undefined,
 		reuseView: '',
@@ -3965,6 +3967,270 @@ it.each([
 			referenceSource: referenceSource ?? '',
 			substituters: `extra-substituters = ${substituters}`
 		});
+	}
+);
+
+it('reads a default cache that is the base cache as the reference source', () => {
+	const inputs = resolveSetupInputs(
+		{
+			cacheUrl: 'https://cache.example.test/t/acme',
+			cache: 'pr',
+			includeDefaultCache: 'true',
+			baseCache: 'https://cache.example.test/t/acme'
+		},
+		{ RUNNER_TEMP: '/tmp' }
+	);
+
+	expect({
+		caches: inputs.caches,
+		referenceCache: inputs.referenceCache,
+		hasBaseCache: inputs.hasBaseCache
+	}).toStrictEqual({
+		caches: [{ cache: namedCache('pr') }],
+		referenceCache: defaultCache,
+		hasBaseCache: true
+	});
+});
+
+it.each([
+	{
+		name: 'the destination',
+		options: { baseCache: 'https://cache.example.test/t/acme/cache/pr' }
+	},
+	{
+		name: 'a cache of another tenant',
+		options: { baseCache: 'https://cache.example.test/t/other' }
+	},
+	{
+		name: 'a cache other than the reference source',
+		options: {
+			baseCache: 'https://cache.example.test/t/acme',
+			referenceSource: 'https://cache.example.test/t/acme/cache/source'
+		}
+	}
+])('refuses $name as the base cache', ({ options }) => {
+	expect(() =>
+		resolveSetupInputs(
+			{
+				cacheUrl: 'https://cache.example.test/t/acme',
+				cache: 'pr',
+				...options
+			},
+			{ RUNNER_TEMP: '/tmp' }
+		)
+	).toThrow(BaseCacheInvalidError);
+});
+
+type BaseCacheState =
+	| { readonly kind: 'unavailable' }
+	| { readonly kind: 'existing'; readonly access: 'public' | 'private' };
+
+// Unauthenticated consumers of a public cache cannot read a private base
+// cache, so setup reports the base cache only when every consumer of the
+// destination can read it.
+it.each([
+	{
+		name: 'both caches are private',
+		destination: 'private',
+		base: { kind: 'existing', access: 'private' },
+		baseCache: 'https://cache.example.test/t/acme',
+		referenceSource: 'https://cache.example.test/t/acme'
+	},
+	{
+		name: 'a private cache has a public base',
+		destination: 'private',
+		base: { kind: 'existing', access: 'public' },
+		baseCache: 'https://cache.example.test/t/acme',
+		referenceSource: 'https://cache.example.test/t/acme'
+	},
+	{
+		name: 'a public cache has a private base',
+		destination: 'public',
+		base: { kind: 'existing', access: 'private' },
+		baseCache: '',
+		referenceSource: 'https://cache.example.test/t/acme'
+	},
+	{
+		name: 'the trust rules do not permit reading the base',
+		destination: 'private',
+		base: { kind: 'unavailable' },
+		baseCache: '',
+		referenceSource: ''
+	}
+] as const satisfies readonly {
+	readonly name: string;
+	readonly destination: 'public' | 'private';
+	readonly base: BaseCacheState;
+	readonly baseCache: string;
+	readonly referenceSource: string;
+}[])(
+	'reports the usable base cache of a read session when $name',
+	async ({ destination, base, baseCache, referenceSource }) => {
+		const directory = await mkdtemp(
+			path.join(tmpdir(), 'cupboard-base-session-')
+		);
+		onTestFinished(() => rm(directory, { recursive: true, force: true }));
+		const environment = {
+			RUNNER_TEMP: directory,
+			GITHUB_ENV: path.join(directory, 'env'),
+			GITHUB_OUTPUT: path.join(directory, 'output')
+		};
+		const tenant = new URL('https://cache.example.test/t/acme');
+		const priority = cachePrioritySchema.parse(40);
+
+		await setupAction(
+			{
+				addToPath: 'false',
+				cacheUrl: tenant.href,
+				cache: 'pr',
+				includeDefaultCache: 'true',
+				baseCache: tenant.href,
+				trustedPublicKey: 'acme:AAAA'
+			},
+			{
+				environment,
+				reporter: createGithubReporter(),
+				dependencies: {
+					installRelease: () =>
+						Promise.resolve({
+							binaryPath: '/cupboard',
+							version: 'v1.2.3',
+							sourceCommit: 'd'.repeat(40)
+						}),
+					fetch: stubFetch(() => cacheInfoBody(40), { status: () => 401 }),
+					configureWithReadAccess: async (_binary, inputs, target) => {
+						const payloadFile = path.join(directory, 'payload.json');
+						await writeFile(
+							payloadFile,
+							JSON.stringify({ ...inputs, cacheUrl: inputs.cacheUrl.href })
+						);
+						await runWithReadAccess(
+							parseTenantCacheUrl(target),
+							['setup-configure', payloadFile],
+							{
+								githubOidc: true,
+								readCacheIfPermitted: [parseTenantCacheUrl(tenant)]
+							},
+							{
+								environment: inputs.environment,
+								storeConfig: discoverNixStoreConfig(),
+								readFile: () => Promise.resolve(''),
+								issue: (input) =>
+									Promise.resolve({
+										user: 'cupboard-oidc',
+										password: 'cupboard-access+jwt:example',
+										expiresAtMs: Date.now() + 900_000,
+										resources: input.resources.map((resource) => {
+											const isBase =
+												resource.type === 'cupboard_cache' &&
+												resource.cache.kind === 'default';
+
+											if (!isBase) {
+												return {
+													...resource,
+													state: {
+														kind: 'existing' as const,
+														access: destination,
+														priority
+													}
+												};
+											}
+
+											return {
+												...resource,
+												state:
+													base.kind === 'existing'
+														? { ...base, priority }
+														: base
+											};
+										})
+									}),
+								runChild: async ({ environment: childEnvironment }) => {
+									await setupConfigureAction(payloadFile, {
+										environment: { ...inputs.environment, ...childEnvironment },
+										reporter: createGithubReporter(),
+										dependencies: {
+											fetch: () => {
+												throw new Error(
+													'All configuration facts must come from the session'
+												);
+											}
+										}
+									});
+									return { status: 0, signal: undefined };
+								}
+							}
+						);
+					}
+				}
+			}
+		);
+		const outputs = await readActionOutputs(environment.GITHUB_OUTPUT);
+
+		expect({
+			baseCache: outputs['base-cache'],
+			referenceSource: outputs['reference-source']
+		}).toStrictEqual({ baseCache, referenceSource });
+	}
+);
+
+it.each([
+	{
+		name: 'a public default cache',
+		options: {
+			cache: 'pr',
+			baseCache: 'https://cache.example.test/t/acme'
+		},
+		baseCache: 'https://cache.example.test/t/acme'
+	},
+	{
+		name: 'a reference source that is not a base cache',
+		options: {
+			cache: 'pr',
+			referenceSource: 'https://cache.example.test/t/acme'
+		},
+		baseCache: ''
+	}
+])(
+	'reports the usable base cache without a read session for $name',
+	async ({ options, baseCache }) => {
+		const directory = await mkdtemp(
+			path.join(tmpdir(), 'cupboard-base-public-')
+		);
+		onTestFinished(() => rm(directory, { recursive: true, force: true }));
+		const environment = {
+			RUNNER_TEMP: directory,
+			GITHUB_ENV: path.join(directory, 'env'),
+			GITHUB_OUTPUT: path.join(directory, 'output')
+		};
+
+		await setupAction(
+			{
+				addToPath: 'false',
+				cacheUrl: 'https://cache.example.test/t/acme',
+				trustedPublicKey: 'acme:AAAA',
+				...options
+			},
+			{
+				environment,
+				reporter: createGithubReporter(),
+				dependencies: {
+					installRelease: () =>
+						Promise.resolve({
+							binaryPath: '/cupboard',
+							version: 'v1.2.3',
+							sourceCommit: 'd'.repeat(40)
+						}),
+					fetch: stubFetch(() => cacheInfoBody(40)),
+					configureWithReadAccess: () => {
+						throw new Error('A public tenant needs no read session');
+					}
+				}
+			}
+		);
+		const outputs = await readActionOutputs(environment.GITHUB_OUTPUT);
+
+		expect(outputs['base-cache']).toBe(baseCache);
 	}
 );
 

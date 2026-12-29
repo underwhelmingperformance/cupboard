@@ -14,6 +14,7 @@ import {
 	type NixValidPathInfo,
 	parseSshNgStoreUri,
 	selectPublicationPaths,
+	type ServedPathsLookup,
 	tenantDependencyReferences,
 	tenantReferenceSources
 } from '@cupboard/nix';
@@ -39,6 +40,7 @@ import { withCleanups } from '@cupboard/shared/cleanup';
 import type { Command } from 'commander';
 import { z } from 'zod';
 
+import { sourceServedPaths, tenantBaseCache } from '../base-cache.ts';
 import { HookFailureDetector } from '../build-paths/hook-failure.ts';
 import {
 	createJobRoots,
@@ -53,6 +55,7 @@ import {
 	observeBuild
 } from '../build-paths/observation.ts';
 import {
+	BaseCacheInvalidError,
 	BuildAttemptsInvalidError,
 	BuildInstallableInvalidError,
 	BuildInstallablesMissingError,
@@ -95,6 +98,7 @@ export interface BuildOptions {
 	readonly cupboardPath?: string;
 	readonly intermediatePathsFile?: string;
 	readonly publicationUrl?: string;
+	readonly baseCache?: string;
 	readonly publish?: string;
 	readonly installables?: readonly string[];
 	readonly installablesFile?: string;
@@ -124,6 +128,7 @@ export interface NixInvocation {
 
 export interface BuildDependencies {
 	readonly buildSettings?: NixBuildSettings;
+	readonly fetcher?: typeof fetch;
 	readonly protection?: JobOutputProtection;
 	readonly createObservation?: (
 		options: BuildObservationOptions
@@ -586,6 +591,10 @@ export function registerBuildCommand(
 			'destination tenant or cache URL, required when substituter is leave'
 		)
 		.option(
+			'--base-cache <url>',
+			'cache that every consumer of the destination also reads; paths that it serves are not selected for publication'
+		)
+		.option(
 			'--cupboard-path <path>',
 			'cupboard executable with the compiled build hook relay'
 		)
@@ -616,6 +625,30 @@ export function registerBuildCommand(
 		);
 }
 
+function baseServedLookup(
+	value: string | undefined,
+	tenantUrl: URL | undefined,
+	publish: 'none' | 'outputs' | 'built' | 'closure',
+	fetcher: typeof fetch | undefined
+): ServedPathsLookup | undefined {
+	if (tenantUrl === undefined) {
+		if (provided(value) !== undefined) {
+			throw new BaseCacheInvalidError();
+		}
+		return undefined;
+	}
+
+	const baseCache = tenantBaseCache(value, tenantUrl, publish);
+
+	return baseCache === undefined
+		? undefined
+		: (paths) =>
+				sourceServedPaths(baseCache, paths, {
+					accessKey: '',
+					...(fetcher !== undefined && { fetcher })
+				});
+}
+
 export async function buildAction(
 	options: BuildOptions,
 	injected: {
@@ -644,6 +677,12 @@ export async function buildAction(
 		publicationUrl === undefined
 			? undefined
 			: parseTenantCacheUrl(new URL(publicationUrl)).tenantUrl;
+	const baseServed = baseServedLookup(
+		options.baseCache,
+		tenantUrl,
+		publish,
+		dependencies.fetcher
+	);
 	const installablesFile = provided(options.installablesFile);
 	if (installablesFile !== undefined) {
 		const contents = await readFile(path.resolve(installablesFile), 'utf8');
@@ -1166,6 +1205,7 @@ export async function buildAction(
 			{
 				substituter: build === 'rebuild' ? 'copy' : substituter,
 				...(tenantUrl !== undefined && { tenantUrl }),
+				...(baseServed !== undefined && { baseServed }),
 				...(dependencies.availabilitySettings !== undefined && {
 					settings: dependencies.availabilitySettings
 				}),
@@ -1207,12 +1247,15 @@ export async function buildAction(
 					signal: dependencies.signal
 				})
 			});
+			const dependencyPaths = outputs
+				.map((output) => output.storePath)
+				.filter((path) => !allPaths.includes(path));
+			const baseServedPaths =
+				(await baseServed?.(dependencyPaths)) ?? new Set();
 			const references = await (
 				dependencies.tenantDependencyReferences ?? tenantDependencyReferences
 			)(
-				outputs
-					.map((output) => output.storePath)
-					.filter((path) => !allPaths.includes(path)),
+				dependencyPaths.filter((path) => !baseServedPaths.has(path)),
 				{
 					sources: tenantReferenceSources(tenantUrl, [
 						{ url: new URL(publicationUrl), paths: [] }

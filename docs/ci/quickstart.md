@@ -3,9 +3,10 @@
 This guide walks you through setting up a GitHub repository so that its CI
 builds your flake and publishes the results to cupboard. When you've finished:
 
-- Each pull request gets a cache of its own, and its builds are published there.
-  Closing the pull request expires its roots and starts its configured grace.
-  Reads and reuse remain available during grace, including after a merge.
+- Each pull request gets a cache of its own. Its builds are published there,
+  except the paths that your tenant's default cache already serves. Closing the
+  pull request expires its roots and starts its configured grace. Reads and
+  reuse remain available during grace, including after a merge.
 - Each push to `main` publishes to your tenant's default cache. Nix users
   normally read from that cache. PR runs reuse matching outputs from the default
   cache. The preset adds no PR reference source on branch runs by default.
@@ -247,9 +248,13 @@ and retain them in the default cache. Reopening restores writes; it does not
 extend the previous roots. See [Cache closure][cache-closure].
 
 [cache-closure]: ../admin/caches.md#closing-and-reopening-a-cache
+[pr-contents]: ./flake-publish.md#what-a-pull-request-cache-contains
 
 A PR run reads its own cache, the default cache and upstream caches such as
-cache.nixos.org. The preset adds no other PR cache to a PR run and no PR
+cache.nixos.org. It publishes only the paths that the default cache doesn't
+serve, so anyone who installs from a pull request's cache must configure the
+default cache as well. See [What a pull-request cache contains][pr-contents] for
+the exceptions. The preset adds no other PR cache to a PR run and no PR
 reference source to a branch run by default.
 
 The preset fails any run that isn't either a pull request from this repository
@@ -334,7 +339,14 @@ which jobs it can only report for manual review, and what the repair changes.
 ## 6. Try it out
 
 Open a pull request from the branch. Its run should publish to a cache called
-`gh-<repository-id>-pr-<number>`.
+`gh-<repository-id>-pr-<number>`. The cache contains only the paths that the
+default cache doesn't serve. To install from it, configure both caches:
+
+```sh
+cupboard config https://cupboard.example.workers.dev/t/acme \
+  "$(cupboard pubkey https://cupboard.example.workers.dev/t/acme)" \
+  gh-<repository-id>-pr-<number> --include-default-cache
+```
 
 When you merge the pull request, the `main` run starts. Its work is split into
 jobs, one for each group of targets. Each job's log shows how many targets were

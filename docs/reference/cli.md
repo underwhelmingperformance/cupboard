@@ -788,6 +788,14 @@ Options:
                                     references. Both modes select outputs built
                                     in this run. (choices: "leave", "copy",
                                     default: "copy")
+  --base-cache <url>                cache of the same tenant that every consumer
+                                    of this cache also uses as a substituter;
+                                    build-push publishes neither the selected
+                                    outputs that it serves, unless this run
+                                    built them, nor the tenant dependencies that
+                                    it serves
+  --view-access-key <key>           access key for a private base cache
+                                    (default: $CUPBOARD_VIEW_ACCESS_KEY)
   --no-reference-dependencies       leave publication of tenant dependency
                                     references to the caller
   --intermediate-paths-file <path>  file of extra store paths, one per line, to
@@ -2847,8 +2855,9 @@ Options:
   --targets-file <path>                         JSON file that describes the cohort's targets
   --reference-source <url>                      cache URL to query for publication by reference
   --reuse-view <name>                           reuse view to query for store paths that other caches already have
+  --base-cache <url>                            cache of the same tenant that every consumer of this cache also uses as a substituter; the plan leaves out the targets that it serves, so the cohort neither builds nor publishes them
   --access-key <key>                            access key that reads the cache and, when the plan publishes, sets its roots, in place of the login session (default: $CUPBOARD_ACCESS_KEY)
-  --view-access-key <key>                       access key for a private reuse view or reference source (default: $CUPBOARD_VIEW_ACCESS_KEY)
+  --view-access-key <key>                       access key for a private reuse view, reference source or base cache (default: $CUPBOARD_VIEW_ACCESS_KEY)
   --ttl <duration>                              TTL for the roots that the plan sets for targets that the cache already has
   --permanent                                   keep those roots permanently
   --github-oidc                                 sign in with the job's GitHub Actions OIDC token instead of your saved `cupboard login` session
@@ -2901,13 +2910,17 @@ Options:
   --reference-source <url>   cache URL or reuse view URL to copy absent
                              dependency outputs from, read with the view access
                              key
+  --base-cache <url>         cache of the same tenant that every consumer of
+                             this cache also uses as a substituter; the pass
+                             neither copies nor attaches the dependency outputs
+                             that it serves
   --read-cache <url>         another cache of the tenant to copy absent
                              dependency outputs from, read with the run's read
                              session (repeatable) (default: [])
   --access-key <key>         access key for a private cache (default:
                              $CUPBOARD_ACCESS_KEY)
-  --view-access-key <key>    access key for a private reference source (default:
-                             $CUPBOARD_VIEW_ACCESS_KEY)
+  --view-access-key <key>    access key for a private reference source or base
+                             cache (default: $CUPBOARD_VIEW_ACCESS_KEY)
   --github-oidc              sign in with the job's GitHub Actions OIDC token
                              instead of your saved `cupboard login` session
   --audience <audience>      OIDC audience to request with --github-oidc
@@ -2949,10 +2962,14 @@ Options:
   --reference-source <url>  cache URL to query for publication by reference
   --reuse-view <name>       reuse view to query for store paths that other
                             caches already have
+  --base-cache <url>        cache of the same tenant that every consumer of this
+                            cache also uses as a substituter; the targets that
+                            it serves leave the build set
   --access-key <key>        access key for a private cache (default:
                             $CUPBOARD_ACCESS_KEY)
-  --view-access-key <key>   access key for a private reuse view or reference
-                            source (default: $CUPBOARD_VIEW_ACCESS_KEY)
+  --view-access-key <key>   access key for a private reuse view, reference
+                            source or base cache (default:
+                            $CUPBOARD_VIEW_ACCESS_KEY)
   -h, --help                display help for command
 ```
 

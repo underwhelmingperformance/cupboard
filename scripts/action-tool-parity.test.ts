@@ -372,6 +372,7 @@ describe('canonical acquisition composition', () => {
 			'read-session-target': '${{ steps.setup.outputs.read-session-target }}',
 			'read-session-view': '${{ steps.setup.outputs.read-session-view }}',
 			'reference-source': '${{ steps.setup.outputs.reference-source }}',
+			'base-cache': '${{ steps.setup.outputs.base-cache }}',
 			'read-session-caches': '${{ steps.setup.outputs.read-session-caches }}',
 			'read-session-audience':
 				'${{ steps.setup.outputs.read-session-audience }}'

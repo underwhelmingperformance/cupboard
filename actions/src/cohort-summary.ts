@@ -213,6 +213,7 @@ export type TargetOutcome =
 	| 'built'
 	| 'already-served'
 	| 'reused'
+	| 'base-served'
 	| 'left-upstream'
 	| 'failed'
 	| 'not-built';
@@ -221,6 +222,7 @@ const outcomeText: Readonly<Record<TargetOutcome, string>> = {
 	built: 'Built',
 	'already-served': 'Already served',
 	reused: 'Reused',
+	'base-served': 'Left to the base cache',
 	'left-upstream': 'Left upstream',
 	failed: 'Failed',
 	'not-built': 'Not built'
@@ -230,6 +232,7 @@ export const outcomeOrder: readonly TargetOutcome[] = [
 	'built',
 	'already-served',
 	'reused',
+	'base-served',
 	'left-upstream',
 	'failed',
 	'not-built'

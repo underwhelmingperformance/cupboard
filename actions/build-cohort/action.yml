@@ -36,6 +36,13 @@ inputs:
   reference-source:
     description: Cache URL to query for publication by reference.
     required: false
+  base-cache:
+    description:
+      The base-cache output of actions/setup. With publish set to outputs or
+      built, the action leaves the targets and dependencies that this cache
+      serves out of the destination. An earlier cupboard without base cache
+      support uses reference-source instead. Cannot be combined with reuse-view.
+    required: false
   reuse-view:
     description:
       Reuse view to check for paths that can be published by reference.
@@ -62,8 +69,8 @@ inputs:
     required: false
   view-access-key:
     description:
-      Access key for a private reuse view or reference source. Leave it empty to
-      use the CUPBOARD_VIEW_ACCESS_KEY environment variable.
+      Access key for a private reuse view, reference source or base cache. Leave
+      it empty to use the CUPBOARD_VIEW_ACCESS_KEY environment variable.
     required: false
   max-jobs:
     description:
@@ -258,6 +265,7 @@ runs:
         READ_SESSION_VIEW: ${{ inputs.read-session-view }}
         CACHE: ${{ inputs.cache }}
         REFERENCE_SOURCE: ${{ inputs.reference-source }}
+        BASE_CACHE: ${{ inputs.base-cache }}
         REUSE_VIEW: ${{ inputs.reuse-view }}
         TTL: ${{ inputs.ttl }}
         PERMANENT: ${{ inputs.permanent }}
@@ -292,6 +300,7 @@ runs:
           --cache "$CACHE"
           --reuse-view "$REUSE_VIEW"
           --reference-source "$REFERENCE_SOURCE"
+          --base-cache "$BASE_CACHE"
           --ttl "$TTL"
           --permanent "$PERMANENT"
           --audience "$AUDIENCE"

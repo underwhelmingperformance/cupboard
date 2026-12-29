@@ -48,7 +48,8 @@ describe('native build inputs', () => {
 				requireProvenance: undefined,
 				publish: 'built',
 				substituter: undefined,
-				publicationUrl: undefined
+				publicationUrl: undefined,
+				baseCache: undefined
 			});
 		}
 	);

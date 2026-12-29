@@ -77,7 +77,8 @@ export { probePublicObject } from './public-nar-access.ts';
 export type {
 	PublicationCandidate,
 	PublicationSelection,
-	PublicationSelectionOptions
+	PublicationSelectionOptions,
+	ServedPathsLookup
 } from './publication-selection.ts';
 export { selectPublicationPaths } from './publication-selection.ts';
 export type { ReadAuthenticationOptions } from './read-authentication.ts';

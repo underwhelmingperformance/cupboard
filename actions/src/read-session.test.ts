@@ -458,7 +458,7 @@ it.each(
 );
 
 it.each(['', 'https://cache.example.test/t/acme/cache/gh-1234-pr-42'])(
-	'forwards additional cache URLs and reference source %j through the actual setup shell',
+	'forwards additional cache URLs, the base cache and reference source %j through the actual setup shell',
 	async (referenceSource) => {
 		const action = wrapperActionSchema.parse(
 			parse(await readFile('actions/setup/action.yml', 'utf8'))
@@ -480,9 +480,11 @@ it.each(['', 'https://cache.example.test/t/acme/cache/gh-1234-pr-42'])(
 				{ mode: 0o700 }
 			);
 			const cache = 'https://cache.example.test/t/acme/cache/falcon';
+			const baseCache = 'https://cache.example.test/t/acme';
 			const inputs = new Map([
 				['${{ inputs.read-caches }}', cache],
-				['${{ inputs.reference-source }}', referenceSource]
+				['${{ inputs.reference-source }}', referenceSource],
+				['${{ inputs.base-cache }}', baseCache]
 			]);
 			const environment = Object.fromEntries(
 				Object.entries(step.env ?? {}).map(([key, value]) => [
@@ -527,6 +529,8 @@ it.each(['', 'https://cache.example.test/t/acme/cache/gh-1234-pr-42'])(
 				'',
 				'--reference-source',
 				referenceSource,
+				'--base-cache',
+				baseCache,
 				'--read-caches',
 				cache,
 				'--include-default-cache',

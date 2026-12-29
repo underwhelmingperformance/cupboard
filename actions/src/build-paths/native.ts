@@ -40,7 +40,8 @@ export function buildPathInputs(environment: Environment): BuildOptions {
 		requireProvenance: input('require-provenance'),
 		publish: provided(input('publish')) ?? 'built',
 		substituter: input('substituter'),
-		publicationUrl: input('publication-url')
+		publicationUrl: input('publication-url'),
+		baseCache: input('base-cache')
 	};
 }
 

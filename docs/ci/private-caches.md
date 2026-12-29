@@ -15,9 +15,14 @@ tenant's default cache access. Set `cache-access-mode: private` when the default
 cache is public but pull-request caches should be private, or
 `cache-access-mode: public` when the default is private but pull-request caches
 should be public. An existing cache keeps its access; an explicit mode that
-disagrees with it fails. The reuse view must have the same access as the
-pull-request caches. Adding or removing a secret does not change these access
-modes.
+disagrees with it fails. A private default cache with public pull-request caches
+makes each pull-request run copy the paths that the default cache already serves
+into the pull-request cache, because unauthenticated consumers can't read the
+default cache. See [What a pull-request cache contains][pr-contents]. The reuse
+view must have the same access as the pull-request caches. Adding or removing a
+secret does not change these access modes.
+
+[pr-contents]: ./flake-publish.md#what-a-pull-request-cache-contains
 
 ```yaml
 jobs:
@@ -182,10 +187,10 @@ that it could not substitute.
 
 The flake workflow accepts these optional secrets:
 
-| Secret            | Use                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `access_key`      | The key for the selected cache. Nix also reads the reuse view with it, and the jobs publish with it in place of the job's OIDC token. |
-| `view_access_key` | The key for a private reuse view or reference source, which the plan and cohort steps use to check and publish paths by reference.    |
+| Secret            | Use                                                                                                                                                            |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `access_key`      | The key for the selected cache. Nix also reads the reuse view with it, and the jobs publish with it in place of the job's OIDC token.                          |
+| `view_access_key` | The key for a private reuse view, reference source or base cache, which the plan and cohort steps use to check these caches and to publish paths by reference. |
 
 For example:
 
@@ -210,7 +215,7 @@ grant. `cupboard github check` reports a missing view grant for a publishing
 job, and its guided repair adds it. See [Matching trust rules][matching-rules]
 and [publishing by reference][by-reference].
 
-[by-reference]: ./how-it-works.md#the-four-groups-in-the-log
+[by-reference]: ./how-it-works.md#the-groups-in-the-log
 
 ## Reading other private caches
 

@@ -301,7 +301,9 @@ export const dependencyPassResultKind = 'dependency-pass';
 // `not-requested` when the run did not ask for the grant, `refused` when the
 // token service refused it, and `failed` when recording failed. The counts are:
 //
-// - `paths`: the paths in the graph.
+// - `paths`: the paths in the graph, without the `baseServed` ones.
+// - `baseServed`: the dependencies that the base cache serves, which the pass
+//   leaves out. The field is absent when the run has no base cache.
 // - `absentWithoutSource`: the absent paths with no reported source, other
 //   than the paths that the run publishes itself.
 // - `copied`: the paths copied from another cache.
@@ -320,6 +322,7 @@ export const dependencyPassSummarySchema = z.discriminatedUnion('status', [
 		status: z.literal('completed'),
 		record: z.enum(['recorded', 'not-requested', 'refused', 'failed']),
 		paths: countSchema,
+		baseServed: countSchema.optional(),
 		absentWithoutSource: countSchema,
 		copied: countSchema,
 		recorded: countSchema,
