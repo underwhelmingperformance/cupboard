@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { abandonWrittenBlob } from '../blob/promote-blob.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import * as schema from '../db/schema.ts';
+import { withSpan } from '../observability/span.ts';
 
 import { parseStoredUploadPathMetadata } from './upload-metadata.ts';
 
@@ -110,11 +111,12 @@ export function logPromotionAttemptFailed(
 }
 
 /**
-Logs the one `nar promotion finished` event of an upload that has just left
-verification, then gives up a reserved incarnation that no promotion
+Records the promotion of an upload that has just left verification on a
+`nar-promotion` span, then gives up a reserved incarnation that no promotion
 activated. Call it once, from the transition that removed the upload from
 verification. An upload without a promotion record never started a
-promotion and emits no promotion event.
+promotion and records no span. One pass can conclude several uploads, so each
+upload has its own span.
 
 A failure to give up the incarnation is logged and otherwise ignored. The
 registry's recovery pass later activates such an incarnation.
@@ -122,8 +124,9 @@ registry's recovery pass later activates such an incarnation.
 export async function concludePromotion(
 	d1: DrizzleD1Database<typeof d1Schema>,
 	upload: PendingUploadRow,
-	{ logger, outcome }: UploadConclusion
+	conclusion: UploadConclusion
 ): Promise<void> {
+	const { outcome } = conclusion;
 	const record = parsePromotionRecord(upload.promotionJson);
 
 	if (record === undefined) {
@@ -139,22 +142,38 @@ export async function concludePromotion(
 			? Date.now() - Date.parse(upload.committedAt)
 			: undefined;
 
-	logger.info('nar promotion finished', {
-		uploadId: upload.id,
-		storePathHash: metadata.storePathHash,
-		narHash: metadata.narHash,
-		mode: record.mode,
-		outcome,
-		...(record.bytes !== undefined && { bytes: record.bytes }),
-		...(record.durationMs !== undefined && { durationMs: record.durationMs }),
-		...(record.r2ErrorCode !== undefined && {
-			r2ErrorCode: record.r2ErrorCode
-		}),
-		...(commitToServableMs !== undefined && { commitToServableMs })
-	});
+	await withSpan(
+		'nar-promotion',
+		{
+			'cupboard.promotion.upload_id': upload.id,
+			'cupboard.promotion.store_path_hash': metadata.storePathHash,
+			'cupboard.promotion.nar_hash': metadata.narHash,
+			'cupboard.promotion.mode': record.mode,
+			'cupboard.promotion.outcome': outcome,
+			'cupboard.promotion.bytes': record.bytes,
+			'cupboard.promotion.duration_ms': record.durationMs,
+			'cupboard.promotion.r2_error_code': record.r2ErrorCode,
+			'cupboard.promotion.commit_to_servable_ms': commitToServableMs
+		},
+		() =>
+			giveUpReservation(d1, conclusion.logger, {
+				uploadId: upload.id,
+				narHash: metadata.narHash,
+				reservation: record.reservation
+			})
+	);
+}
 
-	const { reservation } = record;
-
+async function giveUpReservation(
+	d1: DrizzleD1Database<typeof d1Schema>,
+	logger: Logger,
+	{
+		uploadId,
+		narHash,
+		reservation
+	}: Pick<PromotedPath, 'uploadId' | 'narHash'> &
+		Pick<PromotionRecord, 'reservation'>
+): Promise<void> {
 	if (reservation === undefined) {
 		return;
 	}
@@ -162,14 +181,14 @@ export async function concludePromotion(
 	try {
 		await abandonWrittenBlob(
 			d1,
-			metadata.narHash,
+			narHash,
 			reservation.incarnation,
 			reservation.owner
 		);
 	} catch (error) {
 		logger.warn('reserved canonical incarnation not given up', {
-			uploadId: upload.id,
-			narHash: metadata.narHash,
+			uploadId,
+			narHash,
 			incarnation: reservation.incarnation,
 			error
 		});
