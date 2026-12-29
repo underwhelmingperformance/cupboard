@@ -1169,7 +1169,13 @@ export class CacheAdminService {
 			return true;
 		}
 
-		await this.#context.ctx.storage.delete(managedRetirementCursorKey);
+		const cursor = await this.#context.ctx.storage.get(
+			managedRetirementCursorKey
+		);
+		if (cursor !== undefined) {
+			await this.#context.ctx.storage.delete(managedRetirementCursorKey);
+		}
+
 		return false;
 	}
 
@@ -1359,7 +1365,9 @@ export class CacheAdminService {
 	async claimTeardown(): Promise<
 		{ cache: ResolvedCache; origin: RequestOrigin | undefined } | undefined
 	> {
-		let cursor = await this.#context.ctx.storage.get<string>(teardownCursorKey);
+		const stored =
+			await this.#context.ctx.storage.get<string>(teardownCursorKey);
+		let cursor = stored;
 		let isWrapped = false;
 		for (;;) {
 			const entry = await this.teardownEntryAfter(cursor);
@@ -1370,7 +1378,9 @@ export class CacheAdminService {
 					isWrapped = true;
 					continue;
 				}
-				await this.#context.ctx.storage.delete(teardownCursorKey);
+				if (stored !== undefined) {
+					await this.#context.ctx.storage.delete(teardownCursorKey);
+				}
 				return this.recoverTeardownMarker();
 			}
 
@@ -1387,7 +1397,9 @@ export class CacheAdminService {
 			const cacheId = cacheIdSchema.safeParse(Number(suffix));
 			if (cacheId.success) {
 				const cache = this.#context.cacheRepository.resolvedForId(cacheId.data);
-				await this.#context.ctx.storage.put(teardownCursorKey, key);
+				if (key !== stored) {
+					await this.#context.ctx.storage.put(teardownCursorKey, key);
+				}
 				return { cache, origin };
 			}
 
@@ -1399,10 +1411,10 @@ export class CacheAdminService {
 
 			const cache = await this.adoptLegacyTeardownMarker(key, suffix, origin);
 			if (cache !== undefined) {
-				await this.#context.ctx.storage.put(
-					teardownCursorKey,
-					this.teardownKey(cache)
-				);
+				const adoptedKey = this.teardownKey(cache);
+				if (adoptedKey !== stored) {
+					await this.#context.ctx.storage.put(teardownCursorKey, adoptedKey);
+				}
 				return { cache, origin };
 			}
 			cursor = key;

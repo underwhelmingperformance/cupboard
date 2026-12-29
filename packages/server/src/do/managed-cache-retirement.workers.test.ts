@@ -22,6 +22,7 @@ import {
 	currentServer,
 	drainAttestationInheritance,
 	failNextCacheLifecycleUpdate,
+	keyValueWrites,
 	migrateThroughConvertedCatalogue,
 	namedCache,
 	narBytes,
@@ -39,6 +40,7 @@ import {
 	managedRetirementEntryPrefix,
 	teardownEntryPrefix
 } from './cache-admin-service.ts';
+import { cacheAdminOf } from './cache-teardown.test-support.ts';
 import {
 	collectOneUnitOfWork,
 	driveScanTo,
@@ -449,6 +451,29 @@ describe('managed cache retirement', () => {
 			attestation: [
 				'SEARCH pending_attestation USING COVERING INDEX pending_attestation_cache_id_idx (cache_id=?)'
 			]
+		});
+	});
+
+	it('deletes the retirement cursor only when one is stored', async () => {
+		await bootstrap();
+		const cursor = 'maintenance:managed-retirement-cursor';
+
+		const writes = await withoutAlarmArming(() =>
+			runInDurableObject(currentServer(), async (instance, state) => {
+				const cacheAdmin = cacheAdminOf(instance);
+				await state.storage.put(cursor, `${managedRetirementEntryPrefix}1`);
+
+				return keyValueWrites(state.storage, async () => [
+					await cacheAdmin.hasPendingManagedRetirement(),
+					await cacheAdmin.hasPendingManagedRetirement()
+				]);
+			})
+		);
+
+		expect(writes).toStrictEqual({
+			value: [false, false],
+			puts: [],
+			deletes: [[cursor]]
 		});
 	});
 

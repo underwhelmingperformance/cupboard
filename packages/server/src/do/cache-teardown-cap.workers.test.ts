@@ -13,7 +13,7 @@ import { eq } from 'drizzle-orm';
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { cacheIdentityCondition } from '../db/cache.ts';
+import { cacheIdentityCondition, type ResolvedCache } from '../db/cache.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import * as schema from '../db/schema.ts';
 import {
@@ -31,6 +31,7 @@ import {
 	currentServer,
 	defaultCache,
 	driveToCompletion,
+	keyValueWrites,
 	namedCache,
 	narBytes,
 	narInfoDeletionRows,
@@ -48,6 +49,7 @@ import {
 
 import { teardownEntryPrefix } from './cache-admin-service.ts';
 import {
+	cacheAdminOf,
 	InterruptedDrainError,
 	interruptedDrainFor
 } from './cache-teardown.test-support.ts';
@@ -63,6 +65,10 @@ function buildMetadata(character: string): UploadPathMetadata {
 		storePathHash: repeated(character),
 		name: `path-${character}`
 	});
+}
+
+function teardownEntryKey(cache: ResolvedCache): string {
+	return `${teardownEntryPrefix}${String(cache.id)}`;
 }
 
 async function teardownPending(): Promise<unknown> {
@@ -507,6 +513,80 @@ describe('cache teardown', () => {
 		expect({ purges, pending: await teardownPending() }).toStrictEqual({
 			purges: [],
 			pending: undefined
+		});
+	});
+
+	it('writes the teardown cursor only when the claimed cache changes', async () => {
+		await useTestServer('teardown-cursor');
+		await bootstrap({
+			caches: [{ scope: buildsCache }, { scope: otherCache }]
+		});
+
+		const result = await withoutAlarmArming(() =>
+			runInDurableObject(currentServer(), async (instance, state) => {
+				const cacheAdmin = cacheAdminOf(instance);
+				const builds = instance.context.cacheRepository.require(buildsCache);
+				const other = instance.context.cacheRepository.require(otherCache);
+				const claimed = async (times: number) => {
+					const scopes: (CacheScope | undefined)[] = [];
+
+					for (let claim = 0; claim < times; claim += 1) {
+						const teardown = await cacheAdmin.claimTeardown();
+						scopes.push(teardown?.cache.scope);
+					}
+
+					return scopes;
+				};
+
+				await cacheAdmin.tearDownCache(builds, origin);
+				const single = await keyValueWrites(state.storage, () => claimed(3));
+				await cacheAdmin.tearDownCache(other, origin);
+				const alternating = await keyValueWrites(state.storage, () =>
+					claimed(3)
+				);
+
+				await state.storage.delete([
+					teardownEntryKey(builds),
+					teardownEntryKey(other)
+				]);
+				instance.context.db.delete(schema.cacheTeardowns).run();
+				const drained = await keyValueWrites(state.storage, () => claimed(2));
+
+				return {
+					keys: {
+						builds: teardownEntryKey(builds),
+						other: teardownEntryKey(other)
+					},
+					single,
+					alternating,
+					drained
+				};
+			})
+		);
+		const { keys } = result;
+		const cursor = 'maintenance:teardown-cursor';
+
+		expect(result).toStrictEqual({
+			keys,
+			single: {
+				value: [buildsCache, buildsCache, buildsCache],
+				puts: [[cursor, keys.builds]],
+				deletes: []
+			},
+			alternating: {
+				value: [otherCache, buildsCache, otherCache],
+				puts: [
+					[cursor, keys.other],
+					[cursor, keys.builds],
+					[cursor, keys.other]
+				],
+				deletes: []
+			},
+			drained: {
+				value: [undefined, undefined],
+				puts: [],
+				deletes: [[cursor]]
+			}
 		});
 	});
 

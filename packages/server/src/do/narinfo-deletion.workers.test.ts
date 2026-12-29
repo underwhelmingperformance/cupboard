@@ -63,6 +63,7 @@ import {
 	fileAttestationReference,
 	flakyD1,
 	initialise,
+	keyValueWrites,
 	namedCache,
 	narInfoDeletionRows,
 	negotiateUploads,
@@ -1455,6 +1456,32 @@ describe('narinfo deletion queue', () => {
 					continuation: undefined,
 					deferralWake: undefined
 				}
+			});
+		}));
+
+	it('deletes the deferral wake only when one is stored', async () =>
+		withoutAlarmArming(async () => {
+			await initialise();
+
+			const writes = await runInDurableObject(
+				currentServer(),
+				async (instance, state) => {
+					const queue = buildDeletionQueue(instance.context);
+					await state.storage.put(gcDeferralWakeKey, Date.now());
+
+					return keyValueWrites(state.storage, async () => {
+						await queue.clearDeferralWake();
+						await queue.clearDeferralWake();
+
+						return queue.deferralWakeAt();
+					});
+				}
+			);
+
+			expect(writes).toStrictEqual({
+				value: undefined,
+				puts: [],
+				deletes: [[gcDeferralWakeKey]]
 			});
 		}));
 
