@@ -639,8 +639,8 @@ describe('garbage collection cost', () => {
 		},
 		{
 			mode: 'resumable',
-			presentOnly: { invocations: 1, rowsRead: 401, rowsWritten: 22 },
-			withAbsent: { invocations: 1, rowsRead: 897, rowsWritten: 22 }
+			presentOnly: { invocations: 1, rowsRead: 398, rowsWritten: 22 },
+			withAbsent: { invocations: 1, rowsRead: 770, rowsWritten: 22 }
 		}
 	])(
 		'writes no rows for build inputs that the cache does not have when it scans $mode',
@@ -812,12 +812,12 @@ describe('garbage collection cost', () => {
 		{
 			mode: 'resumable',
 			unreachable: 0,
-			cost: { invocations: 1, rowsRead: 5580, rowsWritten: 1059 }
+			cost: { invocations: 1, rowsRead: 5576, rowsWritten: 1059 }
 		},
 		{
 			mode: 'resumable',
 			unreachable: 40,
-			cost: { invocations: 1, rowsRead: 6947, rowsWritten: 1388 }
+			cost: { invocations: 1, rowsRead: 6943, rowsWritten: 1388 }
 		}
 	])(
 		'scans 350 reachable and $unreachable unreachable paths $mode',

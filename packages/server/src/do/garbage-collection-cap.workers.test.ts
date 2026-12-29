@@ -1333,6 +1333,107 @@ describe('garbage collection cap', () => {
 			inputsChanged: false
 		});
 	});
+
+	it('keeps a referenced child when mark lookup fails during a batched frontier page', async () => {
+		await useTestServer('gc-frontier-page-lookup-failure');
+		await bootstrap();
+		const parent = syntheticStorePathHash(81_001);
+		const child = syntheticStorePathHash(81_002);
+		const unretained = syntheticStorePathHash(81_003);
+
+		await runInDurableObject(currentServer(), (instance, state) => {
+			insertNarInfo(instance.context, parent, 81_001, {
+				edges: { references: [child] }
+			});
+			insertNarInfo(instance.context, child, 81_002);
+			insertNarInfo(instance.context, unretained, 81_003);
+			insertRoot(instance.context, { name: 'channel', target: parent });
+			const cacheId = resolvedCache(instance.context).id;
+
+			state.storage.sql.exec(
+				'INSERT INTO garbage_collection_scan (cache_id, phase, cursor, present_seed_hash) VALUES (?, ?, ?, ?)',
+				cacheId,
+				'mark',
+				'',
+				parent
+			);
+			state.storage.sql.exec(
+				'INSERT INTO garbage_collection_frontier (cache_id, store_path_hash) VALUES (?, ?)',
+				cacheId,
+				parent
+			);
+			state.storage.sql.exec(
+				'UPDATE garbage_collection_input SET inputs_changed = 0 WHERE cache_id = ?',
+				cacheId
+			);
+		});
+
+		const rejection = await runInDurableObject(
+			currentServer(),
+			async (instance, state) => {
+				const { sql } = state.storage;
+				const exec = sql.exec.bind(sql);
+				let hasFailed = false;
+				const refusal = vi
+					.spyOn(sql, 'exec')
+					.mockImplementation((query: string, ...bindings: unknown[]) => {
+						if (
+							!hasFailed &&
+							query.startsWith('select') &&
+							query.includes('"garbage_collection_mark"')
+						) {
+							hasFailed = true;
+							throw new Error('mark lookup refused');
+						}
+
+						return exec(query, ...bindings);
+					});
+
+				try {
+					await instance.runGarbageCollection();
+				} catch (error) {
+					return error;
+				} finally {
+					refusal.mockRestore();
+					await driven.takeContinuation(state.storage);
+				}
+
+				return;
+			}
+		);
+
+		const interrupted = await referenceWalk();
+
+		await driven.restore();
+		await drainContinuation();
+		const { inputs, ...collection } = completedCollectionSchema.parse(
+			await runInDurableObject(currentServer(), (instance) =>
+				collectionState(instance.context)
+			)
+		);
+
+		expect({
+			message: rejection instanceof Error ? rejection.message : undefined,
+			interrupted,
+			collection,
+			inputsChanged: inputs.inputsChanged
+		}).toStrictEqual({
+			message: 'mark lookup refused',
+			interrupted: {
+				scan: {
+					phase: 'mark',
+					markStorePathHash: undefined,
+					referenceCursor: -1
+				},
+				frontier: 1
+			},
+			collection: {
+				narInfos: [parent, child],
+				roots: ['channel']
+			},
+			inputsChanged: false
+		});
+	});
 });
 
 describe('garbage collection narinfo-deletion continuation', () => {
