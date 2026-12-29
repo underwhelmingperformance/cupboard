@@ -140,6 +140,8 @@ export const verifyRequestStaleMs = 45_000;
 export const verifyBackstopKey = 'maintenance:verify-pending';
 export const verifyBackstopDelayMs = 60_000;
 
+type PendingUploadRow = typeof schema.pendingUploads.$inferSelect;
+
 /**
 Reports a final commit response immediately, or tells the caller to wait for
 the verification pass.
@@ -184,7 +186,7 @@ export type Concession =
 			readonly kind: 'conceded';
 			readonly narHash: NixSha256HashString;
 			readonly grace: UploadGraceFact;
-			readonly cleared: typeof schema.pendingUploads.$inferSelect | undefined;
+			readonly cleared: PendingUploadRow | undefined;
 	  }
 	| { readonly kind: 'contended' };
 
@@ -557,34 +559,52 @@ export class CommitPipelineService {
 
 	// A declaration is written once. A verification pass may already have claimed
 	// the upload with the first declaration, so a later commit cannot replace it.
-	private recordBlobDeclaration(
-		pending: typeof schema.pendingUploads.$inferSelect,
+	private requireSameDeclaration(
+		pending: PendingUploadRow,
 		blob: CommitBlobDeclaration
 	): void {
-		if (pending.declaredFileHash === null) {
-			this.#context.db
-				.update(schema.pendingUploads)
-				.set({
-					declaredFileHash: blob.fileHash,
-					declaredFileSize: blob.fileSize
-				})
-				.where(
-					and(
-						eq(schema.pendingUploads.id, pending.id),
-						isNull(schema.pendingUploads.declaredFileHash)
-					)
-				)
-				.run();
-
-			return;
-		}
-
 		if (
-			pending.declaredFileHash !== blob.fileHash ||
-			pending.declaredFileSize !== blob.fileSize
+			pending.declaredFileHash !== null &&
+			(pending.declaredFileHash !== blob.fileHash ||
+				pending.declaredFileSize !== blob.fileSize)
 		) {
 			throw new BlobDeclarationConflictError(pending.id);
 		}
+	}
+
+	// Extends the pending row for the commit and stores the commit's blob
+	// declaration, in one statement. The caller must have read `pending` in the
+	// same synchronous turn. An admitted publication already has both the expiry
+	// and the declaration, so its row is not written.
+	private renewPendingUpload(
+		pending: PendingUploadRow,
+		blob: CommitBlobDeclaration | undefined
+	): void {
+		const expiresAt = isoTimestamp(
+			new Date(pending.recoveryDeadline ?? Date.now() + 15 * 60 * 1000)
+		);
+		const declaration =
+			blob !== undefined && pending.declaredFileHash === null
+				? { declaredFileHash: blob.fileHash, declaredFileSize: blob.fileSize }
+				: undefined;
+
+		if (
+			declaration === undefined &&
+			pending.acceptedExpiresAt !== null &&
+			pending.expiresAt === expiresAt
+		) {
+			return;
+		}
+
+		this.#context.db
+			.update(schema.pendingUploads)
+			.set({
+				...declaration,
+				acceptedExpiresAt: pending.acceptedExpiresAt ?? pending.expiresAt,
+				expiresAt
+			})
+			.where(eq(schema.pendingUploads.id, pending.id))
+			.run();
 	}
 
 	private async commitReusedBlob(
@@ -2609,21 +2629,10 @@ export class CommitPipelineService {
 		}
 
 		if (blob !== undefined) {
-			this.recordBlobDeclaration(pending, blob);
+			this.requireSameDeclaration(pending, blob);
 		}
 
-		const renewedExpiry = new Date(
-			pending.recoveryDeadline ?? Date.now() + 15 * 60 * 1000
-		);
-
-		this.#context.db
-			.update(schema.pendingUploads)
-			.set({
-				acceptedExpiresAt: sql`coalesce(${schema.pendingUploads.acceptedExpiresAt}, ${schema.pendingUploads.expiresAt})`,
-				expiresAt: isoTimestamp(renewedExpiry)
-			})
-			.where(eq(schema.pendingUploads.id, uploadId))
-			.run();
+		this.renewPendingUpload(pending, blob);
 
 		const metadata = parseStoredUploadPathMetadata(
 			uploadId,

@@ -1,10 +1,15 @@
 import { rootLogger } from '@cupboard/logger';
+import { startCapture } from '@cupboard/logger/testing';
 import { ttlSecondsSchema } from '@cupboard/nix-store/scalars';
 import { byCodeUnit } from '@cupboard/nix-store/store-path';
 import type { RootRetentionRequest } from '@cupboard/protocol/retention';
+import { isoTimestamp } from '@cupboard/protocol/scalars';
 import {
+	type CommitSessionRequest,
+	publicationCapability,
 	uploadCommitDecisionSchema,
-	uploadNegotiateResponseSchema
+	uploadNegotiateResponseSchema,
+	uploadPlanResponseSchema
 } from '@cupboard/protocol/upload';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -12,24 +17,32 @@ import { and, eq } from 'drizzle-orm';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
 import { StatusCodes } from 'http-status-codes';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { z } from 'zod';
 
+import {
+	deliverAlarms,
+	ignoreAlarmDeliveries
+} from '../alarm-fence.test-support.ts';
 import * as d1Schema from '../db/d1-schema.ts';
 import * as schema from '../db/schema.ts';
 import { narInfos } from '../db/schema.ts';
 import {
 	authorisedFetch,
+	closeSessionAndWait,
 	commitPath,
 	commitUpload,
 	currentServer,
 	defaultCache,
 	drivenDirectly,
 	expectSingleCommitDecision,
+	expectSingleUploadDecision,
 	initialise,
 	narObjectVersionChanges,
 	negotiateUploads,
 	openCommitSession,
 	provisionFixtureTenant,
+	putNarBytes,
 	resetTestServer,
 	resolvedCache,
 	syntheticStorePathHash,
@@ -72,6 +85,167 @@ function pipelineFor(context: ServerContext): CommitPipelineService {
 		)
 	);
 }
+
+const commitCostSchema = z.object({
+	method: z.literal('commit'),
+	rowsWritten: z.number()
+});
+
+// Sends one request with one fresh path and returns the rows that its commit
+// writes, with the pending row that the commit leaves for verification.
+async function freshCommitCost(token: string, request: CommitSessionRequest) {
+	const session = await openCommitSession(
+		token,
+		defaultCache(),
+		publicationCapability
+	);
+	const capture = startCapture();
+
+	try {
+		session.send(request);
+		const first = await session.nextFrame();
+		const frame =
+			first.ev === 'publication-accepted' ? await session.nextFrame() : first;
+
+		return {
+			answer: frame.ev,
+			commits: capture.logs
+				.filter((entry) => entry.message === 'method finished')
+				.map((entry) => commitCostSchema.safeParse(entry.properties))
+				.filter((cost) => cost.success)
+				.map((cost) => cost.data.rowsWritten)
+		};
+	} finally {
+		capture.stop();
+		await closeSessionAndWait(session.socket);
+	}
+}
+
+function pendingUpload() {
+	return runInDurableObject(currentServer(), (instance) =>
+		instance.context.db
+			.select({
+				verdict: schema.pendingUploads.verdict,
+				acceptedExpiresAt: schema.pendingUploads.acceptedExpiresAt,
+				expiresAt: schema.pendingUploads.expiresAt,
+				declaredFileHash: schema.pendingUploads.declaredFileHash,
+				declaredFileSize: schema.pendingUploads.declaredFileSize
+			})
+			.from(schema.pendingUploads)
+			.get()
+	);
+}
+
+describe('rows written by the commit of a fresh path', () => {
+	beforeEach(async () => {
+		await resetTestServer();
+		const id = currentServer().id;
+		ignoreAlarmDeliveries(id);
+		onTestFinished(() => {
+			deliverAlarms(id);
+		});
+	});
+
+	it('records the declaration of a negotiated upload with its renewed expiry', async () => {
+		const token = await initialise();
+		const nar = await verifiableNar('declared-commit');
+		const metadata = uploadMetadata({
+			name: 'declared-commit',
+			storePathHash: syntheticStorePathHash(1),
+			narHash: nar.narHash,
+			fileHash: nar.fileHash,
+			fileSize: nar.narBytes.byteLength,
+			narSize: nar.narSize
+		});
+		const { uploadId, r2Key } = expectSingleUploadDecision(
+			await negotiateUploads(token, [metadata]),
+			metadata
+		);
+		await putNarBytes(r2Key, nar);
+		const negotiated = await pendingUpload();
+
+		const cost = await freshCommitCost(token, {
+			op: 'commit-batch',
+			commits: [
+				{
+					uploadId,
+					storePathHash: metadata.storePathHash,
+					narHash: metadata.narHash,
+					blob: { fileHash: nar.fileHash, fileSize: nar.narBytes.byteLength }
+				}
+			]
+		});
+		const committed = await pendingUpload();
+		const renewedExpiry = new Date(Date.now() + 15 * 60 * 1000);
+
+		expect({ cost, committed }).toStrictEqual({
+			cost: { answer: 'deferred', commits: [26] },
+			committed: {
+				verdict: 'committing',
+				acceptedExpiresAt: negotiated?.expiresAt,
+				expiresAt: isoTimestamp(renewedExpiry),
+				declaredFileHash: nar.fileHash,
+				declaredFileSize: nar.narBytes.byteLength
+			}
+		});
+	});
+
+	it('does not rewrite the expiry that admission gave a publication', async () => {
+		const token = await initialise();
+		const nar = await verifiableNar('published-commit');
+		const metadata = uploadPathNegotiation(
+			uploadMetadata({
+				name: 'published-commit',
+				storePathHash: syntheticStorePathHash(1),
+				narHash: nar.narHash,
+				fileHash: nar.fileHash,
+				fileSize: nar.narBytes.byteLength,
+				narSize: nar.narSize
+			})
+		);
+		const response = await authorisedFetch('/uploads/plan', token, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ pushId: testPushId, paths: [metadata] })
+		});
+		const plan = uploadPlanResponseSchema.parse(await response.json());
+		const [upload] = plan.uploads;
+		if (upload === undefined) {
+			throw new Error('Expected a planned upload.');
+		}
+		await putNarBytes(upload.r2Key, nar);
+
+		const cost = await freshCommitCost(token, {
+			op: 'publish-batch',
+			pushId: testPushId,
+			entries: [
+				{
+					operationId: upload.operationId,
+					cacheGeneration: plan.cacheGeneration,
+					metadata,
+					blob: { fileHash: nar.fileHash, fileSize: nar.narBytes.byteLength }
+				}
+			]
+		});
+		const operation = await runInDurableObject(currentServer(), (instance) =>
+			instance.context.db
+				.select({ deadline: schema.publicationOperations.recoveryDeadline })
+				.from(schema.publicationOperations)
+				.get()
+		);
+
+		expect({ cost, committed: await pendingUpload() }).toStrictEqual({
+			cost: { answer: 'deferred', commits: [23] },
+			committed: {
+				verdict: 'committing',
+				acceptedExpiresAt: operation?.deadline,
+				expiresAt: operation?.deadline,
+				declaredFileHash: nar.fileHash,
+				declaredFileSize: nar.narBytes.byteLength
+			}
+		});
+	});
+});
 
 // `materialiseBatched` shares a flush among the requests already enqueued when
 // its gate callback begins. A burst can therefore settle several paths in one
