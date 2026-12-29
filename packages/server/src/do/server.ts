@@ -4702,7 +4702,9 @@ export class CupboardServer extends DurableObject<RuntimeEnv> {
 			return;
 		}
 
-		await this.metered('cache-teardown', () =>
+		// This label must equal the key of the maintenance pass. The work then
+		// joins the cost scope of the pass and is reported on the pass's span.
+		await this.metered('teardown', () =>
 			this.withMaintenanceEligibility('continuation', () =>
 				this.cacheAdmin.resumeTeardownPass(claimed.cache, claimed.origin, limit)
 			)
@@ -5764,6 +5766,7 @@ type MeteredMethod =
 	| 'record-verifications'
 	| 'reserve-canonical-write'
 	| 'root-release'
+	| 'teardown'
 	| 'verdict-drain'
 	| 'verification'
 	| 'verify-backstop';

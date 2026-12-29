@@ -366,7 +366,7 @@ async function teardownPassCost(): Promise<TeardownPassCost> {
 	const lines = capture.logs
 		.filter((entry) => entry.message === 'method finished')
 		.map((entry) => methodLineSchema.parse(entry.properties))
-		.filter((line) => line.method === 'cache-teardown');
+		.filter((line) => line.method === 'teardown');
 
 	return {
 		rowsRead: lines.reduce((sum, line) => sum + line.rowsRead, 0),
