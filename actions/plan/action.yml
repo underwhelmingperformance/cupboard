@@ -20,10 +20,17 @@ inputs:
     description:
       Same-tenant cache URL from which to publish available paths by reference.
     required: false
+  base-cache:
+    description:
+      The base-cache output of actions/setup. With publish set to outputs or
+      built, cohort jobs leave the targets that this cache serves out of the
+      destination, and the plan publishes no target by reference. An earlier
+      cupboard without base cache support uses reference-source instead.
+    required: false
   view-access-key:
     description:
-      Access key for a private reference source. Leave it empty to use the
-      CUPBOARD_VIEW_ACCESS_KEY environment variable.
+      Access key for a private reference source or base cache. Leave it empty to
+      use the CUPBOARD_VIEW_ACCESS_KEY environment variable.
     required: false
   read-session-target:
     description:
@@ -221,6 +228,7 @@ runs:
         URL: ${{ inputs.url }}
         CUPBOARD_PATH: ${{ inputs.cupboard-path }}
         REFERENCE_SOURCE: ${{ inputs.reference-source }}
+        BASE_CACHE: ${{ inputs.base-cache }}
         VIEW_ACCESS_KEY: ${{ inputs.view-access-key }}
         READ_SESSION_TARGET: ${{ inputs.read-session-target }}
         READ_SESSION_AUDIENCE: ${{ inputs.audience }}
@@ -253,6 +261,7 @@ runs:
           --ttl "$TTL"
           --permanent "$PERMANENT"
           --reference-source "$REFERENCE_SOURCE"
+          --base-cache "$BASE_CACHE"
           --audience "$AUDIENCE"
           --plan-file "$PLAN_FILE"
           --optimise "$OPTIMISE"

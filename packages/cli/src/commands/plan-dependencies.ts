@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
 
-import { tenantDependencyReferences } from '@cupboard/nix';
+import {
+	type ServedPathsLookup,
+	tenantDependencyReferences
+} from '@cupboard/nix';
 import { type CachedClosureSource } from '@cupboard/nix/cache-metadata';
 import { cacheUrl } from '@cupboard/nix-store/cache-url';
 import {
@@ -76,11 +79,13 @@ import {
 	type PushCredential,
 	PushIncompleteError
 } from '../errors.ts';
+import { baseCacheOption, baseServedLookup } from '../plan/base-cache.ts';
 import {
 	type BuildInputsRecordOutcome,
 	dependencyCopies,
 	dependencyGaps,
 	type DependencyNode,
+	dependencyPaths,
 	dependencyRecordPlan,
 	dependencyWalk
 } from '../plan/dependency-pass.ts';
@@ -172,6 +177,11 @@ export interface PlanDependenciesRunOptions {
 	never grants it, such as a pull-request run, does not ask.
 	*/
 	readonly shouldRecord: boolean;
+	/**
+	Returns the paths that the base cache serves. The pass leaves those
+	dependencies out, because consumers obtain them from the base cache.
+	*/
+	readonly baseServed?: ServedPathsLookup;
 	readonly signal?: AbortSignal;
 }
 
@@ -226,15 +236,27 @@ destination. It asks for the state of every path in the graph, copies the
 absent paths that another cache can supply, records build inputs on the
 present and copied paths in graph order, and attaches to the run root every
 path that the cache has but that neither a target nor recorded build inputs
-keep. A server without the `dependency-status` procedure gets no request
-after that one, and the summary reports it as `unsupported`.
+keep. The pass ignores a dependency that the base cache serves, and records a
+path above that dependency with its complete build inputs. A server without the
+`dependency-status` procedure gets no request after that one, and the summary
+reports it as `unsupported`.
 */
 export async function runPlanDependencies(
 	options: PlanDependenciesRunOptions,
 	reporter: Reporter,
 	service: DependencyPassService
 ): Promise<DependencyPassSummary> {
-	const nodes = options.document.paths;
+	const { baseServed } = options;
+	const servedByBase =
+		baseServed === undefined
+			? undefined
+			: await reporter.phase('Checking the base cache for dependencies', () =>
+					baseServed(dependencyPaths(options.document.paths))
+				);
+	const nodes = options.document.paths.filter(
+		({ storePath, kind }) =>
+			kind !== 'dependency' || servedByBase?.has(storePath) !== true
+	);
 	let entries: readonly DependencyStatusEntry[];
 
 	try {
@@ -305,6 +327,9 @@ export async function runPlanDependencies(
 		status: 'completed',
 		record: outcome.kind,
 		paths: nodes.length,
+		...(servedByBase !== undefined && {
+			baseServed: options.document.paths.length - nodes.length
+		}),
 		absentWithoutSource,
 		copied: copied.size,
 		recorded: results.filter(({ status }) => status === 'recorded').length,
@@ -546,6 +571,14 @@ function reportSummary(
 					]
 				: [
 						{ label: 'Paths', value: formatCount(summary.paths) },
+						...(summary.baseServed === undefined
+							? []
+							: [
+									{
+										label: 'Served by the base cache',
+										value: formatCount(summary.baseServed)
+									}
+								]),
 						{
 							label: 'Absent without a usable source',
 							value: formatCount(summary.absentWithoutSource)
@@ -580,6 +613,7 @@ interface PlanDependenciesOptions {
 	readonly runRootPermanent?: boolean;
 	readonly recordBuildInputs?: boolean;
 	readonly referenceSource?: URL;
+	readonly baseCache?: URL;
 	readonly readCache: readonly URL[];
 	readonly accessKey?: AccessKeySecret;
 	readonly viewAccessKey?: AccessKeySecret;
@@ -1076,6 +1110,12 @@ export function registerPlanDependenciesCommand(
 			'cache URL or reuse view URL to copy absent dependency outputs from, read with the view access key',
 			parseWorkerUrl
 		)
+		.addOption(
+			baseCacheOption(
+				'the pass neither copies nor attaches the dependency outputs that it serves',
+				['referenceSource']
+			)
+		)
 		.option(
 			'--read-cache <url>',
 			"another cache of the tenant to copy absent dependency outputs from, read with the run's read session (repeatable)",
@@ -1092,7 +1132,7 @@ export function registerPlanDependenciesCommand(
 		)
 		.option(
 			'--view-access-key <key>',
-			'access key for a private reference source (default: $CUPBOARD_VIEW_ACCESS_KEY)',
+			'access key for a private reference source or base cache (default: $CUPBOARD_VIEW_ACCESS_KEY)',
 			parseAccessKey
 		)
 		.option(
@@ -1142,6 +1182,7 @@ export function registerPlanDependenciesCommand(
 						: basicCredentialForAccessKey(sourceAccessKey);
 				const signal = programOptions.signal;
 				const cache = target.cache;
+				const baseServed = baseServedLookup(target, options);
 				const audience =
 					options.audience ?? audienceSchema.parse(target.tenantUrl);
 				const service = await dependencyPassService(
@@ -1193,6 +1234,7 @@ export function registerPlanDependenciesCommand(
 					{
 						document,
 						shouldRecord: options.recordBuildInputs === true,
+						...(baseServed !== undefined && { baseServed }),
 						...(programOptions.signal !== undefined && {
 							signal: programOptions.signal
 						})

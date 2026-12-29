@@ -451,6 +451,63 @@ describe('runPlanDependencies', () => {
 		}
 	);
 
+	it('leaves the dependencies that the base cache serves out of the pass', async () => {
+		const service = fakeService(
+			stateMap({
+				[fetched]: { state: 'absent', hasSource: true },
+				[compiler]: { state: 'absent' },
+				[library]: { state: 'absent', hasSource: true }
+			})
+		);
+		const { ui, captured } = fakeCliUi();
+		const asked: StorePathString[][] = [];
+
+		const summary = await runPlanDependencies(
+			{
+				document,
+				shouldRecord: true,
+				baseServed: (paths) => {
+					asked.push([...paths]);
+
+					return Promise.resolve(new Set([fetched, compiler, tool]));
+				}
+			},
+			ui.reporter(),
+			service
+		);
+
+		expect({
+			asked,
+			copies: service.copies,
+			records: service.records,
+			attached: service.attached,
+			statusRequests: service.statusRequests,
+			summary,
+			warnings: captured.warnings
+		}).toStrictEqual({
+			asked: [[fetched, compiler, library, tool]],
+			copies: [[library]],
+			records: [[library, app, manual]],
+			attached: [],
+			statusRequests: [3, 3],
+			summary: {
+				status: 'completed',
+				record: 'recorded',
+				paths: 3,
+				baseServed: 3,
+				absentWithoutSource: 0,
+				copied: 1,
+				recorded: 3,
+				unchanged: 0,
+				blocked: 0,
+				attached: 0,
+				unattached: 0,
+				attachRounds: 0
+			},
+			warnings: []
+		});
+	});
+
 	it.each([
 		{ server: 'that accepts declared sources', isUndeclared: false },
 		{ server: 'that chooses the sources itself', isUndeclared: true }

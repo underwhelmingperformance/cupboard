@@ -160,7 +160,7 @@ the token that publishes. Without either grant, cupboard asks for the path's
 bytes. [Private caches in CI][private-ci] describes the trust rule that this
 needs.
 
-[by-reference]: ./how-it-works.md#the-four-groups-in-the-log
+[by-reference]: ./how-it-works.md#the-groups-in-the-log
 [private-ci]: ./private-caches.md
 
 ## How the flake publish workflow uses a view
@@ -170,8 +170,8 @@ destination cache. It then asks the view for each target.
 
 If the destination doesn't have a target but the view does, the workflow
 publishes the target to the destination
-[by reference](./how-it-works.md#the-four-groups-in-the-log), without uploading
-it again. The target is kept under its root in the destination, like any other
+[by reference](./how-it-works.md#the-groups-in-the-log), without uploading it
+again. The target is kept under its root in the destination, like any other
 published target. When the cache that the view found it in is public, the
 destination also inherits that cache's attestations for the path. Bundles in a
 private cache stay in that cache. See

@@ -82,6 +82,7 @@ import {
 } from '../errors.ts';
 import { NarArchive } from '../nix/nar.ts';
 import { reportUnknownSettings } from '../nix/settings.ts';
+import { baseCacheOption, baseServedLookup } from '../plan/base-cache.ts';
 import { parseBuildInputsDocument } from '../plan/publish-plan-file.ts';
 import { pushClientFor } from '../push/push-client.ts';
 import { parseRootName } from '../root-name.ts';
@@ -106,6 +107,7 @@ interface BuildPushOptions extends AccessKeyOptions {
 	readonly closure?: boolean;
 	readonly publicationScope?: 'outputs' | 'built' | 'closure';
 	readonly referenceDependencies?: boolean;
+	readonly baseCache?: URL;
 	readonly substituter?: 'leave' | 'copy';
 	readonly intermediatePathsFile?: string;
 	readonly runRoot?: RootName;
@@ -519,6 +521,17 @@ export function registerBuildPushCommand(
 				.choices(['leave', 'copy'])
 				.default('copy')
 		)
+		.addOption(
+			baseCacheOption(
+				'build-push publishes neither the selected outputs that it serves, unless this run built them, nor the tenant dependencies that it serves',
+				['closure']
+			)
+		)
+		.option(
+			'--view-access-key <key>',
+			'access key for a private base cache (default: $CUPBOARD_VIEW_ACCESS_KEY)',
+			parseAccessKey
+		)
 		.option(
 			'--no-reference-dependencies',
 			'leave publication of tenant dependency references to the caller'
@@ -638,6 +651,7 @@ export function registerBuildPushCommand(
 					delimited.cacheName === undefined
 						? urlTarget
 						: cacheTargetWithName(urlTarget, delimited.cacheName);
+				const baseServed = baseServedLookup(target, options);
 				const reporter = commandUi(program, programOptions).reporter();
 				const accessKey = accessKeyFor(options);
 				const credential = await accessKeyOrAuthenticated(
@@ -779,6 +793,7 @@ export function registerBuildPushCommand(
 								signal: programOptions.signal
 							}),
 							client: pushClient,
+							...(baseServed !== undefined && { baseServed }),
 							// An access key cannot be exchanged for a token with
 							// further grants, so a key reads reference sources with
 							// its own grants.

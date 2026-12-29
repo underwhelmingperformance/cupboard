@@ -61,6 +61,7 @@ import { subprocessTraceEnvironment } from '@cupboard/shared/node-tracing';
 import type { Command } from 'commander';
 import { z } from 'zod';
 
+import { hasBaseCacheSupport, resolveBaseCache } from '../base-cache.ts';
 import {
 	builderDescription,
 	cohortBuildLocation,
@@ -310,6 +311,7 @@ export interface PlanOptions {
 	readonly ttl?: string;
 	readonly permanent?: string;
 	readonly referenceSource?: string;
+	readonly baseCache?: string;
 	readonly audience?: string;
 	readonly cupboardPath?: string;
 	readonly planFile?: string;
@@ -334,6 +336,11 @@ export interface PlanInputs {
 	readonly permanent: boolean;
 	readonly accessKey: AccessKeySecret | '';
 	readonly referenceSource: string;
+	/**
+	A cache that every consumer of the destination also reads, or the empty
+	string. Cohort jobs leave the paths that it serves out of the destination.
+	*/
+	readonly baseCache: string;
 	readonly viewAccessKey: AccessKeySecret | '';
 	readonly audience: string;
 	readonly cupboardPath: string;
@@ -429,6 +436,10 @@ export function registerPlanCommand(
 			'--reference-source <url>',
 			'cache URL to publish unchanged targets from'
 		)
+		.option(
+			'--base-cache <url>',
+			'cache that every consumer of the destination also reads; targets that it serves are not published'
+		)
 		.option('--audience <audience>', 'GitHub OIDC audience (defaults to url)')
 		.option('--plan-file <path>', 'destination for the detailed JSON plan')
 		.option(
@@ -518,6 +529,18 @@ export function resolvePlanInputs(
 		}
 	}
 
+	const publish = providedChoice(
+		'publish',
+		options.publish,
+		['none', 'outputs', 'built', 'closure'],
+		'outputs'
+	);
+	const cache = providedCacheSelection(options.cache);
+	const baseCache = resolveBaseCache(
+		options.baseCache,
+		cacheUrlFor(url, cache),
+		publish
+	);
 	const rootPrefix = provided(options.rootPrefix);
 
 	if (rootPrefix === undefined) {
@@ -546,7 +569,7 @@ export function resolvePlanInputs(
 		environment.VIEW_ACCESS_KEY
 	);
 	const viewAccessKey =
-		referenceSource === undefined
+		referenceSource === undefined && baseCache === undefined
 			? inputViewAccessKey
 			: resolveAccessKey(inputViewAccessKey, environment, 'reference-source');
 
@@ -567,13 +590,14 @@ export function resolvePlanInputs(
 	return {
 		targets,
 		url,
-		cache: providedCacheSelection(options.cache),
+		cache,
 		rootPrefix,
 		ttl,
 		permanent: isPermanent,
 		accessKey,
 		referenceSource:
 			referenceSource === undefined ? '' : canonicalHref(referenceSource),
+		baseCache: baseCache ?? '',
 		viewAccessKey,
 		audience: provided(options.audience) ?? '',
 		cupboardPath,
@@ -599,12 +623,7 @@ export function resolvePlanInputs(
 			['leave', 'copy'],
 			'leave'
 		),
-		publish: providedChoice(
-			'publish',
-			options.publish,
-			['none', 'outputs', 'built', 'closure'],
-			'outputs'
-		),
+		publish,
 		exportDerivations: isEnabled(
 			'export-derivations',
 			options.exportDerivations,
@@ -732,7 +751,11 @@ export async function planAction(
 	const dependencies = injected.dependencies ?? {};
 	dependencies.signal?.throwIfAborted();
 
-	const inputs = resolvePlanInputs(options, environment);
+	const requestedInputs = resolvePlanInputs(options, environment);
+	const inputs = {
+		...requestedInputs,
+		...(await publicationSource(requestedInputs, dependencies))
+	};
 	if (
 		inputs.build === 'rebuild' &&
 		inputs.store === '' &&
@@ -778,6 +801,29 @@ export async function planAction(
 		() => planResolved(inputs, environment, reporter, checkedDependencies),
 		dependencies.signal
 	);
+}
+
+/**
+Selects either the base cache or the reference source. The run uses the base
+cache when the installed cupboard supports it, and then publishes no target by
+reference.
+*/
+async function publicationSource(
+	inputs: PlanInputs,
+	dependencies: PlanDependencies
+): Promise<Pick<PlanInputs, 'baseCache' | 'referenceSource'>> {
+	const { baseCache, referenceSource } = inputs;
+	const isLayered =
+		baseCache !== '' &&
+		(await hasBaseCacheSupport(
+			dependencies.inspectCommandOptions ?? inspectCommandOptions,
+			inputs.cupboardPath,
+			dependencies.signal
+		));
+
+	return isLayered
+		? { baseCache, referenceSource: '' }
+		: { baseCache: '', referenceSource };
 }
 
 async function planResolved(
@@ -1147,7 +1193,7 @@ async function optimisedPlan(
 	}
 	if (referenceCheck.status === 'failed') {
 		reporter.warn(
-			`The plan could not check which target outputs the reference source serves: ${referenceCheck.reason}. Cohorts with targets that the destination does not serve free disk space. Each cohort job still checks the reference source itself.`
+			`The plan could not check which target outputs the ${inputs.baseCache === '' ? 'reference source' : 'base cache'} serves: ${referenceCheck.reason}. Cohorts with targets that the destination does not serve free disk space. Each cohort job still checks that cache itself.`
 		);
 	}
 	const publishedRoots = new Set(
@@ -1204,20 +1250,22 @@ async function optimisedPlan(
 }
 
 /**
-What the plan job found in the destination cache and the reference source,
-for computing `mayBuild` and the plan summary. A cohort job probes the same
-caches. With `build: missing`, it leaves a single-output target out of its
-build set when either cache serves the target's output, and it publishes a
-target from the reference source by reference.
+What the plan job found in the destination cache and in the base cache or the
+reference source, for computing `mayBuild` and the plan summary. A cohort job
+probes the same caches. With `build: missing`, the cohort job leaves a
+single-output target out of its build set when either cache serves the target's
+output. It publishes a target from the reference source by reference, and does
+not publish a target that the base cache serves.
 */
 interface CohortAvailability {
 	/**
-	Expected paths that the destination or the reference source serves.
+	Expected paths that the destination, the base cache or the reference source
+	serves.
 	*/
 	readonly servedPaths: ReadonlySet<StorePathString>;
 	/**
-	Identity keys of the targets that the cohort job publishes by reference from
-	the reference source.
+	Identity keys of the targets that the base cache or the reference source
+	serves and the destination does not.
 	*/
 	readonly referenceTargets: ReadonlySet<string>;
 }
@@ -1384,7 +1432,8 @@ interface PlannedTargetSummary {
 	readonly runner: string;
 	readonly builder: string;
 	readonly bestEffort: boolean;
-	readonly decision: 'retained' | 'cohort' | 'cohort-reference' | 'reference';
+	readonly decision:
+		'retained' | 'cohort' | 'cohort-base' | 'cohort-reference' | 'reference';
 }
 
 const planDecisionText: Readonly<
@@ -1393,6 +1442,7 @@ const planDecisionText: Readonly<
 	reference: 'Published by reference in the plan job',
 	retained: 'Retained without building',
 	cohort: 'Checked by the cohort',
+	'cohort-base': 'Left to the base cache',
 	'cohort-reference': 'Published by reference in the cohort'
 };
 
@@ -1425,9 +1475,11 @@ function planSummary(
 			return 'retained';
 		}
 
-		return referenceTargets.has(targetIdentityKey(target))
-			? 'cohort-reference'
-			: 'cohort';
+		if (!referenceTargets.has(targetIdentityKey(target))) {
+			return 'cohort';
+		}
+
+		return inputs.baseCache === '' ? 'cohort-reference' : 'cohort-base';
 	};
 	const targets = [
 		...jobCohorts.flatMap((cohort) =>

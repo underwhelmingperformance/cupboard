@@ -23,14 +23,19 @@ on:
           run publishes to the cache gh-<repository-id>-pr-<number>, with roots
           under github:<repository>/pr-<number>/ that expire after 14 days. When
           publication is enabled, the workflow creates that cache with a 14-day
-          idle lifetime if it does not exist, and reopens it if it is closed. A
-          run for a closed pull request publishes nothing. With `publish: none`,
-          it reads from the tenant's default cache without creating a
-          pull-request cache. The preset refuses a pull request from a fork. A
-          run on the branch in the branch input publishes to the default cache,
-          with permanent roots under github:<repository>/<branch>/. The preset
-          fails any other run. Cannot be combined with cache, root-prefix, ttl
-          or permanent. Leave empty to set those inputs yourself."
+          idle lifetime if it does not exist, and reopens it if it is closed.
+          With `publish: outputs` or `publish: built`, the run leaves the paths
+          that the default cache already serves out of the pull-request cache,
+          so consumers must configure both caches. When the default cache is
+          private and the pull-request cache is public, the run copies those
+          paths into the pull-request cache by reference. A run for a closed
+          pull request publishes nothing. With `publish: none`, it reads from
+          the tenant's default cache without creating a pull-request cache. The
+          preset refuses a pull request from a fork. A run on the branch in the
+          branch input publishes to the default cache, with permanent roots
+          under github:<repository>/<branch>/. The preset fails any other run.
+          Cannot be combined with cache, root-prefix, ttl or permanent. Leave
+          empty to set those inputs yourself."
         required: false
         default: ''
         type: string
@@ -179,10 +184,12 @@ on:
           caches. Outside pull requests it records their build inputs when the
           trust rule grants build-inputs:record, and it keeps in the run root
           the ones whose build inputs it does not record. A dependency output
-          that neither the destination nor those sources have is not kept.
-          `closure` also publishes their runtime references. With publication
-          enabled, a successful run with no selected outputs replaces its
-          retention roots with empty path lists.
+          that neither the destination nor those sources have is not kept. With
+          the preset, `outputs` and `built` do not publish the paths that the
+          default cache serves on pull-request runs, except as the `preset`
+          input describes. `closure` also publishes their runtime references.
+          With publication enabled, a successful run with no selected outputs
+          replaces its retention roots with empty path lists.
         required: false
         default: built
         type: string
@@ -399,7 +406,8 @@ on:
           A job that can use OIDC should not supply it.
         required: false
       view_access_key:
-        description: Access key for a private reuse view or reference source.
+        description:
+          Access key for a private reuse view, reference source or base cache.
         required: false
       private_substituters:
         description:

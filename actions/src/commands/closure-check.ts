@@ -282,10 +282,8 @@ export async function closureCheckAction(
 	const readerOptions =
 		dependencies.signal === undefined ? {} : { signal: dependencies.signal };
 	const destination = cacheUrlFor(url, providedCacheSelection(options.cache));
-	const upstreams = new Set([
-		...closureReadCaches(options.readCaches, url),
-		...record.upstreams
-	]);
+	const readCaches = closureReadCaches(options.readCaches, url);
+	const upstreams = new Set([...readCaches, ...record.upstreams]);
 	upstreams.delete(canonicalHref(destination));
 	const availability: ClosureAvailability = {
 		destination: referenceLookup(
@@ -298,7 +296,17 @@ export async function closureCheckAction(
 			readerOptions
 		),
 		upstreams: [...upstreams].map((upstream) =>
-			upstreamLookup(upstream, fetcher, readerOptions)
+			upstreamLookup(
+				{
+					url: new URL(upstream),
+					paths: [],
+					// Setup reads the base cache with the same key as the destination.
+					...(credential !== undefined &&
+						readCaches.includes(upstream) && { credential })
+				},
+				fetcher,
+				readerOptions
+			)
 		)
 	};
 	const report = await reporter.phase('Checking the published closures', () =>
@@ -420,7 +428,7 @@ other status that {@link isUnservedStatus} accepts, and reports that status
 for the path.
 */
 function upstreamLookup(
-	upstream: string,
+	upstream: CachedClosureSource,
 	fetcher: typeof fetch,
 	options: CachedClosureReaderOptions
 ): UpstreamLookup {
@@ -445,14 +453,10 @@ function upstreamLookup(
 
 		return new Response(undefined, { status: StatusCodes.NOT_FOUND });
 	};
-	const lookup = referenceLookup(
-		{ url: new URL(upstream), paths: [] },
-		unservedAsAbsent,
-		options
-	);
+	const lookup = referenceLookup(upstream, unservedAsAbsent, options);
 
 	return {
-		url: upstream,
+		url: canonicalHref(upstream.url),
 		lookup: async (paths) => {
 			const answers = await lookup(paths);
 			const statuses = paths.map((storePath) => {

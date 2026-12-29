@@ -33,7 +33,12 @@ on:
           Create the named cache for pull requests from this repository, reopen
           it when the pull request reopens, and close it through its configured
           grace when the pull request closes. Requires cache. Closed pull
-          requests skip publication.
+          requests skip publication. Each job also reads the tenant's default
+          cache. With `publish: outputs` or `publish: built`, a pull-request run
+          leaves the paths that the default cache serves out of the named cache,
+          so consumers must configure both caches. When the default cache is
+          private and the named cache is public, the run publishes complete
+          contents to the named cache.
         required: false
         type: boolean
         default: false
@@ -256,6 +261,11 @@ jobs:
           cache-url: ${{ inputs.url }}
           audience: ${{ inputs.audience }}
           cache: ${{ inputs.cache }}
+          include-default-cache:
+            ${{ inputs.manage-pr-cache && inputs.cache != '' }}
+          base-cache:
+            ${{ inputs.manage-pr-cache && inputs.cache != '' && inputs.url || ''
+            }}
           provision-cache:
             ${{ inputs.manage-pr-cache && github.event_name == 'pull_request' &&
             inputs.publish != 'none' && inputs.cache || '' }}
@@ -289,6 +299,9 @@ jobs:
           build: ${{ inputs.build }}
           publish: ${{ inputs.publish }}
           substituter: ${{ inputs.substituter }}
+          base-cache:
+            ${{ github.event_name == 'pull_request' &&
+            steps.setup.outputs.base-cache || '' }}
           cupboard-path: ${{ steps.setup.outputs.cupboard-path }}
           read-session-target: ${{ steps.setup.outputs.read-session-target }}
           read-session-view: ${{ steps.setup.outputs.read-session-view }}

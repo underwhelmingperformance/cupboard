@@ -12,6 +12,7 @@ import {
 	type NixValidPathInfo,
 	type PublicationSelection,
 	selectPublicationPaths,
+	type ServedPathsLookup,
 	tenantDependencyReferences,
 	tenantReferenceSources
 } from '@cupboard/nix';
@@ -222,6 +223,11 @@ export type BuildPushStore = ReconcileOptions['store'] &
 
 export interface BuildPushDependencies {
 	readonly selectPublicationPaths?: typeof selectPublicationPaths;
+	/**
+	Looks up paths in the base cache. Without a base cache, the property is
+	absent.
+	*/
+	readonly baseServed?: ServedPathsLookup;
 	readonly tenantDependencyReferences?: typeof tenantDependencyReferences;
 	readonly referenceClient?: (sources: readonly URL[]) => Promise<PushClient>;
 	readonly targetDerivations?: typeof targetDerivations;
@@ -1529,7 +1535,8 @@ async function selectRealisedTargets(
 	observedDerivations: ReadonlySet<string> = new Set()
 ): ReturnType<typeof selectPublicationPaths> {
 	if (
-		options.substituter !== 'leave' ||
+		(options.substituter !== 'leave' &&
+			dependencies.baseServed === undefined) ||
 		(options.invocation.kind === 'constructed' &&
 			options.invocation.build.rebuild === true)
 	) {
@@ -1571,6 +1578,9 @@ async function selectRealisedTargets(
 					? 'copy'
 					: (options.substituter ?? 'copy'),
 			...(options.tenantUrl !== undefined && { tenantUrl: options.tenantUrl }),
+			...(dependencies.baseServed !== undefined && {
+				baseServed: dependencies.baseServed
+			}),
 			...(dependencies.signal !== undefined && { signal: dependencies.signal })
 		}
 	);
@@ -1873,9 +1883,16 @@ async function publishTenantDependencies(
 			});
 		}
 	);
-	const paths = outputs
+	const unpublished = outputs
 		.map((output) => output.storePath)
 		.filter((path) => !receipt.paths.includes(path));
+	const servedByBase = await dependencies.baseServed?.(unpublished);
+	const paths = unpublished.filter((path) => servedByBase?.has(path) !== true);
+
+	if (servedByBase !== undefined && paths.length === 0) {
+		return receipt;
+	}
+
 	const tenantUrl = options.tenantUrl;
 	const references = await reporter.phase(
 		'Checking tenant dependency metadata',

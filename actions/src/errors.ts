@@ -17,6 +17,16 @@ export class ReferenceSourceInvalidError extends UsageError {
 	}
 }
 
+export class BaseCacheInvalidError extends UsageError {
+	constructor(cause?: unknown) {
+		super(
+			'base-cache must select a cache in the destination tenant other than the destination, must match reference-source when setup receives both, and cannot be combined with a reuse view',
+			{ cause }
+		);
+		this.name = 'BaseCacheInvalidError';
+	}
+}
+
 export class MissingInputError extends UsageError {
 	public readonly input: string;
 	constructor(input: string) {

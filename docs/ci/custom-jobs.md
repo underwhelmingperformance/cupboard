@@ -94,12 +94,18 @@ Things to know before you use it:
   branch can pass `--allow-branch-workflow` with its exact
   `@refs/heads/<branch>` workflow reference. This trusts future workflow edits.
   `github check --fix` can also repair the discovered lifecycle grants. See
-  [Merged PR closure][merged-pr-closure]. Branch runs and `publish: none` do not
-  change the cache lifecycle. See [Cache closure][cache-closure].
+  [Merged PR closure][merged-pr-closure]. A pull-request run does not publish
+  the paths that the default cache serves, so consumers configure both caches.
+  The run publishes those paths from the runner's store with `publish: closure`,
+  and when the default cache is private and the pull-request cache is public.
+  See [What a pull-request cache contains][pr-contents]. Branch runs and
+  `publish: none` do not change the cache lifecycle. See [Cache
+  closure][cache-closure].
 - The job needs a trust rule of its own. The rules that `cupboard github setup`
   adds accept only the flake publish workflow. See
   [Trust rules for these jobs](#trust-rules-for-these-jobs).
 
+[pr-contents]: ./flake-publish.md#what-a-pull-request-cache-contains
 [concurrency-ordering]: ./quickstart.md#how-the-concurrency-setting-behaves
 [merged-pr-closure]: ./trust-rules.md#pull-requests
 [cache-closure]: ../admin/caches.md#closing-and-reopening-a-cache

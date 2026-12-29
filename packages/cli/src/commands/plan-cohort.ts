@@ -67,6 +67,7 @@ import {
 	type UpstreamAvailabilityCandidate,
 	type UpstreamAvailabilityVerdict
 } from '../plan/availability-partition.ts';
+import { baseCacheOption } from '../plan/base-cache.ts';
 import {
 	type CapacityCheckResult,
 	type CapacityMeasurement,
@@ -83,6 +84,7 @@ import {
 	type PlannedLocalOutput
 } from '../plan/cohort-target.ts';
 import {
+	baseCacheScope,
 	cacheReferenceSource,
 	tenantProbesFor
 } from '../plan/destination-probe.ts';
@@ -236,7 +238,7 @@ export type PlanCohortRefusal =
 			readonly detected: DetectedCapacityOptions;
 	  };
 
-export interface PlanCohortDependencies {
+export interface PlanCohortDependencies extends DestinationProbes {
 	readonly rootClient?: Pick<RootClient, 'ensure'>;
 	readonly store: Pick<
 		Nix,
@@ -252,12 +254,6 @@ export interface PlanCohortDependencies {
 	readonly confirmUpstreamAvailability: (
 		candidate: UpstreamAvailabilityCandidate
 	) => Promise<UpstreamAvailabilityVerdict>;
-	readonly destinationServed: (
-		paths: readonly StorePathString[]
-	) => Promise<ReadonlySet<StorePathString>>;
-	readonly viewServed: (
-		paths: readonly StorePathString[]
-	) => Promise<ReadonlySet<StorePathString>>;
 	readonly capacityProbe: StoreCapacityProbe;
 }
 
@@ -334,6 +330,12 @@ export function registerPlanCommands(
 			'--reuse-view <name>',
 			'reuse view to query for store paths that other caches already have'
 		)
+		.addOption(
+			baseCacheOption(
+				'the plan leaves out the targets that it serves, so the cohort neither builds nor publishes them',
+				['referenceSource', 'reuseView']
+			)
+		)
 		.option(
 			'--access-key <key>',
 			'access key that reads the cache and, when the plan publishes, sets its roots, in place of the login session (default: $CUPBOARD_ACCESS_KEY)',
@@ -341,7 +343,7 @@ export function registerPlanCommands(
 		)
 		.option(
 			'--view-access-key <key>',
-			'access key for a private reuse view or reference source (default: $CUPBOARD_VIEW_ACCESS_KEY)',
+			'access key for a private reuse view, reference source or base cache (default: $CUPBOARD_VIEW_ACCESS_KEY)',
 			parseAccessKey
 		)
 		.option(
@@ -578,6 +580,7 @@ export function registerPlanCommands(
 									: { signal: programOptions.signal }
 						}),
 						destinationServed: probes.destinationServed,
+						baseServed: probes.baseServed,
 						viewServed: probes.viewServed,
 						capacityProbe: defaultCapacityProbe
 					}
@@ -672,6 +675,7 @@ export async function runPlanCohort(
 					store: dependencies.store,
 					destinationProbes: {
 						destinationServed: dependencies.destinationServed,
+						baseServed: dependencies.baseServed,
 						viewServed: dependencies.viewServed
 					},
 					storeIdentity: options.storeIdentity,
@@ -771,8 +775,18 @@ export async function runPlanCohort(
 			},
 			{
 				label: 'Left to upstream caches',
-				value: String(partition.leftUpstream.length)
+				value: String(
+					partition.leftUpstream.length - partition.baseServed.length
+				)
 			},
+			...(partition.baseServed.length === 0
+				? []
+				: [
+						{
+							label: 'Left to the base cache',
+							value: String(partition.baseServed.length)
+						}
+					]),
 			{ label: 'To build', value: String(partition.buildSet.length) },
 			...(partition.dependencyBuilds.length === 0
 				? []
@@ -949,10 +963,11 @@ export async function readCohortPlanInput(
 }
 
 /**
-Options of `plan cohort` and `plan reprobe` that select the reuse view or
-reference source and supply their access keys.
+Options of `plan cohort` and `plan reprobe` that select the reuse view,
+reference source or base cache and supply the access keys.
 */
 export interface PlanProbeOptions {
+	readonly baseCache?: URL;
 	readonly reuseView?: string;
 	readonly referenceSource?: URL;
 	readonly accessKey?: AccessKeySecret;
@@ -960,11 +975,11 @@ export interface PlanProbeOptions {
 }
 
 /**
-Returns the probes that ask the destination cache, and the reuse view or
-reference source, which paths they have. Requests to the destination use the
-access key for the cache, and requests to the view or reference source use
-the view access key or no credential. The view access key is read only when
-the command has a view or reference source.
+Returns the probes that ask the destination cache, and the reuse view,
+reference source or base cache, which paths they have. Requests to the
+destination use the access key for the cache, and all other requests use the
+view access key or no credential. The view access key is read only when the
+command has a view, reference source or base cache.
 */
 export function planProbes(
 	target: CacheTarget,
@@ -972,7 +987,9 @@ export function planProbes(
 ): DestinationProbes {
 	const accessKey = accessKeyFor(options);
 	const viewAccessKey =
-		options.reuseView === undefined && options.referenceSource === undefined
+		options.reuseView === undefined &&
+		options.referenceSource === undefined &&
+		options.baseCache === undefined
 			? undefined
 			: accessKeyFor(options, 'view');
 	const credentials =
@@ -993,6 +1010,9 @@ export function planProbes(
 				target.tenantUrl,
 				options.referenceSource
 			)
+		}),
+		...(options.baseCache !== undefined && {
+			baseCache: baseCacheScope(target, options.baseCache)
 		}),
 		...(credentials !== undefined && { credentials }),
 		...(viewCredentials !== undefined && { viewCredentials })

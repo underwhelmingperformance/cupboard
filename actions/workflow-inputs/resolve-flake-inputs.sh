@@ -97,6 +97,7 @@ if [ -n "${STORE}" ] && [[ ! "${STORE_KNOWN_HOSTS}" =~ [^[:space:]] ]]; then
   fi
 fi
 REFERENCE_SOURCE=''
+BASE_CACHE=''
 if [ -n "${MERGED_PULL_REQUEST}" ] && [[ ! "${MERGED_PULL_REQUEST}" =~ ^[1-9][0-9]*$ ]]; then
   echo '::error::merged-pull-request must be a positive pull request number'
   exit 1
@@ -127,6 +128,9 @@ case "${PRESET}" in
         PROVISION_CACHE_IDLE_CLOSE=14d
       fi
       REFERENCE_SOURCE="${URL%/}"
+      case "${PUBLISH}" in
+        outputs|built) BASE_CACHE="${REFERENCE_SOURCE}" ;;
+      esac
       REUSE_VIEW=''
       # Match pullRequestRootTemplate in packages/cli.
       ROOT_PREFIX="github:${REPOSITORY}/pr-${PR_NUMBER}"
@@ -161,6 +165,7 @@ fi
   echo "permanent=${PERMANENT}"
   echo "reuse-view=${REUSE_VIEW}"
   echo "reference-source=${REFERENCE_SOURCE}"
+  echo "base-cache=${BASE_CACHE}"
   echo "provision-cache=${PROVISION_CACHE:-}"
   echo "provision-cache-ttl=${TTL}"
   echo "provision-cache-idle-close=${PROVISION_CACHE_IDLE_CLOSE:-}"

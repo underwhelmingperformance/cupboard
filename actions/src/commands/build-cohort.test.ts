@@ -85,6 +85,7 @@ import {
 import { runCupboard } from '../cupboard-run.ts';
 import {
 	AccessKeyInvalidError,
+	BaseCacheInvalidError,
 	BuildObservationMissingError,
 	BuildRebuildRemoteDispatchError,
 	CliVersionError,
@@ -190,6 +191,20 @@ const namedCache = (value: string): CacheScope => ({
 	name: cacheNameSchema.parse(value)
 });
 const buildsCache = namedCache('builds');
+
+function sourceOptions(calls: readonly (readonly string[])[]): readonly {
+	readonly command: string | undefined;
+	readonly baseCache: string | undefined;
+	readonly referenceSource: string | undefined;
+}[] {
+	return calls
+		.filter((call) => call[1] === 'plan' || call[1] === 'build-push')
+		.map((call) => ({
+			command: call[1] === 'plan' ? `plan ${call[2] ?? ''}` : call[1],
+			baseCache: argumentValue(call, '--base-cache'),
+			referenceSource: argumentValue(call, '--reference-source')
+		}));
+}
 
 function argumentValue(
 	argv: readonly string[],
@@ -3615,6 +3630,7 @@ function planCohortSuccess(
 			readonly attachOnly?: readonly string[];
 			readonly publishByReference?: readonly string[];
 			readonly closureTargets?: readonly string[];
+			readonly baseServed?: readonly StorePathString[];
 		};
 	} = {}
 ): readonly ReporterResultEvent[] {
@@ -3632,7 +3648,10 @@ function planCohortSuccess(
 					attachOnly: availability.attachOnly ?? [appPath],
 					publishByReference: availability.publishByReference ?? [],
 					closureTargets: availability.closureTargets ?? [],
-					leftUpstream: [leftUpstreamPath],
+					leftUpstream: [leftUpstreamPath, ...(availability.baseServed ?? [])],
+					...(availability.baseServed !== undefined && {
+						baseServed: availability.baseServed
+					}),
 					alreadyValid: [appPath],
 					buildSet,
 					rebuildSet,
@@ -6171,6 +6190,7 @@ describe('withdrawFromPartition', () => {
 		attachOnly: [appPath],
 		publishByReference: [referencePath],
 		leftUpstream: [leftUpstreamPath],
+		baseServed: [],
 		alreadyValid: [appPath],
 		buildSet: [
 			derivedPath(libraryQueryInstallable),
@@ -6210,6 +6230,23 @@ describe('withdrawFromPartition', () => {
 			attachOnly: [appPath, libraryBuiltPath],
 			publishByReference: [referencePath, floatingBuiltPath],
 			buildSet: []
+		});
+	});
+
+	it('leaves a withdrawn target to the base cache', () => {
+		expect(
+			withdrawFromPartition(partition, [
+				{
+					installable: libraryQueryInstallable,
+					storePath: storePathSchema.parse(libraryBuiltPath),
+					outcome: 'baseServed'
+				}
+			])
+		).toStrictEqual({
+			...partition,
+			leftUpstream: [leftUpstreamPath, libraryBuiltPath],
+			baseServed: [libraryBuiltPath],
+			buildSet: [appQueryInstallable]
 		});
 	});
 });
@@ -6963,6 +7000,12 @@ if (args.includes('--help')) {
 		readonly environment?: Environment;
 		readonly documentVersions?: DocumentVersions;
 		readonly buildPushOptions?: readonly string[];
+		readonly planCohortOptions?: readonly string[];
+		/**
+		Paths that the base cache serves. The plan classifies them as such, and
+		the base cache reports them as available.
+		*/
+		readonly baseServed?: readonly StorePathString[];
 		readonly dependencyPass?: Record<string, unknown>;
 		readonly metadata?: ReadonlyMap<string, string>;
 	}
@@ -7503,23 +7546,45 @@ if (args.includes('--help')) {
 				environment: { ...environment, ...flowPlan.environment },
 				dependencies: {
 					inspectVersion: () => Promise.resolve('v0.0.56'),
+					now: () => 0,
 					...(flowPlan.documentVersions !== undefined && {
 						inspectDocumentVersions: () =>
 							Promise.resolve(flowPlan.documentVersions ?? {})
 					}),
-					...(flowPlan.buildPushOptions !== undefined && {
-						inspectCommandOptions: (_binaryPath, command) =>
-							Promise.resolve(
-								new Set(
-									command.join(' ') === 'build-push'
-										? flowPlan.buildPushOptions
-										: []
-								)
-							)
+					...((flowPlan.buildPushOptions !== undefined ||
+						flowPlan.planCohortOptions !== undefined) && {
+						inspectCommandOptions: (_binaryPath, command) => {
+							const optionsByCommand = new Map([
+								['build-push', flowPlan.buildPushOptions],
+								['plan cohort', flowPlan.planCohortOptions]
+							]);
+
+							const supported = optionsByCommand.get(command.join(' '));
+
+							return Promise.resolve(new Set(supported));
+						}
 					}),
-					fetcher: (input) => {
-						const requestUrl =
-							input instanceof Request ? input.url : input.toString();
+					fetcher: async (input, init) => {
+						const request = new Request(input, init);
+						const requestUrl = request.url;
+
+						if (requestUrl === `${url}/api/v1/missing-paths`) {
+							const { storePathHashes } = z
+								.object({ storePathHashes: z.array(z.string()) })
+								.parse(await request.json());
+							const served = new Set<string>(
+								flowPlan.baseServed?.map((storePath) =>
+									StorePath.hash(storePath)
+								)
+							);
+
+							return Response.json({
+								missingStorePathHashes: storePathHashes.filter(
+									(hash) => !served.has(hash)
+								)
+							});
+						}
+
 						const app = storePathSchema.parse(appPath);
 						const source =
 							options.referenceSource ??
@@ -7529,9 +7594,9 @@ if (args.includes('--help')) {
 							requestUrl === `${source}/${StorePath.hash(app)}.narinfo`
 								? cacheNarInfo(app)
 								: flowPlan.metadata?.get(requestUrl);
-						return Promise.resolve(
-							new Response(info, { status: info === undefined ? 404 : 200 })
-						);
+						return new Response(info, {
+							status: info === undefined ? 404 : 200
+						});
 					},
 					tenantDependencyReferences: (paths, referenceOptions) => {
 						flowPlan.inspectDependencySources?.(
@@ -7561,11 +7626,17 @@ if (args.includes('--help')) {
 							}))
 						);
 					},
-					selectPublicationPaths: (candidates, selectionOptions) => {
+					selectPublicationPaths: async (candidates, selectionOptions) => {
 						publicationTenantUrls.push(selectionOptions.tenantUrl?.href);
+						const baseServed =
+							(await selectionOptions.baseServed?.(
+								candidates.map((candidate) =>
+									storePathSchema.parse(candidate.storePath)
+								)
+							)) ?? [];
 						const leftUpstream =
 							selectionOptions.substituter === 'leave'
-								? (flowPlan.externallyServed ?? [])
+								? [...(flowPlan.externallyServed ?? []), ...baseServed]
 										.filter((storePath) =>
 											candidates.some(
 												(candidate) =>
@@ -7575,7 +7646,7 @@ if (args.includes('--help')) {
 										)
 										.map((storePath) => storePathSchema.parse(storePath))
 								: [];
-						return Promise.resolve({
+						return {
 							published: candidates
 								.filter(
 									(candidate) =>
@@ -7585,7 +7656,7 @@ if (args.includes('--help')) {
 								)
 								.map((candidate) => storePathSchema.parse(candidate.storePath)),
 							leftUpstream
-						});
+						};
 					},
 					runCupboard: runCupboardMock,
 					runNixBuild,
@@ -8146,6 +8217,226 @@ if (args.includes('--help')) {
 			});
 		}
 	);
+	describe('with a base cache', () => {
+		const runRoot = 'github:owner/repo/run/1';
+		const layeredOptions = (
+			overrides: Partial<BuildCohortOptions> = {}
+		): BuildCohortOptions => ({
+			...baseOptions(),
+			publish: 'built',
+			cache: 'pr-1',
+			referenceSource: url,
+			baseCache: url,
+			runRoot,
+			cohortJson: remotelyQueryableCohortJson({
+				remote: false,
+				attrs: ['.#packages.x86_64-linux.app', '.#packages.x86_64-linux.lib'],
+				installables: [
+					'.#packages.x86_64-linux.app^out',
+					'.#packages.x86_64-linux.lib^out'
+				],
+				queryInstallables: [appQueryInstallable, libraryQueryInstallable],
+				expectedPaths: [appPath, libraryBuiltPath],
+				roots: ['github:owner/repo/main/app', 'github:owner/repo/main/lib']
+			}),
+			...overrides
+		});
+
+		it('publishes only the target that the base cache does not serve', async () => {
+			const run = await runPublicationFlow(layeredOptions(), {
+				builtPaths: [libraryBuiltPath],
+				results: [],
+				plannedBuildSet: [libraryQueryInstallable],
+				flowPlan: {
+					attachOnly: [],
+					baseServed: [storePathSchema.parse(appPath)],
+					planCohortOptions: ['--base-cache'],
+					documentVersions: {
+						buildInputs: 1,
+						dependencyGraph: 1,
+						cohortRoots: 1
+					},
+					dependencyReferences: [storePathSchema.parse(referencePath)],
+					streamedBuilt: [libraryBuiltPath]
+				}
+			});
+			const rootsFile = run.calls
+				.map((call) => argumentValue(call, '--roots-file'))
+				.find((file) => file !== undefined);
+
+			expect({
+				error: run.actionError,
+				sources: sourceOptions(run.calls),
+				roots: await readJsonFile(rootsFile ?? ''),
+				referencePushes: run.calls.filter(
+					(call) =>
+						call.includes('--reference-paths-file') ||
+						call.includes('--reference-manifest')
+				),
+				summary: run.reportedResults.map((result) => result.data)
+			}).toStrictEqual({
+				error: undefined,
+				sources: [
+					'plan cohort',
+					'plan reprobe',
+					'build-push',
+					'plan dependencies'
+				].map((command) => ({
+					command,
+					baseCache: url,
+					referenceSource: undefined
+				})),
+				roots: {
+					version: 1,
+					roots: [
+						{ action: 'set', name: 'github:owner/repo/main/app', targets: [] },
+						{
+							action: 'set',
+							name: 'github:owner/repo/main/lib',
+							targets: [libraryBuiltPath]
+						}
+					]
+				},
+				referencePushes: [],
+				summary: [
+					{
+						durationMs: 0,
+						roots: [
+							{
+								attrs: ['.#packages.x86_64-linux.app'],
+								outcomes: ['base-served'],
+								retention: { kind: 'cache' },
+								root: 'github:owner/repo/main/app'
+							},
+							{
+								attrs: ['.#packages.x86_64-linux.lib'],
+								outcomes: ['built'],
+								retention: { kind: 'cache' },
+								root: 'github:owner/repo/main/lib'
+							}
+						]
+					}
+				]
+			});
+		});
+
+		it('publishes by reference with a cupboard without base cache support', async () => {
+			const run = await runPublicationFlow(layeredOptions(), {
+				builtPaths: [libraryBuiltPath],
+				results: [],
+				plannedBuildSet: [libraryQueryInstallable],
+				flowPlan: {
+					attachOnly: [],
+					publishByReference: [appPath],
+					planCohortOptions: [],
+					documentVersions: {
+						buildInputs: 1,
+						dependencyGraph: 1,
+						cohortRoots: 1
+					},
+					dependencyReferences: [storePathSchema.parse(referencePath)],
+					streamedBuilt: [libraryBuiltPath]
+				}
+			});
+
+			expect({
+				error: run.actionError,
+				sources: sourceOptions(run.calls)
+			}).toStrictEqual({
+				error: undefined,
+				sources: [
+					{
+						command: 'plan cohort',
+						baseCache: undefined,
+						referenceSource: url
+					},
+					{
+						command: 'plan reprobe',
+						baseCache: undefined,
+						referenceSource: url
+					},
+					{
+						command: 'build-push',
+						baseCache: undefined,
+						referenceSource: undefined
+					},
+					{
+						command: 'plan dependencies',
+						baseCache: undefined,
+						referenceSource: url
+					}
+				]
+			});
+		});
+
+		it.each([
+			{ name: 'serves', baseServed: [referencePath], probes: [] },
+			{ name: 'does not serve', baseServed: [], probes: [[referencePath]] }
+		])(
+			'without the dependency pass, keeps only a build dependency that the base cache does not serve (the base cache $name it)',
+			async ({ baseServed, probes }) => {
+				const probed: (readonly StorePathString[])[] = [];
+				const run = await runPublicationFlow(layeredOptions({ runRoot: '' }), {
+					builtPaths: [libraryBuiltPath],
+					results: [],
+					plannedBuildSet: [libraryQueryInstallable],
+					flowPlan: {
+						attachOnly: [appPath],
+						baseServed: baseServed.map((storePath) =>
+							storePathSchema.parse(storePath)
+						),
+						planCohortOptions: ['--base-cache'],
+						dependencyReferences: [storePathSchema.parse(referencePath)],
+						inspectDependencySources: (paths) => {
+							probed.push(paths);
+						},
+						streamedBuilt: [libraryBuiltPath]
+					}
+				});
+
+				expect({ error: run.actionError, probed }).toStrictEqual({
+					error: undefined,
+					probed: probes
+				});
+			}
+		);
+
+		it('does not push a remote store output that the base cache serves', async () => {
+			const run = await runPublicationFlow(
+				{
+					...baseOptions(),
+					store: 'ssh-ng://builder',
+					publish: 'outputs',
+					cache: 'pr-1',
+					baseCache: url,
+					cohortJson: remotelyQueryableCohortJson()
+				},
+				{
+					results: [remoteResult('substituted')],
+					flowPlan: {
+						attachOnly: [],
+						baseServed: [storePathSchema.parse(libraryBuiltPath)],
+						planCohortOptions: ['--base-cache']
+					}
+				}
+			);
+
+			expect({
+				error: run.actionError,
+				left: await readJsonFile(
+					path.join(directory, 'cupboard-cohort-left-upstream.json')
+				),
+				targets: await readPathManifest(
+					path.join(directory, 'cupboard-cohort-target-paths.txt')
+				)
+			}).toStrictEqual({
+				error: undefined,
+				left: { leftUpstream: [leftUpstreamPath, libraryBuiltPath] },
+				targets: []
+			});
+		});
+	});
+
 	describe('with plan dependencies', () => {
 		const passVersions: DocumentVersions = {
 			buildInputs: 1,
@@ -12654,6 +12945,49 @@ describe('cohort job summary', () => {
 			summary: [{ path: jobSummaryFile, text: cohortSummaryText(rows) }]
 		});
 	});
+});
+
+describe('the base cache of a cohort', () => {
+	const url = 'https://cache.example.test/t/acme';
+
+	it.each([
+		{
+			name: 'in another tenant',
+			options: { baseCache: 'https://cache.example.test/t/other' }
+		},
+		{
+			name: 'equal to the destination',
+			options: { baseCache: `${url}/cache/pr-1` }
+		},
+		{
+			name: 'combined with a reuse view',
+			options: { baseCache: url, reuseView: 'prs' }
+		}
+	])('rejects a base cache $name', ({ options }) => {
+		expect(() =>
+			resolveBuildCohortInputs(
+				{ ...baseOptions(), cache: 'pr-1', publish: 'built', ...options },
+				{ RUNNER_TEMP: '/tmp' }
+			)
+		).toThrow(BaseCacheInvalidError);
+	});
+
+	it.each([
+		{ publish: 'none', baseCache: undefined },
+		{ publish: 'outputs', baseCache: url },
+		{ publish: 'built', baseCache: url },
+		{ publish: 'closure', baseCache: undefined }
+	])(
+		'uses the base cache $baseCache with publish=$publish',
+		({ publish, baseCache }) => {
+			expect(
+				resolveBuildCohortInputs(
+					{ ...baseOptions(), cache: 'pr-1', publish, baseCache: url },
+					{ RUNNER_TEMP: '/tmp' }
+				).baseCache
+			).toBe(baseCache);
+		}
+	);
 });
 
 it('passes a cache reference source to the availability reprobe with its own credential', () => {

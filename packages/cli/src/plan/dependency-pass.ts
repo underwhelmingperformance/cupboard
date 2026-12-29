@@ -67,6 +67,18 @@ function statusOf(
 }
 
 /**
+Returns the dependencies in the graph, in graph order. A target and a path that
+the run publishes itself are not among them.
+*/
+export function dependencyPaths(
+	nodes: readonly DependencyNode[]
+): readonly StorePathString[] {
+	return nodes
+		.filter(({ kind }) => kind === 'dependency')
+		.map(({ storePath }) => storePath);
+}
+
+/**
 Returns the paths that the destination does not have and that another cache
 of the tenant can supply, in graph order. The pass copies these by
 reference. It never copies a path that the destination has, one that is

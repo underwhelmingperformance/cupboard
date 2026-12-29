@@ -108,6 +108,43 @@ describe('selectPublicationPaths', () => {
 		}
 	);
 
+	it.each(['copy', 'leave'] as const)(
+		'leaves outputs that the base cache serves out of the publication under %s, except the ones built in this run',
+		async (substituter) => {
+			const built = storePathSchema.parse(
+				'/nix/store/22222222222222222222222222222222-built'
+			);
+			const fresh = storePathSchema.parse(
+				'/nix/store/33333333333333333333333333333333-fresh'
+			);
+			const queries: string[] = [];
+			const asked: string[][] = [];
+			const selection = await selectPublicationPaths(
+				[
+					{ storePath: app, origin: 'store-held' },
+					{ storePath: built, origin: 'built' },
+					{ storePath: fresh, origin: 'copied' }
+				],
+				{
+					substituter,
+					settings: settings(),
+					store: store(queries, false),
+					baseServed: (paths) => {
+						asked.push([...paths]);
+
+						return Promise.resolve(new Set([app, built]));
+					}
+				}
+			);
+
+			expect({ selection, asked, queries }).toStrictEqual({
+				selection: { published: [built, fresh], leftUpstream: [app] },
+				asked: [[app, fresh]],
+				queries: substituter === 'leave' ? [fresh] : []
+			});
+		}
+	);
+
 	it.each([
 		{
 			description: 'a matching anonymous closure',

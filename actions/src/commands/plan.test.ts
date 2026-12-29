@@ -1480,6 +1480,7 @@ function planInputs(overrides: Partial<PlanInputs> = {}): PlanInputs {
 		ttl: '',
 		permanent: false,
 		accessKey: '',
+		baseCache: '',
 		referenceSource: '',
 		viewAccessKey: '',
 		audience: 'https://cupboard.example/t/acme',
@@ -3117,6 +3118,99 @@ describe('cohort-matrix output', () => {
 			});
 		}
 	);
+
+	it.each([
+		{
+			name: 'leaves a target to the base cache',
+			options: ['--complete-targets', '--base-cache'],
+			decision: 'cohort-base',
+			pushes: 0
+		},
+		{
+			name: 'publishes a target by reference when cupboard has no base cache option',
+			options: ['--complete-targets'],
+			decision: 'reference',
+			pushes: 1
+		}
+	])('with publish=outputs, $name', async ({ options, decision, pushes }) => {
+		const servedPath = storePath(`/nix/store/${'1'.repeat(32)}-app`);
+		const base = 'https://cupboard.example/t/acme';
+		const pushed: (readonly string[])[] = [];
+		const planned = await plannedCohorts(
+			{
+				publish: 'outputs',
+				cache: 'pr-1',
+				referenceSource: base,
+				baseCache: base
+			},
+			{
+				[target.rootDrvPath]: {
+					env: { out: servedPath },
+					inputs: { drvs: {} },
+					outputs: { out: { path: `${'1'.repeat(32)}-app` } }
+				}
+			},
+			{
+				fetcher: (input) => {
+					const url = input instanceof Request ? input.url : String(input);
+
+					return Promise.resolve(
+						Response.json({
+							missingStorePathHashes: url.includes('/cache/pr-1/')
+								? ['1'.repeat(32)]
+								: []
+						})
+					);
+				},
+				runner: async (_binaryPath, arguments_) => {
+					if (arguments_.includes('push')) {
+						pushed.push(arguments_);
+						await writeFile(
+							arguments_[arguments_.indexOf('--result-file') + 1] ?? '',
+							`${JSON.stringify({
+								kind: 'push-summary',
+								data: {
+									uploadedPaths: 0,
+									reusedBlobs: 1,
+									skipped: 0,
+									uploadedBytes: 0,
+									failures: [],
+									paths: [
+										{
+											storePathHash: '1'.repeat(32),
+											storePath: servedPath,
+											outcome: 'committed'
+										}
+									]
+								}
+							})}\n`
+						);
+					}
+
+					return { stdout: '', stderr: '' };
+				},
+				inspectCommandOptions: () => Promise.resolve(new Set(options))
+			}
+		);
+
+		expect({ summary: planned.summary, pushes: pushed.length }).toStrictEqual({
+			summary: [
+				{
+					job:
+						decision === 'reference'
+							? 'None'
+							: 'x86_64-linux/app on remote builders',
+					attr: target.attr,
+					system: 'x86_64-linux',
+					runner: 'ubuntu-latest',
+					builder: 'remote builders',
+					bestEffort: false,
+					decision
+				}
+			],
+			pushes
+		});
+	});
 
 	it.each([
 		{

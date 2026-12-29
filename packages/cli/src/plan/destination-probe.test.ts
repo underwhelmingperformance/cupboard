@@ -11,7 +11,12 @@ import {
 	sourceAccessKey
 } from '../test-support.ts';
 
-import { cacheReferenceSource, tenantProbesFor } from './destination-probe.ts';
+import {
+	baseCacheScope,
+	cacheReferenceSource,
+	tenantProbesFor
+} from './destination-probe.ts';
+import { BaseCacheInvalidError } from './destination-probe-errors.ts';
 
 const baseUrl = new URL('https://cupboard.example.test/t/owner');
 const appHash = '0123456789abcdfghijklmnpqrsvwxyz';
@@ -150,6 +155,52 @@ it.each([
 		});
 	}
 );
+
+it('probes the base cache with the source credential, apart from the reference source', async () => {
+	const requests: ProbeRequest[] = [];
+	const probes = tenantProbesFor({
+		baseUrl,
+		cache: { kind: 'named', name: cacheNameSchema.parse('pr') },
+		baseCache: { kind: 'default' },
+		credentials: basicCredentialForAccessKey(destinationAccessKey),
+		viewCredentials: basicCredentialForAccessKey(sourceAccessKey),
+		fetcher: (input, init) => {
+			requests.push({
+				url: requestUrl(input),
+				authorization:
+					new Headers(init?.headers).get('authorization') ?? undefined
+			});
+			return Promise.resolve(Response.json({ missingStorePathHashes: [] }));
+		}
+	});
+	const base = await probes.baseServed([appPath]);
+	const view = await probes.viewServed([appPath]);
+
+	expect({ base: [...base], view: [...view], requests }).toStrictEqual({
+		base: [appPath],
+		view: [],
+		requests: [
+			{
+				url: `${baseUrl.href}/api/v1/missing-paths`,
+				authorization: accessKeyAuthorization(sourceAccessKey)
+			}
+		]
+	});
+});
+
+it.each([
+	{ name: 'the destination', base: `${baseUrl.href}/cache/pr` },
+	{ name: 'a cache of another tenant', base: 'https://other.example/t/owner' }
+])('refuses $name as the base cache', ({ base }) => {
+	const destination = {
+		tenantUrl: baseUrl,
+		cache: { kind: 'named' as const, name: cacheNameSchema.parse('pr') }
+	};
+
+	expect(() => baseCacheScope(destination, new URL(base))).toThrow(
+		BaseCacheInvalidError
+	);
+});
 
 it('builds when a reference cache has been removed without hiding a missing destination', async () => {
 	const probes = tenantProbesFor({

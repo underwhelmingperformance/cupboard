@@ -38,6 +38,7 @@ import {
 	OidcRetentionChoiceRequiredError,
 	RunRootTtlWithoutRunRootError
 } from '../errors.ts';
+import { BaseCacheInvalidError } from '../plan/destination-probe-errors.ts';
 import { destinationAccessKey } from '../test-support.ts';
 
 import {
@@ -626,6 +627,33 @@ describe('registerBuildPushCommand', () => {
 			expect(result).toBeInstanceOf(CommanderError);
 		}
 	);
+
+	it('rejects --closure combined with a base cache', async () => {
+		const result = await parseBuildPush([
+			`${tenantUrl}/cache/pr`,
+			'--base-cache',
+			tenantUrl,
+			'--closure',
+			'--',
+			'nix',
+			'build'
+		]);
+
+		expect(result).toMatchObject({ code: 'commander.conflictingOption' });
+	});
+
+	it('refuses a base cache that is the destination', async () => {
+		const result = await parseBuildPush([
+			tenantUrl,
+			'--base-cache',
+			tenantUrl,
+			'--',
+			'nix',
+			'build'
+		]);
+
+		expect(result).toBeInstanceOf(BaseCacheInvalidError);
+	});
 
 	it('recognises a cache name only before the command boundary', async () => {
 		const result = await parseBuildPush([

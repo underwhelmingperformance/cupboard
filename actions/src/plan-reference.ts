@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { parseTenantCacheUrl } from '@cupboard/nix-store/cache-url';
 import { type StorePathString } from '@cupboard/nix-store/scalars';
 import { canonicalHref } from '@cupboard/nix-store/url';
 import { type AccessKeySecret } from '@cupboard/protocol/access-keys';
@@ -17,19 +16,13 @@ import {
 import { parseReporterResults } from '@cupboard/reporter';
 import { mapWithConcurrency } from '@cupboard/shared/concurrency';
 import { formatErrorWithCauses } from '@cupboard/shared/errors';
-import { StatusCodes } from 'http-status-codes';
 
+import { sourceServedPaths } from './base-cache.ts';
 import { type EnsureRunner, type PlanInputs } from './commands/plan.ts';
 import { accessKeyInvocation } from './cupboard-run.ts';
-import {
-	CacheAvailabilityQueryError,
-	PlanReferencePublicationIncompleteError
-} from './errors.ts';
-import { basicCredentialForAccessKey } from './options.ts';
-import { availableCachePaths, type TargetEvaluation } from './publish-plan.ts';
+import { PlanReferencePublicationIncompleteError } from './errors.ts';
+import { type TargetEvaluation } from './publish-plan.ts';
 import { cacheUrlFor } from './substituters.ts';
-
-const notFoundStatus: number = StatusCodes.NOT_FOUND;
 
 export interface ReferencePlanInputs extends PlanInputs {
 	readonly referenceSource: string;
@@ -92,12 +85,12 @@ export async function publishReferenceTargets(
 
 	let available: ReadonlySet<StorePathString>;
 	try {
-		available = await referenceAvailablePaths(
-			inputs,
+		available = await sourceServedPaths(
+			inputs.referenceSource,
 			eligible.flatMap((group) =>
 				group.flatMap((evaluation) => evaluation.targetPaths)
 			),
-			dependencies
+			{ accessKey: inputs.viewAccessKey, ...dependencies }
 		);
 	} catch (error) {
 		dependencies.signal?.throwIfAborted();
@@ -135,24 +128,27 @@ export async function publishReferenceTargets(
 }
 
 /**
-Whether the plan asks the reference source which target outputs it serves so
-that cohort jobs can skip freeing disk space. The cohort job publishes those
-targets by reference together with their dependency outputs, so the plan
-publishes nothing itself. Without `maximise-space`, the answer cannot change
-what a cohort job does, so the plan does not ask.
+Returns the base cache or reference source that the plan probes for target
+outputs, or an empty string. A cohort job skips freeing disk space when the
+probed cache serves its targets. The plan publishes none of these targets
+itself: the cohort job publishes targets from a reference source by reference
+together with their dependency outputs, and does not publish targets that the
+base cache serves. Without `maximise-space`, the result cannot change what a
+cohort job does, so the plan sends no probe.
 */
-function isCheckingReferenceForCohorts(
+function cohortCheckSource(
 	inputs: Pick<
 		ReferencePlanInputs,
-		'referenceSource' | 'build' | 'publish' | 'maximiseSpace'
+		'baseCache' | 'referenceSource' | 'build' | 'publish' | 'maximiseSpace'
 	>
-): boolean {
-	return (
-		inputs.maximiseSpace &&
-		inputs.referenceSource !== '' &&
-		inputs.build === 'missing' &&
-		inputs.publish === 'built'
-	);
+): string {
+	if (!inputs.maximiseSpace || inputs.build !== 'missing') {
+		return '';
+	}
+	if (inputs.baseCache !== '') {
+		return inputs.baseCache;
+	}
+	return inputs.publish === 'built' ? inputs.referenceSource : '';
 }
 
 type ReferenceCohortCheck =
@@ -163,10 +159,10 @@ type ReferenceCohortCheck =
 	| { readonly status: 'failed'; readonly reason: string };
 
 /**
-Asks the reference source about the outputs of targets that the destination
-does not serve. A cohort job compares only the expected path of a target with
-one output with the reference source, so the check covers only those targets.
-It sends no request when no such target remains.
+Asks the base cache or the reference source about the outputs of targets that
+the destination does not serve. A cohort job compares only the expected path of
+a target with one output with that cache, so the check covers only those
+targets. It sends no request when no such target remains.
 */
 export async function checkReferenceForCohorts(
 	inputs: ReferencePlanInputs,
@@ -174,7 +170,9 @@ export async function checkReferenceForCohorts(
 	destinationPaths: ReadonlySet<StorePathString>,
 	dependencies: Omit<ReferencePlanDependencies, 'runner'>
 ): Promise<ReferenceCohortCheck> {
-	if (!isCheckingReferenceForCohorts(inputs)) {
+	const source = cohortCheckSource(inputs);
+
+	if (source === '') {
 		return { status: 'checked', servedPaths: new Set() };
 	}
 
@@ -194,43 +192,14 @@ export async function checkReferenceForCohorts(
 	try {
 		return {
 			status: 'checked',
-			servedPaths: await referenceAvailablePaths(inputs, paths, dependencies)
+			servedPaths: await sourceServedPaths(source, paths, {
+				accessKey: inputs.viewAccessKey,
+				...dependencies
+			})
 		};
 	} catch (error) {
 		dependencies.signal?.throwIfAborted();
 		return { status: 'failed', reason: formatErrorWithCauses(error) };
-	}
-}
-
-// A reference cache that does not exist yet serves nothing, so a 404 is an
-// empty answer. Any other failure leaves availability unknown.
-async function referenceAvailablePaths(
-	inputs: ReferencePlanInputs,
-	paths: readonly StorePathString[],
-	dependencies: Omit<ReferencePlanDependencies, 'runner'>
-): Promise<ReadonlySet<StorePathString>> {
-	const source = parseTenantCacheUrl(new URL(inputs.referenceSource));
-
-	try {
-		return await availableCachePaths({
-			baseUrl: source.tenantUrl,
-			cache: source.cache,
-			paths,
-			...(inputs.viewAccessKey !== '' && {
-				credentials: basicCredentialForAccessKey(inputs.viewAccessKey)
-			}),
-			...(dependencies.fetcher !== undefined && {
-				fetcher: dependencies.fetcher
-			})
-		});
-	} catch (error) {
-		if (
-			error instanceof CacheAvailabilityQueryError &&
-			error.status === notFoundStatus
-		) {
-			return new Set();
-		}
-		throw error;
 	}
 }
 

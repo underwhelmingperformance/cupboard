@@ -10,6 +10,7 @@ import {
 	type AvailabilityReprobe,
 	reprobeAvailability
 } from '../plan/availability-reprobe.ts';
+import { baseCacheOption } from '../plan/base-cache.ts';
 import type { CohortTarget } from '../plan/cohort-target.ts';
 import { tenantUrlArgument } from '../url-argument.ts';
 
@@ -58,6 +59,12 @@ export function registerPlanReprobeCommand(
 			'--reuse-view <name>',
 			'reuse view to query for store paths that other caches already have'
 		)
+		.addOption(
+			baseCacheOption('the targets that it serves leave the build set', [
+				'referenceSource',
+				'reuseView'
+			])
+		)
 		.option(
 			'--access-key <key>',
 			'access key for a private cache (default: $CUPBOARD_ACCESS_KEY)',
@@ -65,7 +72,7 @@ export function registerPlanReprobeCommand(
 		)
 		.option(
 			'--view-access-key <key>',
-			'access key for a private reuse view or reference source (default: $CUPBOARD_VIEW_ACCESS_KEY)',
+			'access key for a private reuse view, reference source or base cache (default: $CUPBOARD_VIEW_ACCESS_KEY)',
 			parseAccessKey
 		)
 		.action(
@@ -89,7 +96,7 @@ export function registerPlanReprobeCommand(
 }
 
 /**
-Queries the destination and reuse view again, then reports paths that became
+Queries the destination, base cache and reuse view again, then reports paths that became
 available after the initial partition. It does not update retention, repeat
 upstream confirmation, apply the unknown-path ceiling, or repartition the
 plan. If no target became available, it reports the original build set.

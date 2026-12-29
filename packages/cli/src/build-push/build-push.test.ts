@@ -7,7 +7,8 @@ import { setImmediate } from 'node:timers/promises';
 
 import {
 	NixStorePathNotFoundError,
-	type NixValidPathInfo
+	type NixValidPathInfo,
+	selectPublicationPaths
 } from '@cupboard/nix';
 import { Derivation, derivationPathOf } from '@cupboard/nix-store/derivation';
 import { NixSha256Hash } from '@cupboard/nix-store/hash';
@@ -474,6 +475,7 @@ interface FlowConfig {
 	readonly runtimeRemovalFailure?: Error;
 	readonly options?: Partial<BuildPushRunOptions>;
 	readonly externallyServed?: readonly StorePathString[];
+	readonly baseServed?: readonly StorePathString[];
 }
 
 interface FlowRun extends RecordedRun {
@@ -898,7 +900,20 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 
 	const dependencies: BuildPushDependencies = {
 		...(config.signal !== undefined && { signal: config.signal }),
-		selectPublicationPaths: (candidates, options) => {
+		...(config.baseServed !== undefined && {
+			baseServed: (paths) =>
+				Promise.resolve(
+					new Set(paths.filter((path) => config.baseServed?.includes(path)))
+				)
+		}),
+		selectPublicationPaths: async (candidates, options) => {
+			if (options.baseServed !== undefined) {
+				return selectPublicationPaths(candidates, {
+					...options,
+					substituter: 'copy'
+				});
+			}
+
 			const leftUpstream = (config.externallyServed ?? []).filter(
 				(storePath) =>
 					options.substituter === 'leave' &&
@@ -907,7 +922,7 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 							candidate.storePath === storePath && candidate.origin !== 'built'
 					)
 			);
-			return Promise.resolve({
+			return {
 				published: candidates
 					.filter(
 						(candidate) =>
@@ -915,7 +930,7 @@ async function runFlow(config: FlowConfig): Promise<FlowRun> {
 					)
 					.map((candidate) => storePathSchema.parse(candidate.storePath)),
 				leftUpstream
-			});
+			};
 		},
 		targetDerivations: (installables) =>
 			Promise.resolve(
@@ -3185,6 +3200,78 @@ describe('runBuildPush', () => {
 			});
 		}
 	);
+
+	it('neither copies nor publishes what the base cache serves', async () => {
+		const dependencyTenantUrls: (string | undefined)[] = [];
+		const run = await runFlow({
+			dependencyTenantUrls,
+			baseServed: [pathA, pathC],
+			tenantDependency: true,
+			constructed: {
+				succeedOn: 1,
+				targets: [
+					{
+						installable: `${drvA}^out`,
+						derivation: drvA,
+						paths: [pathA],
+						origin: 'substituted'
+					}
+				],
+				installables: [`${drvA}^out`]
+			},
+			declaredOutputs: [pathA],
+			valid: [pathA],
+			outPaths: [pathA],
+			options: {
+				publicationScope: 'built',
+				tenantUrl: new URL('https://cache.example/t/acme')
+			}
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			dependencyTenantUrls,
+			paths: receipt.paths,
+			leftUpstream: receipt.leftUpstream
+		}).toStrictEqual({
+			error: undefined,
+			dependencyTenantUrls: [],
+			paths: [],
+			leftUpstream: [pathA]
+		});
+	});
+
+	it('copies only the dependencies that the base cache does not serve', async () => {
+		const dependencyTenantUrls: (string | undefined)[] = [];
+		const run = await runFlow({
+			dependencyTenantUrls,
+			baseServed: [pathC],
+			tenantDependency: true,
+			constructed: { succeedOn: 1, installables: [`${drvA}^out`] },
+			declaredOutputs: [pathA],
+			valid: [pathA],
+			alreadyValid: [],
+			outPaths: [pathA],
+			options: {
+				publicationScope: 'built',
+				tenantUrl: new URL('https://cache.example/t/acme')
+			}
+		});
+		const receipt = await parseReceipt(run.receiptFile);
+
+		expect({
+			error: run.error,
+			dependencyTenantUrls,
+			paths: receipt.paths,
+			leftUpstream: receipt.leftUpstream
+		}).toStrictEqual({
+			error: undefined,
+			dependencyTenantUrls: [],
+			paths: [pathA],
+			leftUpstream: undefined
+		});
+	});
 
 	it('delegates tenant dependency references only when explicitly disabled', async () => {
 		const phaseFacts: { phase: string; label: string; value: string }[] = [];

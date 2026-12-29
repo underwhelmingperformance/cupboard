@@ -30,11 +30,14 @@ import { lookupInPages, type ProbeFetchOptions } from '@cupboard/shared/paging';
 import { loggedUrl } from '@cupboard/shared/retry';
 import { StatusCodes } from 'http-status-codes';
 
+import type { CacheTarget } from '../cache-target.ts';
+
 import type {
 	DestinationProbes,
 	ReuseSource
 } from './availability-partition.ts';
 import {
+	BaseCacheInvalidError,
 	DestinationProbeResponseError,
 	PrivateViewReadRefusedError,
 	ReferenceCacheSourceInvalidError
@@ -44,6 +47,7 @@ const readRefusalStatuses: ReadonlySet<number> = new Set([
 	StatusCodes.UNAUTHORIZED,
 	StatusCodes.FORBIDDEN
 ]);
+const notFoundStatus: number = StatusCodes.NOT_FOUND;
 const maximumConcurrentProbes = 4;
 const maximumProbeResponseBytes = 16 * 1024 * 1024;
 
@@ -74,6 +78,30 @@ export function destinationServedPaths(
 		},
 		cacheAvailabilityMaxPaths
 	);
+}
+
+/**
+Returns the paths that a reference source or base cache serves. A cache that
+does not exist yet serves no paths, so a 404 gives an empty set.
+*/
+export async function sourceServedPaths(
+	options: DestinationProbeOptions & {
+		readonly baseUrl: URL;
+		readonly cache: CacheScope;
+	}
+): Promise<ReadonlySet<StorePathString>> {
+	try {
+		return await destinationServedPaths(options);
+	} catch (error) {
+		if (
+			error instanceof DestinationProbeResponseError &&
+			error.status === notFoundStatus
+		) {
+			return new Set();
+		}
+
+		throw error;
+	}
 }
 
 /**
@@ -115,13 +143,17 @@ export interface TenantProbeOptions {
 	readonly view?: string;
 	readonly referenceSource?: ReuseSource;
 	/**
+	The cache that every consumer of the destination also reads.
+	*/
+	readonly baseCache?: CacheScope;
+	/**
 	The credential for reads of the destination cache.
 	*/
 	readonly credentials?: BasicCredential;
 	/**
-	The credential for reads of the view or reference source. Without it, those
-	reads send no credential, because the destination's credential is for a
-	different cache.
+	The credential for reads of the view, reference source or base cache.
+	Without it, those reads send no credential, because the destination's
+	credential is for a different cache.
 	*/
 	readonly viewCredentials?: BasicCredential;
 	readonly fetcher?: typeof fetch;
@@ -156,40 +188,33 @@ export function tenantProbesFor(
 			? undefined
 			: { kind: 'view' as const, view: options.view });
 
+	const reference = {
+		baseUrl: options.baseUrl,
+		...(options.viewCredentials !== undefined && {
+			credentials: options.viewCredentials
+		}),
+		...(options.fetcher !== undefined && { fetcher: options.fetcher }),
+		...(options.probe !== undefined && { probe: options.probe })
+	};
+	const { baseCache } = options;
+
 	return {
 		destinationServed: (paths) =>
 			destinationServedPaths({ ...shared, paths, cache: options.cache }),
+		baseServed: (paths) =>
+			baseCache === undefined
+				? Promise.resolve(new Set())
+				: sourceServedPaths({ ...reference, paths, cache: baseCache }),
 		viewServed: async (paths) => {
 			if (source === undefined) {
 				return new Set();
 			}
-			const reference = {
-				baseUrl: options.baseUrl,
-				paths,
-				...(options.viewCredentials !== undefined && {
-					credentials: options.viewCredentials
-				}),
-				...(options.fetcher !== undefined && { fetcher: options.fetcher }),
-				...(options.probe !== undefined && { probe: options.probe })
-			};
+
 			if (source.kind === 'view') {
-				return viewServedPaths({ ...reference, view: source.view });
+				return viewServedPaths({ ...reference, paths, view: source.view });
 			}
 
-			try {
-				return await destinationServedPaths({
-					...reference,
-					cache: source.cache
-				});
-			} catch (error) {
-				if (
-					error instanceof DestinationProbeResponseError &&
-					error.status === 404
-				) {
-					return new Set();
-				}
-				throw error;
-			}
+			return sourceServedPaths({ ...reference, paths, cache: source.cache });
 		}
 	};
 }
@@ -203,6 +228,25 @@ export function cacheReferenceSource(
 		throw new ReferenceCacheSourceInvalidError();
 	}
 	return { kind: 'cache', cache: target.cache };
+}
+
+/**
+Returns the scope of a base cache. The base cache must belong to the
+destination's tenant and differ from the destination.
+*/
+export function baseCacheScope(destination: CacheTarget, url: URL): CacheScope {
+	const target = parseTenantCacheUrl(url);
+	const isSameTenant =
+		canonicalHref(target.tenantUrl) === canonicalHref(destination.tenantUrl);
+	const isDestination =
+		canonicalHref(cacheUrl(target.tenantUrl, target.cache)) ===
+		canonicalHref(cacheUrl(destination.tenantUrl, destination.cache));
+
+	if (!isSameTenant || isDestination) {
+		throw new BaseCacheInvalidError(url);
+	}
+
+	return target.cache;
 }
 
 // Cache indexes paths by their hash component. Send one request per distinct

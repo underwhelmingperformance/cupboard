@@ -46,3 +46,17 @@ export class ReferenceCacheSourceInvalidError extends CliUsageError {
 		this.name = 'ReferenceCacheSourceInvalidError';
 	}
 }
+
+/**
+The base cache is the destination itself or belongs to another tenant.
+*/
+export class BaseCacheInvalidError extends CliUsageError {
+	public readonly url: URL;
+	constructor(url: URL) {
+		super(
+			`The base cache must be another cache in the destination tenant: ${url.href}`
+		);
+		this.url = url;
+		this.name = 'BaseCacheInvalidError';
+	}
+}

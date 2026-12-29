@@ -16,6 +16,12 @@ inputs:
       the destination and its tenant reuse views remain selected for
       publication.
     required: false
+  base-cache:
+    description:
+      The base-cache output of actions/setup. With publish set to outputs or
+      built, the action does not select for publication the paths that this
+      cache serves, unless this run built them. Requires publication-url.
+    required: false
   cupboard-path:
     description:
       Path to the cupboard executable, required for built publication and

@@ -45,8 +45,8 @@ can be visible to other processes on the machine. The variable keeps it out of
 the process list.
 
 `cupboard plan cohort`, `cupboard attest attach` and `cupboard attest status`
-accept the same option and variable. A key for a private reuse view or reference
-source goes in `--view-access-key` or `CUPBOARD_VIEW_ACCESS_KEY`.
+accept the same option and variable. A key for a private reuse view, reference
+source or base cache goes in `--view-access-key` or `CUPBOARD_VIEW_ACCESS_KEY`.
 
 ## Replacing and revoking the key
 
