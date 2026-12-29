@@ -470,6 +470,12 @@ export class CacheAdminService {
 			tx.delete(schema.managedCacheRetirements)
 				.where(eq(schema.managedCacheRetirements.cacheId, cache.id))
 				.run();
+			// Each narinfo row that the drain deletes fires a trigger that
+			// decrements this count. Without a count row the trigger writes
+			// nothing.
+			tx.delete(schema.cacheNarInfoCounts)
+				.where(eq(schema.cacheNarInfoCounts.cacheId, cache.id))
+				.run();
 			this.idleClose.clear(cache.id, tx);
 			tx.delete(schema.garbageCollectionTenantRuns)
 				.where(eq(schema.garbageCollectionTenantRuns.cacheId, cache.id))

@@ -487,7 +487,7 @@ describe('garbage collection cost', () => {
 
 			expect(await cronSweepCost()).toStrictEqual({
 				invocations: 1,
-				rowsRead: 323,
+				rowsRead: 319,
 				rowsWritten: 5
 			});
 		}));
@@ -510,8 +510,8 @@ describe('garbage collection cost', () => {
 			const manyDeadlines = await cronSweepCost();
 
 			expect({ fewDeadlines, manyDeadlines }).toStrictEqual({
-				fewDeadlines: { invocations: 1, rowsRead: 327, rowsWritten: 5 },
-				manyDeadlines: { invocations: 1, rowsRead: 327, rowsWritten: 5 }
+				fewDeadlines: { invocations: 1, rowsRead: 323, rowsWritten: 5 },
+				manyDeadlines: { invocations: 1, rowsRead: 323, rowsWritten: 5 }
 			});
 		}));
 
@@ -532,7 +532,7 @@ describe('garbage collection cost', () => {
 
 			expect(await cronSweepCost()).toStrictEqual({
 				invocations: 1,
-				rowsRead: 579,
+				rowsRead: 575,
 				rowsWritten: 5
 			});
 		}));
@@ -553,8 +553,8 @@ describe('garbage collection cost', () => {
 			const twoHundredDeleted = await cronSweepCost();
 
 			expect({ fourDeleted, twoHundredDeleted }).toStrictEqual({
-				fourDeleted: { invocations: 1, rowsRead: 323, rowsWritten: 5 },
-				twoHundredDeleted: { invocations: 1, rowsRead: 323, rowsWritten: 5 }
+				fourDeleted: { invocations: 1, rowsRead: 319, rowsWritten: 5 },
+				twoHundredDeleted: { invocations: 1, rowsRead: 319, rowsWritten: 5 }
 			});
 		}));
 
@@ -575,8 +575,8 @@ describe('garbage collection cost', () => {
 			});
 
 			expect({ idle, waiting: await cronSweepCost() }).toStrictEqual({
-				idle: { invocations: 1, rowsRead: 323, rowsWritten: 5 },
-				waiting: { invocations: 1, rowsRead: 321, rowsWritten: 5 }
+				idle: { invocations: 1, rowsRead: 319, rowsWritten: 5 },
+				waiting: { invocations: 1, rowsRead: 317, rowsWritten: 5 }
 			});
 		}));
 
@@ -594,7 +594,7 @@ describe('garbage collection cost', () => {
 				cost: await cronSweepCost(),
 				deleted: before - (await uploadCount())
 			}).toStrictEqual({
-				cost: { invocations: 1, rowsRead: 441, rowsWritten: 25 },
+				cost: { invocations: 1, rowsRead: 437, rowsWritten: 25 },
 				deleted: 4 * uploadsPerVerdict
 			});
 		}));
@@ -634,13 +634,13 @@ describe('garbage collection cost', () => {
 	it.each([
 		{
 			mode: 'in memory',
-			presentOnly: { invocations: 1, rowsRead: 338, rowsWritten: 4 },
-			withAbsent: { invocations: 1, rowsRead: 338, rowsWritten: 4 }
+			presentOnly: { invocations: 1, rowsRead: 334, rowsWritten: 4 },
+			withAbsent: { invocations: 1, rowsRead: 334, rowsWritten: 4 }
 		},
 		{
 			mode: 'resumable',
-			presentOnly: { invocations: 1, rowsRead: 398, rowsWritten: 22 },
-			withAbsent: { invocations: 1, rowsRead: 770, rowsWritten: 22 }
+			presentOnly: { invocations: 1, rowsRead: 394, rowsWritten: 22 },
+			withAbsent: { invocations: 1, rowsRead: 766, rowsWritten: 22 }
 		}
 	])(
 		'writes no rows for build inputs that the cache does not have when it scans $mode',
@@ -736,7 +736,7 @@ describe('garbage collection cost', () => {
 
 			expect(await cronSweepCost()).toStrictEqual({
 				invocations: 1,
-				rowsRead: 1912,
+				rowsRead: 1908,
 				rowsWritten: 307
 			});
 		}));
@@ -789,7 +789,7 @@ describe('garbage collection cost', () => {
 			expect(steps).toStrictEqual(
 				[-1, 127, 255, 383, 511].map((referenceCursor) => ({
 					referenceCursor,
-					rowsRead: 1069,
+					rowsRead: 1065,
 					rowsWritten: 1
 				}))
 			);
@@ -802,22 +802,22 @@ describe('garbage collection cost', () => {
 		{
 			mode: 'in memory',
 			unreachable: 0,
-			cost: { invocations: 1, rowsRead: 1718, rowsWritten: 4 }
+			cost: { invocations: 1, rowsRead: 1714, rowsWritten: 4 }
 		},
 		{
 			mode: 'in memory',
 			unreachable: 40,
-			cost: { invocations: 1, rowsRead: 3043, rowsWritten: 330 }
+			cost: { invocations: 1, rowsRead: 3039, rowsWritten: 250 }
 		},
 		{
 			mode: 'resumable',
 			unreachable: 0,
-			cost: { invocations: 1, rowsRead: 5576, rowsWritten: 1059 }
+			cost: { invocations: 1, rowsRead: 5572, rowsWritten: 1059 }
 		},
 		{
 			mode: 'resumable',
 			unreachable: 40,
-			cost: { invocations: 1, rowsRead: 6943, rowsWritten: 1388 }
+			cost: { invocations: 1, rowsRead: 6939, rowsWritten: 1308 }
 		}
 	])(
 		'scans 350 reachable and $unreachable unreachable paths $mode',
@@ -877,7 +877,7 @@ describe('garbage collection cost', () => {
 			const unchanged = { inputsChanged: false, scanCompletedAt: firstSweepAt };
 
 			expect({ cost, caches }).toStrictEqual({
-				cost: { invocations: 2, rowsRead: 2176, rowsWritten: 21 },
+				cost: { invocations: 2, rowsRead: 2168, rowsWritten: 19 },
 				caches: {
 					isAddedPathKept: false,
 					completions: {
@@ -906,7 +906,7 @@ describe('garbage collection cost', () => {
 			const seedPage = {
 				before: 'roots',
 				after: 'roots',
-				rowsRead: 686,
+				rowsRead: 682,
 				rowsWritten: 257
 			};
 
@@ -914,13 +914,13 @@ describe('garbage collection cost', () => {
 				steps: [
 					seedPage,
 					seedPage,
-					{ before: 'roots', after: 'grace', rowsRead: 330, rowsWritten: 21 },
-					{ before: 'mark', after: 'clear', rowsRead: 299, rowsWritten: 1 }
+					{ before: 'roots', after: 'grace', rowsRead: 326, rowsWritten: 21 },
+					{ before: 'mark', after: 'clear', rowsRead: 295, rowsWritten: 1 }
 				],
 				lastMarkStep: {
 					before: 'mark',
 					after: 'mark',
-					rowsRead: 369,
+					rowsRead: 365,
 					rowsWritten: 30
 				}
 			});
@@ -951,10 +951,10 @@ describe('garbage collection cost', () => {
 
 			expect({ steps, narInfos }).toStrictEqual({
 				steps: [
-					{ before: 'roots', after: 'roots', rowsRead: 687, rowsWritten: 257 },
-					{ before: 'roots', after: 'roots', rowsRead: 557, rowsWritten: 257 },
-					{ before: 'roots', after: 'grace', rowsRead: 319, rowsWritten: 21 },
-					{ before: 'mark', after: 'collect', rowsRead: 300, rowsWritten: 1 }
+					{ before: 'roots', after: 'roots', rowsRead: 683, rowsWritten: 257 },
+					{ before: 'roots', after: 'roots', rowsRead: 553, rowsWritten: 257 },
+					{ before: 'roots', after: 'grace', rowsRead: 315, rowsWritten: 21 },
+					{ before: 'mark', after: 'collect', rowsRead: 296, rowsWritten: 1 }
 				],
 				narInfos: [syntheticStorePathHash(seedBase)]
 			});

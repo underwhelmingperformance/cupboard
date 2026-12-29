@@ -327,6 +327,10 @@ export async function markCacheRemoved(
 		.where(eq(schema.cacheIdentities.id, cache.id))
 		.run();
 	context.db.insert(schema.cacheTeardowns).values({ cacheId: cache.id }).run();
+	context.db
+		.delete(schema.cacheNarInfoCounts)
+		.where(eq(schema.cacheNarInfoCounts.cacheId, cache.id))
+		.run();
 	await storage.put(`${teardownEntryPrefix}${String(cache.id)}`, {});
 
 	return cache;

@@ -94,6 +94,7 @@ import m0091 from './0091_inheritance_deferrals.sql';
 import m0092 from './0092_cache_idle_close.sql';
 import m0093 from './0093_webhook_access_keys.sql';
 import m0094 from './0094_github_webhook_deliveries.sql';
+import m0095 from './0095_prune_write_indexes.sql';
 
 export default {
 	journal,
@@ -192,6 +193,7 @@ export default {
 		m0091,
 		m0092,
 		m0093,
-		m0094
+		m0094,
+		m0095
 	}
 };

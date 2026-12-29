@@ -50,6 +50,7 @@ import {
 	latestMigrationIndex,
 	migrateThrough,
 	migrateThroughConvertedCatalogue,
+	migrationIndexNamed,
 	testServerFor,
 	useTestServer,
 	withoutAlarmArming
@@ -2467,6 +2468,107 @@ describe('migrations', () => {
 		expect(result).toStrictEqual([{ id: 'started', commit_released: 0 }]);
 	});
 
+	it('removes the redundant upload and deletion indexes at 0095 and keeps rows and triggers', async () => {
+		const migration = migrationIndexNamed('0095_prune_write_indexes');
+		const inserts = [
+			"INSERT INTO pending_upload(id,cache_id,nar_hash,r2_key,metadata_json,created_at,expires_at,verdict) VALUES ('unstarted',1,'sha256:nar','staging/unstarted','{}','2026-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z',NULL),('committing',1,'sha256:nar','staging/committing','{}','2026-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z','committing'),('servable',1,'sha256:nar','staging/servable','{}','2026-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z','servable')",
+			"INSERT INTO narinfo_deletion(cache_id,store_path_hash,nar_hash,generation,created_at) VALUES (1,'path','sha256:nar',0,'2026-01-01T00:00:00.000Z')"
+		];
+		const selectIndexes =
+			"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('pending_upload', 'narinfo_deletion') ORDER BY name";
+		const selectTriggers =
+			"SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name";
+		const selectState =
+			'SELECT verification_state FROM __drizzle_migrations WHERE hash = ?';
+		const lookups = [
+			"SELECT id FROM pending_upload WHERE verdict = 'committing' LIMIT 1",
+			"SELECT DISTINCT session_id FROM pending_upload WHERE session_id IS NOT NULL AND (verdict = 'pending' OR verdict = 'committing')",
+			"SELECT * FROM narinfo_deletion WHERE store_path_hash = 'path' AND cache_id = 1 AND explicit = 1 AND generation >= 0 ORDER BY generation LIMIT 1",
+			"SELECT cache_id FROM narinfo_deletion WHERE store_path_hash = 'path' AND nar_hash = 'sha256:nar' AND explicit = 1"
+		];
+
+		const result = await runInDurableObject(
+			testServerFor('migration-prune-write-indexes'),
+			async (_instance, state) => {
+				const rows = (query: string, ...bindings: string[]) =>
+					state.storage.sql.exec(query, ...bindings).toArray();
+				const stored = () => ({
+					uploads: rows('SELECT * FROM pending_upload ORDER BY id'),
+					deletions: rows('SELECT * FROM narinfo_deletion'),
+					triggers: rows(selectTriggers)
+				});
+				const indexes = () =>
+					new Map(
+						Array.from(
+							state.storage.sql.exec<{ name: string; sql: string | null }>(
+								selectIndexes
+							),
+							(row) => [row.name, row.sql]
+						)
+					);
+				await migrateThrough(state, migration - 1);
+				for (const insert of inserts) {
+					state.storage.sql.exec(insert);
+				}
+				const before = { stored: stored(), indexes: indexes() };
+				await migrateThrough(state, migration);
+				const after = { stored: stored(), indexes: indexes() };
+
+				return {
+					before: before.stored,
+					after: after.stored,
+					removed: before.indexes
+						.keys()
+						.filter((name) => !after.indexes.has(name))
+						.toArray(),
+					changed: after.indexes
+						.entries()
+						.filter(
+							([name, definition]) => before.indexes.get(name) !== definition
+						)
+						.toArray(),
+					state: rows(selectState, '0095_prune_write_indexes'),
+					plans: lookups.map((query) =>
+						rows(`EXPLAIN QUERY PLAN ${query}`).map((row) => row.detail)
+					)
+				};
+			}
+		);
+
+		expect(result).toStrictEqual({
+			before: result.before,
+			after: result.before,
+			removed: [
+				'narinfo_deletion_path_nar_idx',
+				'narinfo_deletion_reference_cutoff_idx',
+				'pending_upload_recorded_verdict_idx',
+				'pending_upload_settle_retry_after_idx'
+			],
+			changed: [
+				[
+					'pending_upload_verdict_idx',
+					'CREATE INDEX `pending_upload_verdict_idx` ON `pending_upload` (`verdict`) WHERE "pending_upload"."verdict" = \'pending\' OR "pending_upload"."verdict" = \'committing\''
+				]
+			],
+			state: [{ verification_state: 'verified' }],
+			plans: [
+				[
+					'SEARCH pending_upload USING INDEX pending_upload_verdict_idx (verdict=?)'
+				],
+				[
+					'SEARCH pending_upload USING INDEX pending_upload_verdict_idx (verdict=?)',
+					'USE TEMP B-TREE FOR DISTINCT'
+				],
+				[
+					'SEARCH narinfo_deletion USING INDEX sqlite_autoindex_narinfo_deletion_1 (cache_id=? AND store_path_hash=? AND generation>?)'
+				],
+				[
+					'SEARCH narinfo_deletion USING INDEX narinfo_deletion_inheritance_source_idx (store_path_hash=? AND nar_hash=?)'
+				]
+			]
+		});
+	});
+
 	it('makes a queued purge due with no failures at 0082', async () => {
 		const insertContinuation =
 			"INSERT INTO cache_purge_continuation (id, kind, entries_json, created_at, expires_at, last_attempt_at, last_error) VALUES ('queued', 'mutation', '[\"narinfo-tag\"]', '2026-01-01T00:00:00.000Z', '2026-01-01T01:00:00.000Z', '2026-01-01T00:00:30.000Z', 'failed')";
@@ -3657,10 +3759,15 @@ it('adds close metadata within a one-row allowance for 5,000 roots, uploads and 
 					})
 				);
 			const beforeIndexes = indexes();
+			// Migration 0095 removes some of the listed indexes.
+			const bundle = migrationsThrough(
+				migrations,
+				migrationIndexNamed('0095_prune_write_indexes') - 1
+			);
 			const meter = new DatabaseCostMeter();
 			const first = await applyMigrations(
 				drizzle(meteredStorage(state.storage, meter)),
-				migrations,
+				bundle,
 				{
 					budget: { sourceRowsRemaining: 1, structuralOperationsRemaining: 365 }
 				}
@@ -3675,7 +3782,7 @@ it('adds close metadata within a one-row allowance for 5,000 roots, uploads and 
 				const pageMeter = new DatabaseCostMeter();
 				const page = await applyMigrations(
 					drizzle(meteredStorage(state.storage, pageMeter)),
-					migrations,
+					bundle,
 					{
 						budget: {
 							sourceRowsRemaining: 1000,

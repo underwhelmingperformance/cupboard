@@ -659,10 +659,13 @@ the staged bundle as a new version.
 Cache deletion revokes access before it changes local state. Its local
 transaction marks the cache deleted, records `cache_teardown` under its
 identity, and deletes the rows that refer to the cache by key: its managed
-retirement, its legacy retention policy, and the tenant-wide collection position
-and the verification cursor when they point at it. Each statement changes at
-most one row, so the deletion costs the same for every cache. The cache's
-narinfo, root, grace, upload and scan rows stay in place.
+retirement, its count of narinfo rows, its legacy retention policy, and the
+tenant-wide collection position and the verification cursor when they point at
+it. Each statement changes at most one row, so the deletion costs the same for
+every cache. The cache's narinfo, root, grace, upload and scan rows stay in
+place. A trigger decrements the count for each narinfo row that is deleted. The
+count is already gone when the drain deletes the narinfo rows, so the trigger
+matches no row and writes nothing.
 
 From that transaction on, code that reaches a deleted cache's rows through the
 cache's id treats them as absent. A reservation writes no narinfo row, a charge

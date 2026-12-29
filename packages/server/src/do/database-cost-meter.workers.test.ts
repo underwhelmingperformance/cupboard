@@ -96,8 +96,8 @@ describe('db cost meter', () => {
 			return dbCost.rowsWritten - before;
 		});
 
-		// Each insert writes the table row and nine index entries.
-		expect(measured).toBe(30);
+		// Each insert writes the table row and eight index entries.
+		expect(measured).toBe(27);
 	});
 
 	it('attributes rows to the request that read them, not a concurrent one', async () => {
@@ -219,7 +219,7 @@ describe('db cost meter', () => {
 			status: StatusCodes.OK,
 			...noCost,
 			rowsRead: 42,
-			rowsWritten: 11,
+			rowsWritten: 10,
 			d1Calls: 3,
 			d1RowsRead: 6,
 			d1RowsWritten: 2,
@@ -252,7 +252,7 @@ describe('db cost meter', () => {
 			status: StatusCodes.OK,
 			...noCost,
 			rowsRead: 42,
-			rowsWritten: 13,
+			rowsWritten: 12,
 			d1Calls: 3,
 			d1RowsRead: 6,
 			d1RowsWritten: 2,
