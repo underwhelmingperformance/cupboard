@@ -1120,6 +1120,32 @@ export function fakeAlarm(storage: DurableObjectStorage): FakeAlarm {
 }
 
 /**
+Runs `operation` and returns its result with the arguments of each `put` and
+`delete` call that it made on the object's key-value storage. Durable Objects
+bill each of these calls as a written row, also when it changes nothing.
+*/
+export async function keyValueWrites<T>(
+	storage: DurableObjectStorage,
+	operation: () => Promise<T>
+): Promise<{ value: T; puts: unknown[][]; deletes: unknown[][] }> {
+	const put = vi.spyOn(storage, 'put');
+	const remove = vi.spyOn(storage, 'delete');
+
+	try {
+		const value = await operation();
+
+		return {
+			value,
+			puts: [...put.mock.calls],
+			deletes: [...remove.mock.calls]
+		};
+	} finally {
+		put.mockRestore();
+		remove.mockRestore();
+	}
+}
+
+/**
 Drives a capped maintenance drain to completion: runs `step` until `isDone`
 returns true, at most `maxSteps` times. A capped pass advances only when an
 alarm or an explicit resume call runs it again, so a test watching one

@@ -1309,6 +1309,12 @@ export class DeletionQueueService {
 	}
 
 	async clearDeferralWake(): Promise<void> {
+		const stored = await this.#context.ctx.storage.get(gcDeferralWakeKey);
+
+		if (stored === undefined) {
+			return;
+		}
+
 		await this.#context.ctx.storage.delete(gcDeferralWakeKey);
 	}
 

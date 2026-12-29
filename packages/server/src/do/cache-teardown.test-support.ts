@@ -23,12 +23,28 @@ import {
 
 import { AttestationCasService } from './attestation-cas-service.ts';
 import { AttestationsService } from './attestations-service.ts';
-import { teardownEntryPrefix } from './cache-admin-service.ts';
+import {
+	CacheAdminService,
+	teardownEntryPrefix
+} from './cache-admin-service.ts';
 import { CacheRegistrationService } from './cache-registration-service.ts';
 import { CacheTeardownDrain } from './cache-teardown-drain.ts';
 import { type ServerContext } from './context.ts';
 import { DeletionQueueService } from './deletion-queue-service.ts';
 import { NarInfoObjectsService } from './narinfo-objects-service.ts';
+
+/**
+The cache admin service that the tenant object uses.
+*/
+export function cacheAdminOf(instance: object): CacheAdminService {
+	const cacheAdmin: unknown = Reflect.get(instance, 'cacheAdmin');
+
+	if (!(cacheAdmin instanceof CacheAdminService)) {
+		throw new TypeError('The test server has no cache admin service.');
+	}
+
+	return cacheAdmin;
+}
 
 function deletionQueueFor(context: ServerContext): DeletionQueueService {
 	const narInfoObjects = new NarInfoObjectsService(context);
