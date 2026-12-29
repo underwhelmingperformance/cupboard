@@ -10,8 +10,12 @@ export const noProgressRetryMs = 30_000;
 /**
 Durable Object storage has one alarm, and `setAlarm` overwrites its current
 deadline. Keep an earlier deadline when scheduling future work so a later
-deadline cannot postpone it. Immediate continuations call
+deadline cannot postpone it. Immediate continuations may call
 `setAlarm(Date.now())` directly because no earlier firing is possible.
+
+A maintenance pass calls this function for immediate work as well. The pass may
+have armed an immediate alarm already, and every `setAlarm` call is billed as a
+written row.
 */
 export async function armAlarmNoLaterThan(
 	storage: DurableObjectStorage,
@@ -22,6 +26,23 @@ export async function armAlarmNoLaterThan(
 	if (existing === null || existing > at) {
 		await storage.setAlarm(at);
 	}
+}
+
+/**
+Arms the alarm at most once, for the earliest of several deadlines. Entries
+that are `undefined` are ignored.
+*/
+export async function armAlarmForEarliest(
+	storage: DurableObjectStorage,
+	deadlines: readonly (number | undefined)[]
+): Promise<void> {
+	const times = deadlines.filter((time) => time !== undefined);
+
+	if (times.length === 0) {
+		return;
+	}
+
+	await armAlarmNoLaterThan(storage, Math.min(...times));
 }
 
 /**
@@ -65,18 +86,29 @@ export class MaintenanceRetrySchedule {
 	}
 
 	/**
-	Updates the retry deadline after a pass. Progress clears the deadline, while
-	a stall delays the pass by {@link noProgressRetryMs}.
+	Updates the retry deadline after a pass and returns the new deadline.
+	Progress clears a stored deadline, while a stall delays the pass by
+	{@link noProgressRetryMs}.
 	*/
 	async record(
 		key: string,
 		progress: MaintenanceProgress,
 		now: number
-	): Promise<void> {
+	): Promise<number | undefined> {
 		const storageKey = maintenanceRetryKey(key);
 
-		await (progress === 'progressed'
-			? this.#storage.delete(storageKey)
-			: this.#storage.put(storageKey, now + noProgressRetryMs));
+		if (progress === 'stalled') {
+			const retryAt = now + noProgressRetryMs;
+			await this.#storage.put(storageKey, retryAt);
+
+			return retryAt;
+		}
+
+		// Deleting an absent key is billed as a written row.
+		if ((await this.#storage.get(storageKey)) !== undefined) {
+			await this.#storage.delete(storageKey);
+		}
+
+		return undefined;
 	}
 }

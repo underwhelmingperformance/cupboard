@@ -99,6 +99,10 @@ export type AbsentPublication =
 	'keep-publication-accepted' | 'fail-publication';
 
 export class UploadStateService {
+	// Whether this instance has imported every marker of an older build. This
+	// build sets the row's flag before it writes a marker, so no marker that it
+	// writes later needs the import.
+	private hasImportedNarRefreshMarkers = false;
 	readonly #context: ServerContext;
 	constructor(context: ServerContext) {
 		this.#context = context;
@@ -306,6 +310,10 @@ export class UploadStateService {
 	}
 
 	async migratePendingNarRefreshMarkers(uploadId?: UploadId): Promise<void> {
+		if (uploadId === undefined && this.hasImportedNarRefreshMarkers) {
+			return;
+		}
+
 		const key = `${pendingNarRefreshPrefix}${uploadId ?? ''}`;
 		const cursor =
 			uploadId === undefined
@@ -350,7 +358,12 @@ export class UploadStateService {
 			await armAlarmNoLaterThan(this.#context.ctx.storage, Date.now());
 			return;
 		}
-		await this.#context.ctx.storage.delete(pendingNarRefreshMigrationCursorKey);
+		if (cursor !== undefined) {
+			await this.#context.ctx.storage.delete(
+				pendingNarRefreshMigrationCursorKey
+			);
+		}
+		this.hasImportedNarRefreshMarkers = true;
 	}
 
 	/**

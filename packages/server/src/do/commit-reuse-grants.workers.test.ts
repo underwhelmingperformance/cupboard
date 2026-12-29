@@ -340,14 +340,11 @@ describe('commit session reuse grants', () => {
 					);
 				}
 
-				await state.storage.deleteAlarm();
-				await store.cleanupExpired(now);
+				const continuation = await store.cleanupExpired(now);
 				const first = await state.storage.list({
 					prefix: commitReuseGrantsPrefix
 				});
-				const continuation = await state.storage.getAlarm();
-				await state.storage.deleteAlarm();
-				await store.cleanupExpired(now);
+				const nextExpiry = await store.cleanupExpired(now);
 				const second = await state.storage.list({
 					prefix: commitReuseGrantsPrefix
 				});
@@ -356,7 +353,7 @@ describe('commit session reuse grants', () => {
 					first: first.size,
 					continuesImmediately: continuation === now,
 					second: second.size,
-					nextExpiry: await state.storage.getAlarm(),
+					nextExpiry,
 					expectedExpiry: live.authenticatedUntil,
 					live: await store.read(live, now)
 				};
