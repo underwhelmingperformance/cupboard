@@ -59,7 +59,7 @@ async function seedQueuedDeletions(count: number): Promise<void> {
 		}));
 		const database = drizzle(state.storage, { schema: { narInfoDeletions } });
 
-		for (const batch of chunk(rows, 14)) {
+		for (const batch of chunk(rows, 12)) {
 			database.insert(narInfoDeletions).values(batch).run();
 		}
 	});

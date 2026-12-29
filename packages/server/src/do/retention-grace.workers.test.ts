@@ -92,6 +92,7 @@ import {
 	issueServerSignedToken,
 	listRoots,
 	listRootTargets,
+	markPathsAttested,
 	markUploadPendingVerification,
 	namedCache,
 	narBytes,
@@ -2750,6 +2751,8 @@ describe('the verdict for a charged upload whose path demotion removes', () => {
 			const { token } = await bootstrap();
 			await setDefaultCacheGrace(3600);
 			const upload = await chargedUpload(token, seed, kind);
+			// The pass queues inheritance only for a path that may have attestations.
+			await markPathsAttested(currentServer());
 			await setRoot(token, { name: 'run', targets: [] });
 			await runInDurableObject(currentServer(), (instance) =>
 				env.BLOBS.delete(
@@ -2868,6 +2871,8 @@ describe('finishing a committed upload whose path demotion removes', () => {
 			const { token } = await bootstrap();
 			await setDefaultCacheGrace(3600);
 			const upload = await chargedUpload(token, seed, kind);
+			// The pass queues inheritance only for a path that may have attestations.
+			await markPathsAttested(currentServer());
 			await setRoot(token, { name: 'run', targets: [] });
 			await putNarBytes(upload.r2Key, upload.nar);
 
@@ -4715,8 +4720,8 @@ describe('confirming an unretained publication', () => {
 
 		const result = await runInDurableObject(currentServer(), (instance) => {
 			const cache = resolvedCache(instance.context);
-			// Each row binds twelve values, so eight rows fit the 100-parameter limit.
-			const seedChunk = 8;
+			// Each row binds thirteen values, so seven rows fit the 100-parameter limit.
+			const seedChunk = 7;
 
 			for (let start = 0; start < hashes.length; start += seedChunk) {
 				instance.context.db

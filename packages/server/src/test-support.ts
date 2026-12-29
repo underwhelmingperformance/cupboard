@@ -3017,6 +3017,20 @@ export async function fileAttestationReference(options: {
 }
 
 /**
+Marks every path of `server` as one that may have attestations. The tenant
+object does this when it files a reference. A test that writes references to D1
+directly, or through another object, calls this before a second cache commits
+the path.
+*/
+export async function markPathsAttested(
+	server: DurableObjectStub<CupboardServer>
+): Promise<void> {
+	await runInDurableObject(server, (instance) => {
+		instance.context.db.update(narInfos).set({ hasAttestations: true }).run();
+	});
+}
+
+/**
 The fixture tenant's usage counters and quota, for asserting charge and credit.
 */
 export async function tenantUsageRow(): Promise<

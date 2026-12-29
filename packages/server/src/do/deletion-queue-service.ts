@@ -152,6 +152,15 @@ export interface TornDownNarInfo {
 }
 
 /**
+A narinfo version to queue for deletion. `hasAttestations` is the flag of the
+removed narinfo row. A version without it is queued as one that may have
+attestations.
+*/
+export interface EnqueuedNarInfo extends TornDownNarInfo {
+	readonly hasAttestations?: boolean;
+}
+
+/**
 A queued narinfo deletion that a flush or a teardown retires. `explicit` is
 true for a deletion that a user requested, whose cache purges are urgent.
 */
@@ -1110,31 +1119,31 @@ export class DeletionQueueService {
 	enqueueNarInfoDeletion(
 		handle: SchemaWriter,
 		cache: ResolvedCache,
-		storePathHash: StorePathHash,
-		narHash: NixSha256HashString,
-		generation: NarInfoGeneration,
+		entry: EnqueuedNarInfo,
 		now: IsoTimestamp
 	): void {
-		this.enqueueNarInfoDeletions(
-			handle,
-			cache,
-			[{ storePathHash, narHash, generation }],
-			now
-		);
+		this.enqueueNarInfoDeletions(handle, cache, [entry], now);
 	}
 
 	/**
 	Queues narinfo versions for deletion, one statement per bound list. A
 	version already queued keeps its `created_at` and takes the incoming NAR
-	hash.
+	hash. It keeps its attestation flag when either entry has the flag.
 	*/
 	enqueueNarInfoDeletions(
 		handle: SchemaWriter,
 		cache: ResolvedCache,
-		entries: readonly TornDownNarInfo[],
+		entries: readonly EnqueuedNarInfo[],
 		now: IsoTimestamp
 	): void {
-		for (const rows of jsonRowLists(entries)) {
+		const queued = entries.map((entry) => ({
+			storePathHash: entry.storePathHash,
+			narHash: entry.narHash,
+			generation: entry.generation,
+			hasAttestations: entry.hasAttestations === false ? 0 : 1
+		}));
+
+		for (const rows of jsonRowLists(queued)) {
 			handle
 				.insert(schema.narInfoDeletions)
 				.select(
@@ -1147,7 +1156,8 @@ export class DeletionQueueService {
 						sql`0`,
 						sql`null`,
 						sql`null`,
-						sql`0`
+						sql`0`,
+						rows.column('hasAttestations')
 					])
 				)
 				.onConflictDoUpdate({
@@ -1159,7 +1169,11 @@ export class DeletionQueueService {
 					// A conflicting row is the same deletion queued again, so it keeps
 					// the time it was first queued. Its narinfo is withdrawn again if
 					// the deletion is deferred.
-					set: { narHash: sql`excluded.nar_hash`, withdrawn: false }
+					set: {
+						narHash: sql`excluded.nar_hash`,
+						withdrawn: false,
+						hasAttestations: sql`max(${schema.narInfoDeletions.hasAttestations}, excluded.has_attestations)`
+					}
 				})
 				.run();
 		}
@@ -1709,14 +1723,7 @@ export class DeletionQueueService {
 
 		this.#context.db.transaction((tx) => {
 			for (const edge of page) {
-				this.enqueueNarInfoDeletion(
-					tx,
-					cache,
-					edge.storePathHash,
-					edge.narHash,
-					edge.generation,
-					now
-				);
+				this.enqueueNarInfoDeletion(tx, cache, edge, now);
 			}
 		});
 
@@ -1869,14 +1876,7 @@ export class DeletionQueueService {
 						)
 					)
 					.run();
-				this.enqueueNarInfoDeletion(
-					tx,
-					cache,
-					storePathHash,
-					row.narHash,
-					row.generation,
-					now
-				);
+				this.enqueueNarInfoDeletion(tx, cache, row, now);
 				new ProtectedInheritanceService(this.#context).capture(
 					tx,
 					cache,
@@ -1915,7 +1915,12 @@ export class DeletionQueueService {
 					eq(schema.narInfos.narHash, row.narHash)
 				)
 			)
-			.returning({ storePathHash: schema.narInfos.storePathHash })
+			.returning({
+				storePathHash: schema.narInfos.storePathHash,
+				narHash: schema.narInfos.narHash,
+				generation: schema.narInfos.generation,
+				hasAttestations: schema.narInfos.hasAttestations
+			})
 			.get();
 
 		if (deleted === undefined) {
@@ -1934,9 +1939,7 @@ export class DeletionQueueService {
 		this.enqueueNarInfoDeletion(
 			handle,
 			cache,
-			row.storePathHash,
-			row.narHash,
-			row.generation,
+			deleted,
 			isoTimestamp(new Date())
 		);
 

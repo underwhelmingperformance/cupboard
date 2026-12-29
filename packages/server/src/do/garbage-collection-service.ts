@@ -1479,7 +1479,8 @@ export class GarbageCollectionService {
 				.returning({
 					storePathHash: schema.narInfos.storePathHash,
 					narHash: schema.narInfos.narHash,
-					generation: schema.narInfos.generation
+					generation: schema.narInfos.generation,
+					hasAttestations: schema.narInfos.hasAttestations
 				})
 				.all();
 

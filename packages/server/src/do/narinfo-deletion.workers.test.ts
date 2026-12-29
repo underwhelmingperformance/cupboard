@@ -64,6 +64,7 @@ import {
 	flakyD1,
 	initialise,
 	keyValueWrites,
+	markPathsAttested,
 	namedCache,
 	narInfoDeletionRows,
 	negotiateUploads,
@@ -316,8 +317,8 @@ async function seedQueuedDeletions(
 		const database = drizzle(state.storage, { schema: { narInfoDeletions } });
 		const cache = resolvedCache(instance.context);
 
-		// Each row binds seven parameters; fourteen rows stay below maxBoundParameters.
-		for (const batch of chunk(entries, 14)) {
+		// Each row binds eight parameters; twelve rows stay below maxBoundParameters.
+		for (const batch of chunk(entries, 12)) {
 			database
 				.insert(narInfoDeletions)
 				.values(
@@ -581,7 +582,7 @@ describe('narinfo deletion queue', () => {
 		});
 	});
 
-	it('keeps the time a version was first queued when it is queued again', async () => {
+	it('keeps the first queue time and the attestation flag when a version is queued again', async () => {
 		const first = isoTimestampSchema.parse('2026-01-01T00:00:00.000Z');
 		const second = isoTimestampSchema.parse('2026-01-02T00:00:00.000Z');
 		const entry: TornDownNarInfo = {
@@ -598,17 +599,13 @@ describe('narinfo deletion queue', () => {
 			queue.enqueueNarInfoDeletion(
 				instance.context.db,
 				cache,
-				entry.storePathHash,
-				entry.narHash,
-				entry.generation,
+				{ ...entry, hasAttestations: true },
 				first
 			);
 			queue.enqueueNarInfoDeletion(
 				instance.context.db,
 				cache,
-				entry.storePathHash,
-				replacement,
-				entry.generation,
+				{ ...entry, narHash: replacement, hasAttestations: false },
 				second
 			);
 
@@ -625,7 +622,8 @@ describe('narinfo deletion queue', () => {
 				explicit: false,
 				protectionCutoff: undefined,
 				protectionCapturedAt: undefined,
-				withdrawn: false
+				withdrawn: false,
+				hasAttestations: true
 			}
 		]);
 	});
@@ -918,6 +916,7 @@ describe('narinfo deletion queue', () => {
 					storePathHash: metadata.storePathHash,
 					generation: 0
 				});
+				await markPathsAttested(currentServer());
 				const destinations = Array.from(
 					{ length: destinationCount },
 					(_unused, index) => namedCache(`destination-${String(index)}`)
@@ -946,9 +945,11 @@ describe('narinfo deletion queue', () => {
 						buildDeletionQueue(instance.context).enqueueNarInfoDeletion(
 							instance.context.db,
 							source,
-							metadata.storePathHash,
-							metadata.narHash,
-							narInfoGenerationSchema.parse(0),
+							{
+								storePathHash: metadata.storePathHash,
+								narHash: metadata.narHash,
+								generation: narInfoGenerationSchema.parse(0)
+							},
 							now
 						);
 						await instance.context.criticalSection(() =>
@@ -1155,7 +1156,8 @@ describe('narinfo deletion queue', () => {
 						explicit: false,
 						protectionCutoff: undefined,
 						protectionCapturedAt: undefined,
-						withdrawn: true
+						withdrawn: true,
+						hasAttestations: true
 					}
 				],
 				sourceId: result.sourceId
@@ -2315,7 +2317,7 @@ describe('narinfo deletion queue', () => {
 			maxRead: 11,
 			maxWrite: 1,
 			capture: { rowsRead: 2, rowsWritten: 1 },
-			transfer: { rowsRead: 5, rowsWritten: 6 },
+			transfer: { rowsRead: 6, rowsWritten: 6 },
 			release: { rowsRead: 1, rowsWritten: 1 },
 			retire: { rowsRead: 4, rowsWritten: 1 }
 		});

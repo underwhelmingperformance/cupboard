@@ -680,6 +680,13 @@
 			"when": 1798617554744,
 			"tag": "0096_trim_grace_and_signature_indexes",
 			"breakpoints": true
+		},
+		{
+			"idx": 97,
+			"version": "6",
+			"when": 1798624602466,
+			"tag": "0097_narinfo_has_attestations",
+			"breakpoints": true
 		}
 	]
 }

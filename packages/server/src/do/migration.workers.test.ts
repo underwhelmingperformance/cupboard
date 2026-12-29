@@ -2239,6 +2239,38 @@ describe('migrations', () => {
 		});
 	});
 
+	it('counts the paths and deletions from before 0097 as possibly attested', async () => {
+		const path = '00000000000000000000000000000001';
+		const result = await runInDurableObject(
+			testServerFor('migration-has-attestations'),
+			async (_instance, state) => {
+				await migrateThrough(state, 96);
+				state.storage.sql.exec(
+					"INSERT INTO narinfo (cache_id, store_path_hash, store_path, nar_hash, nar_size, references_json, created_at) VALUES (10, ?, ?, 'sha256:nar', 1, '[]', '2026-01-01T00:00:00.000Z')",
+					path,
+					`/nix/store/${path}-app`
+				);
+				state.storage.sql.exec(
+					"INSERT INTO narinfo_deletion (cache_id, store_path_hash, nar_hash, generation, created_at) VALUES (10, ?, 'sha256:nar', 0, '2026-01-01T00:00:00.000Z')",
+					path
+				);
+				await migrateThrough(state, latestMigrationIndex);
+				const flags = (table: string) =>
+					state.storage.sql
+						.exec(`SELECT store_path_hash, has_attestations FROM ${table}`)
+						.toArray();
+
+				return {
+					paths: flags('narinfo'),
+					deletions: flags('narinfo_deletion')
+				};
+			}
+		);
+
+		const attested = [{ store_path_hash: path, has_attestations: 1 }];
+		expect(result).toStrictEqual({ paths: attested, deletions: attested });
+	});
+
 	it('completes a scan in progress across 0078 with the flag set', async () => {
 		const insertIdentity =
 			"INSERT INTO cache_identity (id, kind, name, access, priority, generation, created_at) VALUES (10, 'named', 'live', 'public', 40, 1, '2026-01-01T00:00:00.000Z')";

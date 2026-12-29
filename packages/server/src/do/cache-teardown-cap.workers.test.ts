@@ -309,8 +309,8 @@ describe('cache teardown', () => {
 				const cache = instance.context.cacheRepository.require(buildsCache);
 				const now = isoTimestamp(new Date());
 				const generation = narInfoGenerationSchema.parse(0);
-				for (let offset = 0; offset < paths.length; offset += 8) {
-					const batch = paths.slice(offset, offset + 8);
+				for (let offset = 0; offset < paths.length; offset += 7) {
+					const batch = paths.slice(offset, offset + 7);
 					instance.context.db
 						.insert(schema.narInfos)
 						.values(

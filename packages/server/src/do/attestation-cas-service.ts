@@ -25,9 +25,14 @@ import {
 	reserveObjectIncarnation
 } from '../blob/object-incarnation.ts';
 import { sha256HexBytes } from '../crypto/crypto.ts';
-import { cacheIdentityColumns, cacheIdentityCondition } from '../db/cache.ts';
+import {
+	cacheIdentityColumns,
+	cacheIdentityCondition,
+	type ResolvedCache
+} from '../db/cache.ts';
 import { pathReferenceReadability } from '../db/cache-generation.ts';
 import * as d1Schema from '../db/d1-schema.ts';
+import * as schema from '../db/schema.ts';
 import {
 	AttestationBundleTooLargeError,
 	ReservationChecksMismatchError,
@@ -230,6 +235,29 @@ export class AttestationCasService {
 			.get();
 
 		return existing !== undefined;
+	}
+
+	// Records that the generation may have attestation references. Deleting a
+	// path moves its row to the deletion queue, so either table can have it.
+	private flagAttestedGeneration(
+		cache: ResolvedCache,
+		reference: AttestationReference
+	): void {
+		this.#context.db.transaction((tx) => {
+			for (const table of [schema.narInfos, schema.narInfoDeletions]) {
+				tx.update(table)
+					.set({ hasAttestations: true })
+					.where(
+						and(
+							eq(table.cacheId, cache.id),
+							eq(table.storePathHash, reference.storePathHash),
+							eq(table.generation, reference.generation),
+							eq(table.hasAttestations, false)
+						)
+					)
+					.run();
+			}
+		});
 	}
 
 	private presenceFilter(tenant: TenantId, digest: Sha256HexDigest) {
@@ -514,6 +542,11 @@ export class AttestationCasService {
 			tenantChargeable,
 			objectReferenceable
 		);
+
+		// Set the flag before the D1 write. If the object stops between the two
+		// writes, a flag without a reference costs one empty inheritance, but later
+		// commits would never inherit a reference without a flag.
+		this.flagAttestedGeneration(cache, reference);
 
 		const results = await this.#context.d1.batch([
 			this.#context.d1

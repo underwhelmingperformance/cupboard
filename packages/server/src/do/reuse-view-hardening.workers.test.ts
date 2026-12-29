@@ -546,9 +546,9 @@ describe('reuse-view lookup hardening', () => {
 				sigsJson: '[]',
 				createdAt: isoTimestampSchema.parse('2026-01-01T00:00:00.000Z')
 			}));
-			// Each row binds eleven parameters, so the insert is chunked under the
+			// Each row binds thirteen parameters, so the insert is chunked under the
 			// driver's bound-parameter limit.
-			for (const rows of chunk(unrelated, 8)) {
+			for (const rows of chunk(unrelated, 7)) {
 				instance.context.db
 					.insert(schema.narInfos)
 					.values([...rows])

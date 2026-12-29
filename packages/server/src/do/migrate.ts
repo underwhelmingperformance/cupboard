@@ -241,6 +241,8 @@ root's stored target count must change with every change to its targets,
 and older builds change the targets without updating the count. After 0088,
 the narinfo insert barrier marks paths that nothing retains, and the
 empty-cache guard of older builds counts any marked path with a narinfo row.
+After 0097, a commit relies on a flag that records which paths may have
+attestations, and older builds file attestations without setting the flag.
 
 A tag can never leave the set: this build refuses the contraction state on
 any other tag, so it would refuse every store that recorded the tag.
@@ -249,7 +251,8 @@ const barrierMigrationTags: ReadonlySet<string> = new Set([
 	'0052_cache_identity_contract',
 	'0084_root_incarnations',
 	'0085_root_target_counts',
-	'0088_narinfo_build_inputs'
+	'0088_narinfo_build_inputs',
+	'0097_narinfo_has_attestations'
 ]);
 
 function appliedVerificationState(tag: string): VerificationState {

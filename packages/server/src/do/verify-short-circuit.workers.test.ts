@@ -13,6 +13,7 @@ import {
 	deferFreshUpload,
 	initialise,
 	listRootTargets,
+	markPathsAttested,
 	narInfoGeneration,
 	pendingUploadVerdict,
 	putNarBytes,
@@ -74,6 +75,9 @@ describe('verification with a pending row left after commit', () => {
 				await runInDurableObject(currentServer(), (instance) => {
 					instance.context.db.delete(attestationInheritances).run();
 				});
+				// Recovery queues inheritance only for a path that may have
+				// attestations.
+				await markPathsAttested(currentServer());
 				await replantStuckPending(staged);
 				await putNarBytes(upload.r2Key, upload.nar);
 				const staging = await env.BLOBS.head(upload.r2Key);

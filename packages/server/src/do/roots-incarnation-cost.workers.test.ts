@@ -91,7 +91,7 @@ const requests: readonly RootRequest[] = [
 		init: json('PUT', { targets: [targetPath] }),
 		cost: {
 			route: '/roots/{name}',
-			rowsRead: 46,
+			rowsRead: 48,
 			rowsWritten: 8,
 			d1Calls: 3,
 			d1RowsRead: 7,
@@ -105,7 +105,7 @@ const requests: readonly RootRequest[] = [
 		init: json('POST', { targets: [targetPath] }),
 		cost: {
 			route: '/roots/{name}/ensure',
-			rowsRead: 51,
+			rowsRead: 53,
 			rowsWritten: 8,
 			d1Calls: 3,
 			d1RowsRead: 7,
@@ -121,7 +121,7 @@ const requests: readonly RootRequest[] = [
 		}),
 		cost: {
 			route: '/roots/batch',
-			rowsRead: 49,
+			rowsRead: 51,
 			rowsWritten: 8,
 			d1Calls: 3,
 			d1RowsRead: 7,
@@ -135,7 +135,7 @@ const requests: readonly RootRequest[] = [
 		init: { method: 'DELETE' },
 		cost: {
 			route: '/roots/{name}',
-			rowsRead: 24,
+			rowsRead: 26,
 			rowsWritten: 5,
 			d1Calls: 1,
 			d1RowsRead: 1,
@@ -385,7 +385,7 @@ describe('root request cost', () => {
 
 const repeatedRemovalCost: z.infer<typeof requestCostSchema> = {
 	route: '/roots/{name}',
-	rowsRead: 14,
+	rowsRead: 16,
 	rowsWritten: 0,
 	d1Calls: 1,
 	d1RowsRead: 1,
@@ -395,7 +395,7 @@ const repeatedRemovalCost: z.infer<typeof requestCostSchema> = {
 
 const unchangedEnsureCost: z.infer<typeof requestCostSchema> = {
 	route: '/roots/{name}/ensure',
-	rowsRead: 38,
+	rowsRead: 40,
 	rowsWritten: 1,
 	d1Calls: 3,
 	d1RowsRead: 7,

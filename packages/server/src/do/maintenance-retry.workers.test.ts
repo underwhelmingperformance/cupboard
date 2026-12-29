@@ -1297,6 +1297,22 @@ describe('retry resumption after suspension', () => {
 				let uploadId: UploadId | undefined;
 				if (phase === 'inheritance') {
 					await pushPath(token, reconciledPath);
+					await runInDurableObject(currentServer(), (instance) => {
+						const { db } = instance.context;
+						const row = db.select().from(schema.narInfos).get();
+						if (row === undefined) {
+							throw new Error('The path must be committed.');
+						}
+						db.insert(schema.attestationInheritances)
+							.values({
+								cacheId: row.cacheId,
+								storePathHash: row.storePathHash,
+								generation: row.generation,
+								narHash: row.narHash,
+								notBefore: isoTimestamp(new Date())
+							})
+							.run();
+					});
 					await suspendTenant(fixtureTenant);
 					await drainAttestationInheritance();
 				} else {
