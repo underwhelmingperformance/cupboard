@@ -354,11 +354,11 @@ describe('cache teardown drain', () => {
 		};
 		expect({ passes, state: await finalState(seeded) }).toStrictEqual({
 			passes: [
-				{ d1Calls: 3, r2Delete: 0, rowsRead: 20_532, rowsWritten: 4580 },
-				{ d1Calls: 1, r2Delete: 0, rowsRead: 19_877, rowsWritten: 6000 },
+				{ d1Calls: 3, r2Delete: 0, rowsRead: 20_919, rowsWritten: 4196 },
+				{ d1Calls: 1, r2Delete: 0, rowsRead: 20_535, rowsWritten: 5944 },
 				{ d1Calls: 1, r2Delete: 0, rowsRead: 19_735, rowsWritten: 7168 },
-				{ d1Calls: 1, r2Delete: 0, rowsRead: 19_340, rowsWritten: 5856 },
-				{ d1Calls: 18, r2Delete: 9, rowsRead: 15_492, rowsWritten: 3653 },
+				{ d1Calls: 1, r2Delete: 0, rowsRead: 20_215, rowsWritten: 5272 },
+				{ d1Calls: 18, r2Delete: 9, rowsRead: 7573, rowsWritten: 1677 },
 				...Array.from({ length: 15 }, () => retirement),
 				{ d1Calls: 14, r2Delete: 6, rowsRead: 1118, rowsWritten: 139 }
 			],

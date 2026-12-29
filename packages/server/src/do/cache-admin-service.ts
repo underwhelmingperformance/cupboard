@@ -48,7 +48,6 @@ import {
 	CacheAccessMigrationPendingError,
 	CacheAlreadyExistsError,
 	CacheIdleCloseNamedOnlyError,
-	CacheListingProjectionPendingError,
 	CacheNotEmptyError,
 	CacheNotFoundError,
 	CacheRetirementTtlRequiredError
@@ -516,17 +515,7 @@ export class CacheAdminService {
 	}
 
 	listCaches(input: CacheListInput = {}): CacheListResponse {
-		const projection = this.#context.db
-			.select({
-				narinfoComplete: schema.cacheListingProjectionMigration.narinfoComplete,
-				graceComplete: schema.cacheListingProjectionMigration.graceComplete
-			})
-			.from(schema.cacheListingProjectionMigration)
-			.where(eq(schema.cacheListingProjectionMigration.id, 1))
-			.get();
-		if (projection?.narinfoComplete !== true || !projection.graceComplete) {
-			throw new CacheListingProjectionPendingError();
-		}
+		requireNarInfoCounts(this.#context.db);
 
 		const limit = Math.min(input.limit ?? cacheListPageSize, cacheListPageSize);
 		const afterId =
@@ -610,11 +599,11 @@ export class CacheAdminService {
 		const earliestDeadlines = new Map<CacheId, IsoTimestamp>();
 		const deadlineRows = jsonValueLists(cacheIds).flatMap((listedIds) => {
 			const earliest = sql<IsoTimestamp | null>`(
-				select ${schema.retentionGraceByDeadline.retainUntil}
-				from ${schema.retentionGraceByDeadline}
-				where ${schema.retentionGraceByDeadline.cacheId} = ${schema.cacheIdentities.id}
-					and ${schema.retentionGraceByDeadline.retainUntil} > ${now}
-				order by ${schema.retentionGraceByDeadline.retainUntil}
+				select ${schema.retentionGrace.retainUntil}
+				from ${schema.retentionGrace}
+				where ${schema.retentionGrace.cacheId} = ${schema.cacheIdentities.id}
+					and ${schema.retentionGrace.retainUntil} > ${now}
+				order by ${schema.retentionGrace.retainUntil}
 				limit 1
 			)`;
 

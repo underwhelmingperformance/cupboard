@@ -233,6 +233,8 @@ export const cacheListingProjectionMigration = sqliteTable(
 		narinfoComplete: integer('narinfo_complete', { mode: 'boolean' })
 			.notNull()
 			.default(false),
+		// Releases up to v0.0.57 require `grace_complete`, which migration 0095
+		// sets. This build does not read the grace columns.
 		graceInitialRowidHighWater: integer(
 			'grace_initial_rowid_high_water'
 		).notNull(),
@@ -262,20 +264,6 @@ export const cacheNarInfoCounts = sqliteTable(
 	},
 	(table) => [
 		check('cache_narinfo_count_nonnegative_check', sql`${table.count} >= 0`)
-	]
-);
-
-export const retentionGraceByDeadline = sqliteTable(
-	'retention_grace_by_deadline',
-	{
-		cacheId: integer('cache_id').$type<CacheId>().notNull(),
-		retainUntil: text('retain_until').$type<IsoTimestamp>().notNull(),
-		storePathHash: text('store_path_hash').$type<StorePathHash>().notNull()
-	},
-	(table) => [
-		primaryKey({
-			columns: [table.cacheId, table.retainUntil, table.storePathHash]
-		})
 	]
 );
 
@@ -414,12 +402,14 @@ export const narInfos = sqliteTable(
 			table.cacheId,
 			table.storePathHash
 		),
-		index('narinfo_pending_signature_generation_idx').on(
-			table.pendingSignatureGeneration,
-			table.signatureGeneration,
-			table.cacheId,
-			table.storePathHash
-		),
+		index('narinfo_pending_signature_generation_idx')
+			.on(
+				table.pendingSignatureGeneration,
+				table.signatureGeneration,
+				table.cacheId,
+				table.storePathHash
+			)
+			.where(sql`${table.pendingSignatureGeneration} IS NOT NULL`),
 		index('narinfo_signature_generation_idx').on(table.signatureGeneration)
 	]
 );
@@ -1341,7 +1331,14 @@ export const retentionGrace = sqliteTable(
 	},
 	(table) => [
 		primaryKey({ columns: [table.cacheId, table.storePathHash] }),
-		index('retention_grace_retain_until_idx').on(table.retainUntil)
+		index('retention_grace_retain_until_idx').on(table.retainUntil),
+		// Do not add `store_path_hash`. SQLite would then prefer this index to
+		// the primary key for a lookup by a list of paths, because it would cover
+		// the query, and the lookup would read every grace row of the cache.
+		index('retention_grace_cache_deadline_idx').on(
+			table.cacheId,
+			table.retainUntil
+		)
 	]
 );
 

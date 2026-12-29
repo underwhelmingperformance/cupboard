@@ -958,10 +958,12 @@ export class SigningKeysService {
 						notSetAside(row.generation)
 					)
 				)
+				// Entries of `narinfo_signature_generation_idx` with the same
+				// generation are in rowid order. Any other tie-break sorts every
+				// unsigned narinfo for each batch.
 				.orderBy(
 					schema.narInfos.signatureGeneration,
-					schema.narInfos.cacheId,
-					schema.narInfos.storePathHash
+					sql`${schema.narInfos}.rowid`
 				)
 				.limit(backfillBatchSize)
 				.all();

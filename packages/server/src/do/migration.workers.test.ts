@@ -4012,3 +4012,89 @@ it.each([
 		]
 	});
 });
+
+// v0.0.57 reads grace deadlines from `retention_grace_by_deadline`, requires
+// `grace_complete`, and refuses to collect while one of three triggers is
+// missing. The statements below are the ones that release runs. The store
+// stops in the middle of the release's copy of its grace rows.
+it('keeps a store that has applied 0095 usable by v0.0.57', async () => {
+	const live = 'a'.repeat(32);
+	const passed = 'b'.repeat(32);
+	const uncopied = 'c'.repeat(32);
+	const insertGrace =
+		'INSERT INTO retention_grace (cache_id, store_path_hash, retain_until) VALUES (1, ?, ?)';
+	const reopenProjection =
+		'UPDATE cache_listing_projection_migration SET grace_initial_rowid_high_water = 3, grace_cursor = 1, grace_complete = 0';
+	const earliestDeadline =
+		'SELECT retain_until FROM retention_grace_by_deadline WHERE cache_id = 1 AND retain_until > ? ORDER BY retain_until LIMIT 1';
+	const passedDeadline =
+		'SELECT store_path_hash FROM retention_grace_by_deadline WHERE cache_id = 1 AND retain_until <= ? LIMIT 1';
+	const copyGraceRows =
+		'INSERT OR REPLACE INTO retention_grace_by_deadline (cache_id, retain_until, store_path_hash) SELECT cache_id, retain_until, store_path_hash FROM retention_grace WHERE rowid > 0';
+	const result = await runInDurableObject(
+		testServerFor('migration-trim-grace-indexes'),
+		async (_instance, state) => {
+			const index = migrationIndexNamed(
+				'0096_trim_grace_and_signature_indexes'
+			);
+			const rows = (statement: string, ...bindings: string[]) =>
+				state.storage.sql.exec(statement, ...bindings).toArray();
+			const plan = (statement: string, ...bindings: string[]) =>
+				rows(`EXPLAIN QUERY PLAN ${statement}`, ...bindings).map(
+					(row) => row.detail
+				);
+
+			await migrateThrough(state, index - 1);
+			rows(insertGrace, live, '2099-01-01T00:00:00.000Z');
+			rows(reopenProjection);
+			rows(insertGrace, passed, '2020-01-01T00:00:00.000Z');
+			rows(insertGrace, uncopied, '2098-01-01T00:00:00.000Z');
+			await migrateThrough(state, index);
+			rows(copyGraceRows);
+
+			return {
+				projection: rows(
+					'SELECT grace_cursor, grace_complete FROM cache_listing_projection_migration'
+				),
+				triggers: rows(
+					"SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'retention_grace_by_deadline_*' ORDER BY name"
+				),
+				earliest: rows(earliestDeadline, '2026-01-01T00:00:00.000Z'),
+				passed: rows(passedDeadline, '2026-01-01T00:00:00.000Z'),
+				grace: rows(
+					'SELECT store_path_hash FROM retention_grace ORDER BY store_path_hash'
+				),
+				verification: rows(
+					'SELECT verification_state FROM __drizzle_migrations WHERE hash = ?',
+					'0096_trim_grace_and_signature_indexes'
+				),
+				plans: [
+					plan(earliestDeadline, '2026-01-01T00:00:00.000Z'),
+					plan(passedDeadline, '2026-01-01T00:00:00.000Z')
+				]
+			};
+		}
+	);
+
+	expect(result).toStrictEqual({
+		projection: [{ grace_cursor: 3, grace_complete: 1 }],
+		triggers: ['delete', 'insert', 'update'].map((event) => ({
+			name: `retention_grace_by_deadline_${event}`,
+			tbl_name: 'retention_grace_by_deadline'
+		})),
+		earliest: [{ retain_until: '2098-01-01T00:00:00.000Z' }],
+		passed: [{ store_path_hash: passed }],
+		grace: [live, passed, uncopied].map((hash) => ({
+			store_path_hash: hash
+		})),
+		verification: [{ verification_state: 'verified' }],
+		plans: [
+			[
+				'SEARCH retention_grace USING COVERING INDEX retention_grace_cache_deadline_idx (cache_id=? AND retain_until>?)'
+			],
+			[
+				'SEARCH retention_grace USING INDEX retention_grace_cache_deadline_idx (cache_id=? AND retain_until<?)'
+			]
+		]
+	});
+});

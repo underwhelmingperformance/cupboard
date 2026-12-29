@@ -6,10 +6,7 @@ import { type CacheId, type ResolvedCache } from '../db/cache.ts';
 import * as schema from '../db/schema.ts';
 import { minScanIntervalMs } from '../policy/garbage-collection.ts';
 
-import { CacheListingProjection } from './cache-listing-projection.ts';
 import { type ServerContext } from './context.ts';
-
-const fallbackGraceRows = 64;
 
 export interface CollectionInputState {
 	readonly inputsChanged: boolean;
@@ -39,12 +36,10 @@ deleted cache with nothing left to collect has no row, and the tenant-wide
 sweep does not visit it.
 */
 export class GarbageCollectionInputs {
-	private readonly listingProjection: CacheListingProjection;
 	readonly #context: ServerContext;
 
 	constructor(context: ServerContext) {
 		this.#context = context;
-		this.listingProjection = new CacheListingProjection(context);
 	}
 
 	private write(
@@ -66,14 +61,7 @@ export class GarbageCollectionInputs {
 			.run();
 	}
 
-	// Both lookups seek an index on the cache and the deadline. Before the
-	// cache listing projection is complete, `retention_grace` has no such
-	// index. Its primary key would read every grace row of the cache, and its
-	// deadline index every passed deadline of the tenant. The lookup therefore
-	// reads at most `fallbackGraceRows` passed deadlines of the tenant. It
-	// counts the cache as due when one of them belongs to the cache, or when it
-	// reads that many and none does. A wrong answer only makes the cache scan
-	// once the interval allows.
+	// Both lookups seek an index on the cache and the deadline.
 	private hasPassedDeadline(cache: ResolvedCache, now: IsoTimestamp): boolean {
 		const root = this.#context.db
 			.select({ name: schema.retentionRoots.name })
@@ -91,21 +79,7 @@ export class GarbageCollectionInputs {
 			return true;
 		}
 
-		if (!this.listingProjection.isReady()) {
-			const passed = this.#context.db.all<{ cacheId: number }>(sql`
-				SELECT cache_id AS cacheId
-				FROM retention_grace INDEXED BY retention_grace_retain_until_idx
-				WHERE retain_until <= ${now}
-				LIMIT ${fallbackGraceRows}
-			`);
-
-			return (
-				passed.length === fallbackGraceRows ||
-				passed.some((row) => row.cacheId === cache.id)
-			);
-		}
-
-		const grace = schema.retentionGraceByDeadline;
+		const grace = schema.retentionGrace;
 
 		return (
 			this.#context.db

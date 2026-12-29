@@ -249,23 +249,6 @@ export const inputTriggers: readonly {
 	table
 }));
 
-const graceProjectionTriggerPrefix = 'retention_grace_by_deadline_';
-
-/**
-The triggers that keep `retention_grace_by_deadline` equal to
-`retention_grace`. The skip decision reads grace deadlines from the
-projection, and the maintenance wake reads them from `retention_grace`. If
-the two disagree, a grace deadline can wake the tenant on every cron without
-starting a scan.
-*/
-export const graceProjectionTriggers: readonly {
-	readonly name: string;
-	readonly table: string;
-}[] = (['insert', 'update', 'delete'] as const).map((event) => ({
-	name: `${graceProjectionTriggerPrefix}${event}`,
-	table: 'retention_grace'
-}));
-
 /**
 Every trigger that collection depends on. Without the barrier triggers, a
 scan can delete reachable paths. Without the input triggers, a pass can
@@ -274,7 +257,7 @@ skip a cache whose inputs have changed.
 export const collectionTriggers: readonly {
 	readonly name: string;
 	readonly table: string;
-}[] = [...barrierTriggers, ...inputTriggers, ...graceProjectionTriggers];
+}[] = [...barrierTriggers, ...inputTriggers];
 
 // Delete at most one R2 batch from each pending table. Deleted rows disappear
 // from the next indexed expiry query, so the existing alarm continuation drains
@@ -1747,7 +1730,7 @@ export class GarbageCollectionService {
 					lte(schema.retentionGrace.retainUntil, now)
 				)
 			)
-			.orderBy(asc(schema.retentionGrace.storePathHash))
+			.orderBy(asc(schema.retentionGrace.retainUntil))
 			.limit(page);
 		const expired = this.#context.db
 			.delete(schema.retentionGrace)
@@ -1791,8 +1774,7 @@ export class GarbageCollectionService {
 					sql`SELECT name FROM sqlite_master
 					    WHERE type = 'trigger'
 					      AND (name GLOB ${`${barrierTriggerPrefix}*`}
-					        OR name GLOB ${`${inputTriggerPrefix}*`}
-					        OR name GLOB ${`${graceProjectionTriggerPrefix}*`})`
+					        OR name GLOB ${`${inputTriggerPrefix}*`})`
 				)
 				.map((row) => row.name)
 		);
