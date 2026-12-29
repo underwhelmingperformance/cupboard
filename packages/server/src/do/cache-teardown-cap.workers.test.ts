@@ -23,6 +23,7 @@ import {
 } from '../http/http.ts';
 import { fixtureTenant } from '../routing/tenant-routing.test-support.ts';
 import {
+	asOneInvocation,
 	authorisedFetch,
 	blobReferenceRows,
 	bootstrap,
@@ -46,6 +47,10 @@ import {
 } from '../test-support.ts';
 
 import { teardownEntryPrefix } from './cache-admin-service.ts';
+import {
+	InterruptedDrainError,
+	interruptedDrainFor
+} from './cache-teardown.test-support.ts';
 
 const buildsCache = namedCache('builds');
 const otherCache = namedCache('other');
@@ -375,6 +380,79 @@ describe('cache teardown', () => {
 			edges: [],
 			presence: [],
 			usage: { bytes: 0, narinfos: 0, blobs: 0 }
+		});
+	});
+
+	it('credits each path once when a pass stops between retiring paths and deleting their rows', async () => {
+		await useTestServer('teardown-replay');
+		const { token } = await bootstrap({
+			caches: [{ scope: buildsCache }, { scope: otherCache }]
+		});
+		const paths = [buildMetadata('a'), buildMetadata('b'), buildMetadata('c')];
+
+		for (const metadata of paths) {
+			await pushPath(token, metadata, { cache: buildsCache });
+		}
+		await pushPath(token, buildMetadata('d'), { cache: otherCache });
+
+		const observed = async () => {
+			const usage = await tenantUsageRow();
+			const edges = await blobReferenceRows();
+
+			return {
+				rows: await rowsRemaining(paths),
+				queued: await narInfoDeletionRows(),
+				edges: edges.map((row) => row.cache),
+				narinfos: usage?.narinfos
+			};
+		};
+
+		const { interrupted, finished } = await withoutAlarmArming(async () => {
+			const wasInterrupted = await runInDurableObject(
+				currentServer(),
+				async (instance) => {
+					const { context } = instance;
+					const cache = context.cacheRepository.require(buildsCache);
+					await instance.runCacheTeardown(buildsCache, origin);
+
+					try {
+						await asOneInvocation(() =>
+							context.criticalSection(() =>
+								interruptedDrainFor(context).drain(cache)
+							)
+						);
+					} catch (error: unknown) {
+						return error instanceof InterruptedDrainError;
+					}
+
+					return false;
+				}
+			);
+			const interrupted = { wasInterrupted, ...(await observed()) };
+
+			await driveToCompletion(
+				() => currentServer().resumeCacheTeardown(),
+				async () => (await teardownPending()) === undefined,
+				2
+			);
+
+			return { interrupted, finished: await observed() };
+		});
+
+		expect({ interrupted, finished }).toStrictEqual({
+			interrupted: {
+				wasInterrupted: true,
+				rows: paths.length,
+				queued: [],
+				edges: [otherCache],
+				narinfos: 1
+			},
+			finished: {
+				rows: 0,
+				queued: [],
+				edges: [otherCache],
+				narinfos: 1
+			}
 		});
 	});
 

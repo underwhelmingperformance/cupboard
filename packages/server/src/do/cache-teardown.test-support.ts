@@ -30,11 +30,7 @@ import { type ServerContext } from './context.ts';
 import { DeletionQueueService } from './deletion-queue-service.ts';
 import { NarInfoObjectsService } from './narinfo-objects-service.ts';
 
-/**
-A teardown drain for the object's context, for a test that runs the drain
-without a whole teardown pass.
-*/
-export function teardownDrainFor(context: ServerContext): CacheTeardownDrain {
+function deletionQueueFor(context: ServerContext): DeletionQueueService {
 	const narInfoObjects = new NarInfoObjectsService(context);
 	const attestationCas = new AttestationCasService(context);
 	const attestations = new AttestationsService(
@@ -44,15 +40,48 @@ export function teardownDrainFor(context: ServerContext): CacheTeardownDrain {
 		narInfoObjects
 	);
 
-	return new CacheTeardownDrain(
+	return new DeletionQueueService(
 		context,
-		new DeletionQueueService(
-			context,
-			attestationCas,
-			attestations,
-			narInfoObjects
-		)
+		attestationCas,
+		attestations,
+		narInfoObjects
 	);
+}
+
+/**
+A teardown drain for the object's context, for a test that runs the drain
+without a whole teardown pass.
+*/
+export function teardownDrainFor(context: ServerContext): CacheTeardownDrain {
+	return new CacheTeardownDrain(context, deletionQueueFor(context));
+}
+
+/**
+A teardown drain that fails after it retires a chunk of narinfo rows and
+before it deletes them, as a pass does when its invocation ends there.
+*/
+export function interruptedDrainFor(
+	context: ServerContext
+): CacheTeardownDrain {
+	const deletionQueue = deletionQueueFor(context);
+
+	return new CacheTeardownDrain(context, {
+		retireTornDownNarInfos: async (...input) => {
+			await deletionQueue.retireTornDownNarInfos(...input);
+
+			throw new InterruptedDrainError();
+		}
+	});
+}
+
+/**
+The failure of a drain from {@link interruptedDrainFor}.
+*/
+export class InterruptedDrainError extends Error {
+	constructor() {
+		super('The drain stopped after it retired a chunk.');
+		this.name = 'InterruptedDrainError';
+	}
 }
 
 /**
