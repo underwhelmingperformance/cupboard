@@ -1,6 +1,5 @@
 import { rootLogger } from '@cupboard/logger';
 import { publicationStagingPrefix } from '@cupboard/protocol/publication';
-import { isoTimestamp } from '@cupboard/protocol/scalars';
 import { and, eq, inArray, type SQL, sql, type SQLWrapper } from 'drizzle-orm';
 import { type SQLiteTable } from 'drizzle-orm/sqlite-core';
 
@@ -9,8 +8,13 @@ import * as schema from '../db/schema.ts';
 import { stagingPrefix } from '../http/http.ts';
 
 import { type ServerContext } from './context.ts';
-import { type DeletionQueueService } from './deletion-queue-service.ts';
-import { jsonValueList } from './json-list.ts';
+import {
+	type DeletionQueueService,
+	maxFencedRetireRows,
+	maxNarInfoDeletionsFlushedPerRun,
+	type TornDownNarInfo
+} from './deletion-queue-service.ts';
+import { jsonRowLists, jsonValueList } from './json-list.ts';
 import { concludePromotion, parsePromotionRecord } from './promotion-record.ts';
 import { publicationFailureJson } from './publication-store.ts';
 import { isRowBudgetExhausted } from './row-budget.ts';
@@ -134,13 +138,10 @@ continues.
 */
 export class CacheTeardownDrain {
 	readonly #context: ServerContext;
-	readonly #deletionQueue: Pick<
-		DeletionQueueService,
-		'enqueueNarInfoDeletions'
-	>;
+	readonly #deletionQueue: Pick<DeletionQueueService, 'retireTornDownNarInfos'>;
 	constructor(
 		context: ServerContext,
-		deletionQueue: Pick<DeletionQueueService, 'enqueueNarInfoDeletions'>
+		deletionQueue: Pick<DeletionQueueService, 'retireTornDownNarInfos'>
 	) {
 		this.#context = context;
 		this.#deletionQueue = deletionQueue;
@@ -171,30 +172,93 @@ export class CacheTeardownDrain {
 		};
 	}
 
-	private deleteNarInfoPage(cache: ResolvedCache): TablePage {
-		const now = isoTimestamp(new Date());
-		const page = sql`rowid IN (SELECT rowid FROM ${schema.narInfos} WHERE ${schema.narInfos.cacheId} = ${cache.id} LIMIT ${pageSize})`;
-
-		const deleted = this.#context.db.transaction((tx) => {
-			const deleted = tx
+	private deleteNarInfoRows(
+		cache: ResolvedCache,
+		retired: readonly TornDownNarInfo[]
+	): void {
+		for (const rows of jsonRowLists(retired)) {
+			this.#context.db
 				.delete(schema.narInfos)
-				.where(page)
-				.returning({
+				.where(
+					and(
+						eq(schema.narInfos.cacheId, cache.id),
+						rows.matches({
+							storePathHash: schema.narInfos.storePathHash,
+							generation: schema.narInfos.generation
+						})
+					)
+				)
+				.run();
+		}
+	}
+
+	/**
+	Retires the cache's narinfo rows in chunks and deletes the rows of each
+	chunk once its published state is gone. The rows record what is left to
+	retire, so an interrupted chunk is retired again by the next pass. The
+	second retirement credits only the edges that still exist.
+
+	A cache can have deletions that were queued before it was removed. The
+	teardown pass retires those after the drain returns, up to one flush of
+	them. While any remain, this step retires no row, so one pass never retires
+	two flushes in the same critical section.
+	*/
+	private async retireNarInfos(
+		cache: ResolvedCache,
+		budget: PassBudget
+	): Promise<'emptied' | 'stopped'> {
+		if (!this.hasRow(schema.narInfos, cache)) {
+			return 'emptied';
+		}
+
+		if (this.hasRow(schema.narInfoDeletions, cache)) {
+			return 'stopped';
+		}
+
+		for (
+			let retired = 0;
+			retired < maxNarInfoDeletionsFlushedPerRun;
+			retired += maxFencedRetireRows
+		) {
+			if (!budget.mayStartPage()) {
+				return 'stopped';
+			}
+
+			const chunk = this.#context.db
+				.select({
 					storePathHash: schema.narInfos.storePathHash,
 					narHash: schema.narInfos.narHash,
 					generation: schema.narInfos.generation
 				})
+				.from(schema.narInfos)
+				.where(eq(schema.narInfos.cacheId, cache.id))
+				.orderBy(schema.narInfos.storePathHash)
+				.limit(maxFencedRetireRows)
 				.all();
 
-			this.#deletionQueue.enqueueNarInfoDeletions(tx, cache, deleted, now);
+			// A removed cache is never a source for inheritance, so no retirement
+			// is deferred. Every path here has a live row at the generation being
+			// retired, so a completed chunk counts all of its paths.
+			const completed = await this.#deletionQueue.retireTornDownNarInfos(
+				cache,
+				chunk.map((row) => ({ ...row, explicit: false })),
+				undefined,
+				false
+			);
 
-			return deleted;
-		});
+			if (completed < chunk.length) {
+				return 'stopped';
+			}
 
-		return {
-			hasDeleted: deleted.length > 0,
-			hasMore: this.hasRow(schema.narInfos, cache)
-		};
+			this.deleteNarInfoRows(cache, chunk);
+			budget.recordPage(chunk.length > 0);
+
+			if (chunk.length < maxFencedRetireRows) {
+				return 'emptied';
+			}
+		}
+
+		return this.hasRow(schema.narInfos, cache) ? 'stopped' : 'emptied';
 	}
 
 	private deleteAttestationPage(cache: ResolvedCache): TablePage {
@@ -339,9 +403,8 @@ export class CacheTeardownDrain {
 	verification and publication expiry act on them, and the narinfo rows go
 	after the roots and grace rows that retain them.
 
-	Each narinfo row is deleted in the transaction that queues its deletion
-	at the row's generation, so the queued retirement removes exactly the
-	edge and object of that row.
+	Call this inside the critical section, because retiring the narinfo rows
+	requires it.
 	*/
 	async drain(cache: ResolvedCache): Promise<TeardownDrainProgress> {
 		let hasConcludedPromotions = false;
@@ -365,25 +428,27 @@ export class CacheTeardownDrain {
 			hasConcludedPromotions ||= step.concluded > 0;
 		}
 
-		const steps: readonly (() => TablePage)[] = [
-			() => this.deleteAttestationPage(cache),
-			() => this.deletePage(schema.retentionRootReleases, cache),
-			() => this.deletePage(schema.retentionRootTargets, cache),
-			() => this.deletePage(schema.retentionRoots, cache),
-			() => this.deletePage(schema.retentionGrace, cache),
-			() => this.deleteNarInfoPage(cache),
-			() => this.deletePage(schema.garbageCollectionMarks, cache),
-			// The collection barrier triggers add frontier rows while a scan row
-			// exists, so the frontier and then the scan row go last.
-			() => this.deletePage(schema.garbageCollectionFrontier, cache),
-			() => this.deletePage(schema.garbageCollectionScans, cache)
-		];
+		const hasEmptied = (tables: readonly (() => TablePage)[]): boolean =>
+			tables.every((step) => drainTable(step, budget) === 'emptied');
 
 		// When every step has run until its table has no row of the cache, the
 		// drain is complete, because no code adds a row for a removed cache.
-		const isEmpty = steps.every(
-			(step) => drainTable(step, budget) === 'emptied'
-		);
+		const isEmpty =
+			hasEmptied([
+				() => this.deleteAttestationPage(cache),
+				() => this.deletePage(schema.retentionRootReleases, cache),
+				() => this.deletePage(schema.retentionRootTargets, cache),
+				() => this.deletePage(schema.retentionRoots, cache),
+				() => this.deletePage(schema.retentionGrace, cache)
+			]) &&
+			(await this.retireNarInfos(cache, budget)) === 'emptied' &&
+			hasEmptied([
+				() => this.deletePage(schema.garbageCollectionMarks, cache),
+				// The collection barrier triggers add frontier rows while a scan row
+				// exists, so the frontier and then the scan row go last.
+				() => this.deletePage(schema.garbageCollectionFrontier, cache),
+				() => this.deletePage(schema.garbageCollectionScans, cache)
+			]);
 
 		return { isEmpty, hasConcludedPromotions };
 	}

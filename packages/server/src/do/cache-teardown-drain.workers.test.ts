@@ -341,26 +341,23 @@ describe('cache teardown drain', () => {
 
 		const passes = await drainTeardown(seeded.removed.id);
 
-		// The first four passes delete rows until the row budget is spent. The
-		// first also concludes the promotions of the two uploads that reserved
-		// an incarnation. The fifth pass deletes the remaining rows and the
-		// staged objects. From the fifth pass on, each pass retires one chunk of
-		// queued deletions.
+		// The first pass deletes rows until the row budget is spent and concludes
+		// the promotions of the two uploads that reserved an incarnation. The
+		// second also deletes the staged objects. Each pass then retires at most
+		// four chunks of narinfo rows. The scan state follows the last chunk.
 		const retirement = {
 			d1Calls: 17,
 			r2Delete: 8,
-			rowsRead: 1663,
+			rowsRead: 3100,
 			rowsWritten: 204
 		};
 		expect({ passes, state: await finalState(seeded) }).toStrictEqual({
 			passes: [
 				{ d1Calls: 3, r2Delete: 0, rowsRead: 20_919, rowsWritten: 4196 },
-				{ d1Calls: 1, r2Delete: 0, rowsRead: 20_535, rowsWritten: 5944 },
-				{ d1Calls: 1, r2Delete: 0, rowsRead: 19_735, rowsWritten: 7168 },
-				{ d1Calls: 1, r2Delete: 0, rowsRead: 20_215, rowsWritten: 5272 },
-				{ d1Calls: 18, r2Delete: 9, rowsRead: 7573, rowsWritten: 1677 },
+				{ d1Calls: 18, r2Delete: 9, rowsRead: 12_395, rowsWritten: 2060 },
 				...Array.from({ length: 15 }, () => retirement),
-				{ d1Calls: 14, r2Delete: 6, rowsRead: 1118, rowsWritten: 139 }
+				{ d1Calls: 13, r2Delete: 6, rowsRead: 20_764, rowsWritten: 4802 },
+				{ d1Calls: 2, r2Delete: 0, rowsRead: 5373, rowsWritten: 1338 }
 			],
 			state: expectedFinalState
 		});

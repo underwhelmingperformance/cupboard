@@ -124,26 +124,31 @@ const defaultIdentity = {
 	deleted: false
 };
 
-async function tearDownAndReadQueue(
-	cache: CacheScope
-): Promise<{ cacheId: CacheId }[]> {
+async function tearDownAndReadRows(cache: CacheScope): Promise<{
+	narInfos: { cacheId: CacheId }[];
+	narInfoDeletions: { cacheId: CacheId }[];
+}> {
 	return runInDurableObject(currentServer(), async (instance) => {
 		await instance.runCacheTeardown(cache, origin);
 		const removed = instance.context.cacheRepository.lastDeleted(cache);
 		if (removed !== undefined) {
 			await asOneInvocation(() =>
-				teardownDrainFor(instance.context).drain(removed)
+				instance.context.criticalSection(() =>
+					teardownDrainFor(instance.context).drain(removed)
+				)
 			);
 		}
 
-		return instance.context.db
-			.select({ cacheId: schema.narInfoDeletions.cacheId })
-			.from(schema.narInfoDeletions)
-			.orderBy(
-				schema.narInfoDeletions.cacheId,
-				schema.narInfoDeletions.storePathHash
-			)
-			.all();
+		return {
+			narInfos: instance.context.db
+				.select({ cacheId: schema.narInfos.cacheId })
+				.from(schema.narInfos)
+				.all(),
+			narInfoDeletions: instance.context.db
+				.select({ cacheId: schema.narInfoDeletions.cacheId })
+				.from(schema.narInfoDeletions)
+				.all()
+		};
 	});
 }
 
@@ -1209,7 +1214,7 @@ describe('cache registry admin', () => {
 		expect(await cacheIdentities()).toStrictEqual([defaultIdentity]);
 	});
 
-	it('queues the deletions of a torn-down cache under its deleted identity', async () => {
+	it('retires the paths of a torn-down cache without queueing them', async () => {
 		await useTestServer('cache-admin-identity-teardown-queue');
 
 		const init = await bootstrap();
@@ -1221,13 +1226,13 @@ describe('cache registry admin', () => {
 			{ cache: buildsCache }
 		);
 
-		// The teardown alarm can empty the queue while the helper awaits I/O.
-		const narInfoDeletions = await withoutAlarmArming(() =>
-			tearDownAndReadQueue(buildsCache)
+		// The teardown alarm could run a pass of its own while the helper awaits I/O.
+		const rows = await withoutAlarmArming(() =>
+			tearDownAndReadRows(buildsCache)
 		);
 		const identities = await cacheIdentities();
 
-		expect({ identities, narInfoDeletions }).toStrictEqual({
+		expect({ identities, rows }).toStrictEqual({
 			identities: [
 				defaultIdentity,
 				{
@@ -1237,7 +1242,7 @@ describe('cache registry admin', () => {
 					deleted: true
 				}
 			],
-			narInfoDeletions: [{ cacheId: 2 }]
+			rows: { narInfos: [], narInfoDeletions: [] }
 		});
 	});
 
