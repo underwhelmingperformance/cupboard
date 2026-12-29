@@ -219,7 +219,8 @@ async function refreshFamilyCounts(): Promise<{
 }
 
 // A pass under a one-row budget advances the walk by one step (seeding roots,
-// marking a path, walking a step of its references, or collecting paths) or
+// marking a page of paths and queuing their references, walking a step of the
+// references of a path that has too many for one step, or collecting paths) or
 // completes one scan phase, and one alarm runs one such pass. These fixtures
 // hold at most three paths, so sixteen passes is ample. The bound is reached
 // only when the walk has wedged; the assertions after the loop then fail, and
@@ -720,13 +721,10 @@ describe('garbage collection cap', () => {
 		await pushPath(token, collectable);
 		await setRoot(token, { name: 'channel', targets: [parent.storePath] });
 
-		// Drive to the unit that marks the root's own path. The walk continues from
-		// there: the next unit reads the path's one reference and queues it, and the
-		// unit after that marks the reference.
-		await driveScanTo(
-			(scan) =>
-				scan?.phase === 'mark' && scan.marks === 1 && scan.frontier === 0
-		);
+		// Drive to the unit that ends the seed phases. The walk continues from
+		// there: the next unit marks the root's own path and queues the path's one
+		// reference, and the unit after that marks the reference.
+		await driveScanTo((scan) => scan?.phase === 'mark');
 		const seeded = await currentScanProgress();
 
 		await driven.collectOneUnitOfWork();
@@ -740,8 +738,8 @@ describe('garbage collection cap', () => {
 			seeded: {
 				phase: 'mark',
 				cursor: '',
-				frontier: 0,
-				marks: 1
+				frontier: 1,
+				marks: 0
 			},
 			parentMarked: {
 				phase: 'mark',
@@ -944,10 +942,14 @@ describe('garbage collection cap', () => {
 		const hasCollectablePath = async (): Promise<boolean> =>
 			(await narInfoGeneration(collectable)) !== undefined;
 
-		// The barrier queues each committed path, which costs the scan two mark
-		// steps. A pass of `passRows` rows marks fewer than `chainLength` paths,
-		// so the scan needs several passes, and a commit follows every pass.
+		// The barrier queues each committed path, which costs the scan a mark
+		// step. A pass of `passRows` rows marks fewer than `chainLength` paths,
+		// so the scan needs several passes, and a commit follows every pass. The
+		// scan has to reach the mark phase first, because a pass with this budget
+		// would otherwise decide the whole cache in memory.
 		const passRows = 2000;
+
+		await driveScanTo((scan) => scan?.phase === 'mark');
 
 		await withoutAlarmArming(() =>
 			driveToCompletion(

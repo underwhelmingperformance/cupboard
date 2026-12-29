@@ -1,5 +1,6 @@
 import { type Logger, rootLogger } from '@cupboard/logger';
 import {
+	storedReferencesSchema,
 	storePathBasenameSchema,
 	type StorePathHash,
 	storePathHashSchema
@@ -62,6 +63,10 @@ import {
 } from './bulk.ts';
 import { type CacheAdminService } from './cache-admin-service.ts';
 import {
+	hasNarInfoCounts,
+	projectedStorePathCount
+} from './cache-listing-projection.ts';
+import {
 	type GarbageCollectionOutcome,
 	type GarbageCollectionTarget,
 	type SchemaWriter,
@@ -77,7 +82,7 @@ import { jsonRowLists, jsonValueLists } from './json-list.ts';
 import { collectableFamilyCondition } from './refresh-sessions-service.ts';
 import { type RetentionService } from './retention-service.ts';
 import { RootReleaseService } from './root-releases.ts';
-import { isRowBudgetExhausted } from './row-budget.ts';
+import { isRowBudgetExhausted, rowsRemaining } from './row-budget.ts';
 
 /**
 The items one phase step reads before the pass consults its row budget.
@@ -93,6 +98,35 @@ differs per phase, so a step sized that way spends a multiple of the
 budget.
 */
 export const phaseStepSize = 128;
+
+/**
+The references and build inputs after which a mark step takes no further
+path. It bounds the frontier rows that one step can queue, because every path
+of the step can list up to `phaseStepSize` paths that no other path lists.
+*/
+const maxEdgesPerMarkStep = 8 * phaseStepSize;
+
+/**
+The rows that queuing one path in the stored frontier spends: the element of
+the bound list, the table row and its index entry.
+*/
+const rowsPerQueuedPath = 3;
+
+/**
+The most paths, and the most references and build inputs, that a cache can
+have for a pass to decide it in memory. Such a scan runs as one step and does
+not stop when the row budget is spent, so these limits bound its memory and the
+time for which the object serves no request.
+*/
+export const maxInMemoryPaths = 20_000;
+const maxInMemoryEdges = 1_000_000;
+
+/**
+The most paths that an in-memory scan deletes. Deleting a path writes several
+rows, so a cache with more unreachable paths goes to the resumable scan, which
+spreads the deletions over several invocations.
+*/
+export const maxInMemoryDeletions = 2000;
 
 // The roots one expiry step inspects. A step size like `phaseStepSize`; the
 // row budget decides how many steps a pass runs.
@@ -269,12 +303,57 @@ interface MarkEdge extends EdgePosition {
 	readonly entry: unknown;
 }
 
+/**
+The edges of a narinfo row as store-path hashes. The value is `too-many` when
+the row has more edges than the reader accepts, and `invalid` when its stored
+columns are not lists of store path basenames.
+*/
+type EdgeList =
+	| 'too-many'
+	| 'invalid'
+	| {
+			readonly references: readonly StorePathHash[];
+			readonly buildInputs: readonly StorePathHash[];
+	  };
+
 interface MarkWalkPosition {
 	markStorePathHash: StorePathHash | undefined;
 	referenceCursor: number;
 }
 
+/**
+The progress of one run of mark steps. `queue` contains the paths that the run
+discovered and has not marked. `resolved` contains every path that the run has
+marked, queued, or found to need neither, so the run looks each one up once.
+*/
+interface MarkRun {
+	readonly position: MarkWalkPosition;
+	readonly queue: Set<StorePathHash>;
+	readonly resolved: Set<StorePathHash>;
+}
+
 type MarkWalkStop = 'frontier-empty' | 'paused';
+
+type StoredScan = typeof schema.garbageCollectionScans.$inferSelect;
+
+/**
+The state of a scan up to the end of its expiry phases. It is stored only when
+the scan outlives them in one invocation.
+*/
+type ScanStart = Pick<StoredScan, 'phase' | 'cursor' | 'allowEmptyCollection'>;
+
+const newScan: ScanStart = {
+	phase: 'expire-roots',
+	cursor: '',
+	allowEmptyCollection: false
+};
+
+interface ExpiryProgress {
+	scan: ScanStart;
+	rootsExpired: number;
+	rootTargetsExpired: number;
+	hasMoreExpiredRoots: boolean;
+}
 
 interface UnreachableCollection {
 	readonly rootsExpired: number;
@@ -345,6 +424,22 @@ const maxOrphanReclaim = 1000;
 export const maxOrphanListPages = maxOutgoingConnections;
 
 const orphanStagingResumeStorageKey = 'maintenance:orphan-staging-resume-key';
+
+function basenameStorePathHash(basename: string): StorePathHash {
+	return storePathHashSchema.parse(basename.slice(0, basename.indexOf('-')));
+}
+
+// The hashes of a JSON array of store path basenames, or undefined when the
+// text is not such an array.
+function listedStorePathHashes(
+	json: string
+): readonly StorePathHash[] | undefined {
+	const basenames = storedReferencesSchema.safeParse(JSON.parse(json));
+
+	return basenames.success
+		? basenames.data.map((basename) => basenameStorePathHash(basename))
+		: undefined;
+}
 
 function sum(values: readonly number[]): number {
 	return values.reduce((total, value) => total + value, 0);
@@ -481,15 +576,18 @@ export class GarbageCollectionService {
 		return last !== undefined;
 	}
 
-	private startScan(cache: ResolvedCache): void {
+	private saveScanStart(
+		cache: ResolvedCache,
+		{ phase, cursor, allowEmptyCollection }: ScanStart
+	): void {
+		const set = { phase, cursor, allowEmptyCollection };
+
 		this.#context.db
 			.insert(schema.garbageCollectionScans)
-			.values({
-				cacheId: cache.id,
-				phase: 'expire-roots',
-				cursor: '',
-				referenceCursor: -1,
-				allowEmptyCollection: false
+			.values({ cacheId: cache.id, ...set })
+			.onConflictDoUpdate({
+				target: schema.garbageCollectionScans.cacheId,
+				set
 			})
 			.run();
 	}
@@ -504,33 +602,12 @@ export class GarbageCollectionService {
 		);
 	}
 
-	private scanRow(
-		cache: ResolvedCache
-	): typeof schema.garbageCollectionScans.$inferSelect | undefined {
+	private scanRow(cache: ResolvedCache): StoredScan | undefined {
 		return this.#context.db
 			.select()
 			.from(schema.garbageCollectionScans)
 			.where(eq(schema.garbageCollectionScans.cacheId, cache.id))
 			.get();
-	}
-
-	private scan(
-		cache: ResolvedCache
-	): typeof schema.garbageCollectionScans.$inferSelect {
-		const stored = this.scanRow(cache);
-
-		if (stored !== undefined) {
-			return stored;
-		}
-
-		this.startScan(cache);
-		const started = this.scanRow(cache);
-
-		if (started === undefined) {
-			throw new Error('garbage-collection scan did not persist');
-		}
-
-		return started;
 	}
 
 	private updateScan(
@@ -671,40 +748,24 @@ export class GarbageCollectionService {
 		}
 	}
 
-	/**
-	Queues the paths that have a narinfo row in the cache and skips the rest.
-
-	Build inputs are often absent from the cache, and many paths list the same
-	absent inputs. Queuing them as `insertFrontier` does would write a frontier
-	row and a mark for each one on every scan. The scan does not need those
-	marks. When an absent input is published during the mark or collect phase,
-	the narinfo insert barrier queues it. When it is published earlier, the
-	walk of the path that needs it finds it present.
-	*/
-	private insertPresentFrontier(
+	// The paths that have a narinfo row in the cache.
+	private presentPaths(
 		cache: ResolvedCache,
 		storePathHashes: readonly StorePathHash[]
-	): void {
-		for (const hashes of jsonValueLists(storePathHashes)) {
-			const present = this.#context.db
-				.select({
-					cacheId: schema.narInfos.cacheId,
-					storePathHash: schema.narInfos.storePathHash
-				})
+	): readonly StorePathHash[] {
+		return jsonValueLists(storePathHashes).flatMap((hashes) =>
+			this.#context.db
+				.select({ storePathHash: schema.narInfos.storePathHash })
 				.from(schema.narInfos)
 				.where(
 					and(
 						eq(schema.narInfos.cacheId, cache.id),
 						inArray(schema.narInfos.storePathHash, hashes)
 					)
-				);
-
-			this.#context.db
-				.insert(schema.garbageCollectionFrontier)
-				.select(present)
-				.onConflictDoNothing()
-				.run();
-		}
+				)
+				.all()
+				.map((row) => row.storePathHash)
+		);
 	}
 
 	/**
@@ -742,10 +803,7 @@ export class GarbageCollectionService {
 	row. A failed settle can delete a reserved row after its seed page was
 	read.
 	*/
-	private isSeedStillPresent(
-		cache: ResolvedCache,
-		scan: typeof schema.garbageCollectionScans.$inferSelect
-	): boolean {
+	private isSeedStillPresent(cache: ResolvedCache, scan: StoredScan): boolean {
 		if (scan.presentSeedHash === null) {
 			return false;
 		}
@@ -767,7 +825,7 @@ export class GarbageCollectionService {
 	private advanceSeed(
 		cache: ResolvedCache,
 		source: SeedSource,
-		scan: typeof schema.garbageCollectionScans.$inferSelect
+		scan: StoredScan
 	): void {
 		const rows = seedPageSelect(
 			this.#context.db,
@@ -833,10 +891,7 @@ export class GarbageCollectionService {
 		edge: MarkEdge
 	): StorePathHash {
 		try {
-			const basename = storePathBasenameSchema.parse(edge.entry);
-			const separator = basename.indexOf('-');
-
-			return storePathHashSchema.parse(basename.slice(0, separator));
+			return basenameStorePathHash(storePathBasenameSchema.parse(edge.entry));
 		} catch (error) {
 			const cause = error instanceof Error ? error : new Error(String(error));
 
@@ -969,46 +1024,121 @@ export class GarbageCollectionService {
 	}
 
 	/**
+	Reads the edges of the paths that have a narinfo row, in one row read for
+	each. A path without a narinfo row has no entry in the result. The text of
+	a row with more than `maxEdges` edges stays in SQLite.
+	*/
+	private readEdgeLists(
+		cache: ResolvedCache,
+		storePathHashes: readonly StorePathHash[],
+		maxEdges: number
+	): ReadonlyMap<StorePathHash, EdgeList> {
+		const { referencesJson, buildInputsJson } = schema.narInfos;
+		const lists = new Map<StorePathHash, EdgeList>();
+
+		for (const hashes of jsonValueLists(storePathHashes)) {
+			const rows = this.#context.db.all<{
+				storePathHash: StorePathHash;
+				edgeCount: number | null;
+				referencesJson: string | null;
+				buildInputsJson: string | null;
+			}>(sql`
+				SELECT storePathHash, edgeCount,
+				       CASE WHEN edgeCount <= ${maxEdges} THEN referencesText END AS referencesJson,
+				       CASE WHEN edgeCount <= ${maxEdges} THEN buildInputsText END AS buildInputsJson
+				FROM (
+				  SELECT ${schema.narInfos.storePathHash} AS storePathHash,
+				         ${referencesJson} AS referencesText,
+				         ${buildInputsJson} AS buildInputsText,
+				         CASE WHEN json_valid(${referencesJson})
+				                   AND coalesce(json_valid(${buildInputsJson}), 1)
+				         THEN CASE WHEN json_type(${referencesJson}) = 'array'
+				                        AND coalesce(json_type(${buildInputsJson}), 'array') = 'array'
+				              THEN json_array_length(${referencesJson})
+				                   + coalesce(json_array_length(${buildInputsJson}), 0)
+				              END
+				         END AS edgeCount
+				  FROM ${schema.narInfos}
+				  WHERE ${schema.narInfos.cacheId} = ${cache.id}
+				    AND ${inArray(schema.narInfos.storePathHash, hashes)}
+				)
+			`);
+
+			for (const row of rows) {
+				if (row.edgeCount === null) {
+					lists.set(row.storePathHash, 'invalid');
+					continue;
+				}
+
+				if (row.referencesJson === null) {
+					lists.set(row.storePathHash, 'too-many');
+					continue;
+				}
+
+				const references = listedStorePathHashes(row.referencesJson);
+				const buildInputs =
+					row.buildInputsJson === null
+						? []
+						: listedStorePathHashes(row.buildInputsJson);
+
+				lists.set(
+					row.storePathHash,
+					references === undefined || buildInputs === undefined
+						? 'invalid'
+						: { references, buildInputs }
+				);
+			}
+		}
+
+		return lists;
+	}
+
+	/**
 	Walks the frontier until the budget is spent or the mark completes.
 
-	The walk keeps its position in memory and writes it to the scan row once,
-	when the run of steps stops. A step that throws can leave a path marked
-	and off the frontier before its edges are queued, so the position is also
-	written before the error propagates. The run and the position write share
-	one transaction. When the position write fails, the transaction rolls back
-	the run's pops and marks, so the next pass repeats the run; committing the
-	marks without the position would leave the path's edges unqueued.
+	The run keeps the paths that it discovers, and its position in the edges of
+	a path that needs several steps, in memory. It writes both once, when the
+	run stops, so a path that the run discovers and marks never enters the
+	stored frontier. A step that throws can leave a path marked before its edges
+	are queued, so both are also written before the error propagates. The run
+	and these writes share one transaction. When one of the writes fails, the
+	transaction rolls back the run's marks, so the next pass repeats the run;
+	committing the marks alone would leave edges of marked paths unqueued.
 	*/
 	private advanceMark(
 		cache: ResolvedCache,
-		scan: typeof schema.garbageCollectionScans.$inferSelect
+		scan: StoredScan
 	): { readonly complete: boolean } {
-		type MarkRun =
+		type MarkRunEnd =
 			| { readonly kind: MarkWalkStop }
 			| { readonly kind: 'failed'; readonly error: unknown };
 
-		const position: MarkWalkPosition = {
-			markStorePathHash: scan.markStorePathHash ?? undefined,
-			referenceCursor: scan.referenceCursor
+		const walk: MarkRun = {
+			position: {
+				markStorePathHash: scan.markStorePathHash ?? undefined,
+				referenceCursor: scan.referenceCursor
+			},
+			queue: new Set(),
+			resolved: new Set()
 		};
 		const failure: { step?: { readonly error: unknown } } = {};
-		let run: MarkRun;
+		let run: MarkRunEnd;
 
 		try {
-			run = this.#context.db.transaction((): MarkRun => {
+			run = this.#context.db.transaction((): MarkRunEnd => {
 				let stop: MarkWalkStop;
 
 				try {
-					stop = this.walkFrontier(cache, position);
+					stop = this.walkFrontier(cache, walk);
 				} catch (error) {
 					failure.step = { error };
-					this.saveMarkWalkPosition(cache, scan, position);
+					this.saveMarkRun(cache, scan, walk);
 
 					return { kind: 'failed', error };
 				}
 
 				if (stop === 'paused') {
-					this.saveMarkWalkPosition(cache, scan, position);
+					this.saveMarkRun(cache, scan, walk);
 				}
 
 				return { kind: stop };
@@ -1036,11 +1166,13 @@ export class GarbageCollectionService {
 		return { complete: this.finishMark(cache, scan) };
 	}
 
-	private saveMarkWalkPosition(
+	private saveMarkRun(
 		cache: ResolvedCache,
-		scan: typeof schema.garbageCollectionScans.$inferSelect,
-		position: MarkWalkPosition
+		scan: StoredScan,
+		{ position, queue }: MarkRun
 	): void {
+		this.insertFrontier(cache, [...queue]);
+
 		if (
 			position.markStorePathHash === (scan.markStorePathHash ?? undefined) &&
 			position.referenceCursor === scan.referenceCursor
@@ -1055,135 +1187,221 @@ export class GarbageCollectionService {
 	}
 
 	/**
-	Each iteration is one step: it pops a path from the frontier and marks it,
-	or it walks a step of one path's references and build inputs. The budget is
-	consulted after a step, so the first one always runs.
+	Runs mark steps until the frontier is empty or the budget is spent. The
+	budget is consulted after a step, so the first one always runs. The run
+	stops while the budget still covers the frontier rows that `saveMarkRun`
+	writes for the queued paths.
 	*/
-	private walkFrontier(
-		cache: ResolvedCache,
-		position: MarkWalkPosition
-	): MarkWalkStop {
+	private walkFrontier(cache: ResolvedCache, run: MarkRun): MarkWalkStop {
 		for (;;) {
-			let storePathHash: StorePathHash;
+			const { markStorePathHash } = run.position;
 
-			if (position.markStorePathHash === undefined) {
-				const frontier = this.#context.db
-					.select({
-						storePathHash: schema.garbageCollectionFrontier.storePathHash
-					})
-					.from(schema.garbageCollectionFrontier)
-					.where(eq(schema.garbageCollectionFrontier.cacheId, cache.id))
-					.orderBy(asc(schema.garbageCollectionFrontier.storePathHash))
-					.limit(1)
-					.get();
+			if (markStorePathHash !== undefined) {
+				this.markEdgePage(cache, run, markStorePathHash);
+			} else if (!this.markFrontierPage(cache, run)) {
+				return 'frontier-empty';
+			}
 
-				if (frontier === undefined) {
-					return 'frontier-empty';
-				}
+			if (rowsRemaining() <= rowsPerQueuedPath * run.queue.size) {
+				return 'paused';
+			}
+		}
+	}
 
-				const row = this.#context.db
-					.select({ storePathHash: schema.narInfos.storePathHash })
-					.from(schema.narInfos)
-					.where(
-						and(
-							eq(schema.narInfos.cacheId, cache.id),
-							eq(schema.narInfos.storePathHash, frontier.storePathHash)
-						)
+	private frontierPage(
+		cache: ResolvedCache,
+		run: MarkRun
+	): readonly StorePathHash[] {
+		if (run.queue.size > 0) {
+			return run.queue.values().take(phaseStepSize).toArray();
+		}
+
+		return this.#context.db
+			.select({
+				storePathHash: schema.garbageCollectionFrontier.storePathHash
+			})
+			.from(schema.garbageCollectionFrontier)
+			.where(eq(schema.garbageCollectionFrontier.cacheId, cache.id))
+			.orderBy(asc(schema.garbageCollectionFrontier.storePathHash))
+			.limit(phaseStepSize)
+			.all()
+			.map((row) => row.storePathHash);
+	}
+
+	/**
+	Marks a page of queued paths and queues the paths that they refer to.
+	Returns false when no path is queued.
+
+	The page ends before a path that has too many edges for one step, or whose
+	stored edges are invalid. When that path comes first, the step only marks
+	it and moves the walk position to it, and `markEdgePage` then walks its
+	edges or reports the fault.
+	*/
+	private markFrontierPage(cache: ResolvedCache, run: MarkRun): boolean {
+		const queued = this.frontierPage(cache, run);
+		const [first] = queued;
+
+		if (first === undefined) {
+			return false;
+		}
+
+		const lists = this.readEdgeLists(cache, queued, phaseStepSize);
+		const page: StorePathHash[] = [];
+		const references: StorePathHash[] = [];
+		const buildInputs: StorePathHash[] = [];
+
+		for (const storePathHash of queued) {
+			const edges = lists.get(storePathHash);
+
+			if (
+				edges === 'too-many' ||
+				edges === 'invalid' ||
+				references.length + buildInputs.length >= maxEdgesPerMarkStep
+			) {
+				break;
+			}
+
+			page.push(storePathHash);
+			references.push(...(edges?.references ?? []));
+			buildInputs.push(...(edges?.buildInputs ?? []));
+		}
+
+		if (page.length === 0) {
+			this.recordMarks(cache, run, [first]);
+			run.position.markStorePathHash = first;
+			run.position.referenceCursor = -1;
+
+			return true;
+		}
+
+		this.recordMarks(cache, run, page);
+		this.queueUnmarked(cache, run, { references, buildInputs });
+
+		return true;
+	}
+
+	// Walks one step of the edges of a marked path.
+	private markEdgePage(
+		cache: ResolvedCache,
+		run: MarkRun,
+		storePathHash: StorePathHash
+	): void {
+		const { position } = run;
+		const counts = this.edgeCounts(cache, storePathHash);
+		const edgeCount = counts.references + counts.buildInputs;
+		const first = position.referenceCursor + 1;
+		const end = Math.min(first + phaseStepSize, edgeCount);
+		const positions: EdgePosition[] = [];
+
+		for (let index = first; index < end; index += 1) {
+			positions.push(
+				index < counts.references
+					? { column: 'references', path: `$[${String(index)}]` }
+					: {
+							column: 'build-inputs',
+							path: `$[${String(index - counts.references)}]`
+						}
+			);
+		}
+
+		const references: StorePathHash[] = [];
+		const buildInputs: StorePathHash[] = [];
+
+		for (const edge of this.readEdges(cache, storePathHash, positions)) {
+			const hash = this.edgeHash(storePathHash, edge);
+
+			if (edge.column === 'build-inputs') {
+				buildInputs.push(hash);
+				continue;
+			}
+
+			references.push(hash);
+		}
+
+		this.queueUnmarked(cache, run, { references, buildInputs });
+
+		if (end < edgeCount) {
+			position.referenceCursor = end - 1;
+
+			return;
+		}
+
+		position.markStorePathHash = undefined;
+		position.referenceCursor = -1;
+	}
+
+	private recordMarks(
+		cache: ResolvedCache,
+		run: MarkRun,
+		storePathHashes: readonly StorePathHash[]
+	): void {
+		for (const hashes of jsonValueLists(storePathHashes)) {
+			this.#context.db
+				.insert(schema.garbageCollectionMarks)
+				.select(hashes.insertSource([sql`${cache.id}`, hashes.element()]))
+				.onConflictDoNothing()
+				.run();
+			this.#context.db
+				.delete(schema.garbageCollectionFrontier)
+				.where(
+					and(
+						eq(schema.garbageCollectionFrontier.cacheId, cache.id),
+						inArray(schema.garbageCollectionFrontier.storePathHash, hashes)
 					)
-					.get();
+				)
+				.run();
+		}
 
-				this.#context.db.transaction((tx) => {
-					tx.delete(schema.garbageCollectionFrontier)
-						.where(
-							and(
-								eq(schema.garbageCollectionFrontier.cacheId, cache.id),
-								eq(
-									schema.garbageCollectionFrontier.storePathHash,
-									frontier.storePathHash
-								)
-							)
-						)
-						.run();
-					tx.insert(schema.garbageCollectionMarks)
-						.values({
-							cacheId: cache.id,
-							storePathHash: frontier.storePathHash
-						})
-						.onConflictDoNothing()
-						.run();
-				});
+		for (const storePathHash of storePathHashes) {
+			run.queue.delete(storePathHash);
+			run.resolved.add(storePathHash);
+		}
+	}
 
-				if (row === undefined) {
-					if (isRowBudgetExhausted()) {
-						return 'paused';
-					}
+	/**
+	Queues the references without a mark, and the build inputs that have no
+	mark and have a narinfo row in the cache.
 
-					continue;
-				}
+	Build inputs are often absent from the cache, and many paths list the same
+	absent inputs. Queuing an absent one would write a mark for it on every
+	scan. The scan does not need that mark. When an absent input is published
+	during the mark or collect phase, the narinfo insert barrier queues it. When
+	it is published earlier, the walk of the path that needs it finds it present.
+	*/
+	private queueUnmarked(
+		cache: ResolvedCache,
+		run: MarkRun,
+		edges: {
+			readonly references: readonly StorePathHash[];
+			readonly buildInputs: readonly StorePathHash[];
+		}
+	): void {
+		const unresolved = new Set(
+			[...edges.references, ...edges.buildInputs].filter(
+				(hash) => !run.resolved.has(hash)
+			)
+		);
 
-				storePathHash = row.storePathHash;
-				position.markStorePathHash = storePathHash;
-				position.referenceCursor = -1;
+		for (const hash of unresolved) {
+			run.resolved.add(hash);
+		}
 
-				if (isRowBudgetExhausted()) {
-					return 'paused';
-				}
-			} else {
-				storePathHash = position.markStorePathHash;
+		const marked = this.existingMarks(cache, [...unresolved]);
+
+		for (const hash of marked) {
+			unresolved.delete(hash);
+		}
+
+		for (const hash of edges.references) {
+			if (unresolved.delete(hash)) {
+				run.queue.add(hash);
 			}
+		}
 
-			const counts = this.edgeCounts(cache, storePathHash);
-			const edgeCount = counts.references + counts.buildInputs;
-			const first = position.referenceCursor + 1;
-			const end = Math.min(first + phaseStepSize, edgeCount);
-			const positions: EdgePosition[] = [];
+		const presentInputs = this.presentPaths(cache, [...unresolved]);
 
-			for (let index = first; index < end; index += 1) {
-				positions.push(
-					index < counts.references
-						? { column: 'references', path: `$[${String(index)}]` }
-						: {
-								column: 'build-inputs',
-								path: `$[${String(index - counts.references)}]`
-							}
-				);
-			}
-
-			const references: StorePathHash[] = [];
-			const buildInputs: StorePathHash[] = [];
-
-			for (const edge of this.readEdges(cache, storePathHash, positions)) {
-				const hash = this.edgeHash(storePathHash, edge);
-
-				if (edge.column === 'build-inputs') {
-					buildInputs.push(hash);
-					continue;
-				}
-
-				references.push(hash);
-			}
-
-			const marked = this.existingMarks(cache, [...references, ...buildInputs]);
-			const unmarked = (
-				hashes: readonly StorePathHash[]
-			): readonly StorePathHash[] =>
-				hashes.filter((hash) => hash !== storePathHash && !marked.has(hash));
-
-			this.insertFrontier(cache, unmarked(references));
-			this.insertPresentFrontier(cache, unmarked(buildInputs));
-
-			if (end < edgeCount) {
-				position.referenceCursor = end - 1;
-
-				return 'paused';
-			}
-
-			position.markStorePathHash = undefined;
-			position.referenceCursor = -1;
-
-			if (isRowBudgetExhausted()) {
-				return 'paused';
-			}
+		for (const hash of presentInputs) {
+			run.queue.add(hash);
 		}
 	}
 
@@ -1199,10 +1417,7 @@ export class GarbageCollectionService {
 	The deletion sets `inputs_changed`, so the next scan seeds again and
 	decides the cache.
 	*/
-	private finishMark(
-		cache: ResolvedCache,
-		scan: typeof schema.garbageCollectionScans.$inferSelect
-	): boolean {
+	private finishMark(cache: ResolvedCache, scan: StoredScan): boolean {
 		if (
 			scan.cursor === '' &&
 			!scan.allowEmptyCollection &&
@@ -1248,6 +1463,174 @@ export class GarbageCollectionService {
 	}
 
 	/**
+	Deletes the narinfo rows of the cache that meet every condition and have no
+	upload in flight, and queues exactly the deleted versions for deletion.
+	Returns their number.
+	*/
+	private deletePaths(
+		cache: ResolvedCache,
+		now: IsoTimestamp,
+		...conditions: readonly SQL[]
+	): number {
+		return this.#context.db.transaction((tx) => {
+			const settled = notExists(
+				inFlightUploadSelect(this.#context.db, cache.id)
+			);
+			const collected = tx
+				.delete(schema.narInfos)
+				.where(
+					and(eq(schema.narInfos.cacheId, cache.id), ...conditions, settled)
+				)
+				.returning({
+					storePathHash: schema.narInfos.storePathHash,
+					narHash: schema.narInfos.narHash,
+					generation: schema.narInfos.generation
+				})
+				.all();
+
+			this.#deletionQueue.enqueueNarInfoDeletions(tx, cache, collected, now);
+
+			return collected.length;
+		});
+	}
+
+	/**
+	Selects the paths of the cache that nothing retains, or returns undefined
+	when memory is the wrong place to decide them: the cache has too many
+	edges, or a retained path has stored edges that are not valid.
+
+	The seeds are read as a property of each narinfo row, so the cost does not
+	depend on how many roots retain the same path. A seed or an edge that the
+	cache has no narinfo row for reaches nothing and is ignored.
+	*/
+	private unreachablePaths(
+		cache: ResolvedCache,
+		canCollectWithoutSeeds: boolean
+	): readonly StorePathHash[] | undefined {
+		const seedCondition = sql.join(
+			seedSources.map(
+				(source) => sql`EXISTS (
+					SELECT 1 FROM ${source.table}
+					WHERE ${source.cacheId} = ${cache.id}
+					  AND ${source.storePathHash} = ${schema.narInfos.storePathHash}
+				)`
+			),
+			sql` OR `
+		);
+		const rows = this.#context.db.all<{
+			storePathHash: StorePathHash;
+			isSeed: number;
+		}>(sql`
+			SELECT ${schema.narInfos.storePathHash} AS storePathHash, (${seedCondition}) AS isSeed
+			FROM ${schema.narInfos}
+			WHERE ${schema.narInfos.cacheId} = ${cache.id}
+			ORDER BY ${schema.narInfos.storePathHash}
+		`);
+		const queue = rows
+			.filter((row) => row.isSeed === 1)
+			.map((row) => row.storePathHash);
+
+		if (!canCollectWithoutSeeds && queue.length === 0) {
+			return [];
+		}
+
+		const unreached = new Set(rows.map((row) => row.storePathHash));
+
+		for (const seed of queue) {
+			unreached.delete(seed);
+		}
+
+		let edgeCount = 0;
+
+		while (queue.length > 0) {
+			const page = queue.splice(-phaseStepSize);
+			const lists = this.readEdgeLists(cache, page, maxEdgesPerMarkStep);
+
+			for (const storePathHash of page) {
+				const listed = lists.get(storePathHash);
+				const edges =
+					listed === 'too-many'
+						? this.readEdgeLists(
+								cache,
+								[storePathHash],
+								Number.MAX_SAFE_INTEGER
+							).get(storePathHash)
+						: listed;
+
+				if (
+					edges === undefined ||
+					edges === 'too-many' ||
+					edges === 'invalid'
+				) {
+					return undefined;
+				}
+
+				edgeCount += edges.references.length + edges.buildInputs.length;
+
+				if (edgeCount > maxInMemoryEdges) {
+					return undefined;
+				}
+
+				for (const hash of [...edges.references, ...edges.buildInputs]) {
+					if (unreached.delete(hash)) {
+						queue.push(hash);
+					}
+				}
+			}
+		}
+
+		return [...unreached];
+	}
+
+	/**
+	Decides and collects a whole cache in one step without storing marks or a
+	frontier, and returns the number of paths collected. Returns undefined,
+	having written nothing, when the resumable scan must decide the cache.
+
+	The scan must have expired its roots and grace deadlines and not have
+	seeded yet. This method must stay synchronous: no request can then write
+	between the reads and the deletions, which is why it needs no barrier. When
+	stored edges are invalid, the resumable scan reports the fault and keeps
+	the position that a later pass continues from.
+	*/
+	private collectInMemory(
+		cache: ResolvedCache,
+		now: IsoTimestamp,
+		scan: ScanStart
+	): number | undefined {
+		if (
+			scan.phase !== 'roots' ||
+			scan.cursor !== '' ||
+			isRowBudgetExhausted() ||
+			!hasNarInfoCounts(this.#context.db) ||
+			projectedStorePathCount(this.#context.db, cache) > maxInMemoryPaths
+		) {
+			return undefined;
+		}
+
+		const unreachable = this.unreachablePaths(cache, scan.allowEmptyCollection);
+
+		if (
+			unreachable === undefined ||
+			unreachable.length > maxInMemoryDeletions
+		) {
+			return undefined;
+		}
+
+		return sum(
+			chunk(unreachable, phaseStepSize)
+				.flatMap((page) => jsonValueLists(page))
+				.map((hashes) =>
+					this.deletePaths(
+						cache,
+						now,
+						inArray(schema.narInfos.storePathHash, hashes)
+					)
+				)
+		);
+	}
+
+	/**
 	Collects the unreachable paths of one step.
 
 	The step reads a page and deletes from that page. A delete that searched
@@ -1282,47 +1665,26 @@ export class GarbageCollectionService {
 		const batch = rows.slice(0, page);
 		let pathsCollected = 0;
 
+		// Unprocessed frontier rows can reference a candidate for deletion.
+		// Keep this condition even if the caller changes the phase order.
+		const markIsCurrent = notExists(
+			this.#context.db
+				.select({ one: sql`1` })
+				.from(schema.garbageCollectionFrontier)
+				.where(eq(schema.garbageCollectionFrontier.cacheId, cache.id))
+		);
+
 		for (const paths of jsonRowLists(batch)) {
-			const unmarked = notExists(this.markedPath(cache));
-			const settled = notExists(
-				inFlightUploadSelect(this.#context.db, cache.id)
+			pathsCollected += this.deletePaths(
+				cache,
+				now,
+				paths.matches({
+					storePathHash: schema.narInfos.storePathHash,
+					generation: schema.narInfos.generation
+				}),
+				notExists(this.markedPath(cache)),
+				markIsCurrent
 			);
-			// Unprocessed frontier rows can reference a candidate for deletion.
-			// Keep this condition even if the caller changes the phase order.
-			const markIsCurrent = notExists(
-				this.#context.db
-					.select({ one: sql`1` })
-					.from(schema.garbageCollectionFrontier)
-					.where(eq(schema.garbageCollectionFrontier.cacheId, cache.id))
-			);
-
-			// Queue exactly the paths the delete removed, so a path kept by the mark
-			// or by an upload in flight is never queued for deletion.
-			this.#context.db.transaction((tx) => {
-				const collected = tx
-					.delete(schema.narInfos)
-					.where(
-						and(
-							eq(schema.narInfos.cacheId, cache.id),
-							paths.matches({
-								storePathHash: schema.narInfos.storePathHash,
-								generation: schema.narInfos.generation
-							}),
-							unmarked,
-							settled,
-							markIsCurrent
-						)
-					)
-					.returning({
-						storePathHash: schema.narInfos.storePathHash,
-						narHash: schema.narInfos.narHash,
-						generation: schema.narInfos.generation
-					})
-					.all();
-
-				this.#deletionQueue.enqueueNarInfoDeletions(tx, cache, collected, now);
-				pathsCollected += collected.length;
-			});
 		}
 
 		if (rows.length > batch.length) {
@@ -1411,8 +1773,9 @@ export class GarbageCollectionService {
 	}
 
 	/**
-	Advances the collection scan of one cache. Clears the input flag of the
-	cache when a new scan starts and after the scan's own writes.
+	Advances the collection scan of one cache. When the scan starts in this
+	invocation, or the input flag was clear before it, the flag is clear
+	afterwards.
 
 	This method must stay synchronous. No request can write while it runs, so
 	every write to an input table during the call is the scan's own, which the
@@ -1423,36 +1786,132 @@ export class GarbageCollectionService {
 		cache: ResolvedCache,
 		now: IsoTimestamp
 	): UnreachableCollection {
-		const isStartingScan = this.scanRow(cache) === undefined;
-		const scan = this.scan(cache);
+		const stored = this.scanRow(cache);
 
 		// A pass that skipped the cache can leave the close-history cursor in
 		// the middle of the events. The scan's root expiry must read the events
 		// from the first one, or it misses an event that a removed root needed.
-		if (isStartingScan) {
-			this.inputs.clearChanged(cache);
+		if (stored === undefined) {
 			new CacheClosureService(this.#context).restartHistory(cache);
 		}
 
-		const isClearOnEntry =
-			isStartingScan || this.inputs.state(cache)?.inputsChanged === false;
-		const advanced = this.advanceScan(cache, now, scan);
-		const hasMoreWork = this.scanRow(cache) !== undefined;
+		const isAccounted =
+			stored === undefined || this.inputs.state(cache)?.inputsChanged === false;
+		let advanced: Omit<UnreachableCollection, 'hasMoreWork'>;
 
-		if (isClearOnEntry && this.inputs.state(cache)?.inputsChanged === true) {
-			this.inputs.clearChanged(cache);
+		try {
+			advanced = this.advanceScan(cache, now, stored);
+		} catch (error) {
+			// Without a scan row, only the flag makes the next pass scan the cache.
+			if (isAccounted && this.scanRow(cache) !== undefined) {
+				this.inputs.clearChanged(cache);
+			}
+
+			throw error;
 		}
 
+		const hasMoreWork = this.scanRow(cache) !== undefined;
+
 		if (!hasMoreWork) {
-			this.inputs.recordCompletion(cache, now);
+			this.inputs.recordCompletion(cache, now, {
+				shouldClearChanged: isAccounted
+			});
+		} else if (
+			isAccounted &&
+			this.inputs.state(cache)?.inputsChanged !== false
+		) {
+			this.inputs.clearChanged(cache);
 		}
 
 		return { ...advanced, hasMoreWork };
 	}
 
+	private advanceRootExpiry(
+		cache: ResolvedCache,
+		now: IsoTimestamp,
+		progress: ExpiryProgress
+	): void {
+		const { scan } = progress;
+		const expired = this.expireRoots(cache, now);
+		// The scan seeds only after every release of the cache is drained, so the
+		// paths of a root that expires in this scan can be collected in it once
+		// their grace has passed.
+		const drained = expired.hasMoreExpiredRoots
+			? undefined
+			: this.releases.drain(cache);
+
+		progress.rootsExpired += expired.rootsExpired;
+		progress.rootTargetsExpired += drained?.targetsReleased ?? 0;
+		// Report what the last step saw, not what any step saw: a later step can
+		// finish the roots an earlier one left behind.
+		progress.hasMoreExpiredRoots =
+			expired.hasMoreExpiredRoots || drained?.hasMore === true;
+		progress.scan = {
+			...scan,
+			allowEmptyCollection:
+				scan.allowEmptyCollection ||
+				expired.rootsExpired > 0 ||
+				this.cacheGraceManaged(cache),
+			...(!progress.hasMoreExpiredRoots && { phase: 'expire-grace' })
+		};
+	}
+
+	private advanceGraceExpiry(
+		cache: ResolvedCache,
+		now: IsoTimestamp,
+		progress: ExpiryProgress
+	): void {
+		const { scan } = progress;
+		const expired = this.expireGraceStep(cache, now);
+		// The seed phases need a cache without marks or frontier rows. A mark that
+		// a discarded scan left would stop this scan from following the marked
+		// path's references. The seed phases queue every root target and grace
+		// path again, so no frontier row is needed.
+		const isCleared =
+			!expired.hasMoreDeadlines && this.deleteScanStateStep(cache);
+
+		progress.scan = {
+			...scan,
+			allowEmptyCollection:
+				scan.allowEmptyCollection || this.cacheGraceManaged(cache),
+			...(isCleared && { phase: 'roots' })
+		};
+	}
+
+	/**
+	Runs the expiry phases, and returns whether they are complete with budget
+	left. The caller stores `progress.scan`.
+	*/
+	private advanceExpiry(
+		cache: ResolvedCache,
+		now: IsoTimestamp,
+		progress: ExpiryProgress
+	): boolean {
+		while (
+			progress.scan.phase === 'expire-roots' ||
+			progress.scan.phase === 'expire-grace'
+		) {
+			if (progress.scan.phase === 'expire-roots') {
+				this.advanceRootExpiry(cache, now, progress);
+			} else {
+				this.advanceGraceExpiry(cache, now, progress);
+			}
+
+			if (isRowBudgetExhausted()) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
 	/**
 	Advances one cache's collection scan until the invocation's row budget is
 	spent, leaving the phase it stopped in recorded for the next invocation.
+
+	The scan row is written only when the scan outlives the expiry phases of
+	this invocation: when the budget is spent, when a step throws, or when the
+	resumable scan takes over from the in-memory one.
 
 	The phases draw on one budget in sequence, so an expensive early phase can
 	leave a later one nothing to spend. That does not starve the later phase,
@@ -1466,127 +1925,65 @@ export class GarbageCollectionService {
 	private advanceScan(
 		cache: ResolvedCache,
 		now: IsoTimestamp,
-		started: typeof schema.garbageCollectionScans.$inferSelect
+		stored: StoredScan | undefined
 	): Omit<UnreachableCollection, 'hasMoreWork'> {
-		let rootsExpired = 0;
-		let rootTargetsExpired = 0;
+		const progress: ExpiryProgress = {
+			scan: stored ?? newScan,
+			rootsExpired: 0,
+			rootTargetsExpired: 0,
+			hasMoreExpiredRoots: false
+		};
+		const save = (): void => {
+			if (progress.scan !== stored) {
+				this.saveScanStart(cache, progress.scan);
+			}
+		};
+		let isExpiryComplete: boolean;
+		let collectedInMemory: number | undefined;
+
+		try {
+			isExpiryComplete = this.advanceExpiry(cache, now, progress);
+			collectedInMemory = isExpiryComplete
+				? this.collectInMemory(cache, now, progress.scan)
+				: undefined;
+		} catch (error) {
+			save();
+			throw error;
+		}
+
+		const { rootsExpired, rootTargetsExpired, hasMoreExpiredRoots } = progress;
+		const expired = { rootsExpired, rootTargetsExpired, hasMoreExpiredRoots };
+
+		if (collectedInMemory !== undefined) {
+			// The barrier can have queued paths since an earlier invocation stored
+			// the scan, so a stored scan still ends through the `clear` phase.
+			if (stored !== undefined) {
+				this.finishScan(cache);
+				this.advanceStoredScan(cache, now);
+			}
+
+			return { ...expired, pathsCollected: collectedInMemory };
+		}
+
+		save();
+
+		return {
+			...expired,
+			pathsCollected: isExpiryComplete ? this.advanceStoredScan(cache, now) : 0
+		};
+	}
+
+	/**
+	Advances the seed, mark, collect and clear phases of the stored scan until
+	the budget is spent or the scan ends. Returns the number of paths
+	collected.
+	*/
+	private advanceStoredScan(cache: ResolvedCache, now: IsoTimestamp): number {
 		let pathsCollected = 0;
-		let hasMoreExpiredRoots = false;
-		let scan: typeof schema.garbageCollectionScans.$inferSelect | undefined =
-			started;
+		let scan = this.scanRow(cache);
 
 		while (scan !== undefined) {
-			if (scan.phase === 'clear') {
-				if (this.deleteScanStateStep(cache)) {
-					this.#context.db
-						.delete(schema.garbageCollectionScans)
-						.where(eq(schema.garbageCollectionScans.cacheId, cache.id))
-						.run();
-				}
-
-				if (isRowBudgetExhausted()) {
-					break;
-				}
-
-				scan = this.scanRow(cache);
-				continue;
-			}
-
-			if (scan.phase === 'expire-roots') {
-				const expired = this.expireRoots(cache, now);
-				// The scan seeds only after every release of the cache is drained,
-				// so the paths of a root that expires in this scan can be collected
-				// in it once their grace has passed.
-				const drained = expired.hasMoreExpiredRoots
-					? undefined
-					: this.releases.drain(cache);
-				rootsExpired += expired.rootsExpired;
-				rootTargetsExpired += drained?.targetsReleased ?? 0;
-				// Report what the last step saw, not what any step saw: a later step
-				// can finish the roots an earlier one left behind.
-				hasMoreExpiredRoots =
-					expired.hasMoreExpiredRoots || drained?.hasMore === true;
-				this.updateScan(cache, {
-					allowEmptyCollection:
-						scan.allowEmptyCollection ||
-						expired.rootsExpired > 0 ||
-						this.cacheGraceManaged(cache),
-					...(!hasMoreExpiredRoots && { phase: 'expire-grace' })
-				});
-
-				if (isRowBudgetExhausted()) {
-					break;
-				}
-
-				scan = this.scanRow(cache);
-				continue;
-			}
-
-			if (scan.phase === 'expire-grace') {
-				const expired = this.expireGraceStep(cache, now);
-
-				// The seed phases need a cache without marks or frontier rows. A mark
-				// that a discarded scan left would stop this scan from following the
-				// marked path's references. The seed phases queue every root target
-				// and grace path again, so no frontier row is needed.
-				const isCleared =
-					!expired.hasMoreDeadlines && this.deleteScanStateStep(cache);
-
-				this.updateScan(cache, {
-					allowEmptyCollection:
-						scan.allowEmptyCollection || this.cacheGraceManaged(cache),
-					...(isCleared && { phase: 'roots' })
-				});
-
-				if (isRowBudgetExhausted()) {
-					break;
-				}
-
-				scan = this.scanRow(cache);
-				continue;
-			}
-
-			const { phase } = scan;
-			const seedSource = seedSources.find(
-				(candidate) => candidate.phase === phase
-			);
-
-			if (seedSource !== undefined) {
-				this.advanceSeed(cache, seedSource, scan);
-
-				if (isRowBudgetExhausted()) {
-					break;
-				}
-
-				scan = this.scanRow(cache);
-				continue;
-			}
-
-			if (scan.phase === 'mark') {
-				this.advanceMark(cache, scan);
-
-				if (isRowBudgetExhausted()) {
-					break;
-				}
-
-				scan = this.scanRow(cache);
-				continue;
-			}
-
-			// Preserve the collection cursor while following newly queued references.
-			if (this.hasQueuedPaths(cache)) {
-				this.updateScan(cache, { phase: 'mark' });
-
-				if (isRowBudgetExhausted()) {
-					break;
-				}
-
-				scan = this.scanRow(cache);
-				continue;
-			}
-
-			const collected = this.advanceCollect(cache, now, scan.cursor);
-			pathsCollected += collected.pathsCollected;
+			pathsCollected += this.advanceStoredPhase(cache, now, scan);
 
 			if (isRowBudgetExhausted()) {
 				break;
@@ -1595,12 +1992,49 @@ export class GarbageCollectionService {
 			scan = this.scanRow(cache);
 		}
 
-		return {
-			rootsExpired,
-			rootTargetsExpired,
-			pathsCollected,
-			hasMoreExpiredRoots
-		};
+		return pathsCollected;
+	}
+
+	private advanceStoredPhase(
+		cache: ResolvedCache,
+		now: IsoTimestamp,
+		scan: StoredScan
+	): number {
+		if (scan.phase === 'clear') {
+			if (this.deleteScanStateStep(cache)) {
+				this.#context.db
+					.delete(schema.garbageCollectionScans)
+					.where(eq(schema.garbageCollectionScans.cacheId, cache.id))
+					.run();
+			}
+
+			return 0;
+		}
+
+		const seedSource = seedSources.find(
+			(candidate) => candidate.phase === scan.phase
+		);
+
+		if (seedSource !== undefined) {
+			this.advanceSeed(cache, seedSource, scan);
+
+			return 0;
+		}
+
+		if (scan.phase === 'mark') {
+			this.advanceMark(cache, scan);
+
+			return 0;
+		}
+
+		// Preserve the collection cursor while following newly queued references.
+		if (this.hasQueuedPaths(cache)) {
+			this.updateScan(cache, { phase: 'mark' });
+
+			return 0;
+		}
+
+		return this.advanceCollect(cache, now, scan.cursor).pathsCollected;
 	}
 
 	private cacheGraceManaged(cache: ResolvedCache): boolean {

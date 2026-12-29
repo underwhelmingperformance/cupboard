@@ -286,6 +286,16 @@ async function recordSeedAndGuardSteps(): Promise<{
 	return { steps, lastMarkStep };
 }
 
+// Starts a scan of the default cache and stops it once its paths are seeded.
+// Later passes, whatever their budget, continue it in the resumable phases.
+async function startResumableScan(): Promise<void> {
+	await driveToCompletion(
+		oneUnitPass,
+		async () => (await scanPhase()) === 'mark',
+		maxPasses
+	);
+}
+
 // Runs cron passes until the tenant-wide collection finishes, and adds up the
 // rows of every pass.
 async function cronSweepCost(): Promise<PassCost> {
@@ -411,6 +421,50 @@ async function seedRealisticTenant(): Promise<void> {
 			sql.exec(insertDeletedCacheRow, name, pastInstant, pastInstant);
 		}
 	});
+}
+
+const layeredPaths = 350;
+const layerReferences = 5;
+
+function layeredPath(index: number): StorePathHash {
+	return syntheticStorePathHash(80_000 + index);
+}
+
+// One root target that reaches `layeredPaths` paths, each referring to up to
+// `layerReferences` others, and `unreachable` paths that nothing refers to.
+async function seedLayeredCache(unreachable: number): Promise<void> {
+	await runInDurableObject(currentServer(), (instance) => {
+		const { context } = instance;
+
+		for (let index = 0; index < layeredPaths; index += 1) {
+			const references = Array.from(
+				{ length: layerReferences },
+				(_unused, reference) => index * layerReferences + reference + 1
+			).filter((reference) => reference < layeredPaths);
+
+			insertNarInfo(context, layeredPath(index), 80_000 + index, {
+				edges: {
+					references: references.map((reference) => layeredPath(reference))
+				}
+			});
+		}
+
+		for (let index = 0; index < unreachable; index += 1) {
+			const position = layeredPaths + index;
+
+			insertNarInfo(context, layeredPath(position), 80_000 + position);
+		}
+
+		insertRoot(context, { name: 'channel', target: layeredPath(0) });
+	});
+}
+
+async function narInfoCount(): Promise<number> {
+	return runInDurableObject(
+		currentServer(),
+		(_instance, state) =>
+			state.storage.sql.exec(selectNarInfoPaths).toArray().length
+	);
 }
 
 async function uploadCount(): Promise<number> {
@@ -574,73 +628,90 @@ describe('garbage collection cost', () => {
 		}));
 
 	// A root target and four other paths list the same absent build inputs. A
-	// scan reads the cache's narinfo rows to find that the inputs are absent,
-	// and writes nothing for them. Each path's build inputs fit in one mark
-	// step, so the scan row's cursor is written as often in both scans.
-	it('writes no rows for build inputs that the cache does not have', async () =>
-		withoutAlarmArming(async () => {
-			const target = syntheticStorePathHash(20_000);
-			const present = [1, 2, 3, 4].map((index) =>
-				syntheticStorePathHash(20_000 + index)
-			);
-			const absent = Array.from(
-				{ length: phaseStepSize - present.length },
-				(_unused, index) => syntheticStorePathHash(30_000 + index)
-			);
+	// resumable scan looks each absent input up once, and a scan in memory looks
+	// up none, because it has read every path of the cache. Neither writes a row
+	// for them.
+	it.each([
+		{
+			mode: 'in memory',
+			presentOnly: { invocations: 1, rowsRead: 338, rowsWritten: 4 },
+			withAbsent: { invocations: 1, rowsRead: 338, rowsWritten: 4 }
+		},
+		{
+			mode: 'resumable',
+			presentOnly: { invocations: 1, rowsRead: 401, rowsWritten: 22 },
+			withAbsent: { invocations: 1, rowsRead: 897, rowsWritten: 22 }
+		}
+	])(
+		'writes no rows for build inputs that the cache does not have when it scans $mode',
+		async ({ mode, ...expected }) =>
+			withoutAlarmArming(async () => {
+				const target = syntheticStorePathHash(20_000);
+				const present = [1, 2, 3, 4].map((index) =>
+					syntheticStorePathHash(20_000 + index)
+				);
+				const absent = Array.from(
+					{ length: phaseStepSize - present.length },
+					(_unused, index) => syntheticStorePathHash(30_000 + index)
+				);
 
-			await initialise();
-			await runInDurableObject(currentServer(), (instance) => {
-				insertNarInfo(instance.context, target, 20_000, {
-					scope: defaultCache(),
-					edges: {
-						buildInputs: present
+				await initialise();
+				await runInDurableObject(currentServer(), (instance) => {
+					insertNarInfo(instance.context, target, 20_000, {
+						scope: defaultCache(),
+						edges: {
+							buildInputs: present
+						}
+					});
+					insertRoot(instance.context, { name: 'channel', target });
+
+					for (const [index, path] of present.entries()) {
+						insertNarInfo(instance.context, path, 20_001 + index);
 					}
 				});
-				insertRoot(instance.context, { name: 'channel', target });
+				await cronSweepCost();
 
-				for (const [index, path] of present.entries()) {
-					insertNarInfo(instance.context, path, 20_001 + index);
-				}
-			});
-			await cronSweepCost();
+				const scanWithAbsentInputs = async (
+					absentInputs: readonly StorePathHash[]
+				): Promise<PassCost> => {
+					await runInDurableObject(currentServer(), (instance, state) => {
+						const cacheId = resolvedCache(instance.context).id;
 
-			const scanWithAbsentInputs = async (
-				absentInputs: readonly StorePathHash[]
-			): Promise<PassCost> => {
-				await runInDurableObject(currentServer(), (instance, state) => {
-					const cacheId = resolvedCache(instance.context).id;
-
-					state.storage.sql.exec(
-						recordBuildInputs,
-						basenameList([...present, ...absentInputs]),
-						cacheId,
-						target
-					);
-
-					for (const path of present) {
 						state.storage.sql.exec(
 							recordBuildInputs,
-							basenameList(absentInputs),
+							basenameList([...present, ...absentInputs]),
 							cacheId,
-							path
+							target
 						);
+
+						for (const path of present) {
+							state.storage.sql.exec(
+								recordBuildInputs,
+								basenameList(absentInputs),
+								cacheId,
+								path
+							);
+						}
+
+						state.storage.sql.exec(markInputsChanged, cacheId);
+					});
+
+					if (mode === 'resumable') {
+						await startResumableScan();
 					}
 
-					state.storage.sql.exec(markInputsChanged, cacheId);
-				});
+					return cronSweepCost();
+				};
+				const presentOnly = await scanWithAbsentInputs([]);
+				const withAbsent = await scanWithAbsentInputs(absent);
 
-				return cronSweepCost();
-			};
-			const presentOnly = await scanWithAbsentInputs([]);
-			const withAbsent = await scanWithAbsentInputs(absent);
+				expect({ presentOnly, withAbsent }).toStrictEqual(expected);
+			})
+	);
 
-			expect({ presentOnly, withAbsent }).toStrictEqual({
-				presentOnly: { invocations: 1, rowsRead: 430, rowsWritten: 44 },
-				withAbsent: { invocations: 1, rowsRead: 4154, rowsWritten: 44 }
-			});
-		}));
-
-	it('writes the walk position once when a run of mark steps stops', async () =>
+	// Only the first path of the chain is in the stored frontier. The run that
+	// marks it discovers the others, and writes and deletes one mark for each.
+	it('writes only marks for the paths that a run of mark steps discovers', async () =>
 		withoutAlarmArming(async () => {
 			const chain = Array.from({ length: 100 }, (_unused, index) =>
 				syntheticStorePathHash(70_000 + index)
@@ -661,11 +732,12 @@ describe('garbage collection cost', () => {
 					target: syntheticStorePathHash(70_000)
 				});
 			});
+			await startResumableScan();
 
 			expect(await cronSweepCost()).toStrictEqual({
 				invocations: 1,
-				rowsRead: 2135,
-				rowsWritten: 614
+				rowsRead: 1912,
+				rowsWritten: 307
 			});
 		}));
 
@@ -723,6 +795,48 @@ describe('garbage collection cost', () => {
 			);
 		}));
 
+	// A scan in memory writes only the completion in `garbage_collection_input`
+	// when it deletes nothing. The resumable cases start with an empty budget,
+	// so the scan is stored, and measure it from the mark phase to its end.
+	it.each([
+		{
+			mode: 'in memory',
+			unreachable: 0,
+			cost: { invocations: 1, rowsRead: 1718, rowsWritten: 4 }
+		},
+		{
+			mode: 'in memory',
+			unreachable: 40,
+			cost: { invocations: 1, rowsRead: 3043, rowsWritten: 330 }
+		},
+		{
+			mode: 'resumable',
+			unreachable: 0,
+			cost: { invocations: 1, rowsRead: 5580, rowsWritten: 1059 }
+		},
+		{
+			mode: 'resumable',
+			unreachable: 40,
+			cost: { invocations: 1, rowsRead: 6947, rowsWritten: 1388 }
+		}
+	])(
+		'scans 350 reachable and $unreachable unreachable paths $mode',
+		async ({ mode, unreachable, cost }) =>
+			withoutAlarmArming(async () => {
+				await initialise();
+				await seedLayeredCache(unreachable);
+
+				if (mode === 'resumable') {
+					await startResumableScan();
+				}
+
+				expect({
+					cost: await cronSweepCost(),
+					paths: await narInfoCount()
+				}).toStrictEqual({ cost, paths: layeredPaths });
+			})
+	);
+
 	// The scan of the changed cache ends its invocation, and the next one
 	// skips the remaining caches.
 	it('scans only the cache that changed', async () =>
@@ -763,7 +877,7 @@ describe('garbage collection cost', () => {
 			const unchanged = { inputsChanged: false, scanCompletedAt: firstSweepAt };
 
 			expect({ cost, caches }).toStrictEqual({
-				cost: { invocations: 2, rowsRead: 8939, rowsWritten: 2137 },
+				cost: { invocations: 2, rowsRead: 2176, rowsWritten: 21 },
 				caches: {
 					isAddedPathKept: false,
 					completions: {
@@ -780,9 +894,9 @@ describe('garbage collection cost', () => {
 
 	// Every root target points at a path that the cache does not have, so the
 	// empty-cache guard ends the scan without collecting. Each step of the
-	// `roots` phase checks one page of seeds for narinfo rows. The step that
-	// ends the mark phase reads one row fewer than a step that marks a path,
-	// so it reads no seed.
+	// `roots` phase checks one page of seeds for narinfo rows. The last mark
+	// step marks the ten seeds that remain after two full pages, and the step
+	// that ends the mark phase reads no seed.
 	it('checks the seeds for narinfo rows one page at a time', async () =>
 		withoutAlarmArming(async () => {
 			await initialise();
@@ -806,8 +920,8 @@ describe('garbage collection cost', () => {
 				lastMarkStep: {
 					before: 'mark',
 					after: 'mark',
-					rowsRead: 300,
-					rowsWritten: 3
+					rowsRead: 369,
+					rowsWritten: 30
 				}
 			});
 		}));
