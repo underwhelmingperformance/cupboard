@@ -19,6 +19,16 @@ export async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
 	return bytesToHex(new Uint8Array(digest));
 }
 
+/**
+The MD5 of a string's UTF-8 bytes, in hexadecimal. R2 uses this value as the
+ETag of an object that a single put wrote. It is not a security digest.
+*/
+export async function md5Hex(value: string): Promise<string> {
+	const digest = await crypto.subtle.digest('MD5', textEncoder.encode(value));
+
+	return bytesToHex(new Uint8Array(digest));
+}
+
 const comparisonKey = crypto.subtle.importKey(
 	'raw',
 	textEncoder.encode('cupboard/constant-time-comparison/v1'),

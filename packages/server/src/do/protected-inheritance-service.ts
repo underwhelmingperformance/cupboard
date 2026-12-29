@@ -17,8 +17,6 @@ import { type SchemaWriter, type ServerContext } from './context.ts';
 import { type ReferencingCache } from './reuse-authority.ts';
 import { WorkSequenceService } from './work-sequence-service.ts';
 
-export const protectedSourcePageSize = 100;
-
 export function pendingAcceptedBeforeDeletion(): SQL {
 	const pending = schema.pendingUploads;
 	const deletion = schema.narInfoDeletions;
@@ -403,40 +401,6 @@ export class ProtectedInheritanceService {
 			generation,
 			cursor
 		);
-	}
-
-	nextSourceWithReferences(
-		cache: ResolvedCache,
-		storePathHash: StorePathHash,
-		narHash: NixSha256HashString,
-		generation: NarInfoGeneration,
-		cursor: InheritanceCursor
-	) {
-		for (let visited = 0; visited < protectedSourcePageSize; visited += 1) {
-			const source = this.nextSource(
-				cache,
-				storePathHash,
-				narHash,
-				generation,
-				cursor
-			);
-			if (source === undefined) {
-				return;
-			}
-			const upper =
-				source.cacheId === cache.id
-					? Math.min(source.generation, generation - 1)
-					: source.generation;
-			if (
-				source.scope !== undefined &&
-				(!source.queue.sourceReferenceComplete ||
-					source.queue.sourceReferenceGeneration < upper)
-			) {
-				return source;
-			}
-			this.advanceSource(cursor, source);
-		}
-		return this.nextSource(cache, storePathHash, narHash, generation, cursor);
 	}
 
 	isReferenceProtected(
