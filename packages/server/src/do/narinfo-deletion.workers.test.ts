@@ -58,6 +58,7 @@ import {
 	commitUpload,
 	currentServer,
 	defaultCache,
+	drivenDirectly,
 	fakeD1Database,
 	fileAttestationReference,
 	flakyD1,
@@ -277,11 +278,13 @@ function objectKey(storePathHash: StorePathHash) {
 }
 
 function buildAttestations(context: ServerContext): AttestationsService {
-	return new AttestationsService(
-		context,
-		new CacheRegistrationService(context),
-		new AttestationCasService(context),
-		new NarInfoObjectsService(context)
+	return drivenDirectly(
+		new AttestationsService(
+			context,
+			new CacheRegistrationService(context),
+			new AttestationCasService(context),
+			new NarInfoObjectsService(context)
+		)
 	);
 }
 

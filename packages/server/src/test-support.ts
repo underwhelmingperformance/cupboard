@@ -4355,12 +4355,14 @@ export async function drainAttestationInheritance(
 	await runInDurableObject(server, async (instance) => {
 		const context = instance.context;
 
-		await new AttestationsService(
+		const service = new AttestationsService(
 			context,
 			new CacheRegistrationService(context),
 			new AttestationCasService(context),
 			new NarInfoObjectsService(context)
-		).drainInheritanceQueue(rootLogger());
+		);
+
+		await asOneInvocation(() => service.drainInheritanceQueue(rootLogger()));
 	});
 }
 

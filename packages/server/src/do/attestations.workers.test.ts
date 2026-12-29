@@ -75,6 +75,7 @@ import {
 import { runReaperDemote } from '../routing/scheduled.ts';
 import { fixtureTenant } from '../routing/tenant-routing.test-support.ts';
 import {
+	asOneInvocation,
 	attestationReferenceRows,
 	authorisedWorkerFetch,
 	cacheScopedPath,
@@ -85,6 +86,7 @@ import {
 	commitUploadViaWorker,
 	currentCasObjectKey,
 	currentNarObjectKey,
+	drivenDirectly,
 	fakeD1Database,
 	fileAttestationReference,
 	fixtureReaderAuthorization,
@@ -118,6 +120,7 @@ import {
 	testPushId,
 	testPushIdFor,
 	testServerFor,
+	underOneUnitOfWork,
 	uploadMetadata,
 	uploadPathNegotiation,
 	verifiableNar
@@ -170,6 +173,18 @@ const predicateType = 'https://slsa.dev/provenance/v1';
 const defaultCacheScope: CacheScope = { kind: 'default' };
 const inheritanceCursorWrite =
 	'update "attestation_inheritance" set "source_end_cache_id"';
+
+// Pays for the clock read, one source page, one bundle and the list update. The
+// drain then has too few subrequests left to read another source.
+const oneBundlePassSubrequests =
+	1 +
+	inheritanceLookupSubrequests +
+	inheritedBundleSubrequests +
+	inheritanceListSubrequests;
+
+function casHeadCount(calls: readonly (readonly [string])[]): number {
+	return calls.filter(([key]) => key.startsWith('cas/')).length;
+}
 
 async function casIncarnation(digest: Sha256HexDigest): Promise<number> {
 	const row = await drizzleD1(env.CUPBOARD_DB, { schema: d1Schema })
@@ -889,12 +904,19 @@ describe('attestation attach and reads', () => {
 			}).toStrictEqual({
 				cursors: [
 					...Array.from({ length: 390 }, (_, index) => ({
-						result: 'budget-exhausted-after-progress',
+						result: 'budget-exhausted',
 						digest: sha256HexDigestSchema.parse(
 							((index + 1) * 64).toString(16).padStart(64, '0')
 						)
 					})),
-					{ result: 'complete', digest: undefined }
+					// The drain deletes the queue row of a completed path, so the
+					// last attempt does not save its cursor.
+					{
+						result: 'complete',
+						digest: sha256HexDigestSchema.parse(
+							(390 * 64).toString(16).padStart(64, '0')
+						)
+					}
 				],
 				budgets: Array.from({ length: 391 }, () => ({
 					subrequests:
@@ -1134,12 +1156,7 @@ describe('attestation attach and reads', () => {
 			})
 		);
 
-		// The page query runs once for the source's reference generation and
-		// once more in the batch that finds no later generation.
-		expect(plans).toStrictEqual([
-			{ searchesPathIndex: true, scans: 0 },
-			{ searchesPathIndex: true, scans: 0 }
-		]);
+		expect(plans).toStrictEqual([{ searchesPathIndex: true, scans: 0 }]);
 	});
 
 	it('counts only the sources that the destination lacks against its subrequests', async () => {
@@ -1217,7 +1234,7 @@ describe('attestation attach and reads', () => {
 						)
 				);
 
-				return { result, heads: heads.mock.calls.length };
+				return { result, heads: casHeadCount(heads.mock.calls) };
 			} finally {
 				heads.mockRestore();
 			}
@@ -1275,7 +1292,7 @@ describe('attestation attach and reads', () => {
 				}
 			);
 
-			expect({ result, heads: heads.mock.calls.length }).toStrictEqual({
+			expect({ result, heads: casHeadCount(heads.mock.calls) }).toStrictEqual({
 				result: 'complete',
 				heads: 0
 			});
@@ -1506,8 +1523,8 @@ describe('attestation attach and reads', () => {
 					method: 'attestation-inheritance',
 					durationMs: 'number',
 					...noCost,
-					rowsRead: 222,
-					rowsWritten: 22,
+					rowsRead: 216,
+					rowsWritten: 16,
 					d1Calls: 13,
 					d1RowsRead: 101,
 					d1RowsWritten: 18,
@@ -1555,8 +1572,8 @@ describe('attestation attach and reads', () => {
 		}).toStrictEqual({
 			cost: {
 				...noCost,
-				rowsRead: 92,
-				rowsWritten: 9,
+				rowsRead: 90,
+				rowsWritten: 7,
 				d1Calls: 7,
 				d1RowsRead: 64,
 				d1RowsWritten: 12,
@@ -1566,6 +1583,178 @@ describe('attestation attach and reads', () => {
 			},
 			queued: []
 		});
+	});
+
+	it.each([
+		{
+			state: 'no cache has a bundle',
+			attached: 'none',
+			cost: {
+				rowsRead: 114,
+				rowsWritten: 4,
+				d1Calls: 6,
+				d1RowsRead: 10,
+				d1CallsWithoutRows: 1
+			}
+		},
+		{
+			state: 'every source has the bundle',
+			attached: 'sources',
+			cost: {
+				rowsRead: 142,
+				rowsWritten: 6,
+				d1Calls: 9,
+				d1RowsRead: 77,
+				d1RowsWritten: 6,
+				d1CallsWithoutRows: 2,
+				r2Head: 1,
+				r2Put: 1
+			}
+		},
+		{
+			state: 'the destination already has the bundle',
+			attached: 'sources-and-destination',
+			cost: {
+				rowsRead: 125,
+				rowsWritten: 4,
+				d1Calls: 7,
+				d1RowsRead: 53,
+				d1CallsWithoutRows: 2,
+				r2Head: 1
+			}
+		}
+	] as const)(
+		'inherits a path that five public caches have in one pass when $state',
+		async ({ attached, cost }) => {
+			const { token, sources, destination, metadata, nar } =
+				await pathInPublicCaches('five-public-sources', 5);
+			const bundle = sigstoreBundleBytes(narDigestHex(metadata.narHash));
+			if (attached !== 'none') {
+				for (const source of sources) {
+					await attachBundle(token, metadata.storePathHash, bundle, source);
+				}
+			}
+			await pushPathThroughTenant(
+				fixtureTenant,
+				token,
+				metadata,
+				nar,
+				destination
+			);
+			if (attached === 'sources-and-destination') {
+				await attachBundle(token, metadata.storePathHash, bundle, destination);
+			}
+
+			const drained = await drainInheritanceToCompletion(1);
+			const list = await readFetch(
+				`/cache/${destination.name}/attestations/${metadata.storePathHash}`
+			);
+
+			expect({ drained, listStatus: list.status }).toStrictEqual({
+				drained: { passes: 1, cost: { ...noCost, ...cost } },
+				listStatus: attached === 'none' ? StatusCodes.NOT_FOUND : StatusCodes.OK
+			});
+		}
+	);
+
+	it('continues at the next source when the row budget ends a pass', async () => {
+		const { digests } = await reusedPathWithTwoSources('row-budget');
+
+		const { passes } = await drainInheritanceToCompletion(
+			1,
+			underOneUnitOfWork
+		);
+		const references = await attestationReferenceRows();
+
+		// Each source takes one pass. The last pass finds that the destination
+		// itself is not a source.
+		expect({
+			passes,
+			inherited: references
+				.filter((row) =>
+					isSameCacheScope(row.cache, namedCache('row-budget-destination'))
+				)
+				.map((row) => row.digest)
+				.toSorted(byCodeUnit)
+		}).toStrictEqual({
+			passes: 3,
+			inherited: digests.toSorted(byCodeUnit)
+		});
+	});
+
+	it('drains the next due path after a path reaches the bundle limit', async () => {
+		const { token, destination, metadata } =
+			await reusedPathWithSourceBundle('bundle-limit-turn');
+		await env.CUPBOARD_DB.prepare(
+			`WITH RECURSIVE source(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM source WHERE n < 64) INSERT INTO attestation_ref_storage (tenant, cache_kind, store_path_hash, generation, predicate_type, digest) SELECT ?, 'default', ?, 0, ?, printf('%064x', n) FROM source`
+		)
+			.bind(fixtureTenant, metadata.storePathHash, predicateType)
+			.run();
+		const nar = await verifiableNar('bundle-limit-next');
+		const next = uploadMetadata({
+			storePathHash: uniqueStorePathHash(),
+			narHash: nar.narHash,
+			narSize: nar.narSize,
+			fileHash: nar.fileHash,
+			fileSize: nar.narBytes.byteLength
+		});
+		await pushPathThroughTenant(fixtureTenant, token, next, nar, destination);
+
+		await drainInheritance();
+
+		expect(await queuedInheritances()).toStrictEqual([
+			{ storePathHash: metadata.storePathHash, attempts: 0 }
+		]);
+	});
+
+	it('saves the cursor after every 16 source pages without a new bundle', async () => {
+		const { token, destination, metadata, nar } = await pathInPublicCaches(
+			'cursor-interval',
+			1
+		);
+		await addDeletedPublicSources(metadata, 40);
+		await pushPathThroughTenant(
+			fixtureTenant,
+			token,
+			metadata,
+			nar,
+			destination
+		);
+		const batch = env.CUPBOARD_DB.batch.bind(env.CUPBOARD_DB);
+		const savedPositions: number[] = [];
+
+		await runInDurableObject(fixtureWorkerServer(), async (instance) => {
+			const reading = vi
+				.spyOn(env.CUPBOARD_DB, 'batch')
+				.mockImplementation((statements) => {
+					const queued = instance.context.db
+						.select({
+							sourceCacheId: schema.attestationInheritances.sourceCacheId
+						})
+						.from(schema.attestationInheritances)
+						.get();
+					savedPositions.push(queued?.sourceCacheId ?? -1);
+
+					return batch(statements);
+				});
+
+			try {
+				await attestationsFor(instance.context).drainInheritanceQueue(
+					rootLogger()
+				);
+			} finally {
+				reading.mockRestore();
+			}
+		});
+
+		// The default cache and the 40 deleted sources take one page each.
+		expect({
+			pagesPerPosition: Map.groupBy(savedPositions, (position) => position)
+				.values()
+				.map((pages) => pages.length)
+				.toArray(),
+			queued: await queuedInheritances()
+		}).toStrictEqual({ pagesPerPosition: [16, 16, 9], queued: [] });
 	});
 
 	it('inherits for the committed path, not for the identity in a batch entry', async () => {
@@ -2228,6 +2417,55 @@ describe('attestation attach and reads', () => {
 		});
 	});
 
+	it('adds a bundle that an interrupted attempt referenced to a list that already exists', async () => {
+		const { token, destination, metadata, digest } =
+			await reusedPathWithSourceBundle('interrupted-with-list');
+		const ownBundle = sigstoreBundleBytes(
+			narDigestHex(metadata.narHash),
+			buildOriginPredicateType
+		);
+		const ownDigest = sha256HexDigestSchema.parse(
+			await sha256HexBytes(ownBundle)
+		);
+		await attachBundle(token, metadata.storePathHash, ownBundle, destination);
+		const incarnation = await casIncarnation(digest);
+		await runInDurableObject(fixtureWorkerServer(), (instance) =>
+			new AttestationCasService(instance.context).reserveReferenceAndCharge(
+				{
+					cache: destination,
+					storePathHash: metadata.storePathHash,
+					generation: narInfoGenerationSchema.parse(0),
+					predicateType: predicateTypeSchema.parse(predicateType),
+					digest
+				},
+				1,
+				incarnation
+			)
+		);
+		const listed = async () => {
+			const list = await readFetch(
+				`/cache/${destination.name}/attestations/${metadata.storePathHash}`
+			);
+
+			return attestationListSchema
+				.parse(await list.json())
+				.attestations.map((attestation) => attestation.digest);
+		};
+		const listedBeforeDrain = await listed();
+
+		await drainInheritance();
+
+		expect({
+			listedBeforeDrain,
+			queued: await queuedInheritances(),
+			listed: await listed()
+		}).toStrictEqual({
+			listedBeforeDrain: [ownDigest],
+			queued: [],
+			listed: [ownDigest, digest]
+		});
+	});
+
 	it('writes the list on a retry after the source of an inherited bundle is gone', async () => {
 		const { destination, metadata, digest } = await reusedPathWithSourceBundle(
 			'list-without-source'
@@ -2840,26 +3078,10 @@ describe('attestation attach and reads', () => {
 	it('inherits a lower-sorting bundle from a later protected source page', async () => {
 		const { token, destination, metadata, digest } =
 			await reusedPathWithSourceBundle('source-pages', 'private');
+		await addDeletedPublicSources(metadata, 99);
 		const destinationCacheId = await runInDurableObject(
 			fixtureWorkerServer(),
-			(instance, state) => {
-				state.storage.sql.exec(
-					`WITH RECURSIVE rows(value) AS (VALUES(1) UNION ALL SELECT value + 1 FROM rows WHERE value < 99)
-			INSERT INTO cache_identity(kind, name, access, priority, created_at) SELECT 'named', printf('source-page-padding-%d', value), 'public', 40, ? FROM rows`,
-					isoTimestamp(new Date())
-				);
-				const sequence = new WorkSequenceService(instance.context.db).current();
-				state.storage.sql.exec(
-					`INSERT INTO narinfo_deletion(cache_id, store_path_hash, nar_hash, generation, created_at, explicit, protection_cutoff, protection_captured_at)
-			SELECT id, ?, ?, 0, ?, 1, ?, ? FROM cache_identity WHERE name LIKE 'source-page-padding-%'`,
-					metadata.storePathHash,
-					metadata.narHash,
-					isoTimestamp(new Date()),
-					sequence,
-					isoTimestamp(new Date())
-				);
-				return resolvedCache(instance.context, destination).id;
-			}
+			(instance) => resolvedCache(instance.context, destination).id
 		);
 		const laterSource = namedCache('later-page-source');
 		await putWorkerTestCache(token, laterSource);
@@ -2886,7 +3108,7 @@ describe('attestation attach and reads', () => {
 				internalOrigin
 			)
 		);
-		await drainInheritance();
+		await drainInheritance(oneBundlePassSubrequests);
 		const firstPage = await runInDurableObject(
 			fixtureWorkerServer(),
 			(instance) => {
@@ -3700,7 +3922,7 @@ describe('attestation attach and reads', () => {
 			delaysMs: [
 				60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, 3_600_000
 			],
-			rowsWritten: 37
+			rowsWritten: 36
 		});
 	});
 
@@ -3808,7 +4030,7 @@ describe('attestation attach and reads', () => {
 		const { digests } = await reusedPathWithTwoSources('cohort-pause');
 		await deferAt(digests[0], { attempts: 2, deferrals: 3 });
 
-		await drainInheritance();
+		await drainInheritance(oneBundlePassSubrequests);
 
 		expect(await queuedRetryCounts()).toStrictEqual([
 			{ attempts: 2, deferrals: 0 }
@@ -3843,8 +4065,8 @@ describe('attestation attach and reads', () => {
 	});
 
 	// A slice of five subrequests pays for the clock read and the page of the
-	// first scoped cohort. The three left are fewer than the five that a bundle
-	// and the list write need, so the attempt returns `budget-exhausted` at that
+	// first scoped cohort. The three left are fewer than the six that a bundle
+	// and the list update need, so the attempt returns `budget-exhausted` at that
 	// cohort.
 	it.each<{
 		readonly outcome: string;
@@ -5663,12 +5885,14 @@ function attestationsFor(
 	context: ServerContext,
 	now?: () => number
 ): AttestationsService {
-	return new AttestationsService(
-		context,
-		new CacheRegistrationService(context),
-		new AttestationCasService(context),
-		new NarInfoObjectsService(context),
-		now
+	return drivenDirectly(
+		new AttestationsService(
+			context,
+			new CacheRegistrationService(context),
+			new AttestationCasService(context),
+			new NarInfoObjectsService(context),
+			now
+		)
 	);
 }
 
@@ -5690,10 +5914,17 @@ async function flushDeletionQueue(): Promise<number> {
 	);
 }
 
-// Runs one drain of the inheritance queue, as the maintenance alarm does.
-async function drainInheritance(): Promise<MaintenanceProgress> {
+// Runs one drain of the inheritance queue, as the maintenance alarm does. The
+// drain can make at most `subrequests` D1 and R2 calls.
+async function drainInheritance(
+	subrequests: number = workersInvocationAllowances.free.subrequests
+): Promise<MaintenanceProgress> {
 	const outcome = await runInDurableObject(fixtureWorkerServer(), (instance) =>
-		attestationsFor(instance.context).drainInheritanceQueue(rootLogger())
+		withSubrequestSlice(
+			() =>
+				attestationsFor(instance.context).drainInheritanceQueue(rootLogger()),
+			{ subrequests, reserve: 0 }
+		)
 	);
 
 	return outcome.progress;
@@ -5741,6 +5972,108 @@ async function drainInheritanceCost(
 	);
 
 	return cost;
+}
+
+// Drains the inheritance queue until `paths` paths have left it. Each pass runs
+// one second after the previous one, so a path that a pass put back is due.
+async function drainInheritanceToCompletion(
+	paths: number,
+	drain: <T>(body: () => T) => T = asOneInvocation
+): Promise<{
+	readonly passes: number;
+	readonly cost: OperationCostRecord;
+}> {
+	const clock = { nowMs: Date.now() };
+	let passes = 0;
+	let cost: OperationCostRecord = noCost;
+
+	await runInDurableObject(fixtureWorkerServer(), (instance) =>
+		withOperationCost(
+			'test-measurement',
+			async () => {
+				const service = attestationsFor(instance.context, () => clock.nowMs);
+				let remaining = paths;
+
+				while (remaining > 0) {
+					const outcome = await drain(() =>
+						service.drainInheritanceQueue(rootLogger())
+					);
+					passes += 1;
+					remaining -= outcome.dequeued.length;
+					clock.nowMs += 1000;
+				}
+			},
+			(recorded) => {
+				cost = recorded;
+			}
+		)
+	);
+
+	return { passes, cost };
+}
+
+// Adds `count` public caches that have deleted the path and still protect it as
+// an inheritance source. No D1 row refers to their copies, so inheritance reads
+// one page for each cache and finds no bundle.
+async function addDeletedPublicSources(
+	metadata: ReturnType<typeof uploadMetadata>,
+	count: number
+): Promise<void> {
+	await runInDurableObject(fixtureWorkerServer(), (instance, state) => {
+		state.storage.sql.exec(
+			`WITH RECURSIVE rows(value) AS (VALUES(1) UNION ALL SELECT value + 1 FROM rows WHERE value < ?)
+			INSERT INTO cache_identity(kind, name, access, priority, created_at) SELECT 'named', printf('source-page-padding-%d', value), 'public', 40, ? FROM rows`,
+			count,
+			isoTimestamp(new Date())
+		);
+		const sequence = new WorkSequenceService(instance.context.db).current();
+		state.storage.sql.exec(
+			`INSERT INTO narinfo_deletion(cache_id, store_path_hash, nar_hash, generation, created_at, explicit, protection_cutoff, protection_captured_at)
+			SELECT id, ?, ?, 0, ?, 1, ?, ? FROM cache_identity WHERE name LIKE 'source-page-padding-%'`,
+			metadata.storePathHash,
+			metadata.narHash,
+			isoTimestamp(new Date()),
+			sequence,
+			isoTimestamp(new Date())
+		);
+	});
+}
+
+// Publishes a path to the default cache and to named public caches, `count`
+// caches in total, and creates a public destination cache without the path.
+async function pathInPublicCaches(
+	name: string,
+	count: number
+): Promise<{
+	readonly token: string;
+	readonly sources: readonly CacheScope[];
+	readonly destination: Extract<CacheScope, { kind: 'named' }>;
+	readonly metadata: ReturnType<typeof uploadMetadata>;
+	readonly nar: Awaited<ReturnType<typeof verifiableNar>>;
+}> {
+	const token = await initialiseViaWorker();
+	const named = Array.from({ length: count - 1 }, (_, index) =>
+		namedCache(`${name}-${String(index + 1)}`)
+	);
+	const destination = namedCache(`${name}-destination`);
+	for (const cache of [...named, destination]) {
+		await putWorkerTestCache(token, cache);
+	}
+	const nar = await verifiableNar(name);
+	const metadata = uploadMetadata({
+		storePathHash: uniqueStorePathHash(),
+		narHash: nar.narHash,
+		narSize: nar.narSize,
+		fileHash: nar.fileHash,
+		fileSize: nar.narBytes.byteLength
+	});
+	const sources = [defaultCacheScope, ...named];
+	for (const source of sources) {
+		await pushPathThroughTenant(fixtureTenant, token, metadata, nar, source);
+	}
+	await drainInheritanceToCompletion(sources.length);
+
+	return { token, sources, destination, metadata, nar };
 }
 
 function deletionQueueFor(context: ServerContext): DeletionQueueService {
