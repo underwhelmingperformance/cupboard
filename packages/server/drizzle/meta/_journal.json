@@ -666,6 +666,13 @@
 			"when": 1796227371265,
 			"tag": "0094_github_webhook_deliveries",
 			"breakpoints": true
+		},
+		{
+			"idx": 95,
+			"version": "6",
+			"when": 1798567321555,
+			"tag": "0095_prune_write_indexes",
+			"breakpoints": true
 		}
 	]
 }

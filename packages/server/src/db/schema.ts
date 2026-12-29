@@ -608,16 +608,12 @@ export const pendingUploads = sqliteTable(
 			.where(
 				sql`${table.verdict} IS NULL OR ${table.verdict} = 'servable' OR ${table.verdict} = 'mismatch' OR ${table.verdict} = 'over-quota'`
 			),
-		index('pending_upload_verdict_idx').on(table.verdict),
-		index('pending_upload_settle_retry_after_idx')
-			.on(table.settleRetryAfter)
+		index('pending_upload_verdict_idx')
+			.on(table.verdict)
 			.where(
 				sql`${table.verdict} = 'pending' OR ${table.verdict} = 'committing'`
 			),
 		index('pending_upload_r2_key_idx').on(table.r2Key),
-		index('pending_upload_recorded_verdict_idx')
-			.on(table.id)
-			.where(sql`${table.recordedVerdictJson} IS NOT NULL`),
 		index('pending_upload_recorded_retry_idx')
 			.on(sql`COALESCE(${table.settleRetryAfter}, '')`, table.id)
 			.where(
@@ -709,22 +705,9 @@ export const narInfoDeletions = sqliteTable(
 		primaryKey({
 			columns: [table.cacheId, table.storePathHash, table.generation]
 		}),
-		index('narinfo_deletion_reference_cutoff_idx').on(
-			table.storePathHash,
-			table.cacheId,
-			table.explicit,
-			table.generation
-		),
 		index('narinfo_deletion_inheritance_source_idx').on(
 			table.storePathHash,
 			table.narHash,
-			table.cacheId,
-			table.generation
-		),
-		index('narinfo_deletion_path_nar_idx').on(
-			table.storePathHash,
-			table.narHash,
-			table.explicit,
 			table.cacheId,
 			table.generation
 		)

@@ -2287,7 +2287,7 @@ describe('narinfo deletion queue', () => {
 			pages: 25_001,
 			maxRead: 11,
 			maxWrite: 1,
-			capture: { rowsRead: 2, rowsWritten: 3 },
+			capture: { rowsRead: 2, rowsWritten: 1 },
 			transfer: { rowsRead: 5, rowsWritten: 6 },
 			release: { rowsRead: 1, rowsWritten: 1 },
 			retire: { rowsRead: 4, rowsWritten: 1 }
