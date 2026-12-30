@@ -37,10 +37,11 @@ import {
 	waitForAbortableChildProcess
 } from '@cupboard/shared/child-process';
 import { withCleanups } from '@cupboard/shared/cleanup';
+import { workflowCommands } from '@cupboard/shared/github-actions';
 import type { Command } from 'commander';
 import { z } from 'zod';
 
-import { sourceServedPaths, tenantBaseCache } from '../base-cache.ts';
+import { baseCacheServedLookup, tenantBaseCache } from '../base-cache.ts';
 import { HookFailureDetector } from '../build-paths/hook-failure.ts';
 import {
 	createJobRoots,
@@ -629,7 +630,11 @@ function baseServedLookup(
 	value: string | undefined,
 	tenantUrl: URL | undefined,
 	publish: 'none' | 'outputs' | 'built' | 'closure',
-	fetcher: typeof fetch | undefined
+	options: {
+		readonly environment: Environment;
+		readonly fetcher?: typeof fetch;
+		readonly signal?: AbortSignal;
+	}
 ): ServedPathsLookup | undefined {
 	if (tenantUrl === undefined) {
 		if (provided(value) !== undefined) {
@@ -642,11 +647,16 @@ function baseServedLookup(
 
 	return baseCache === undefined
 		? undefined
-		: (paths) =>
-				sourceServedPaths(baseCache, paths, {
-					accessKey: '',
-					...(fetcher !== undefined && { fetcher })
-				});
+		: baseCacheServedLookup(baseCache, {
+				accessKey: '',
+				...(options.fetcher !== undefined && { fetcher: options.fetcher }),
+				...(options.signal !== undefined && { signal: options.signal }),
+				onWarning: (message) => {
+					workflowCommands({ environment: options.environment }).warning(
+						message
+					);
+				}
+			});
 }
 
 export async function buildAction(
@@ -677,12 +687,13 @@ export async function buildAction(
 		publicationUrl === undefined
 			? undefined
 			: parseTenantCacheUrl(new URL(publicationUrl)).tenantUrl;
-	const baseServed = baseServedLookup(
-		options.baseCache,
-		tenantUrl,
-		publish,
-		dependencies.fetcher
-	);
+	const baseServed = baseServedLookup(options.baseCache, tenantUrl, publish, {
+		environment,
+		...(dependencies.fetcher !== undefined && {
+			fetcher: dependencies.fetcher
+		}),
+		...(dependencies.signal !== undefined && { signal: dependencies.signal })
+	});
 	const installablesFile = provided(options.installablesFile);
 	if (installablesFile !== undefined) {
 		const contents = await readFile(path.resolve(installablesFile), 'utf8');

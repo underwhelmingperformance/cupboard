@@ -7006,6 +7006,7 @@ if (args.includes('--help')) {
 		the base cache reports them as available.
 		*/
 		readonly baseServed?: readonly StorePathString[];
+		readonly baseStatus?: number;
 		readonly dependencyPass?: Record<string, unknown>;
 		readonly metadata?: ReadonlyMap<string, string>;
 	}
@@ -7569,6 +7570,11 @@ if (args.includes('--help')) {
 						const requestUrl = request.url;
 
 						if (requestUrl === `${url}/api/v1/missing-paths`) {
+							if (flowPlan.baseStatus !== undefined) {
+								return new Response('forbidden', {
+									status: flowPlan.baseStatus
+								});
+							}
 							const { storePathHashes } = z
 								.object({ storePathHashes: z.array(z.string()) })
 								.parse(await request.json());
@@ -8433,6 +8439,41 @@ if (args.includes('--help')) {
 				error: undefined,
 				left: { leftUpstream: [leftUpstreamPath, libraryBuiltPath] },
 				targets: []
+			});
+		});
+
+		it('publishes remote store outputs and warns when the base cache returns 403', async () => {
+			const run = await runPublicationFlow(
+				{
+					...baseOptions(),
+					store: 'ssh-ng://builder',
+					publish: 'outputs',
+					cache: 'pr-1',
+					baseCache: url,
+					cohortJson: remotelyQueryableCohortJson()
+				},
+				{
+					results: [remoteResult('substituted')],
+					flowPlan: {
+						attachOnly: [],
+						baseStatus: 403,
+						planCohortOptions: ['--base-cache']
+					}
+				}
+			);
+
+			expect({
+				error: run.actionError,
+				targets: await readPathManifest(
+					path.join(directory, 'cupboard-cohort-target-paths.txt')
+				),
+				warned: run.warnings.some((line) =>
+					line.includes(`Could not check the base cache ${url}`)
+				)
+			}).toStrictEqual({
+				error: undefined,
+				targets: [libraryBuiltPath],
+				warned: true
 			});
 		});
 	});

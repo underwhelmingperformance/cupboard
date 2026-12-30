@@ -1,3 +1,4 @@
+import { type ServedPathsLookup } from '@cupboard/nix';
 import { parseTenantCacheUrl } from '@cupboard/nix-store/cache-url';
 import { type StorePathString } from '@cupboard/nix-store/scalars';
 import { canonicalHref } from '@cupboard/nix-store/url';
@@ -126,4 +127,44 @@ export async function sourceServedPaths(
 		}
 		throw error;
 	}
+}
+
+/**
+Builds a {@link ServedPathsLookup} for a base cache. Non-cancellation failures
+log a warning and return an empty set so the affected paths are published.
+*/
+export function baseCacheServedLookup(
+	baseCache: string,
+	options: {
+		readonly accessKey: AccessKeySecret | '';
+		readonly fetcher?: typeof fetch;
+		readonly signal?: AbortSignal;
+		readonly onWarning: (message: string) => void;
+	}
+): ServedPathsLookup {
+	return async (paths) => {
+		options.signal?.throwIfAborted();
+
+		let served: ReadonlySet<StorePathString>;
+		try {
+			served = await sourceServedPaths(baseCache, paths, {
+				accessKey: options.accessKey,
+				...(options.fetcher !== undefined && { fetcher: options.fetcher })
+			});
+		} catch (error) {
+			if (options.signal?.aborted === true) {
+				throw error;
+			}
+
+			const detail = error instanceof Error ? error.message : String(error);
+			options.onWarning(
+				`Could not check the base cache ${baseCache}; publishing the affected paths (${detail}).`
+			);
+			return new Set();
+		}
+
+		options.signal?.throwIfAborted();
+
+		return served;
+	};
 }

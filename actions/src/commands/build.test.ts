@@ -2471,6 +2471,82 @@ describe('built publication observation', () => {
 		}).toStrictEqual({ published: `${app}\n`, looked: [[]] });
 	});
 
+	it('publishes affected paths and warns when the base cache returns 403', async () => {
+		const directory = await mkdtemp(path.join(tmpdir(), 'cupboard-base-403-'));
+		temporaryDirectories.push(directory);
+		const base = 'https://cache.example/t/acme';
+		const stdout: string[] = [];
+		const canWriteStdout = vi
+			.spyOn(process.stdout, 'write')
+			.mockImplementation((chunk) => {
+				stdout.push(
+					typeof chunk === 'string'
+						? chunk
+						: Buffer.from(chunk).toString('utf8')
+				);
+				return true;
+			});
+
+		try {
+			await buildAction(
+				{
+					installables: ['.#app', '.#library'],
+					publish: 'outputs',
+					publicationUrl: base,
+					baseCache: base
+				},
+				{
+					environment: { RUNNER_TEMP: directory, GITHUB_ACTIONS: 'true' },
+					dependencies: {
+						nix: {
+							queryPathInfo: (storePath) =>
+								Promise.resolve(
+									pathInfo(storePathSchema.parse(storePath), `${storePath}.drv`)
+								)
+						},
+						protection: { directory, protect: () => Promise.resolve() },
+						createObservation: () =>
+							Promise.resolve({
+								environment: {},
+								events: [],
+								flush: () => Promise.resolve(),
+								close: () => Promise.resolve()
+							}),
+						runNix: ({ arguments: arguments_ }) =>
+							Promise.resolve({
+								status: 0,
+								stdout: arguments_.includes('--dry-run')
+									? JSON.stringify([
+											{ drvPath: `${app}.drv`, outputs: { out: app } },
+											{ drvPath: `${library}.drv`, outputs: { out: library } }
+										])
+									: `${app}\n${library}\n`
+							}),
+						fetcher: () =>
+							Promise.resolve(new Response('forbidden', { status: 403 }))
+					}
+				}
+			);
+		} finally {
+			canWriteStdout.mockRestore();
+		}
+
+		expect({
+			published: await readFile(
+				path.join(directory, 'cupboard-publish-paths.txt'),
+				'utf8'
+			),
+			warned: stdout.some(
+				(line) =>
+					line.includes('::warning::') &&
+					line.includes(`Could not check the base cache ${base}`)
+			)
+		}).toStrictEqual({
+			published: `${app}\n${library}\n`,
+			warned: true
+		});
+	});
+
 	it.each([false, true])(
 		'protects copied requested survivors before retry backoff (pre-existing: %s)',
 		async (isPreExisting) => {
