@@ -35,11 +35,11 @@ jobs:
       matrix:
         include:
           - system: x86_64-linux
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
           - system: aarch64-linux
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
           - system: aarch64-darwin
-            runner: macos-15
+            runner: macos-26
     env:
       NIX_SYSTEM: ${{ matrix.system }}
       CUPBOARD_NIX_INSTALLER_TRIAL: '1'
@@ -162,6 +162,8 @@ jobs:
 
   production:
     name: Production installer (${{ matrix.system }})
+    needs: [trial]
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -169,11 +171,11 @@ jobs:
       matrix:
         include:
           - system: x86_64-linux
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
           - system: aarch64-linux
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
           - system: aarch64-darwin
-            runner: macos-15
+            runner: macos-26
     env:
       NIX_SYSTEM: ${{ matrix.system }}
       CUPBOARD_NIX_INSTALLER_TRIAL: '1'

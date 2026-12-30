@@ -160,6 +160,8 @@ const strategySchema = z.object({
 	matrix: matrixSchema
 });
 const jobSchema = z.looseObject({
+	if: z.string().optional(),
+	needs: z.array(z.string()).optional(),
 	strategy: strategySchema,
 	steps: z.array(stepSchema)
 });
@@ -218,9 +220,9 @@ it('trials the pinned NixOS installer independently of the production installer'
 			.map(({ name, if: condition }) => ({ name, condition }))
 	}).toStrictEqual({
 		matrix: [
-			{ system: 'x86_64-linux', runner: 'ubuntu-24.04' },
-			{ system: 'aarch64-linux', runner: 'ubuntu-24.04-arm' },
-			{ system: 'aarch64-darwin', runner: 'macos-15' }
+			{ system: 'x86_64-linux', runner: 'ubuntu-26.04' },
+			{ system: 'aarch64-linux', runner: 'ubuntu-26.04-arm' },
+			{ system: 'aarch64-darwin', runner: 'macos-26' }
 		],
 		failFast: false,
 		installer: {
@@ -269,6 +271,8 @@ it('exercises the production prepare action before testing the production store'
 	);
 	expect({
 		matrix: production.strategy.matrix.include,
+		needs: production.needs,
+		condition: production.if,
 		prepare,
 		stages: production.steps
 			.filter(
@@ -279,6 +283,8 @@ it('exercises the production prepare action before testing the production store'
 			.map(({ name, uses, if: condition }) => ({ name, uses, condition }))
 	}).toStrictEqual({
 		matrix: trial.strategy.matrix.include,
+		needs: ['trial'],
+		condition: '${{ !cancelled() }}',
 		prepare: {
 			name: 'Exercise the production prepare action',
 			uses: '$/actions/prepare',
