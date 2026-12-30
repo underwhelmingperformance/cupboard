@@ -1890,6 +1890,7 @@ async function publishTenantDependencies(
 		.map((output) => output.storePath)
 		.filter((path) => !receipt.paths.includes(path));
 	const servedByBase = await dependencies.baseServed?.(unpublished);
+	dependencies.signal?.throwIfAborted();
 	const paths = unpublished.filter((path) => servedByBase?.has(path) !== true);
 
 	if (servedByBase !== undefined && paths.length === 0) {

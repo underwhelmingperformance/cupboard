@@ -651,7 +651,12 @@ export function registerBuildPushCommand(
 					delimited.cacheName === undefined
 						? urlTarget
 						: cacheTargetWithName(urlTarget, delimited.cacheName);
-				const baseServed = baseServedLookup(target, options);
+				const baseServed = baseServedLookup(target, {
+					...options,
+					...(programOptions.signal !== undefined && {
+						signal: programOptions.signal
+					})
+				});
 				const reporter = commandUi(program, programOptions).reporter();
 				const accessKey = accessKeyFor(options);
 				const credential = await accessKeyOrAuthenticated(

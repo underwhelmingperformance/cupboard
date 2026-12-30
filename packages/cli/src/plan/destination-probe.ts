@@ -55,6 +55,7 @@ export interface DestinationProbeOptions {
 	readonly paths: readonly StorePathString[];
 	readonly credentials?: BasicCredential;
 	readonly fetcher?: typeof fetch;
+	readonly signal?: AbortSignal;
 	/**
 	The deadline timer and backoff random source of each request.
 	*/
@@ -303,6 +304,7 @@ async function availablePathsAt(
 		deadline: {
 			target: { url: loggedUrl(target) },
 			replaySafety: 'replay-safe',
+			...(options.signal !== undefined && { signal: options.signal }),
 			...options.probe
 		},
 		request: async (batch, signal) => {

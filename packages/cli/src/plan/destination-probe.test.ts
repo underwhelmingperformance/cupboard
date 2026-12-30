@@ -11,6 +11,7 @@ import {
 	sourceAccessKey
 } from '../test-support.ts';
 
+import { baseServedLookup } from './base-cache.ts';
 import {
 	baseCacheScope,
 	cacheReferenceSource,
@@ -282,4 +283,49 @@ it('rejects a cache reference source combined with a reuse view', () => {
 			view: 'shared'
 		})
 	).toThrow('reuse-view');
+});
+
+it('falls back to an empty set when the base-cache probe fails', async () => {
+	const lookup = baseServedLookup(
+		{
+			tenantUrl: baseUrl,
+			cache: { kind: 'named', name: cacheNameSchema.parse('pr-1') }
+		},
+		{
+			baseCache: baseUrl,
+			fetcher: () => Promise.resolve(new Response('forbidden', { status: 403 }))
+		}
+	);
+	if (lookup === undefined) {
+		throw new Error('expected baseServedLookup to return a lookup');
+	}
+
+	expect([...(await lookup([appPath]))]).toStrictEqual([]);
+});
+
+it('propagates cancellation from the base-cache probe signal', async () => {
+	const controller = new AbortController();
+	const lookup = baseServedLookup(
+		{
+			tenantUrl: baseUrl,
+			cache: { kind: 'named', name: cacheNameSchema.parse('pr-1') }
+		},
+		{
+			baseCache: baseUrl,
+			signal: controller.signal,
+			fetcher: (_input, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener('abort', () => {
+						const reason: unknown = init.signal?.reason;
+						reject(reason instanceof Error ? reason : new Error('aborted'));
+					});
+					controller.abort(new Error('cancelled by user'));
+				})
+		}
+	);
+	if (lookup === undefined) {
+		throw new Error('expected baseServedLookup to return a lookup');
+	}
+
+	await expect(lookup([appPath])).rejects.toThrow('cancelled by user');
 });

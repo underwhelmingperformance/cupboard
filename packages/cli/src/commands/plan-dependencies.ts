@@ -1182,7 +1182,10 @@ export function registerPlanDependenciesCommand(
 						: basicCredentialForAccessKey(sourceAccessKey);
 				const signal = programOptions.signal;
 				const cache = target.cache;
-				const baseServed = baseServedLookup(target, options);
+				const baseServed = baseServedLookup(target, {
+					...options,
+					...(signal !== undefined && { signal })
+				});
 				const audience =
 					options.audience ?? audienceSchema.parse(target.tenantUrl);
 				const service = await dependencyPassService(
