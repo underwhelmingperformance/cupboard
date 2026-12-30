@@ -49,13 +49,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - runner: ubuntu-26.04
             asset-platform: linux
             asset-arch: x64
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-26.04-arm
             asset-platform: linux
             asset-arch: arm64
-          - runner: macos-15
+          - runner: macos-26
             asset-platform: macos
             asset-arch: arm64
     steps:

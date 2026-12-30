@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { z } from 'zod';
 
+import { nixSystemRunners } from '../packages/nix/src/nix-systems.ts';
+
 const run = promisify(execFile);
 const dependencies = [
 	'static',
@@ -22,7 +24,7 @@ const stepSchema = z.looseObject({
 	run: z.string().optional(),
 	env: z.record(z.string(), z.string()).optional()
 });
-const platformSchema = z.object({ system: z.string() });
+const platformSchema = z.object({ system: z.string(), runner: z.string() });
 const matrixSchema = z.object({ include: z.array(platformSchema) });
 const strategySchema = z.looseObject({ matrix: matrixSchema });
 const jobSchema = z.looseObject({
@@ -50,14 +52,14 @@ describe('required source check', () => {
 			condition: jobs.check?.if,
 			timeoutMinutes: jobs.check?.['timeout-minutes'],
 			dependencies: jobs.check?.needs,
-			platforms: jobs.conformance?.strategy?.matrix.include.map(
-				({ system }) => system
-			)
+			conformanceNeeds: jobs.conformance?.needs,
+			platforms: jobs.conformance?.strategy?.matrix.include
 		}).toStrictEqual({
 			condition: 'always()',
 			timeoutMinutes: 1,
 			dependencies,
-			platforms: ['x86_64-linux', 'aarch64-linux', 'aarch64-darwin']
+			conformanceNeeds: ['static'],
+			platforms: nixSystemRunners
 		});
 		expect(jobs.check?.steps).toStrictEqual([
 			{

@@ -126,7 +126,7 @@ on:
         description: Runner label to build on.
         required: false
         type: string
-        default: ubuntu-24.04
+        default: ubuntu-26.04
       trusted-public-key:
         description:
           Nix public key to trust for reads from the cache. If empty, the job
