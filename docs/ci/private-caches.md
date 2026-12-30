@@ -187,10 +187,10 @@ that it could not substitute.
 
 The flake workflow accepts these optional secrets:
 
-| Secret            | Use                                                                                                                                                            |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `access_key`      | The key for the selected cache. Nix also reads the reuse view with it, and the jobs publish with it in place of the job's OIDC token.                          |
-| `view_access_key` | The key for a private reuse view, reference source or base cache, which the plan and cohort steps use to check these caches and to publish paths by reference. |
+| Secret            | Use                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `access_key`      | The key for the selected cache. Nix also reads the reuse view with it, and the jobs publish with it in place of the job's OIDC token.                                                                                                                                                                                                                                                                                |
+| `view_access_key` | The key for a private reuse view, reference source or base cache, which the plan and cohort steps use to check these caches and to publish paths by reference. `setup` does not receive this secret, so `view_access_key` alone does not enable private base-cache reuse: `setup` must still be able to read the private base cache through `access_key` or OIDC, or it omits the base cache before those steps run. |
 
 For example:
 
