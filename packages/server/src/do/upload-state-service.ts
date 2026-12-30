@@ -216,6 +216,23 @@ export class UploadStateService {
 		}
 	}
 
+	private async deleteNarRefreshMarkerBestEffort(
+		uploadId: UploadId,
+		logger: UploadConclusion['logger']
+	): Promise<void> {
+		try {
+			await this.deleteNarRefreshMarker(uploadId);
+		} catch (error) {
+			// The row is already gone, so re-enable the orphan sweep to reclaim the
+			// marker on the next alarm without skipping the caller's notification.
+			this.hasImportedNarRefreshMarkers = false;
+			logger.warn('legacy NAR refresh marker could not be deleted', {
+				uploadId,
+				error
+			});
+		}
+	}
+
 	private async clearPendingUploadAndRefresh(
 		uploadId: UploadId,
 		conclusion: UploadConclusion,
@@ -225,7 +242,7 @@ export class UploadStateService {
 		if (cleared === undefined) {
 			return undefined;
 		}
-		await this.deleteNarRefreshMarker(uploadId);
+		await this.deleteNarRefreshMarkerBestEffort(uploadId, conclusion.logger);
 		return cleared;
 	}
 
@@ -496,7 +513,7 @@ export class UploadStateService {
 		}
 		await this.concludeClearedUpload(deleted, conclusion);
 		if (deleted.narRefreshPending) {
-			await this.deleteNarRefreshMarker(uploadId);
+			await this.deleteNarRefreshMarkerBestEffort(uploadId, conclusion.logger);
 		}
 		return deleted;
 	}
