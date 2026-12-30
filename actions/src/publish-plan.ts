@@ -459,6 +459,7 @@ interface ProbeOptions {
 	readonly paths: readonly StorePathString[];
 	readonly credentials?: BasicCredential;
 	readonly fetcher?: typeof fetch;
+	readonly signal?: AbortSignal;
 	/**
 	The random source for the backoff between attempts. The default is
 	`Math.random`.
@@ -523,6 +524,7 @@ async function availablePathsAt(
 		deadline: {
 			target: { url: loggedUrl(target) },
 			replaySafety: 'replay-safe',
+			...(options.signal !== undefined && { signal: options.signal }),
 			random: options.random,
 			deadlineTimer: options.deadlineTimer
 		},
