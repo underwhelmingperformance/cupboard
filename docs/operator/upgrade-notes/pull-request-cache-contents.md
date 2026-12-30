@@ -16,13 +16,23 @@ If consumers can use only the pull-request cache, set `publish: closure`. The
 pull-request cache then contains the complete runtime closure of each published
 output.
 
-Pull-request runs still copy the paths of the default cache by reference when
-the default cache is private and the pull-request cache is public, because
-unauthenticated consumers can't read the default cache. Runs that set
-`cupboard-version` to a release without `cupboard plan cohort --base-cache` also
-copy them. A pull-request run reads a private default cache with the
-`cache:content-read` grant that `cupboard github setup` adds, and needs no new
-grant.
+In `cupboard-flake-publish.yml`, pull-request runs still copy the paths of the
+default cache by reference when the default cache is private and the
+pull-request cache is public, because unauthenticated consumers can't read the
+default cache. Flake runs that set `cupboard-version` to a release without
+`cupboard plan cohort --base-cache` also copy them. A pull-request run of the
+flake workflow reads a private default cache with the `cache:content-read` grant
+that `cupboard github setup` adds, and needs no new grant.
+
+In `cupboard-publish.yml`, the `build-paths` action omits the paths that the
+default cache serves, whatever `cupboard-version` is selected. When the default
+cache is private and the pull-request cache is public, the action publishes
+those paths from the runner rather than copying them by reference. To keep those
+paths in the pull-request cache, set `publish: closure`. Because
+`cupboard github setup` rules match only the flake workflow, a simple workflow
+using `cupboard-publish.yml` needs its own trust rule granting
+`cache:content-read` on a private default cache, or `setup` leaves the base
+cache unavailable.
 
 Branch runs don't change. With `cupboard-flake-publish-trusted.yml`, a branch
 run still copies the merged pull request's outputs into the default cache.

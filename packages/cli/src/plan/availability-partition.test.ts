@@ -472,6 +472,22 @@ describe('partitionAvailability', () => {
 				missingCalls: [[appPath, otherPath, missingPath]],
 				confirmations: []
 			}
+		},
+		{
+			name: 'ignores the base cache for closure publication when upstream paths are copied',
+			policies: {
+				publish: 'closure' as const,
+				substituter: 'copy' as const
+			},
+			expected: {
+				attachOnly: [appPath],
+				publishByReference: [],
+				leftUpstream: [],
+				baseServed: [],
+				buildSet: [otherPath, missingPath],
+				missingCalls: [[otherPath, missingPath]],
+				confirmations: []
+			}
 		}
 	])('$name', async ({ policies, expected }) => {
 		const confirmations: UpstreamAvailabilityCandidate[] = [];

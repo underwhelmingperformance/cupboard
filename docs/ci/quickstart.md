@@ -345,8 +345,10 @@ default cache doesn't serve. To install from it, configure both caches:
 ```sh
 cupboard config https://cupboard.example.workers.dev/t/acme \
   "$(cupboard pubkey https://cupboard.example.workers.dev/t/acme)" \
-  gh-<repository-id>-pr-<number> --include-default-cache
+  gh-123456-pr-42 --include-default-cache
 ```
+
+Replace `123456` with your repository ID and `42` with the pull request number.
 
 When you merge the pull request, the `main` run starts. Its work is split into
 jobs, one for each group of targets. Each job's log shows how many targets were

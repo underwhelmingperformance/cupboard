@@ -1383,8 +1383,17 @@ async function performSetupConfiguration(
 		withheldCaches({ ...inputs, readFacts: facts }).every(
 			(withheld) => !isSameCacheScope(withheld, referenceCache)
 		);
+	const referenceSelectionCredential =
+		referenceCache === undefined
+			? undefined
+			: inputs.caches.find((selection) =>
+					isSameCacheScope(selection.cache, referenceCache)
+				)?.credential;
 	const referenceAccess = isReferenceReadable
-		? await accessFor(referenceCache, accessKeyBasicCredential)
+		? await accessFor(
+				referenceCache,
+				referenceSelectionCredential ?? accessKeyBasicCredential
+			)
 		: undefined;
 	const isBaseCacheUsable =
 		inputs.hasBaseCache &&

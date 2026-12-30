@@ -460,13 +460,20 @@ export async function partitionAvailability(
 	const knownPaths = options.targets
 		.map((target) => target.expectedPath)
 		.filter((path): path is StorePathString => path !== undefined);
-	const [served, validPaths] = await Promise.all([
-		probeServedPaths(options.destinationProbes, knownPaths),
-		options.store.queryValidPaths(knownPaths)
-	]);
 	const build = options.build ?? 'missing';
 	const substituter = options.substituter ?? 'leave';
 	const publish = options.publish ?? 'outputs';
+	const probes =
+		publish === 'closure'
+			? {
+					...options.destinationProbes,
+					baseServed: () => Promise.resolve(new Set<StorePathString>())
+				}
+			: options.destinationProbes;
+	const [served, validPaths] = await Promise.all([
+		probeServedPaths(probes, knownPaths),
+		options.store.queryValidPaths(knownPaths)
+	]);
 	const availabilityTargets = options.targets.filter((target) =>
 		shouldQueryAvailabilityForTarget(target, served, build)
 	);

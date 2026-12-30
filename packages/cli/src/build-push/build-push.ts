@@ -1534,9 +1534,12 @@ async function selectRealisedTargets(
 	dependencies: BuildPushDependencies,
 	observedDerivations: ReadonlySet<string> = new Set()
 ): ReturnType<typeof selectPublicationPaths> {
+	const baseServed =
+		options.closure === true || options.publicationScope === 'closure'
+			? undefined
+			: dependencies.baseServed;
 	if (
-		(options.substituter !== 'leave' &&
-			dependencies.baseServed === undefined) ||
+		(baseServed === undefined && options.substituter !== 'leave') ||
 		(options.invocation.kind === 'constructed' &&
 			options.invocation.build.rebuild === true)
 	) {
@@ -1578,8 +1581,8 @@ async function selectRealisedTargets(
 					? 'copy'
 					: (options.substituter ?? 'copy'),
 			...(options.tenantUrl !== undefined && { tenantUrl: options.tenantUrl }),
-			...(dependencies.baseServed !== undefined && {
-				baseServed: dependencies.baseServed
+			...(baseServed !== undefined && {
+				baseServed
 			}),
 			...(dependencies.signal !== undefined && { signal: dependencies.signal })
 		}

@@ -2133,6 +2133,7 @@ async function keepDependencies(
 	settled: {
 		readonly published: ReadonlySet<string>;
 		readonly publishedTargets: readonly string[];
+		readonly excludedTargets?: ReadonlySet<string>;
 		readonly localBuilds: readonly CohortOwnedBuild[];
 	}
 ): Promise<void> {
@@ -2170,8 +2171,12 @@ async function keepDependencies(
 	]);
 
 	if (
-		(await keepDependenciesWithPass(context, requiredSelections, published)) ===
-		'kept'
+		(await keepDependenciesWithPass(
+			context,
+			requiredSelections,
+			published,
+			settled.excludedTargets
+		)) === 'kept'
 	) {
 		return;
 	}
@@ -2402,6 +2407,7 @@ async function settleCohortBuild(
 			await keepDependencies(context, {
 				published,
 				publishedTargets: selection.published,
+				excludedTargets: new Set(selection.leftUpstream),
 				localBuilds
 			});
 		}
@@ -4418,7 +4424,8 @@ graph order.
 export function cohortDependencyGraph(
 	graph: LocalDerivationGraph,
 	selections: readonly NixDerivedPathString[],
-	published: ReadonlySet<string>
+	published: ReadonlySet<string>,
+	excludedTargets: ReadonlySet<string> = new Set()
 ): DependencyGraphDocument | undefined {
 	if (graph.buildInputs === undefined) {
 		return undefined;
@@ -4451,6 +4458,7 @@ export function cohortDependencyGraph(
 				})
 			)
 			.map((output) => output.path)
+			.filter((storePath) => !excludedTargets.has(storePath))
 	);
 	const kindOf = (
 		storePath: StorePathString
@@ -4573,7 +4581,8 @@ run root, or the server does not report dependency status.
 async function keepDependenciesWithPass(
 	context: SettleCohortBuildContext,
 	selections: readonly NixDerivedPathString[],
-	published: ReadonlySet<string>
+	published: ReadonlySet<string>,
+	excludedTargets?: ReadonlySet<string>
 ): Promise<'kept' | 'unavailable'> {
 	const { inputs, environment, reporter } = context;
 
@@ -4585,7 +4594,12 @@ async function keepDependenciesWithPass(
 		return 'unavailable';
 	}
 
-	const document = cohortDependencyGraph(context.graph, selections, published);
+	const document = cohortDependencyGraph(
+		context.graph,
+		selections,
+		published,
+		excludedTargets
+	);
 
 	if (document === undefined) {
 		return 'unavailable';
