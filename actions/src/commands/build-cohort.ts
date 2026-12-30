@@ -96,9 +96,9 @@ import type { Command } from 'commander';
 import { z } from 'zod';
 
 import {
+	baseCacheServedLookup,
 	hasBaseCacheSupport,
-	resolveBaseCache,
-	sourceServedPaths
+	resolveBaseCache
 } from '../base-cache.ts';
 import {
 	addUploads,
@@ -1054,17 +1054,24 @@ without a base cache.
 */
 function baseServedLookup(
 	inputs: Pick<BuildCohortInputs, 'baseCache' | 'viewAccessKey'>,
-	fetcher: typeof fetch | undefined
+	context: Pick<
+		SettleCohortBuildContext,
+		'fetcher' | 'reporter' | 'cupboardRunDependencies'
+	>
 ): ServedPathsLookup | undefined {
 	const { baseCache, viewAccessKey } = inputs;
+	const signal = context.cupboardRunDependencies?.signal;
 
 	return baseCache === undefined
 		? undefined
-		: (paths) =>
-				sourceServedPaths(baseCache, paths, {
-					accessKey: viewAccessKey,
-					...(fetcher !== undefined && { fetcher })
-				});
+		: baseCacheServedLookup(baseCache, {
+				accessKey: viewAccessKey,
+				...(context.fetcher !== undefined && { fetcher: context.fetcher }),
+				...(signal !== undefined && { signal }),
+				onWarning: (message) => {
+					context.reporter.warn(message);
+				}
+			});
 }
 
 export async function buildCohortAction(
@@ -2189,8 +2196,7 @@ async function keepDependencies(
 		)
 		.map((dependency) => dependency.storePath);
 	const baseServed =
-		(await baseServedLookup(inputs, context.fetcher)?.(requiredPaths)) ??
-		new Set();
+		(await baseServedLookup(inputs, context)?.(requiredPaths)) ?? new Set();
 	const paths = requiredPaths.filter((storePath) => !baseServed.has(storePath));
 
 	if (paths.length === 0) {
@@ -2371,7 +2377,7 @@ async function settleCohortBuild(
 			'The build receipt excludes a path that is not a successfully realised selected output'
 		);
 	}
-	const baseServed = baseServedLookup(inputs, context.fetcher);
+	const baseServed = baseServedLookup(inputs, context);
 	const remoteCandidates = built.map((storePath) => ({
 		storePath,
 		origin: claimable.includes(storePath)
