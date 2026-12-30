@@ -104,6 +104,7 @@ export async function sourceServedPaths(
 	options: {
 		readonly accessKey: AccessKeySecret | '';
 		readonly fetcher?: typeof fetch;
+		readonly signal?: AbortSignal;
 	}
 ): Promise<ReadonlySet<StorePathString>> {
 	const { tenantUrl, cache } = parseTenantCacheUrl(new URL(source));
@@ -116,7 +117,8 @@ export async function sourceServedPaths(
 			...(options.accessKey !== '' && {
 				credentials: basicCredentialForAccessKey(options.accessKey)
 			}),
-			...(options.fetcher !== undefined && { fetcher: options.fetcher })
+			...(options.fetcher !== undefined && { fetcher: options.fetcher }),
+			...(options.signal !== undefined && { signal: options.signal })
 		});
 	} catch (error) {
 		if (
@@ -149,7 +151,8 @@ export function baseCacheServedLookup(
 		try {
 			served = await sourceServedPaths(baseCache, paths, {
 				accessKey: options.accessKey,
-				...(options.fetcher !== undefined && { fetcher: options.fetcher })
+				...(options.fetcher !== undefined && { fetcher: options.fetcher }),
+				...(options.signal !== undefined && { signal: options.signal })
 			});
 		} catch (error) {
 			if (options.signal?.aborted === true) {
