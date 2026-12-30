@@ -4017,7 +4017,7 @@ it.each([
 // `grace_complete`, and refuses to collect while one of three triggers is
 // missing. The statements below are the ones that release runs. The store
 // stops in the middle of the release's copy of its grace rows.
-it('keeps a store that has applied 0095 usable by v0.0.57', async () => {
+it('keeps a store that has applied 0096 usable by v0.0.57', async () => {
 	const live = 'a'.repeat(32);
 	const passed = 'b'.repeat(32);
 	const uncopied = 'c'.repeat(32);

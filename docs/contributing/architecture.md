@@ -3318,7 +3318,7 @@ empty-cache guard of an earlier build counts any marked path with a narinfo row,
 so that build could empty a cache whose roots were all removed. See [collection
 scans][collection-scans].
 
-Migration 0095 replaced the tenant table `retention_grace_by_deadline` with the
+Migration 0096 replaced the tenant table `retention_grace_by_deadline` with the
 index `retention_grace_cache_deadline_idx` on `retention_grace`. Releases up to
 v0.0.57 read the table, and refuse to collect unless triggers with its three
 trigger names exist. The migration therefore creates a view of `retention_grace`

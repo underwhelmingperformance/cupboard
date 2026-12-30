@@ -101,7 +101,7 @@ async function rowsWrittenPerPath(throughIndex: number) {
 describe('rows written for the grace and signature indexes', () => {
 	beforeEach(resetTestServer);
 
-	it('writes fewer rows for each path than the schema before 0095', async () => {
+	it('writes fewer rows for each path than the schema before 0096', async () => {
 		const index = migrationIndexNamed(indexMigration);
 
 		// A delete counts the table row but no index entry, so the narrower

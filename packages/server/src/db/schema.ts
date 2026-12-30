@@ -233,7 +233,7 @@ export const cacheListingProjectionMigration = sqliteTable(
 		narinfoComplete: integer('narinfo_complete', { mode: 'boolean' })
 			.notNull()
 			.default(false),
-		// Releases up to v0.0.57 require `grace_complete`, which migration 0095
+		// Releases up to v0.0.57 require `grace_complete`, which migration 0096
 		// sets. This build does not read the grace columns.
 		graceInitialRowidHighWater: integer(
 			'grace_initial_rowid_high_water'
