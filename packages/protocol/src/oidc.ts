@@ -243,6 +243,9 @@ export const oidcTrustIssuerInputSchema = z
 				message:
 					'issuer must be an HTTPS URL without userinfo, a query or a fragment; loopback issuers may use HTTP'
 			});
+			// z.NEVER is zod's sentinel for a transform that has
+			// already recorded an issue; there is no value to return.
+			// eslint-disable-next-line @typescript-eslint/no-unsafe-never
 			return z.NEVER;
 		}
 

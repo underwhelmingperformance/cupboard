@@ -9,8 +9,7 @@ import type { NixSubstituterOffer, NixValidPathInfo } from './nix-store.ts';
 import {
 	type QuerySubstitutablePathInfos,
 	resolveSubstitutableClosure,
-	type SubstitutableClosureQueries,
-	type SubstitutableClosureVerdict
+	type SubstitutableClosureQueries
 } from './substitutable-closure.ts';
 
 function path(basename: string): StorePathString {
@@ -342,10 +341,9 @@ describe('resolveSubstitutableClosure', () => {
 			])
 		);
 
-		const verdict: SubstitutableClosureVerdict =
-			await resolveSubstitutableClosure(appPath, store.queries, {
-				maxPaths: 2
-			});
+		const verdict = await resolveSubstitutableClosure(appPath, store.queries, {
+			maxPaths: 2
+		});
 
 		expect({ verdict, batches: store.offeredBatches }).toStrictEqual({
 			verdict: { kind: 'over-cap', maxPaths: 2 },

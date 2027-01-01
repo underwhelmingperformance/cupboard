@@ -56,7 +56,7 @@ export async function dotfilesWorkflows(
 
 	if (options.declaredPush !== undefined) {
 		const inputs = ['on', 'workflow_call', 'inputs'];
-		const declaration: unknown = reusable.getIn([...inputs, 'push'], true);
+		const declaration = reusable.getIn([...inputs, 'push'], true);
 
 		reusable.deleteIn([...inputs, 'push']);
 		reusable.setIn([...inputs, options.declaredPush], declaration);

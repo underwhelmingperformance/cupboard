@@ -148,7 +148,7 @@ const fs=require('node:fs');const cp=require('node:child_process');const args=pr
 			const observed: unknown[] = callContents
 				.trim()
 				.split('\n')
-				.map((line: string): unknown => JSON.parse(line));
+				.map((line): unknown => JSON.parse(line));
 			expect({
 				result,
 				output: await readFile(output, 'utf8'),

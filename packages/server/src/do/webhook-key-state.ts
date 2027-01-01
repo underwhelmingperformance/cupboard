@@ -110,7 +110,9 @@ export class WebhookKeyStates {
 				default: {
 					const unknown: never = selection;
 
-					return unknown;
+					throw new Error(
+						`unknown OIDC trust selection outcome: ${JSON.stringify(unknown)}`
+					);
 				}
 			}
 		} catch (error) {

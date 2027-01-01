@@ -1016,7 +1016,7 @@ function storedAccessKey(row: AccessKeyRow): StoredAccessKey | undefined {
 		default: {
 			const unknown: never = row.kind;
 
-			return unknown;
+			throw new Error(`unknown access key kind: ${String(unknown)}`);
 		}
 	}
 }
@@ -1037,7 +1037,7 @@ function keyAuthority(key: StoredAccessKey): AccessKeyAuthority {
 		default: {
 			const unknown: never = key;
 
-			return unknown;
+			throw new Error(`unknown access key kind: ${JSON.stringify(unknown)}`);
 		}
 	}
 }
@@ -1089,7 +1089,7 @@ function keySummary(
 		default: {
 			const unknown: never = key;
 
-			return unknown;
+			throw new Error(`unknown access key kind: ${JSON.stringify(unknown)}`);
 		}
 	}
 }

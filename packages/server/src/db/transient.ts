@@ -57,7 +57,7 @@ D1 error in another error's cause. Follow at most five causes; the limit also
 prevents a cyclic chain from looping forever.
 */
 export function isD1Overload(error: unknown): boolean {
-	let current: unknown = error;
+	let current = error;
 
 	for (let depth = 0; depth < 5; depth += 1) {
 		if (!(current instanceof Error)) {
@@ -176,7 +176,7 @@ export function transitionReadFailure(
 Recognises the SQL trigger refusal, including Drizzle's wrapped cause.
 */
 export function isControlDatabaseMigrationPending(error: unknown): boolean {
-	let current: unknown = error;
+	let current = error;
 
 	for (let depth = 0; depth < 5; depth += 1) {
 		if (!(current instanceof Error)) {

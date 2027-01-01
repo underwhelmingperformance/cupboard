@@ -337,7 +337,9 @@ export function isAccessKeyAuthorityCovered(
 		default: {
 			const unknown: never = authority;
 
-			return unknown;
+			throw new Error(
+				`unknown access key authority kind: ${JSON.stringify(unknown)}`
+			);
 		}
 	}
 }

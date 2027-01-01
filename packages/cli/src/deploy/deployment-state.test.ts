@@ -81,7 +81,7 @@ function sqliteBackedApi(
 	}[]
 ): D1QueryApi {
 	const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-	const database: DatabaseSync = new DatabaseSync(':memory:');
+	const database = new DatabaseSync(':memory:');
 
 	database
 		.prepare(

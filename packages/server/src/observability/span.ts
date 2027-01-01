@@ -45,7 +45,7 @@ const maximumCauses = 5;
 function causeTexts(error: Error): string[] {
 	const texts: string[] = [];
 	const seen = new Set<unknown>([error]);
-	let current: unknown = error.cause;
+	let current = error.cause;
 
 	while (
 		current !== undefined &&

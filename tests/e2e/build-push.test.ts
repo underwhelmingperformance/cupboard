@@ -484,20 +484,17 @@ describe.skipIf(!isDaemonSocketPresent || !isCompilerPresent)(
 			const socketPath = path.join(workspace, 'stall.sock');
 			let accepted: Socket | undefined;
 			const delivered = Promise.withResolvers<string>();
-			const listener: Server = createServer(
-				{ allowHalfOpen: true },
-				(connection) => {
-					accepted = connection;
-					const event: string[] = [];
-					connection.setEncoding('utf8');
-					connection.on('data', (chunk: string) => {
-						event.push(chunk);
-					});
-					connection.once('end', () => {
-						delivered.resolve(event.join(''));
-					});
-				}
-			);
+			const listener = createServer({ allowHalfOpen: true }, (connection) => {
+				accepted = connection;
+				const event: string[] = [];
+				connection.setEncoding('utf8');
+				connection.on('data', (chunk: string) => {
+					event.push(chunk);
+				});
+				connection.once('end', () => {
+					delivered.resolve(event.join(''));
+				});
+			});
 			await listenOnSocket(listener, socketPath);
 
 			try {
@@ -590,7 +587,7 @@ describe.skipIf(!isDaemonSocketPresent || !isCompilerPresent)(
 		it('delivers through the rendered script without an inactivity timeout', async () => {
 			const socketPath = path.join(workspace, 'budget.sock');
 			const event = Promise.withResolvers<string>();
-			const listener: Server = createServer((connection) => {
+			const listener = createServer((connection) => {
 				const chunks: Buffer[] = [];
 
 				connection.on('data', (chunk: Buffer) => {
