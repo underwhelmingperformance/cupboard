@@ -158,7 +158,7 @@ async function* entriesFor(
 				}
 			);
 		} catch (error) {
-			const refusal: unknown = logGroupRefusal(
+			const refusal = logGroupRefusal(
 				context.get('logger'),
 				tenant,
 				'attestation-list-read',

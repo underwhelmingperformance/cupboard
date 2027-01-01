@@ -313,7 +313,7 @@ describe('runPlanCohort', () => {
 		});
 		const directory = mkdtempSync(path.join(tmpdir(), 'cupboard-plan-cohort-'));
 		const planFile = path.join(directory, 'plan.json');
-		const servedByDestination: PlanCohortDependencies = dependencies({
+		const servedByDestination = dependencies({
 			rootClient,
 			destinationServed: () => Promise.resolve(new Set([appPath, otherPath]))
 		});

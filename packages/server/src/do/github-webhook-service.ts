@@ -135,7 +135,9 @@ export class GithubWebhookService {
 			default: {
 				const unknown: never = message;
 
-				return unknown;
+				throw new Error(
+					`unknown webhook message kind: ${JSON.stringify(unknown)}`
+				);
 			}
 		}
 	}

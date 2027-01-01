@@ -380,7 +380,7 @@ it.each(
 				}
 				status = error.code;
 			}
-			const argumentsList: string[] = z
+			const argumentsList = z
 				.array(z.string())
 				.parse(JSON.parse(await readFile(forwarded, 'utf8')));
 			expect({

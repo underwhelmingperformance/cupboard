@@ -129,7 +129,7 @@ function causeMessages(error: unknown): string[] {
 	const messages: string[] = [];
 	const seen = new Set<unknown>();
 
-	let current: unknown = error;
+	let current = error;
 
 	while (current instanceof Error && !seen.has(current)) {
 		seen.add(current);

@@ -413,7 +413,7 @@ an abort, and an error that the body's reader raises itself.
 */
 export function responseBodyFailureCode(error: unknown): string | undefined {
 	const seen = new Set<unknown>();
-	let current: unknown = error;
+	let current = error;
 
 	while (current instanceof Error && !seen.has(current)) {
 		seen.add(current);

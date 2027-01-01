@@ -2792,7 +2792,7 @@ export class CommitPipelineService {
 				? probe.isCanonicalPresent
 					? (probe.blob?.fileSize ?? 0)
 					: undefined
-				: (stagedObject?.size ?? undefined);
+				: stagedObject?.size;
 
 		if (stagedSize === undefined) {
 			if (pending.r2Key === canonicalKey) {

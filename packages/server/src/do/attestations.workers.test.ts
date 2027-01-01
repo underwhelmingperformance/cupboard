@@ -6397,7 +6397,7 @@ async function drainWhenDue(clock: { nowMs: number }): Promise<{
 async function drainInheritanceCost(
 	now?: () => number
 ): Promise<OperationCostRecord> {
-	let cost: OperationCostRecord = noCost;
+	let cost = noCost;
 
 	await runInDurableObject(fixtureWorkerServer(), (instance) =>
 		withOperationCost(
@@ -6425,7 +6425,7 @@ async function drainInheritanceToCompletion(
 }> {
 	const clock = { nowMs: Date.now() };
 	let passes = 0;
-	let cost: OperationCostRecord = noCost;
+	let cost = noCost;
 
 	await runInDurableObject(fixtureWorkerServer(), (instance) =>
 		withOperationCost(

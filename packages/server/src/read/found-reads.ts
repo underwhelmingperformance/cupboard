@@ -81,7 +81,7 @@ export async function* readFoundInGroups<Key, Version, Entry>(
 		const failed = outcomes.find(isRejected);
 
 		if (failed !== undefined) {
-			const error: unknown = reads.refusal(failed.reason);
+			const error = reads.refusal(failed.reason);
 			throw error;
 		}
 

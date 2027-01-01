@@ -2478,7 +2478,7 @@ export class ByteStreamReader {
 	constructor(source: ByteStreamSource) {
 		this.#source = source;
 		source.pause();
-		source.on('data', (chunk: Buffer) => {
+		source.on('data', (chunk) => {
 			this.chunks.push(chunk);
 			this.bufferedBytes += chunk.byteLength;
 

@@ -287,7 +287,7 @@ const fieldAdapters: readonly FieldAdapter[] = [
 	}
 ];
 
-export const mappedSettings: readonly string[] = sorted([
+export const mappedSettings = sorted([
 	...new Set(fieldAdapters.flatMap((adapter) => adapter.settings))
 ]);
 
@@ -301,7 +301,7 @@ The list is written out rather than derived, because `nix config show`
 does not classify settings by purpose. When Nix adds a relevant setting, the
 oracle update must add it to this list.
 */
-export const settingsInScope: readonly string[] = sorted([
+export const settingsInScope = sorted([
 	// Whether and from where Nix substitutes.
 	'always-allow-substitutes',
 	'builders-use-substitutes',

@@ -107,7 +107,7 @@ function buildReadApp(): Hono<WorkerHonoEnv> {
 			async (span) => {
 				try {
 					const denied = await guardContentRead(context);
-					const response: Response =
+					const response =
 						denied ??
 						(isCacheableRead(context)
 							? await cachedTenantRead(context, 'narinfo')

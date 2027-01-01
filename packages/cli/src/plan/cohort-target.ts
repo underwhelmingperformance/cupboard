@@ -35,6 +35,9 @@ function parseInstallable(
 			message: `not a valid installable (store path): ${basePath}`
 		});
 
+		// z.NEVER is zod's sentinel for a transform that has
+		// already recorded an issue; there is no value to return.
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-never
 		return z.NEVER;
 	}
 
@@ -50,6 +53,9 @@ function parseInstallable(
 			message: 'not a valid installable (output selection)'
 		});
 
+		// z.NEVER is zod's sentinel for a transform that has
+		// already recorded an issue; there is no value to return.
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-never
 		return z.NEVER;
 	}
 

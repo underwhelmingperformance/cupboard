@@ -40,7 +40,7 @@ it.each(failureCases)(
 		let issuerStops = 0;
 
 		dispose.mockImplementation(async () => {
-			const receiver: unknown = dispose.mock.contexts.at(-1);
+			const receiver = dispose.mock.contexts.at(-1);
 			if (!(receiver instanceof Miniflare)) {
 				throw new TypeError('Expected a Miniflare disposal receiver');
 			}
@@ -114,14 +114,14 @@ it.each(failureCases)(
 						message: `Test server startup failed during ${stage}`
 					});
 
-					const server: unknown = provision.mock.contexts[0];
+					const server = provision.mock.contexts[0];
 					if (server instanceof CupboardTestServer) {
 						await expect(fetch(server.url)).rejects.toThrow('fetch failed');
 					}
 				}
 			);
 		} finally {
-			const worker: unknown = ready.mock.contexts[0];
+			const worker = ready.mock.contexts[0];
 			vi.restoreAllMocks();
 			await Promise.all([
 				disposals === 0 && worker instanceof Miniflare
@@ -260,7 +260,7 @@ it('starts when workerd stalls past its idle connection timeout', async () => {
 	};
 
 	ready.mockImplementationOnce(() => {
-		const receiver: unknown = ready.mock.contexts.at(-1);
+		const receiver = ready.mock.contexts.at(-1);
 		if (!(receiver instanceof Miniflare)) {
 			throw new TypeError('Expected a Miniflare receiver');
 		}

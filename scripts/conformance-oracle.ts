@@ -794,10 +794,10 @@ export function runNixWith(
 						);
 					}, deadlineMilliseconds);
 
-		child.stdout.on('data', (chunk: Buffer) => {
+		child.stdout.on('data', (chunk) => {
 			stdout.push(chunk);
 		});
-		child.stderr.on('data', (chunk: Buffer) => {
+		child.stderr.on('data', (chunk) => {
 			stderr.push(chunk);
 			options.onStderr?.(chunk);
 		});

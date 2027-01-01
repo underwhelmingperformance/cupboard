@@ -2638,7 +2638,7 @@ export function causedBy<T>(
 	error: unknown,
 	errorType: abstract new (...parameters: never[]) => T
 ): T | undefined {
-	let current: unknown = error;
+	let current = error;
 
 	while (current instanceof Error) {
 		if (current instanceof errorType) {

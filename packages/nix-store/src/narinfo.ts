@@ -101,6 +101,9 @@ const narInfoInteger = z.tuple([z.string()]).transform(([digits], ctx) => {
 			message: `not a narinfo size: ${digits}`
 		});
 
+		// z.NEVER is zod's sentinel for a transform that has
+		// already recorded an issue; there is no value to return.
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-never
 		return z.NEVER;
 	}
 
@@ -151,6 +154,9 @@ const signature = z.string().transform((value, ctx) => {
 	if (canonical === undefined) {
 		ctx.addIssue({ code: 'custom', message: 'not a narinfo signature' });
 
+		// z.NEVER is zod's sentinel for a transform that has
+		// already recorded an issue; there is no value to return.
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-never
 		return z.NEVER;
 	}
 

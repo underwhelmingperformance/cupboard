@@ -117,7 +117,7 @@ async function pipeBody(
 			)
 		);
 	} catch (error) {
-		let reason: unknown = error;
+		let reason = error;
 		const timeout = knownServerError(error);
 		const object = {
 			operation: context.operation,
