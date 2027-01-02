@@ -771,7 +771,7 @@ importers:
         version: link:../shared
       '@noble/post-quantum':
         specifier: ^0.8.1
-        version: 0.8.1
+        version: 0.8.2
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
@@ -801,7 +801,7 @@ importers:
         version: 0.45.4(@cloudflare/workers-types@5.20261227.1)(@opentelemetry/api@1.10.0)
       hono:
         specifier: ^5.0.0
-        version: 5.0.6
+        version: 5.0.7
       http-status-codes:
         specifier: 'catalog:'
         version: 2.3.0
@@ -1982,8 +1982,8 @@ packages:
     resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/post-quantum@0.8.1':
-    resolution: {integrity: sha512-Z0xcFaLfURnLVOv5cr2a++ISaHxYd8a61lJAYjwMYfEWZvhC6tdaacSK5mIuLTnDEjVNq63CHJv9Y4Xm4rDdvg==}
+  '@noble/post-quantum@0.8.2':
+    resolution: {integrity: sha512-3E0/EBsEeqPSJJnksi9d7wSoDEcQn1wQDcgFtj7oNedjlJ/4dGXWcSWjueHEi96QrS6zqS0ZZmpwHbKeDWWUEg==}
     engines: {node: '>= 20.19.0'}
 
   '@nodable/entities@3.1.0':
@@ -3882,8 +3882,8 @@ packages:
   headers-polyfill@5.0.1:
     resolution: {integrity: sha512-1TJ6Fih/b8h5TIcv+1+Hw0PDQWJTKDKzFZzcKOiW1wJza3XoAQlkCuXLbymPYB8+ZQyw8mHvdw560e8zVFIWyA==}
 
-  hono@5.0.6:
-    resolution: {integrity: sha512-1mYlei4WmYX7vg/+hN1Ok4MLmC2U6quQBOG4xBfwVIuAzmfWMckdF8N7oNqRNZrsGLF7iuhMvvxt660gf/C5SQ==}
+  hono@5.0.7:
+    resolution: {integrity: sha512-YZ0M/t5liB3gN9ik2qzVucEixBVRT/Yv3RL4WrQH+LHD1Bkxk3GKaHJ+eAj+4LtLq+2rA1Ce2tsaO2pNW3e5nQ==}
     engines: {node: '>=22.12.0'}
 
   hookified@1.15.1:
@@ -6385,7 +6385,7 @@ snapshots:
 
   '@noble/hashes@2.5.1': {}
 
-  '@noble/post-quantum@0.8.1':
+  '@noble/post-quantum@0.8.2':
     dependencies:
       '@noble/curves': 2.5.2
       '@noble/hashes': 2.5.1
@@ -7433,7 +7433,7 @@ snapshots:
       '@noble/ciphers': 2.5.0
       '@noble/curves': 2.5.2
       '@noble/hashes': 2.5.1
-      '@noble/post-quantum': 0.8.1
+      '@noble/post-quantum': 0.8.2
       '@scure/base': 2.5.1
 
   agent-base@7.1.4: {}
@@ -8421,7 +8421,7 @@ snapshots:
       '@types/set-cookie-parser': 2.4.10
       set-cookie-parser: 3.2.3
 
-  hono@5.0.6: {}
+  hono@5.0.7: {}
 
   hookified@1.15.1: {}
 
